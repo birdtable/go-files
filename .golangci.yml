@@ -202,7 +202,7 @@ linters:
         layer-confine-tests:
           files: ["**/confine/*_test.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, golang.org/x/text/unicode/norm$, golang.org/x/text/cases$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$]
+          allow: [$gostd, golang.org/x/sys, golang.org/x/text/unicode/norm$, golang.org/x/text/cases$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$]
         layer-treesum:
           files: ["**/treesum/*.go", "!$test"]
           list-mode: strict

@@ -1,21 +1,19 @@
 package confine
 
 import (
-	"bytes"
 	"context"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the test makes and attaches an HFS+ disk image with hdiutil; the module has no runner
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/birdtable/go-files/internal/imagetest"
 	"golang.org/x/sys/unix"
 )
 
@@ -60,12 +58,11 @@ func TestOnMacOSFinalOfANameThisAccountMayNotReadIsErrPermission(t *testing.T) {
 
 // volume makes a 20 MB disk image img of the file system kind, hdiutil's -fs, which needs no root,
 // attaches it on mnt, a folder it makes, and checks that fstatfs names mnt's volume want. It is
-// taken off when the test ends, however the test ends: the cleanup is registered before the attach
-// runs and finds the image by its path, as trust's tests do (go-files#41). As cleanups run last
-// registered first, a volume attached beneath another comes off before it; and before an image is
-// ejected, every volume still mounted on or beneath mnt is unmounted, the deepest first, as one
-// mounted beneath holds the outer busy even to a forced detach. hdiutil is on every Mac, so
-// nothing here skips: a Mac that cannot make or attach one fails the test.
+// taken off when the test ends, however the test ends, by imagetest.Detach with imagetest.Ejects,
+// the one way trust's and confine's tests take an image off (go-files#55, go-files#57): the cleanup
+// is registered before the attach runs and finds the image by its path (go-files#41). As cleanups
+// run last registered first, a volume attached beneath another comes off before it. hdiutil is on
+// every Mac, so nothing here skips: a Mac that cannot make or attach one fails the test.
 func volume(t *testing.T, kind, want, img, mnt string) {
 	t.Helper()
 	if err := makeImage(t.Context(), kind, img); err != nil {
@@ -90,13 +87,7 @@ func attach(t *testing.T, want, img, mnt string) {
 	if err := os.Mkdir(mnt, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		unmountBeneath(t, mnt)
-		detach(t, img, ejects())
-		if disk, err := imageDisk(img); err == nil && disk != "" {
-			holders(t, mnt)
-		}
-	})
+	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })
 	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
 		t.Fatalf("hdiutil attach: %v: %s", err, out)
 	}
@@ -106,158 +97,7 @@ func attach(t *testing.T, want, img, mnt string) {
 	}
 }
 
-// mountsBeneath is every mount point on or beneath mnt that getfsstat lists, the deepest first.
-func mountsBeneath(mnt string) ([]string, error) {
-	n, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
-	if err != nil {
-		return nil, fmt.Errorf("getfsstat: %w", err)
-	}
-	all := make([]unix.Statfs_t, n)
-	if n, err = unix.Getfsstat(all, unix.MNT_NOWAIT); err != nil {
-		return nil, fmt.Errorf("getfsstat: %w", err)
-	}
-	var on []string
-	for _, m := range all[:n] {
-		if at := unix.ByteSliceToString(m.Mntonname[:]); at == mnt || strings.HasPrefix(at, mnt+"/") {
-			on = append(on, at)
-		}
-	}
-	slices.SortFunc(on, func(a, b string) int { return len(b) - len(a) })
-	return on, nil
-}
-
-// unmountTries is how many rounds unmountBeneath makes. Each round is one forced unmount per
-// volume still listed, each a round trip to the system's disk daemon, with no wait between.
-const unmountTries = 5
-
-// unmountBeneath unmounts every volume on or beneath mnt, the deepest first, each by its mount
-// point with diskutil's forced unmount, and makes another round while getfsstat still lists one,
-// up to unmountTries rounds: an APFS volume may stay mounted a moment after its image is ejected,
-// and a volume mounted beneath another holds the outer image busy even to hdiutil's forced detach
-// ("Resource busy", as on main on 28 Nov). Failed unmounts are logged, not failed: detach, next,
-// fails the test if the image stays attached.
-func unmountBeneath(t testing.TB, mnt string) {
-	t.Helper()
-	for range unmountTries {
-		on, err := mountsBeneath(mnt)
-		if err != nil || len(on) == 0 {
-			if err != nil {
-				t.Logf("the image's cleanup, not the rule: %v", err)
-			}
-			return
-		}
-		for _, at := range on {
-			if out, err := exec.Command("/usr/sbin/diskutil", "unmount", "force", at).CombinedOutput(); err != nil { //nolint:noctx,gosec // the test's context has ended by its cleanup; G204: diskutil by its full path, on the test's own mount point
-				t.Logf("the image's cleanup, not the rule: diskutil unmount force %s: %v: %s", at, err, bytes.TrimSpace(out))
-			}
-		}
-	}
-}
-
-// holders logs, for an image its cleanup could not take off, every volume still mounted on or
-// beneath mnt, as getfsstat lists them, and what lsof says this account has open there, so a red
-// run names what held the image.
-func holders(t testing.TB, mnt string) {
-	t.Helper()
-	on, err := mountsBeneath(mnt)
-	out, lerr := exec.Command("/usr/sbin/lsof", "-n", "-P", "+f", "--", mnt).CombinedOutput() //nolint:noctx,gosec // the test's context has ended by its cleanup; G204: lsof by its full path, on the test's own folder
-	t.Logf("the image's cleanup, not the rule: mounted on or beneath %s: %q (%v); lsof of it (%v):\n%s", mnt, on, err, lerr, out)
-}
-
-// ejects are the ways tried, in order, to take an image off, as trust's tests try them: diskutil's
-// forced eject, three times, as it fails once in a while on a busy Mac ("Resource busy") and
-// passes on the next try, and last hdiutil's forced detach, which goes to the image's device by
-// another road and takes it off even when busy. There is no wait between tries: each one is a
-// round trip to the system's disk daemon.
-func ejects() [][]string {
-	return [][]string{
-		{"/usr/sbin/diskutil", "eject", "force"},
-		{"/usr/sbin/diskutil", "eject", "force"},
-		{"/usr/sbin/diskutil", "eject", "force"},
-		{"/usr/bin/hdiutil", "detach", "-force"},
-	}
-}
-
-// detach takes the image at img off by the first of ways that does, each given the image's own
-// disk last, as hdiutil names it; it is trust's tests' detach. A way that passes and leaves the
-// image attached counts as failed, and the next is tried. Tries that failed before the image came
-// off are logged, not failed: the rule was judged before the cleanup. When the image is still
-// attached after every way, the test fails, and says it is the image's cleanup, not the rule. An
-// image not attached is left as it is.
-func detach(t testing.TB, img string, ways [][]string) {
-	t.Helper()
-	disk, err := imageDisk(img)
-	var failed []string
-	for _, way := range ways {
-		if err != nil || disk == "" {
-			break
-		}
-		out, runErr := exec.Command(way[0], append(way[1:len(way):len(way)], disk)...).CombinedOutput() //nolint:noctx,gosec // the test's context has ended by its cleanup; G204: diskutil and hdiutil by their full paths, on the test's own image
-		was := disk
-		if disk, err = imageDisk(img); err == nil && disk == "" {
-			if len(failed) > 0 {
-				t.Logf("the image's cleanup, not the rule: %s came off by %s after %d tries failed:\n%s", img, strings.Join(way, " "), len(failed), strings.Join(failed, "\n"))
-			}
-			return
-		}
-		if runErr == nil {
-			runErr = errors.New("it passed, and the image is still attached")
-		}
-		failed = append(failed, fmt.Sprintf("%s %s: %v: %s", strings.Join(way, " "), was, runErr, bytes.TrimSpace(out)))
-	}
-	switch {
-	case err != nil:
-		t.Errorf("the image's cleanup, not the rule: %v", err)
-	case disk != "":
-		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s, and every way to take it off failed:\n%s", img, disk, strings.Join(failed, "\n"))
-	}
-}
-
-// imageDisk is the disk hdiutil info names first for the image attached from img, its own, or ""
-// when no image from img is attached.
-func imageDisk(img string) (string, error) {
-	out, err := exec.Command("/usr/bin/hdiutil", "info", "-plist").Output() //nolint:noctx // run from cleanups too, after the test's context has ended
-	if err != nil {
-		return "", fmt.Errorf("hdiutil info: %w", err)
-	}
-	var doc plist
-	if err := xml.Unmarshal(out, &doc); err != nil || len(doc.Items) != 1 {
-		return "", fmt.Errorf("hdiutil info -plist is not one plist: %w", err)
-	}
-	images, _ := doc.Items[0].get("images")
-	for _, image := range images.Items {
-		if path, _ := image.get("image-path"); path.Text != img {
-			continue
-		}
-		entities, _ := image.get("system-entities")
-		for _, e := range entities.Items {
-			if dev, ok := e.get("dev-entry"); ok && dev.Text != "" {
-				return dev.Text, nil
-			}
-		}
-		return "", fmt.Errorf("hdiutil info names the image %s attached, with no disk", img)
-	}
-	return "", nil
-}
-
-// plist is a node of a property list as hdiutil writes one: an element, its text, and its children.
-type plist struct {
-	XMLName xml.Name
-	Text    string  `xml:",chardata"`
-	Items   []plist `xml:",any"`
-}
-
-// get is the value after the key named in the dict p, and whether it is there.
-func (p plist) get(key string) (plist, bool) {
-	for i := 0; i+1 < len(p.Items); i += 2 {
-		if p.Items[i].XMLName.Local == "key" && p.Items[i].Text == key {
-			return p.Items[i+1], true
-		}
-	}
-	return plist{}, false
-}
-
-// said is a test's TB that keeps what detach logs and fails instead of saying it.
+// said is a test's TB that keeps what imagetest.Detach logs and fails instead of saying it.
 type said struct {
 	testing.TB
 	logs, errs []string
@@ -328,7 +168,7 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 	// The parent's cleanup runs once its parallel subtest has ended, and the subtest's cleanups with it.
 	t.Cleanup(func() {
 		for _, img := range []string{inner, outer} {
-			if disk, err := imageDisk(img); disk != "" || err != nil {
+			if disk, err := imagetest.Disk(img); disk != "" || err != nil {
 				t.Errorf("after the test that attached it ended, %s is still attached as %q (%v), and want no image attached", img, disk, err)
 			}
 		}
@@ -339,12 +179,16 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 		// a test that stops early leaves no hdiutil writing in its folder. Its detach is registered
 		// first, to run after that wait: a test that stops before the image's own attach cancels
 		// hdiutil create, which may leave the half-made image attached, and this takes it off.
-		t.Cleanup(func() { detach(t, inner, ejects()) })
+		apfs := filepath.Join(d, "hfs", "d1", "x", "m") // x, as hfsLinked makes it, and the APFS volume mounted in it
+		t.Cleanup(func() { imagetest.Detach(t, inner, apfs, imagetest.Ejects()) })
 		var made sync.WaitGroup
 		var madeErr error
 		made.Go(func() { madeErr = makeImage(t.Context(), "APFS", inner) })
 		t.Cleanup(made.Wait)
 		mnt, x, y := hfsLinked(t, d)
+		if filepath.Join(x, "m") != apfs {
+			t.Fatalf("the APFS image is to be mounted on %s, and its early detach looks on %s", filepath.Join(x, "m"), apfs)
+		}
 		file, inside := filepath.Join(mnt, "file"), filepath.Join(x, "inside")
 		for _, f := range []string{file, inside} {
 			if err := os.WriteFile(f, nil, 0o600); err != nil {
@@ -359,7 +203,6 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 		if madeErr != nil {
 			t.Fatal(madeErr)
 		}
-		apfs := filepath.Join(x, "m")
 		attach(t, "apfs", inner, apfs)
 		beneath := filepath.Join(apfs, "file")
 		if err := os.WriteFile(beneath, nil, 0o600); err != nil {
@@ -369,7 +212,7 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 		finalRefusedWhileLooked(t, apfs, y)
 
 		stuck := &said{TB: t}
-		detach(stuck, inner, [][]string{{"/usr/bin/false"}})
+		imagetest.Detach(stuck, inner, apfs, imagetest.Plan{Ways: [][]string{{"/usr/bin/false"}}})
 		if len(stuck.errs) != 1 || !strings.Contains(stuck.errs[0], inner+" is still attached as /dev/disk") {
 			t.Errorf("no way took the image off, and the test failed with %q, and want one failure that it is still attached", stuck.errs)
 		}

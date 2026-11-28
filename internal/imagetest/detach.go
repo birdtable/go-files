@@ -56,26 +56,30 @@ type host struct {
 // failed before the image came off are logged, not failed: the rule was judged before the cleanup,
 // and a cleanup that got there is not the rule's result. When the image is still attached at the
 // deadline, the test fails, says it is the image's cleanup, not the rule, and names what is
-// mounted on or beneath mnt and what holds it. An image not attached is left as it is.
+// mounted on or beneath mnt and what holds it. A wait that fails ends the waits, not the ways:
+// each way left is tried once, back to back, and the test fails with the wait's error, the image
+// off or not. An image not attached is left as it is.
 func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	t.Helper()
 	until := h.now().Add(p.Within)
 	disk, err := h.disk()
 	var failed []string
+	var waitErr error
 	for i := 0; err == nil && disk != "" && len(p.Ways) > 0; i++ {
-		if i >= len(p.Ways) && !h.now().Before(until) {
+		if i >= len(p.Ways) && (waitErr != nil || !h.now().Before(until)) {
 			break
 		}
-		if i > 0 {
-			if err = settle(h, until, p.Gap); err != nil {
-				break
-			}
+		if i > 0 && waitErr == nil {
+			waitErr = settle(h, until, p.Gap)
 		}
 		way := p.Ways[min(i, len(p.Ways)-1)]
 		out, runErr := h.run(way, disk)
 		was := disk
 		if disk, err = h.disk(); err == nil && disk == "" {
-			if len(failed) > 0 {
+			switch {
+			case waitErr != nil:
+				t.Errorf("the image's cleanup, not the rule: %s came off by %s, with no wait between its ways, as the wait failed: %v; tries that failed:\n%s", img, strings.Join(way, " "), waitErr, strings.Join(failed, "\n"))
+			case len(failed) > 0:
 				t.Logf("the image's cleanup, not the rule: %s came off by %s after %d tries failed:\n%s", img, strings.Join(way, " "), len(failed), strings.Join(failed, "\n"))
 			}
 			return
@@ -85,13 +89,17 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		}
 		failed = append(failed, fmt.Sprintf("%s %s: %v: %s", strings.Join(way, " "), was, runErr, strings.TrimSpace(string(out))))
 	}
+	waited := ""
+	if waitErr != nil {
+		waited = fmt.Sprintf(", with no wait between its ways, as the wait failed: %v", waitErr)
+	}
 	switch {
 	case err != nil:
-		t.Errorf("the image's cleanup, not the rule: %s: %v; tries that failed:\n%s", img, err, strings.Join(failed, "\n"))
+		t.Errorf("the image's cleanup, not the rule: %s: %v%s; tries that failed:\n%s", img, err, waited, strings.Join(failed, "\n"))
 	case disk != "":
 		on, merr := h.mounted()
-		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s",
-			img, disk, p.Within, strings.Join(failed, "\n"), mnt, on, merr, h.holders())
+		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried%s, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s",
+			img, disk, p.Within, waited, strings.Join(failed, "\n"), mnt, on, merr, h.holders())
 	}
 }
 
