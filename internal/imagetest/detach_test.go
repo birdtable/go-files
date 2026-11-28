@@ -214,6 +214,51 @@ func TestEveryWayIsTriedOnceHoweverShortTheDeadline(t *testing.T) {
 	}
 }
 
+// A wait that fails, as every wait does where the system will not make the kqueue on the mount
+// table, ends the waits and not the ways: each way left is tried once, back to back, and the test
+// is red with the wait's error, whether a later way takes the image off or none does.
+//
+// What it costs when this fails: a Mac that will not make a kqueue stops at the first way, a
+// diskutil eject that fails once in a while on a busy Mac, and hdiutil's forced detach, the one way
+// that takes a busy image off, is never tried, so the image stays attached for days (go-files#41).
+func TestAWaitThatFailsLeavesEachWayTriedOnceAndIsRed(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name  string
+		offAt int
+		tries int
+		want  string
+	}{
+		{"off by the last way", 4, 4, "came off by /usr/bin/hdiutil detach -force, with no wait between its ways, as the wait failed: no kqueue"},
+		{"off by none", 0, 4, img + " is still attached as " + disk + " 30s after it was first tried, with no wait between its ways, as the wait failed: no kqueue"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBusy(t, time.Hour)
+			h := b.host()
+			waits := 0
+			h.wait = func(time.Time) (bool, error) { waits++; return false, errors.New("no kqueue") }
+			run := h.run
+			h.run = func(way []string, d string) ([]byte, error) {
+				if len(b.tries)+1 == c.offAt {
+					b.tries = append(b.tries, b.elapsed())
+					b.off = true
+					return nil, nil
+				}
+				return run(way, d)
+			}
+			got := &said{TB: t}
+			detach(got, h, img, mnt, Ejects())
+			if len(b.tries) != c.tries || waits != 1 {
+				t.Errorf("%d tries after %d waits, and want each of the %d ways once, after the one wait that failed", len(b.tries), waits, c.tries)
+			}
+			if len(got.errs) != 1 || !strings.Contains(got.errs[0], c.want) {
+				t.Errorf("the test failed with %q, and want one failure that says %q", got.errs, c.want)
+			}
+		})
+	}
+}
+
 // said is a test's TB that keeps what detach logs and fails instead of saying it.
 type said struct {
 	testing.TB
