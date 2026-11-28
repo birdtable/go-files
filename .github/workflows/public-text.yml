@@ -1,0 +1,17 @@
+# Calls the organisation's shared public-text check on each pull request: it reads the text the pull
+# request would publish (its added lines and paths, title, body and commit messages) for a home folder
+# path, a private email address, an internal reference or a secret. Its patterns are read at the commit
+# pinned below, so what it checks for changes only when the pin moves. A file of its own, so an edit to
+# the title or body runs this check again and nothing else. Never under pull_request_target.
+name: public-text
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  public-text:
+    uses: birdtable/.github/.github/workflows/public-text.yml@b54055c7bfd4a7315aab9f80e5e4cb95ec22fc12
