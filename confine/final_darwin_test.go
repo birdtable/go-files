@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -41,23 +42,19 @@ func TestOnMacOSFinalOfANameThisAccountMayNotReadIsErrPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(folder, 0o700) })
-	for _, p := range []string{file, folder} {
-		got, err := Final(p)
-		if os.Geteuid() == 0 {
-			if p == file {
-				if !errors.Is(err, errors.ErrUnsupported) || got != "" {
-					t.Errorf("Final of %s as root, no folder = %q, %v, and want errors.ErrUnsupported", p, got, err)
-				}
-				continue
-			}
-			if err != nil || got != p {
-				t.Errorf("Final of %s as root = %q, %v, and want its own name", p, got, err)
-			}
-			continue
+	// A file is no folder, so it is refused at its open, before its access is asked.
+	if got, err := Final(file); !errors.Is(err, errFinalNotFolder) || got != "" {
+		t.Errorf("Final of %s, a file this account may not read = %q, %v, and want errFinalNotFolder", file, got, err)
+	}
+	got, err := Final(folder)
+	if os.Geteuid() == 0 {
+		if err != nil || got != folder {
+			t.Errorf("Final of %s as root = %q, %v, and want its own name", folder, got, err)
 		}
-		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != p || !errors.Is(err, fs.ErrPermission) {
-			t.Errorf("Final of %s, which this account may not read: %v, and want an *fs.PathError naming it, matching fs.ErrPermission", p, err)
-		}
+		return
+	}
+	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != folder || !errors.Is(err, fs.ErrPermission) {
+		t.Errorf("Final of %s, which this account may not read: %v, and want an *fs.PathError naming it, matching fs.ErrPermission", folder, err)
 	}
 }
 
@@ -407,5 +404,84 @@ func TestOnMacOSFinalRefusesEveryNameOnAVolumeOfATypeNotListed(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// What it costs when this fails: Final of a FIFO, documented as a read of a name, opens it, and the
+// open counts as a reader: a writer waiting in its open for a reader is let through, and its write,
+// once Final has returned and no reader is left, is a broken pipe, EPIPE, and SIGPIPE in a program
+// that has not ignored it. Final acts on what it names.
+func TestOnMacOSFinalOfAFIFOLetsNoWaitingWriterThrough(t *testing.T) {
+	t.Parallel()
+	fifo := filepath.Join(finalTemp(t), "fifo")
+	if err := unix.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// write is a writer's open of the FIFO that does not wait, as a waiting writer's open tries it
+	// again and again: it is ENXIO while no reader holds the FIFO open, and opens once one does.
+	write := func() (bool, error) {
+		fd, err := unix.Open(fifo, unix.O_WRONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if errors.Is(err, unix.ENXIO) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		return true, unix.Close(fd)
+	}
+	r, err := unix.Open(fifo, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	through, err := write()
+	if err := errors.Join(err, unix.Close(r)); err != nil || !through {
+		t.Fatalf("the control: a writer while a reader holds the FIFO: through %v, %v, and want it through, or this test shows nothing", through, err)
+	}
+	if through, err := write(); err != nil || through {
+		t.Fatalf("the control: a writer with no reader: through %v, %v, and want ENXIO, or this test shows nothing", through, err)
+	}
+	var found atomic.Int64
+	refused := finalRace(t, fifo, func() bool {
+		through, err := write()
+		if through {
+			found.Add(1)
+		}
+		return err == nil
+	}, func(err error) bool { return errors.Is(err, errFinalNotFolder) })
+	if refused != finalRaceCalls {
+		t.Errorf("Final(%s), a FIFO, was refused %d times of %d, and want every one, as no folder", fifo, refused, finalRaceCalls)
+	}
+	if n := found.Load(); n != 0 {
+		t.Errorf("a writer of %s found a reader %d times while Final was asked of it, and want none: Final opened the FIFO", fifo, n)
+	}
+}
+
+// What it costs when this fails: a path through a file, file/x, reads as a name that is there and
+// no folder, errors.ErrUnsupported, so a caller takes a path that is not there for one Final will
+// not name; or a last name that is no folder keeps the open's bare ENOTDIR, which says nothing of
+// why Final refused it.
+func TestOnMacOSFinalTellsALastNameThatIsNoFolderFromAPathThroughOne(t *testing.T) {
+	t.Parallel()
+	tmp := finalTemp(t)
+	file, folder := filepath.Join(tmp, "file"), filepath.Join(tmp, "folder")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(tmp, "link")
+	if err := os.Symlink(folder, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{file, link} {
+		if got, err := Final(p); !errors.Is(err, errFinalNotFolder) || got != "" {
+			t.Errorf("Final of %s, there and no folder = %q, %v, and want errFinalNotFolder", p, got, err)
+		}
+	}
+	through := filepath.Join(file, "x")
+	got, err := Final(through)
+	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != through || !errors.Is(err, unix.ENOTDIR) || errors.Is(err, errors.ErrUnsupported) || got != "" {
+		t.Errorf("Final of %s, through a file = %q, %v, and want an *fs.PathError naming it, matching ENOTDIR and not errors.ErrUnsupported", through, got, err)
 	}
 }

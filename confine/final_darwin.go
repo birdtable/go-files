@@ -63,7 +63,9 @@ func finalVolumes(f *os.File, name string) error {
 
 // finalHeld refuses held, the file Final opened, read after its name, unless it is a folder:
 // finalVolumes answers only on apfs, which gives a folder no second name, and a file's names are
-// ruled out by no count, read before the name or after it.
+// ruled out by no count, read before the name or after it. openFinal's O_DIRECTORY opens a folder
+// alone, so nothing reaches this refusal: it is a second fence, kept should the open ever let
+// something else through.
 func finalHeld(held fs.FileInfo) error {
 	if !held.IsDir() {
 		return errFinalNotFolder
@@ -71,17 +73,32 @@ func finalHeld(held fs.FileInfo) error {
 	return nil
 }
 
-// finalFlags opens for the name alone: O_EVTONLY asks for neither reading nor writing, though the
-// kernel still wants read access, so a name this account may not read is EACCES; O_SYMLINK opens a
-// link at the last name itself; O_NONBLOCK keeps a pipe from waiting on a writer, and O_NOCTTY a
-// terminal from becoming this process's.
-const finalFlags = unix.O_EVTONLY | unix.O_SYMLINK | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC
+// finalFlags opens a folder for its name alone: O_DIRECTORY opens nothing but a folder, so a FIFO,
+// a device, a file or a link at the last name is refused by the lookup, ENOTDIR, before anything is
+// opened, and a FIFO's writer waiting for a reader is not let through, nor a device's own open run;
+// O_EVTONLY asks for neither reading nor writing, though the kernel still wants read access, so a
+// folder this account may not read is EACCES; O_SYMLINK keeps a link at the last name from being
+// followed, so O_DIRECTORY refuses it as no folder; O_NONBLOCK and O_NOCTTY are kept for what the
+// open does not touch.
+const finalFlags = unix.O_DIRECTORY | unix.O_EVTONLY | unix.O_SYMLINK | unix.O_NONBLOCK | unix.O_NOCTTY | unix.O_CLOEXEC
 
-// openFinal opens path for its name alone, following no link at its last name.
+// openFinal opens path, a folder, for its name alone, following no link at its last name. A last
+// name that is there and no folder, which O_DIRECTORY refused, is errFinalNotFolder, as an lstat of
+// path tells; a folder of the path that is none keeps the system's ENOTDIR.
 func openFinal(path string) (*os.File, error) {
 	fd, err := unix.Open(path, finalFlags, 0)
 	for errors.Is(err, unix.EINTR) {
 		fd, err = unix.Open(path, finalFlags, 0)
+	}
+	if errors.Is(err, unix.ENOTDIR) {
+		var st unix.Stat_t
+		lerr := unix.Lstat(path, &st)
+		for errors.Is(lerr, unix.EINTR) {
+			lerr = unix.Lstat(path, &st)
+		}
+		if lerr == nil && st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			return nil, errFinalNotFolder
+		}
 	}
 	if err != nil {
 		return nil, err

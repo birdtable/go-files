@@ -322,8 +322,10 @@ func TestFinalOfAFileWhoseSecondNameIsUnlinkedAndLinkedBetweenItsReadsAnswersNoO
 		}
 		return
 	}
-	if answered != b {
-		t.Fatalf("F_GETPATH answered %q, and the test wants %s, the name looked at last, so the window is open", answered, b)
+	// macOS opens a folder alone, so the file is refused at its open, before any name is read and
+	// before the window can open.
+	if answered != "" {
+		t.Errorf("F_GETPATH answered %q for a file, and want the file refused at its open, before any read", answered)
 	}
 	if !errors.Is(err, errors.ErrUnsupported) || got != "" {
 		t.Errorf("Final on macOS of %s, its second name %s unlinked and linked again between its reads = %q, %v, and want errors.ErrUnsupported", a, b, got, err)
