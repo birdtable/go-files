@@ -56,20 +56,22 @@ type host struct {
 // failed before the image came off are logged, not failed: the rule was judged before the cleanup,
 // and a cleanup that got there is not the rule's result. When the image is still attached at the
 // deadline, the test fails, says it is the image's cleanup, not the rule, and names what is
-// mounted on or beneath mnt and what holds it. An image not attached is left as it is.
+// mounted on or beneath mnt and what holds it. A wait that fails (the mount table cannot be read or
+// watched) is not a cleanup that got there: the ways left are each tried once with no wait, so
+// hdiutil's detach still runs, and the test fails with the wait's error, the image off or not. An
+// image not attached is left as it is.
 func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	t.Helper()
 	until := h.now().Add(p.Within)
 	disk, err := h.disk()
 	var failed []string
+	var waitErr error
 	for i := 0; err == nil && disk != "" && len(p.Ways) > 0; i++ {
-		if i >= len(p.Ways) && !h.now().Before(until) {
+		if i >= len(p.Ways) && (waitErr != nil || !h.now().Before(until)) {
 			break
 		}
-		if i > 0 {
-			if err = settle(h, until, p.Gap); err != nil {
-				break
-			}
+		if i > 0 && waitErr == nil {
+			waitErr = settle(h, until, p.Gap)
 		}
 		way := p.Ways[min(i, len(p.Ways)-1)]
 		out, runErr := h.run(way, disk)
@@ -78,12 +80,15 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 			if len(failed) > 0 {
 				t.Logf("the image's cleanup, not the rule: %s came off by %s after %d tries failed:\n%s", img, strings.Join(way, " "), len(failed), strings.Join(failed, "\n"))
 			}
-			return
+			break
 		}
 		if runErr == nil {
 			runErr = errors.New("it passed, and the image is still attached")
 		}
 		failed = append(failed, fmt.Sprintf("%s %s: %v: %s", strings.Join(way, " "), was, runErr, strings.TrimSpace(string(out))))
+	}
+	if waitErr != nil {
+		t.Errorf("the image's cleanup, not the rule: %s: the wait between two ways failed, so each way was tried once with none: %v", img, waitErr)
 	}
 	switch {
 	case err != nil:
