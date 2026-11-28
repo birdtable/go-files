@@ -138,7 +138,7 @@ func TestUndeviceDropsThePrefixOnlyWhereTheNameReadsTheSameWithout(t *testing.T)
 	}
 	long := `C:\` + strings.Repeat("x", maxPath-len(`C:\`))
 	for name, want := range map[string]string{
-		`\\?\C:\Users\runneradmin\a`:      `C:\Users\runneradmin\a`,
+		`\\?\C:\Users\someone\a`:          `C:\Users\someone\a`,
 		`\\?\c:\a`:                        `c:\a`,
 		`\\?\C:\`:                         `C:\`,
 		`\\?\UNC\host\share\a`:            `\\host\share\a`,
