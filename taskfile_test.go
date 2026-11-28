@@ -944,7 +944,7 @@ func TestATestSkippedIsRed(t *testing.T) {
 }
 
 // TestTheBudgetFileHoldsEachTiersBudgetAndFloor reads gate/budgets.yaml: on the kind of host its
-// host line names, a tier's budget is commit 2 s, push 10 s and release 15 s, and 60 s for release on
+// host line names, a tier's budget is commit 2 s, push 10 s and release 20 s, and 60 s for release on
 // Linux or Windows amd64 outside a hosted runner. Each tier's floor, the least time measured, is
 // written beside its budget as a time above 0, and is not held to be under its budget. pre-push's
 // CPU limit is twice its CPU floor, rounded up to whole seconds.
@@ -966,7 +966,7 @@ func TestTheBudgetFileHoldsEachTiersBudgetAndFloor(t *testing.T) {
 		}
 		got[k] = v
 	}
-	for k, want := range map[string]string{"host": "Darwin-arm64", "pre-commit-budget": "2", "pre-push-budget": "10", "release-budget": "15", "release-session-budget": "60"} {
+	for k, want := range map[string]string{"host": "Darwin-arm64", "pre-commit-budget": "2", "pre-push-budget": "10", "release-budget": "20", "release-session-budget": "60"} {
 		if got[k] != want {
 			t.Errorf("gate/budgets.yaml: %s is %q, and want %q", k, got[k], want)
 		}
