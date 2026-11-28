@@ -339,7 +339,10 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 	t.Run("nested", func(t *testing.T) {
 		t.Parallel()
 		// The APFS image is made while the HFS+ one is made and used; a cleanup waits for it, so
-		// a test that stops early leaves no hdiutil writing in its folder.
+		// a test that stops early leaves no hdiutil writing in its folder. Its detach is registered
+		// first, to run after that wait: a test that stops before the image's own attach cancels
+		// hdiutil create, which may leave the half-made image attached, and this takes it off.
+		t.Cleanup(func() { detach(t, inner, ejects()) })
 		var made sync.WaitGroup
 		var madeErr error
 		made.Go(func() { madeErr = makeImage(t.Context(), "APFS", inner) })
@@ -381,8 +384,12 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 // file keys by two names across a remount.
 func TestOnMacOSFinalRefusesEveryNameOnAVolumeOfATypeNotListed(t *testing.T) {
 	t.Parallel()
-	if got, err := Final("/dev/null"); !errors.Is(err, errors.ErrUnsupported) || got != "" {
-		t.Errorf("Final of /dev/null, on devfs = %q, %v, and want errors.ErrUnsupported", got, err)
+	// /dev and /dev/fd are folders on devfs, so only the volume's type refuses them: /dev/null is
+	// no folder, and the files rule refuses it whatever its volume.
+	for _, p := range []string{"/dev", "/dev/fd", "/dev/null"} {
+		if got, err := Final(p); !errors.Is(err, errors.ErrUnsupported) || got != "" {
+			t.Errorf("Final of %s, on devfs = %q, %v, and want errors.ErrUnsupported", p, got, err)
+		}
 	}
 	for _, fat := range []struct{ kind, want string }{{"MS-DOS", "msdos"}, {"ExFAT", "exfat"}} {
 		t.Run(fat.want, func(t *testing.T) {
