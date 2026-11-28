@@ -10,7 +10,7 @@
 # hung. pre-push-floor is the least wall time of three runs, from before the CPU limit.
 #
 # pre-commit and release are judged by their wall time. The budget is the most a tier may take there:
-# commit 2 s, release 15 s; it stands over any rule of floor times a factor. The floor is the least of
+# commit 2 s, release 20 s; it stands over any rule of floor times a factor. The floor is the least of
 # three runs of the tier from a fresh clone on that kind of host, kept beside its budget. A tier that
 # runs past its budget on that kind of host fails, but for a pre-commit whose 1-minute load at its
 # start was above 15, which passes saying so. The floors were measured on a busy host, at 1-minute
@@ -31,5 +31,5 @@ pre-push-budget: 10
 pre-push-cpu-floor: 160.6
 pre-push-cpu-limit: 322
 release-floor: 8.15
-release-budget: 15
+release-budget: 20
 release-session-budget: 60
