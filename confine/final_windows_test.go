@@ -1,6 +1,8 @@
 package confine
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -68,5 +70,34 @@ func TestOnWindowsFinalKeepsThePrefixWhereTheNameReadsOtherwiseWithout(t *testin
 	}
 	if got, want := finalOK(t, `\\?\`+long), `\\?\`+long; got != want {
 		t.Errorf("Final of a folder %d long = %q, and want %q, with the prefix", len(long), got, want)
+	}
+}
+
+// What it costs when this fails: one folder reached by its drive, C:\a, and by a share that
+// reaches it, \\localhost\C$\a, answers two names, so a journal, a cache or a lock name keyed by
+// Final's answer is two keys for one folder, and two holders each hold the one lock.
+func TestOnWindowsFinalRefusesAFolderReachedByAShare(t *testing.T) {
+	t.Parallel()
+	tmp := finalTemp(t)
+	file := filepath.Join(tmp, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	vol := filepath.VolumeName(tmp)
+	if len(vol) != 2 {
+		t.Fatalf("the control: the temp folder %s is on no drive letter, so no administrative share reaches it and this test shows nothing", tmp)
+	}
+	share := `\\localhost\` + vol[:1] + `$` + tmp[2:]
+	if _, err := os.Stat(share); err != nil {
+		t.Fatalf("the control: the temp folder by the share %s: %v, so this test shows nothing", share, err)
+	}
+	for _, p := range []string{share, filepath.Join(share, "file"), `\\127.0.0.1\` + share[len(`\\localhost\`):]} {
+		got, err := Final(p)
+		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != p || !errors.Is(err, errors.ErrUnsupported) || got != "" {
+			t.Errorf("Final of %s, on a share = %q, %v, and want an *fs.PathError naming it, matching errors.ErrUnsupported", p, got, err)
+		}
+	}
+	if got := finalOK(t, file); got != file {
+		t.Errorf("the control: Final of %s by its drive = %q, and want its own name", file, got)
 	}
 }

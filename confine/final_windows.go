@@ -14,8 +14,21 @@ import (
 // finalHeld refuses nothing on Windows: a file with a second name answers the name it was opened by.
 func finalHeld(fs.FileInfo) error { return nil }
 
-// finalVolumes refuses no volume on Windows: a folder has no second name there.
-func finalVolumes(*os.File, string) error { return nil }
+// finalVolumes refuses f, the file Final opened, on a share, as finalShare tells from name, the
+// answer, and from f's NT name, read from its handle: a share's server decides what is one folder,
+// and the answer names the host and the share it was reached by, so one folder reached as C:\a and
+// as \\localhost\C$\a answers two names. An NT name that cannot be read is refused too. A folder on
+// a local volume has no second name, so no other volume is refused.
+func finalVolumes(f *os.File, name string) error {
+	nt, err := finalPath(f, volumeNameNT)
+	if err != nil {
+		return fmt.Errorf("the volume of what it opened cannot be read (%v): %w", err, errors.ErrUnsupported) //nolint:errorlint // the cause is shown, never matched
+	}
+	if finalShare(name, nt) {
+		return fmt.Errorf("the system named what it opened %q (%q), on a share, whose server decides what is one folder, and which answers by the host and the share it was reached by: %w", name, nt, errors.ErrUnsupported)
+	}
+	return nil
+}
 
 // openFinal opens path for its attributes alone, sharing all, with FILE_FLAG_BACKUP_SEMANTICS so
 // a folder opens as a file does and FILE_FLAG_OPEN_REPARSE_POINT so a link or junction at the last
@@ -48,15 +61,24 @@ func openFinal(path string) (*os.File, error) {
 // \\?\ prefix where undevice says the name reads the same without it.
 func finalOf(f *os.File) (string, error) {
 	const normalizedDOS = 0x0 // FILE_NAME_NORMALIZED | VOLUME_NAME_DOS, from fileapi.h
+	name, err := finalPath(f, normalizedDOS)
+	if err != nil {
+		return "", err
+	}
+	return undevice(name, syscall.FullPath), nil
+}
+
+// finalPath is GetFinalPathNameByHandle's name for f, asked with flags, in a buffer grown to fit it.
+func finalPath(f *os.File, flags uint32) (string, error) {
 	size := uint32(windows.MAX_PATH)
 	for {
 		buf := make([]uint16, size)
-		n, err := windows.GetFinalPathNameByHandle(windows.Handle(f.Fd()), &buf[0], size, normalizedDOS)
+		n, err := windows.GetFinalPathNameByHandle(windows.Handle(f.Fd()), &buf[0], size, flags)
 		if err != nil {
 			return "", err
 		}
 		if n < size {
-			return undevice(windows.UTF16ToString(buf[:n]), syscall.FullPath), nil
+			return windows.UTF16ToString(buf[:n]), nil
 		}
 		size = n
 	}

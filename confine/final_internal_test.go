@@ -159,6 +159,30 @@ func TestUndeviceDropsThePrefixOnlyWhereTheNameReadsTheSameWithout(t *testing.T)
 	}
 }
 
+func TestFinalShareTellsAShareByEitherName(t *testing.T) {
+	t.Parallel()
+	const local = `\Device\HarddiskVolume3\Users\a`
+	for _, row := range []struct {
+		dos, nt string
+		want    bool
+	}{
+		{`\\localhost\C$\Users\a`, `\Device\Mup\localhost\C$\Users\a`, true},
+		{`\\?\UNC\host\share\a.`, `\Device\Mup\host\share\a.`, true},
+		{`\\?\unc\host\share\a`, local, true},
+		{`\\host\share\a`, local, true},
+		{`C:\Users\a`, `\Device\Mup\;LanmanRedirector\;Z:0000\host\share\a`, true},
+		{`Z:\a`, `\device\mup\host\share\a`, true},
+		{`C:\Users\a`, local, false},
+		{`\\?\C:\a\dotted.`, local, false},
+		{`\\?\Volume{0123-4567}\a`, local, false},
+		{`C:\Users\a`, `\Device\MupX\a`, false},
+	} {
+		if got := finalShare(row.dos, row.nt); got != row.want {
+			t.Errorf("finalShare(%q, %q) = %v, and want %v", row.dos, row.nt, got, row.want)
+		}
+	}
+}
+
 func TestFinalRefusesARelativePathAndANameThatIsNotThere(t *testing.T) {
 	t.Parallel()
 	_, err := Final(filepath.Join("a", "b"))

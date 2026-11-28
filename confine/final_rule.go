@@ -42,3 +42,17 @@ func undevice(name string, full func(string) (string, error)) string {
 func isDriveLetter(c byte) bool {
 	return 'a' <= c && c <= 'z' || 'A' <= c && c <= 'Z'
 }
+
+// finalShare is whether Final's answer on Windows is on a share, as its two names tell: dos, the
+// name GetFinalPathNameByHandle gave with its drive (VOLUME_NAME_DOS) after undevice, in the UNC
+// form, \\host\share\... or \\?\UNC\host\share\..., and nt, the name it gave with the NT device
+// (VOLUME_NAME_NT), beneath the multiple UNC provider's device, \Device\Mup\, as every share is,
+// a mapped drive and a WebDAV folder among them; each matched without case. A share's server
+// decides what is one folder, and the name answers the host and the share as they were spelled to
+// reach it, so one folder reached by two hosts or two shares answers two names. It is the rule as
+// data, so it is held on every system.
+func finalShare(dos, nt string) bool {
+	upper := strings.ToUpper(dos)
+	unc := strings.HasPrefix(upper, `\\?\UNC\`) || strings.HasPrefix(upper, `\\`) && !strings.HasPrefix(upper, `\\?\`)
+	return unc || strings.HasPrefix(strings.ToUpper(nt), `\DEVICE\MUP\`)
+}
