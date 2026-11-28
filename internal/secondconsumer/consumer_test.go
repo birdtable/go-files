@@ -343,15 +343,21 @@ func TestTheWatchersLockIsTakenNotedAndWaitedOnByItsOwnValues(t *testing.T) {
 	if err != nil || held.By != os.Getpid() || json.Unmarshal(raw, &got) != nil || got.Kiln != "east" {
 		t.Errorf("the holder: %+v, %s, %v", held, raw, err)
 	}
-	began := time.Now() // before the deadline is set, so no gap between the two shortens the wait measured
+	// The wait is judged by the watcher's own context, never by wall time, which a loaded host
+	// stretches: it ends only once that context has, and says that context's error.
 	ctx, cancel := context.WithTimeout(t.Context(), waitFor)
 	defer cancel()
 	_, err = lock.Wait(ctx, path, note)
 	if !lock.IsHeld(err) || !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("a second watcher waiting %v: %v, want Held and the deadline", waitFor, err)
 	}
-	if waited := time.Since(began); waited < waitFor || waited > time.Second {
-		t.Errorf("a second watcher waited %v, not about its own %v", waited, waitFor)
+	if ctx.Err() == nil {
+		t.Errorf("a second watcher waiting %v came back before its deadline, with %v", waitFor, err)
+	}
+	stood, standDown := context.WithCancel(t.Context())
+	standDown()
+	if _, err := lock.Wait(stood, path, note); !lock.IsHeld(err) || !errors.Is(err, context.Canceled) {
+		t.Errorf("a second watcher whose context was cancelled: %v, want Held and the cancel, not a deadline of go-files' own", err)
 	}
 	if fi, err := os.Stat(path); err != nil {
 		t.Error(err)
