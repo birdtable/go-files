@@ -51,7 +51,9 @@ func remove(root *os.Root, name string, reached func(step string)) (err error) {
 // tree is opened as the walk opens one, and refused, matching ErrOutside, unless it is the folder
 // looked at, or nothing is there when it is looked at once more by its name. A name that is not
 // there, or that another process removes during the walk, counts as removed, as os.RemoveAll
-// counts it. Each name is removed as Remove removes one, so on Windows each has its own window.
+// counts it; on Windows so does a name another process removed and still holds open, which is
+// delete-pending, as goneAt tells it apart from every other denial. Each name is removed as Remove
+// removes one, so on Windows each has its own window.
 // The first error ends it and is returned, and what was removed before it stays removed.
 func RemoveAll(root *os.Root, name string) error {
 	return removeAll(root, name, func(string) {}, noOwner)
@@ -64,7 +66,8 @@ func RemoveAll(root *os.Root, name string) error {
 // folder without its owner's search or read bit keeps its mode and is the system's refusal, as
 // RemoveAll's is. A folder another account owns keeps its mode and is removed as RemoveAll removes
 // it. A link in the tree is never followed and never changed, and a folder swapped in is refused,
-// matching ErrOutside, before its mode is touched. On Windows it is RemoveAll, which removes a file
+// matching ErrOutside, before its mode is touched, unless nothing is there when it is looked at once
+// more, as RemoveAll says. On Windows it is RemoveAll, which removes a file
 // or folder with the read-only attribute already. The folder name is in is not changed, and the
 // first error ends it, leaving each folder given the bit before it with it.
 func RemoveAllOwned(root *os.Root, name string) error {
@@ -112,10 +115,10 @@ func folderOfName(root *os.Root, name string, reached func(step string)) (*os.Ro
 
 // removeName removes part in dir, by os.Root's Remove, which follows no link at a last component;
 // on Windows it is tried again as Remove's doc says. A refusal is an *fs.PathError naming at, and
-// with goneOK a part not there is nil, as removed.
+// with goneOK a part gone, as goneAt says, is nil, as removed.
 func removeName(dir *os.Root, part, at string, goneOK bool) error {
 	err := retried(func() error { return dir.Remove(part) })
-	if err == nil || goneOK && errors.Is(err, fs.ErrNotExist) {
+	if err == nil || goneOK && goneAt(dir, part, err) {
 		return nil
 	}
 	if pe, ok := errors.AsType[*fs.PathError](err); ok {
@@ -128,7 +131,7 @@ func removeName(dir *os.Root, part, at string, goneOK bool) error {
 // A part gone at its look, at its remove, or as emptied finds it, is removed.
 func removeTree(dir *os.Root, part, at string, reached func(step string), owner int) error {
 	look, err := dir.Lstat(part)
-	if errors.Is(err, fs.ErrNotExist) {
+	if goneAt(dir, part, err) {
 		return nil
 	}
 	if err != nil {
@@ -177,13 +180,19 @@ func emptied(dir *os.Root, part string, look fs.FileInfo, at string, reached fun
 // (ErrOutside) or gone: nothing there now is that folder removed, by another process, and gone.
 // Anything there, another file or folder than the one looked at, keeps err, as does any other err.
 func lookedAgain(dir *os.Root, part string, err error) (gone bool, _ error) {
-	if !errors.Is(err, ErrOutside) && !errors.Is(err, fs.ErrNotExist) {
+	if !errors.Is(err, ErrOutside) && !goneAt(dir, part, err) {
 		return false, err
 	}
-	if _, again := dir.Lstat(part); errors.Is(again, fs.ErrNotExist) {
+	if _, again := dir.Lstat(part); goneAt(dir, part, again) {
 		return true, nil
 	}
 	return false, err
+}
+
+// goneAt is whether err, from a look at part in dir or its remove, says nothing is there: not
+// there, or on Windows delete-pending, as deletePending tells it from every other denial.
+func goneAt(dir *os.Root, part string, err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || deletePending(dir, part, err)
 }
 
 // ownerBits gives the folder part in dir, which look found, its owner's write bit when owner owns

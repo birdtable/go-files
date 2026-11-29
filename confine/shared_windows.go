@@ -106,3 +106,26 @@ func heldPast(err error) error {
 	}
 	return err
 }
+
+// deletePending is whether err, a denial at part in dir, is part's being delete-pending: removed by
+// another process that still holds it open, its name kept until that handle closes. Both answer
+// one Win32 denial, so part is opened again by dir's handle, following no reparse point, for its
+// attributes alone and sharing all, and only the open's STATUS_DELETE_PENDING is that. An open
+// that passes, or is refused any other way, leaves err the refusal it is.
+func deletePending(dir *os.Root, part string, err error) bool {
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return false
+	}
+	d, err := dir.Open(".")
+	if err != nil {
+		return false
+	}
+	defer d.Close() //nolint:errcheck // read only; nothing is written through it
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), part, winapi.How{Access: windows.FILE_READ_ATTRIBUTES,
+		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Attributes: windows.OBJ_CASE_INSENSITIVE})
+	if err == nil {
+		windows.CloseHandle(h) //nolint:errcheck,gosec // opened for its status alone
+		return false
+	}
+	return errors.Is(err, windows.STATUS_DELETE_PENDING)
+}
