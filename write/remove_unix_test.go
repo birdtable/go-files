@@ -5,6 +5,8 @@ package write
 import (
 	"crypto/sha256"
 	"errors"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -40,4 +42,49 @@ func TestRemoveInLeavesAFileSwappedInOnceTheNameWasHashed(t *testing.T) {
 	}
 	holds(t, filepath.Join(dir, "made"), "o")
 	alone(t, dir, "made")
+}
+
+// A file written to through a descriptor opened before RemoveIn, once the file was hashed, is
+// never removed: its last look finds the file's change time moved and refuses with ErrChanged.
+// The write keeps the size, so the change time alone tells it.
+//
+// What it costs when this fails: a roll-back removes a file another process wrote to in place
+// while it was hashed, which holds what the run never wrote.
+func TestRemoveInLeavesAFileWrittenToOnceItWasHashed(t *testing.T) {
+	t.Parallel()
+	dir, err, wrote := writeAtHashed(t)
+	if wrote != nil {
+		t.Fatalf("the write at the seam: %v", wrote)
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("a file written to once it was hashed: %v, and want ErrChanged", err)
+	}
+	holds(t, filepath.Join(dir, "made"), "X")
+	alone(t, dir, "made")
+}
+
+// A file renamed away once RemoveIn's last look found it, before the removal, is ErrChanged with
+// fs.ErrNotExist, as a file that is not there is.
+//
+// What it costs when this fails: a roll-back is told the os package's not-exist, not that the
+// file changed, and a caller that tests for ErrChanged misses it.
+func TestRemoveInSaysAFileGoneBeforeTheRemovalChanged(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	made := filepath.Join(dir, "made")
+	put0(t, made, "w")
+	var moved error
+	err := RemoveIn(rootAt(t, dir), "made", sha256.Sum256([]byte("w")), stepWith(func(at string) {
+		if at == "looked" {
+			moved = os.Rename(made, filepath.Join(dir, "away"))
+		}
+	}))
+	if moved != nil {
+		t.Fatalf("the rename at the seam: %v", moved)
+	}
+	if !errors.Is(err, ErrChanged) || !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a file renamed away before the removal: %v, and want ErrChanged with fs.ErrNotExist", err)
+	}
+	holds(t, filepath.Join(dir, "away"), "w")
+	alone(t, dir, "away")
 }

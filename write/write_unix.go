@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 const noWait = syscall.O_NONBLOCK // a pipe at the name answers at once, and its stat refuses it
@@ -160,6 +162,10 @@ func removeHeld(root *os.Root, name string, holds [sha256.Size]byte, o options) 
 		return missing(err)
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
+	was, err := stamp(f)
+	if err != nil {
+		return err
+	}
 	if got, err := digestOf(f); err != nil || got != holds {
 		return cmp.Or(err, ErrChanged)
 	}
@@ -171,5 +177,26 @@ func removeHeld(root *os.Root, name string, holds [sha256.Size]byte, o options) 
 	if !os.SameFile(now, fi) {
 		return fmt.Errorf("%w: another file took its name once it was hashed", ErrChanged)
 	}
-	return root.Remove(name)
+	is, err := stamp(f)
+	if err != nil {
+		return err
+	}
+	if is.Ctim != was.Ctim || is.Size != was.Size {
+		return fmt.Errorf("%w: it was written to once it was opened", ErrChanged)
+	}
+	o.reached("looked")
+	return missing(root.Remove(name))
+}
+
+// stamp is f's own stat, by fstat: a write through any descriptor moves its change time, and its
+// size where the write grows or cuts the file.
+func stamp(f *os.File) (st unix.Stat_t, err error) {
+	c, err := f.SyscallConn()
+	if err != nil {
+		return st, err
+	}
+	if cerr := c.Control(func(fd uintptr) { err = unix.Fstat(int(fd), &st) }); cerr != nil {
+		return st, cerr
+	}
+	return st, err
 }

@@ -588,7 +588,7 @@ func folderOnPipes(dir, path string) (err error) {
 func removeHeld(root *os.Root, name string, holds [sha256.Size]byte, o options) (err error) {
 	d, err := root.Open(filepath.Dir(name))
 	if err != nil {
-		return err
+		return missing(err)
 	}
 	defer func() { err = errors.Join(err, d.Close()) }()
 	h, err := winapi.OpenAt(windows.Handle(d.Fd()), filepath.Base(name), winapi.How{Access: windows.DELETE | windows.GENERIC_READ,

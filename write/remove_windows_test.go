@@ -22,3 +22,21 @@ func TestRemoveInLeavesAFileSwappedInOnceTheNameWasHashed(t *testing.T) {
 	holds(t, filepath.Join(dir, "other"), "o")
 	alone(t, dir, "other")
 }
+
+// A file another process holds open to write is refused, and kept as it was: RemoveIn's open
+// shares read alone, so it is refused before anything is hashed, and the write never comes.
+//
+// What it costs when this fails: a roll-back removes a file another process may write to in place
+// while it is hashed.
+func TestRemoveInLeavesAFileWrittenToOnceItWasHashed(t *testing.T) {
+	t.Parallel()
+	dir, err, wrote := writeAtHashed(t)
+	if wrote != nil {
+		t.Errorf("the write at the seam: %v", wrote)
+	}
+	if err == nil {
+		t.Error("a file held open to write: <nil>, and want it refused")
+	}
+	holds(t, filepath.Join(dir, "made"), "w")
+	alone(t, dir, "made")
+}

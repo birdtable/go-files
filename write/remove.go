@@ -11,22 +11,24 @@ import (
 	"testing"
 )
 
-// RemoveIn removes the file at name beneath root only while it holds holds, by its SHA-256,
-// hashed and removed through the one folder opened, so a file changed since it was looked at
-// stays. A file that holds anything else, or is not there, is refused with ErrChanged, as
-// PutBackIn refuses one; a link, a folder or a pipe at the name is refused, never followed, and
-// not as ErrChanged, as IfHolds refuses one; a name root refuses is refused with its error, as
-// FileIn's is. NoSync alone is taken: without it the folder is flushed after the removal, and a
-// flush that fails says the file is removed, matching ErrNotDurable. Any other Option is refused,
-// matching fs.ErrInvalid, before anything is opened.
+// RemoveIn removes the file at name beneath root only while it holds holds, by its SHA-256, so a
+// file changed since it was looked at stays. A file that holds anything else, or is not there, is
+// refused with ErrChanged, as PutBackIn refuses one; a link, a folder or a pipe at the name is
+// refused, never followed, and not as ErrChanged, as IfHolds refuses one; a name root refuses is
+// refused with its error, as FileIn's is. NoSync alone is taken: without it the folder is flushed
+// after the removal, and a flush that fails says the file is removed, matching ErrNotDurable. Any
+// other Option is refused, matching fs.ErrInvalid, before anything is opened.
 //
 // On Unix the file is opened once a look finds a plain file, and only where the descriptor is
 // that same file; it is hashed through the descriptor, held open, and looked at again just before
-// its unlinkat, which must find the same file (device and inode). Unix removes by name alone, so
-// a file put at the name between that last look and the unlinkat is removed in its place: that
-// window is left. On Windows the file is opened with DELETE, following no reparse point and
-// sharing read alone, hashed through that handle and removed by its delete disposition, so the
-// file hashed is the file removed.
+// its unlinkat, which must find the same file (device and inode) with the change time and size it
+// had once opened, so a write through any descriptor since is refused. A write of the same size
+// within one tick of the file system's clock after the open keeps the change time, and is not
+// seen. Unix removes by name alone, so a file, or an empty folder, put at the name between that
+// last look and the unlinkat is removed in its place: that window is left. On Windows the file is
+// opened beneath its folder with DELETE, following no reparse point and sharing read alone, so no
+// writer, rename or removal reaches it while it is held; it is hashed through that handle and
+// removed by its delete disposition, so the file hashed is the file removed.
 func RemoveIn(root *os.Root, name string, holds [sha256.Size]byte, opts ...Option) error {
 	o := settle(opts)
 	err := removeTakes(o)
