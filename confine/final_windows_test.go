@@ -17,8 +17,9 @@ const finalFoldersOnly = false
 // finalLinkRaceCalls is how many times the link, look and unlink race test calls Final. Each call
 // and each turn of the race costs more here than on Linux or macOS, most under -race, and at
 // finalRaceCalls the test ran confine past its 600 s package timeout on windows-latest
-// (https://github.com/birdtable/go-files/actions/runs/46212353209); a quarter of it fits with
-// room, and the race still runs some 17000 times.
+// (https://github.com/birdtable/go-files/actions/runs/46212353209). A quarter of it fits with
+// room: on windows-latest under -race, "50000 calls under a race that ran 17822 times, in 1m27s"
+// (https://github.com/birdtable/go-files/actions/runs/46223901817).
 const finalLinkRaceCalls = finalRaceCalls / 4
 
 // finalShortName is path's 8.3 short name, or path itself where the volume makes none.

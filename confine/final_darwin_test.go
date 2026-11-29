@@ -67,7 +67,8 @@ func TestOnMacOSFinalOfANameThisAccountMayNotReadIsErrPermission(t *testing.T) {
 // the one way trust's and confine's tests take an image off (go-files#55, go-files#57): the cleanup
 // is registered before the image is made, as hdiutil create attaches the image it makes and may
 // fail with it still attached ("Resource busy"), and it finds the image by its path (go-files#41).
-// As cleanups run last registered first, a volume attached beneath another comes off before it.
+// As cleanups run last registered first, a volume attached beneath another comes off before it
+// only where its detach is registered after the other's, as the HFS+ test's nested APFS image does.
 // hdiutil is on every Mac, so nothing here skips: a Mac that cannot make or attach one fails the test.
 func volume(t testing.TB, kind, want, img, mnt string) {
 	t.Helper()
@@ -216,6 +217,10 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 		if madeErr != nil {
 			t.Fatal(madeErr)
 		}
+		// The APFS image's detach once more, registered after the HFS+ image's in hfsLinked, so it
+		// runs before it: the volume beneath comes off before the one it is mounted in. The early
+		// one then finds nothing attached.
+		t.Cleanup(func() { imagetest.Detach(t, inner, apfs, imagetest.Ejects()) })
 		attach(t, "apfs", inner, apfs)
 		beneath := filepath.Join(apfs, "file")
 		if err := os.WriteFile(beneath, nil, 0o600); err != nil {
