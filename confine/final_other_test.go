@@ -10,6 +10,9 @@ import (
 // finalFoldersOnly is whether Final answers only a folder here, and refuses a file: no system here answers Final at all.
 const finalFoldersOnly = false
 
+// finalLinkRaceCalls is how many times the link, look and unlink race test calls Final.
+const finalLinkRaceCalls = finalRaceCalls
+
 func TestFinalIsErrUnsupportedOffLinuxMacOSAndWindows(t *testing.T) {
 	t.Parallel()
 	tmp := t.TempDir()

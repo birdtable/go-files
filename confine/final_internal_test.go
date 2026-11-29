@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // finalTemp is a temp folder named as Final names it, so names below it compare by bytes.
@@ -332,15 +333,17 @@ func TestFinalOfAFileWhoseSecondNameIsUnlinkedAndLinkedBetweenItsReadsAnswersNoO
 	}
 }
 
-// finalRaceCalls is how many times each race test calls Final.
+// finalRaceCalls is how many times a race test calls Final, unless it says otherwise.
 const finalRaceCalls = 200_000
 
-// finalRace calls Final on p finalRaceCalls times while another goroutine runs race over and over,
-// and answers how many calls were refused with an error refused passes. It fails the test on any
-// other error, on any name but p, and where race, which answers whether it did what it is for,
-// never once did.
-func finalRace(t *testing.T, p string, race func() bool, refused func(error) bool) int {
+// finalRace calls Final on p calls times while another goroutine runs race over and over, and
+// answers how many calls were refused with an error refused passes. It fails the test on any other
+// error, on any name but p, and where race, which answers whether it did what it is for, never
+// once did. It logs the time the calls took, which decides nothing: it is what shows a count still
+// fits the package's timeout on a slow runner.
+func finalRace(t *testing.T, p string, calls int, race func() bool, refused func(error) bool) int {
 	t.Helper()
+	start := time.Now()
 	stop, stopped := make(chan struct{}), make(chan struct{})
 	var ran atomic.Int64
 	go func() {
@@ -357,7 +360,7 @@ func finalRace(t *testing.T, p string, race func() bool, refused func(error) boo
 		}
 	}()
 	n, wrong := 0, map[string]int{}
-	for range finalRaceCalls {
+	for range calls {
 		got, err := Final(p)
 		switch {
 		case err == nil && got != p:
@@ -370,7 +373,7 @@ func finalRace(t *testing.T, p string, race func() bool, refused func(error) boo
 	}
 	close(stop)
 	<-stopped
-	t.Logf("%d calls under a race that ran %d times: %d refused, %d wrong names", finalRaceCalls, ran.Load(), n, len(wrong))
+	t.Logf("%d calls under a race that ran %d times, in %v: %d refused, %d wrong names", calls, ran.Load(), time.Since(start).Round(time.Second), n, len(wrong))
 	if ran.Load() == 0 {
 		t.Errorf("the race on %s never once ran, so the test tells nothing", p)
 	}
@@ -395,7 +398,7 @@ func TestFinalUnderALinkLookUnlinkRaceAnswersNoOtherName(t *testing.T) {
 	if err := os.Mkdir(filepath.Dir(b), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	refused := finalRace(t, a, func() bool {
+	refused := finalRace(t, a, finalLinkRaceCalls, func() bool {
 		if os.Link(a, b) != nil {
 			return false
 		}
@@ -403,8 +406,8 @@ func TestFinalUnderALinkLookUnlinkRaceAnswersNoOtherName(t *testing.T) {
 		_ = os.Remove(b)
 		return true
 	}, func(err error) bool { return finalFoldersOnly && errors.Is(err, errors.ErrUnsupported) })
-	if finalFoldersOnly && refused != finalRaceCalls {
-		t.Errorf("Final(%s), a file, under the race on macOS was refused %d times of %d, and want every one", a, refused, finalRaceCalls)
+	if finalFoldersOnly && refused != finalLinkRaceCalls {
+		t.Errorf("Final(%s), a file, under the race on macOS was refused %d times of %d, and want every one", a, refused, finalLinkRaceCalls)
 	}
 }
 
@@ -424,7 +427,7 @@ func TestFinalOfAFolderUnderARaceOfLooksByOtherNamesAnswersNoOtherName(t *testin
 	}
 	plantFolderLink(t, tmp, "sub", "via")
 	upper, via, second := filepath.Join(tmp, "sub", "FOLDER"), filepath.Join(tmp, "via", "Folder"), filepath.Join(tmp, "other", "b")
-	finalRace(t, dir, func() bool {
+	finalRace(t, dir, finalRaceCalls, func() bool {
 		_, errUpper := os.Lstat(upper)
 		_, errVia := os.Lstat(via)
 		if os.Link(dir, second) == nil {

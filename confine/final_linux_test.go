@@ -17,6 +17,9 @@ import (
 // finalFoldersOnly is whether Final answers only a folder here, and refuses a file: Linux answers a file, one with a second name by the name it was opened by.
 const finalFoldersOnly = false
 
+// finalLinkRaceCalls is how many times the link, look and unlink race test calls Final.
+const finalLinkRaceCalls = finalRaceCalls
+
 func TestOnLinuxFinalAnswersANameThisAccountMayNotRead(t *testing.T) {
 	t.Parallel()
 	tmp := finalTemp(t)

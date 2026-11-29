@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the test makes and attaches an HFS+ disk image with hdiutil; the module has no runner
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +21,9 @@ import (
 
 // finalFoldersOnly is whether Final answers only a folder here, and refuses a file: macOS does, as F_GETPATH answers the name of a file looked at last.
 const finalFoldersOnly = true
+
+// finalLinkRaceCalls is how many times the link, look and unlink race test calls Final.
+const finalLinkRaceCalls = finalRaceCalls
 
 func TestOnMacOSFinalAnswersOneNameThroughTheDataVolumesFirmlink(t *testing.T) {
 	t.Parallel()
@@ -60,12 +65,20 @@ func TestOnMacOSFinalOfANameThisAccountMayNotReadIsErrPermission(t *testing.T) {
 // attaches it on mnt, a folder it makes, and checks that fstatfs names mnt's volume want. It is
 // taken off when the test ends, however the test ends, by imagetest.Detach with imagetest.Ejects,
 // the one way trust's and confine's tests take an image off (go-files#55, go-files#57): the cleanup
-// is registered before the attach runs and finds the image by its path (go-files#41). As cleanups
-// run last registered first, a volume attached beneath another comes off before it. hdiutil is on
-// every Mac, so nothing here skips: a Mac that cannot make or attach one fails the test.
-func volume(t *testing.T, kind, want, img, mnt string) {
+// is registered before the image is made, as hdiutil create attaches the image it makes and may
+// fail with it still attached ("Resource busy"), and it finds the image by its path (go-files#41).
+// As cleanups run last registered first, a volume attached beneath another comes off before it.
+// hdiutil is on every Mac, so nothing here skips: a Mac that cannot make or attach one fails the test.
+func volume(t testing.TB, kind, want, img, mnt string) {
 	t.Helper()
-	if err := makeImage(t.Context(), kind, img); err != nil {
+	volumeMadeBy(t, makeImage, kind, want, img, mnt)
+}
+
+// volumeMadeBy is volume, with the image made by makeImg.
+func volumeMadeBy(t testing.TB, makeImg func(ctx context.Context, kind, img string) error, kind, want, img, mnt string) {
+	t.Helper()
+	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })
+	if err := makeImg(t.Context(), kind, img); err != nil {
 		t.Fatal(err)
 	}
 	attach(t, want, img, mnt)
@@ -81,13 +94,13 @@ func makeImage(ctx context.Context, kind, img string) error {
 	return nil
 }
 
-// attach is volume's attach of img, made, on mnt, a folder it makes, and its cleanup.
-func attach(t *testing.T, want, img, mnt string) {
+// attach is volume's attach of img, made, on mnt, a folder it makes. It registers no cleanup: its
+// caller registered the image's detach before the image was made, once, by the image's path.
+func attach(t testing.TB, want, img, mnt string) {
 	t.Helper()
 	if err := os.Mkdir(mnt, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })
 	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
 		t.Fatalf("hdiutil attach: %v: %s", err, out)
 	}
@@ -284,7 +297,7 @@ func TestOnMacOSFinalOfAFIFOLetsNoWaitingWriterThrough(t *testing.T) {
 		t.Fatalf("the control: a writer with no reader: through %v, %v, and want ENXIO, or this test shows nothing", through, err)
 	}
 	var found atomic.Int64
-	refused := finalRace(t, fifo, func() bool {
+	refused := finalRace(t, fifo, finalRaceCalls, func() bool {
 		through, err := write()
 		if through {
 			found.Add(1)
@@ -326,5 +339,71 @@ func TestOnMacOSFinalTellsALastNameThatIsNoFolderFromAPathThroughOne(t *testing.
 	got, err := Final(through)
 	if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != through || !errors.Is(err, unix.ENOTDIR) || errors.Is(err, errors.ErrUnsupported) || got != "" {
 		t.Errorf("Final of %s, through a file = %q, %v, and want an *fs.PathError naming it, matching ENOTDIR and not errors.ErrUnsupported", through, got, err)
+	}
+}
+
+// fatals is a test's TB whose Fatal ends only the goroutine it runs on, keeping what it said, and
+// which keeps the cleanups registered on it for the test to run: so a test watches a helper stop
+// and then runs what the helper left to be done.
+type fatals struct {
+	testing.TB
+	said     []string
+	cleanups []func()
+}
+
+func (f *fatals) Fatal(args ...any) {
+	f.said = append(f.said, fmt.Sprint(args...))
+	runtime.Goexit()
+}
+
+func (f *fatals) Fatalf(format string, args ...any) {
+	f.said = append(f.said, fmt.Sprintf(format, args...))
+	runtime.Goexit()
+}
+
+func (f *fatals) Cleanup(fn func()) {
+	f.cleanups = append(f.cleanups, fn)
+}
+
+// What it costs when this fails: hdiutil create attaches the image it makes, to put a volume on
+// it, and where it fails after that, as it does now and then on a busy Mac ("Resource busy"), the
+// half-made image stays attached, its folder held, for days (go-files#41), and the test that made
+// it fails for its cleanup, not for the rule. So volume registers the image's detach before it
+// makes the image, and a make that fails with its image attached leaves no image attached.
+func TestOnMacOSAVolumeWhoseMakeFailsWithItsImageAttachedLeavesNoImageAttached(t *testing.T) {
+	t.Parallel()
+	d := finalTemp(t)
+	img, mnt := filepath.Join(d, "half.dmg"), filepath.Join(d, "half")
+	// This test's own detach, registered first, so it runs last: a red run leaves no image either.
+	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })
+	busy := errors.New("hdiutil: create failed - Resource busy")
+	halfMade := func(ctx context.Context, kind, img string) error {
+		if err := makeImage(ctx, kind, img); err != nil {
+			return err
+		}
+		// hdiutil create's own attach, to put the volume on the image, mounts nothing.
+		if out, err := exec.CommandContext(ctx, "/usr/bin/hdiutil", "attach", "-nobrowse", "-nomount", img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
+			return fmt.Errorf("hdiutil attach -nomount: %w: %s", err, out)
+		}
+		return busy
+	}
+	f := &fatals{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		volumeMadeBy(f, halfMade, "APFS", "apfs", img, mnt)
+	}()
+	<-done
+	if len(f.said) != 1 || f.said[0] != busy.Error() {
+		t.Fatalf("volume, its make failing with its image attached, stopped with %q, and want it stopped once, by the make's %q", f.said, busy)
+	}
+	if disk, err := imagetest.Disk(img); disk == "" || err != nil {
+		t.Fatalf("the control: before volume's cleanups ran, %s is attached as %q (%v), and want it attached, or this test shows nothing", img, disk, err)
+	}
+	for _, fn := range slices.Backward(f.cleanups) {
+		fn()
+	}
+	if disk, err := imagetest.Disk(img); disk != "" || err != nil {
+		t.Errorf("after volume's cleanups ran, its make having failed with %s attached, it is still attached as %q (%v), and want no image attached", img, disk, err)
 	}
 }
