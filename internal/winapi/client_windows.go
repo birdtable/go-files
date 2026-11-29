@@ -156,13 +156,19 @@ func Readlink(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	target, err := ReadlinkHandle(windows.Handle(f.Fd()), path)
+	if cerr := f.Close(); err == nil && cerr != nil {
+		return "", &fs.PathError{Op: "readlink", Path: path, Err: cerr}
+	}
+	return target, err
+}
+
+// ReadlinkHandle is Readlink of the name open at h, which the caller opened on the name itself,
+// with path its spelling in an error.
+func ReadlinkHandle(h windows.Handle, path string) (string, error) {
 	var buf [windows.MAXIMUM_REPARSE_DATA_BUFFER_SIZE]byte
 	var n uint32
-	err = windows.DeviceIoControl(windows.Handle(f.Fd()), windows.FSCTL_GET_REPARSE_POINT, nil, 0, &buf[0], windows.MAXIMUM_REPARSE_DATA_BUFFER_SIZE, &n, nil)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
+	if err := windows.DeviceIoControl(h, windows.FSCTL_GET_REPARSE_POINT, nil, 0, &buf[0], windows.MAXIMUM_REPARSE_DATA_BUFFER_SIZE, &n, nil); err != nil {
 		return "", &fs.PathError{Op: "readlink", Path: path, Err: err}
 	}
 	target, err := linkTarget(buf[:n])

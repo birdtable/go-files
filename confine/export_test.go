@@ -113,11 +113,7 @@ func ReadCappedBeforeOpen(root *os.Root, name string, limit int64, before func()
 // folder's name before the walk goes into it, so a test changes a folder there. It is built into
 // the test binary only.
 func ResolveViaSwapped(path string, folder func(string, fs.FileInfo) error, seam func(step, name string)) (string, error) {
-	h := &handOut{path: path, hand: folder}
-	done, rest, err := resolveSwapped(path, func(name string) error {
-		seam("hand", name)
-		return h.passed(name)
-	}, func(name string) { seam("look", name) }, func() {})
+	done, rest, err := resolveSwapped(path, &heldWalk{path: path, hand: folder, seam: seam}, func() {})
 	if err != nil {
 		return "", err
 	}
@@ -127,7 +123,7 @@ func ResolveViaSwapped(path string, folder func(string, fs.FileInfo) error, seam
 // ResolveLooking is Resolve with looking run before each of its walk's looks, with the name it
 // looks at. It is built into the test binary only.
 func ResolveLooking(path string, looking func(string)) (string, error) {
-	done, rest, err := resolveSwapped(path, passNone, looking, func() {})
+	done, rest, err := resolveSwapped(path, byName{looking: looking}, func() {})
 	if err != nil {
 		return "", err
 	}

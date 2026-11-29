@@ -208,3 +208,36 @@ func TestResolveStillLooksByNameWhereResolveViaLooksInTheFolderItHolds(t *testin
 		t.Errorf("ResolveVia(%s) with gate/x swapped for a link to decoy as it looks at go = %q, %v, want ErrChanged: its walk looked in the folder it held, and the system's look by name went through the decoy", path, got, err)
 	}
 }
+
+// A folder renamed away between the walk's look at it and the walk going into it is refused as
+// changed: where the walk opens it from the folder above, it is gone, and where it went in from its
+// look's own handle, the system's look by name at the end finds nothing.
+//
+// What it costs when this fails: ResolveVia reads the names of a folder that is no longer where the
+// answer says, and answers a path its caller cannot open.
+func TestResolveViaRefusesAFolderGoneAsItGoesInAsChanged(t *testing.T) {
+	t.Parallel()
+	base := resolvedTemp(t)
+	a := at(base, "a")
+	if err := os.Mkdir(a, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(at(a, "f"), []byte("f"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gone := false
+	_, err := confine.ResolveViaSwapped(at(a, "f"), func(string, fs.FileInfo) error { return nil }, func(step, name string) {
+		if step == "enter" && name == a && !gone {
+			gone = true
+			if err := os.Rename(a, at(base, "b")); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	switch {
+	case !gone:
+		t.Fatalf("ResolveVia never went into %s, so it was never renamed", a)
+	case !errors.Is(err, confine.ErrChanged):
+		t.Errorf("ResolveVia of %s, renamed away as the walk went into it: %v, want ErrChanged", at(a, "f"), err)
+	}
+}
