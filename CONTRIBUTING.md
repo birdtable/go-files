@@ -21,6 +21,9 @@ You need Go and nothing else. Every tool is pinned in its own modfile under `too
 
 A test that fails, a run of no test and a skipped test are all red.
 
+After `task hooks`, git runs the hooks folder as the checked-out tree has it, so check out someone
+else's pull request only in a clone where `task hooks` has not run, or read it on GitHub.
+
 ## Pull requests
 
 - Keep a pull request to one change, with a test that fails without it.

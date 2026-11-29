@@ -1,0 +1,3 @@
+kind: Changed
+body: 'Tooling, for contributors: `task hooks` sets the clone''s `core.hooksPath` to the committed `hooks` folder, so git runs the hooks the checked-out tree has there, and no longer runs any hook in the clone''s own `.git/hooks`. A test holds `hooks` to `pre-push` alone, so a pull request that adds another hook is red on CI. CONTRIBUTING says to check out someone else''s pull request only in a clone where `task hooks` has not run.'
+time: 2026-11-29T16:30:00.000000+01:00
