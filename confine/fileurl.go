@@ -188,11 +188,10 @@ func device(e string) bool {
 	return len(n) == 1 && '0' <= n[0] && n[0] <= '9' || n == "\u00b9" || n == "\u00b2" || n == "\u00b3"
 }
 
-// windowsParts splits the Windows path p, written with slashes, into a URL's host and path: a
-// drive path C:/a is no host and /C:/a, and a share path //host/share/a is host and /share/a. A
-// host that is . or .., or that starts with ;, which names a redirector to the multiple UNC
-// provider with the server in the next element, is refused, so the host a caller reads is the
-// host the open reaches.
+// windowsParts splits the Windows path p, written with slashes, into a URL's host and path: a drive
+// path C:/a is no host and /C:/a, and a share path //host/share/a is host and /share/a. A host that
+// is . or .., or that starts with ;, which names a redirector to the multiple UNC provider with the
+// server in the next element, is refused, so the host a caller reads is the host the open reaches.
 func windowsParts(p string) (host, rest string, err error) {
 	switch {
 	case len(p) >= 3 && p[1] == ':' && p[2] == '/' && 'a' <= p[0]|0x20 && p[0]|0x20 <= 'z':

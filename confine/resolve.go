@@ -28,16 +28,15 @@ const maxHops = 32
 var ErrLoop = fmt.Errorf("the path passes more than %d links, as a loop of links does: %w", maxHops, ErrOutside)
 
 // Resolve answers path with every link on it followed, one hop at a time, as the system follows
-// them: a symbolic link on every system, and on Windows a junction too, which
-// filepath.EvalSymlinks has not followed since Go 1.23. No ownership is judged. path is absolute,
-// clean or not, and is taken where the system takes it: on Linux, macOS and the other Unix systems
-// it is walked as written, so tree/d/../x, with d a link, is the x beside d's target, and a . or an
-// empty name is stepped over; on Windows, which takes a .. by its spelling before it opens
-// anything, it is walked as filepath.Clean gives it, so tree\junc\..\x is tree\x, whatever junc
-// is. A device path there (\\?\, \??\, \\.\) is taken only clean, as the system takes its names as
-// written, and an unclean one is refused, matching fs.ErrInvalid and ErrOutside. A path the system
-// itself refuses, as a trailing separator after a file, is refused with the system's own error by
-// the look below.
+// them: a symbolic link on every system, and on Windows a junction too, which filepath.EvalSymlinks
+// has not followed since Go 1.23. No ownership is judged. path is absolute, clean or not, and is
+// taken where the system takes it: on Linux, macOS and the other Unix systems it is walked as
+// written, so tree/d/../x, with d a link, is the x beside d's target, and a . or an empty name is
+// stepped over; on Windows, which takes a .. by its spelling before it opens anything, it is walked
+// as filepath.Clean gives it, so tree\junc\..\x is tree\x, whatever junc is. A device path there
+// (\\?\, \??\, \\.\) is taken only clean, as the system takes its names as written, and an unclean
+// one is refused, matching fs.ErrInvalid and ErrOutside. A path the system itself refuses, as a
+// trailing separator after a file, is refused with the system's own error by the look below.
 //
 // Each name is looked at with os.Lstat below the part already walked, which has no link left in
 // it. A link's target is read with os.Readlink and put in front of the names still to walk, so a
@@ -64,7 +63,7 @@ var ErrLoop = fmt.Errorf("the path passes more than %d links, as a loop of links
 // while the path was walked among them, and that is all that is checked: the missing tail is
 // where the walk leads, not where the system would make a file, and the two differ for a link the walk reads otherwise than the
 // system follows it, as a /proc link of a process in another mount namespace, or on Windows a
-// symbolic link to an NT name with no drive (\Device\...).
+// junction to an NT name with no drive (\Device\...).
 //
 // It refuses, with an *fs.PathError matching ErrOutside: a path that is not absolute (fs.ErrInvalid
 // too), on Windows a path that names a device or a pipe, not a path on a drive or a volume (\\.\,
@@ -72,7 +71,10 @@ var ErrLoop = fmt.Errorf("the path passes more than %d links, as a loop of links
 // (fs.ErrInvalid too), more than 32 links (ErrLoop), and on Windows a target on a drive with no
 // root (C:x), which leads to the drive's working folder, an absolute target with a . or a ..
 // among its names, a target with a name that ends in a dot or a space, which the system strips, a
-// junction whose target is not absolute, a device path (\\.\), a target past \\?\ that is not a
+// junction whose target is not absolute, a device path (\\.\), a target on a host's pipes share (an
+// NT name under \Device\Mup\ too), and any name there it would look at next, as below a link to the
+// host alone, by name before it is opened, and a symbolic link, not relative, whose target is not
+// under \??\, which os.Symlink never writes (fs.ErrInvalid too), a target past \\?\ that is not a
 // whole volume or names one not mounted at the link, and a reparse point that is neither a link
 // nor a junction, never matching fs.ErrNotExist. The answer is a name read now: a link changed
 // after the answer is not seen. To act on a file inside a folder, open it with Open.
@@ -86,17 +88,17 @@ func Resolve(path string) (string, error) {
 
 // Below answers the name of path in folder, in this system's form, as a root takes it, and "." for
 // folder itself. path is resolved as Resolve resolves it, then each folder of the answer, from the
-// last up to the top of its volume, is compared with folder by file ID, as os.SameFile compares
-// them, never by spelling: an 8.3 short name, another case on a volume that folds case, and a
-// link to folder all name folder. The name answered is spelled as the resolved path spells it
-// below the folder that matched. A path not in folder is refused with an *fs.PathError matching
-// ErrOutside, and so is every refusal of Resolve's. path is absolute, clean or not, as Resolve takes
-// it. folder is absolute and clean, and a folder now.
+// last up to the top of its volume, is compared with folder by file ID, as os.SameFile compares them,
+// never by spelling: an 8.3 short name, another case on a volume that folds case, and a link to
+// folder all name folder. The name answered is spelled as the resolved path spells it below the
+// folder that matched. A path not in folder is refused with an *fs.PathError matching ErrOutside, and
+// so is every refusal of Resolve's. path is absolute, clean or not, as Resolve takes it. folder is
+// absolute and clean, a folder now, and walked as Resolve walks a path before any look by name.
 func Below(folder, path string) (string, error) {
 	if err := absClean(folder); err != nil {
 		return "", err
 	}
-	if err := notDevice(opResolve, folder); err != nil {
+	if _, _, err := resolveChecked(folder, func() {}); err != nil { // notDevice first, in absTaken
 		return "", err
 	}
 	if _, err := absTaken(path); err != nil {
@@ -276,6 +278,9 @@ func notThere(done, next string, rest []string) (string, []string, error) {
 // hop answers where the walk goes on from the link at next, in the folder done, with target read
 // from it: the folder the walk starts again from, and the names to walk from there.
 func hop(done, next, target string, todo []string) (string, []string, error) {
+	if pipesShare(target) {
+		return "", nil, &fs.PathError{Op: opResolve, Path: next, Err: fmt.Errorf("its target %q is on a host's pipes share, not a path on a drive or a volume: %w", target, errors.Join(fs.ErrInvalid, ErrOutside))}
+	}
 	vol := filepath.VolumeName(target)
 	switch {
 	case vol != "" && !filepath.IsAbs(target):
@@ -306,14 +311,26 @@ func absClean(path string) error {
 	return nil
 }
 
-// notDevice refuses path, under op, before anything opens it, where Windows reads it as a device or a
-// pipe (fileid.DevicePath) or on a host's pipes share (pipesShare), with an *fs.PathError matching
-// fs.ErrInvalid and ErrOutside. Any other UNC path is not refused. Elsewhere it refuses nothing.
+// notDevice refuses path, under op, before anything opens it, where deviceWhy says why, with an
+// *fs.PathError matching fs.ErrInvalid and ErrOutside. Any other UNC path is not refused.
 func notDevice(op, path string) error {
-	if fileid.DevicePath(path) || pipesShare(path) {
-		return &fs.PathError{Op: op, Path: path, Err: fmt.Errorf("it names a device or a pipe, or a path on a host's pipes share, not a path on a drive or a volume: %w", errors.Join(fs.ErrInvalid, ErrOutside))}
+	if why := deviceWhy(path); why != "" {
+		return &fs.PathError{Op: op, Path: path, Err: fmt.Errorf("it %s, not a path on a drive or a volume: %w", why, errors.Join(fs.ErrInvalid, ErrOutside))}
 	}
 	return nil
+}
+
+// deviceWhy says why Windows reads path as no path on a drive or a volume, on a host's pipes share
+// (pipesShare, but the pipes' device, \\.\pipe\ and \\?\pipe\, read as a host . or ?) or as a device
+// or a pipe (fileid.DevicePath), or "": always "" elsewhere.
+func deviceWhy(path string) string {
+	switch dev := fileid.DevicePath(path); {
+	case pipesShare(path) && (!dev || !strings.EqualFold(strings.TrimRight(names(path[4:])[0], ". "), "pipe")):
+		return "is on a host's pipes share"
+	case dev:
+		return "names a device or a pipe"
+	}
+	return ""
 }
 
 // topOf is the top of path's volume: its volume name and one separator, "/" on Unix.

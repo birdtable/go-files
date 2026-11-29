@@ -11,11 +11,10 @@ import (
 // from nothing outside the root. name is clean and local, as Local gives it.
 //
 // A link or junction at any component, the last included, is refused with false and an
-// *fs.PathError matching ErrOutside, as Open refuses it: a file read through a link is not
-// answered confined. The answer comes from the open file alone, so a name swapped for a link
-// during the call is refused or answered as the file opened, never read outside. The open never
-// waits, so a pipe or a device at the name is answered false at once. An open that fails is false
-// with its error.
+// *fs.PathError matching ErrOutside, as Open refuses it: a file read through a link is not answered
+// confined. The answer comes from the open file alone, so a name swapped for a link during the call
+// is refused or answered as the file opened, never read outside. The open never waits, so a pipe or
+// a device at the name is answered false at once. An open that fails is false with its error.
 //
 // A file this account may run but not read, mode 0111 or a Windows list that grants execute
 // alone, is refused by the read-only open, and answered false with that error, not guessed.

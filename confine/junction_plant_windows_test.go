@@ -78,6 +78,26 @@ func setMountPointRaw(h windows.Handle, sub, shown string) error {
 	return setReparse(h, windows.IO_REPARSE_TAG_MOUNT_POINT, data)
 }
 
+// plantRawSymlink makes link, a new folder, a folder's symbolic link, not relative, whose
+// substitute name is sub and whose print name is shown, as written, with no cleaning, and answers
+// the system's error. Setting it needs the right to make links, which CI holds as an administrator.
+func plantRawSymlink(link, sub, shown string) error {
+	return plantReparse(link, func(h windows.Handle) error {
+		s := utf16.Encode([]rune(sub))
+		p := utf16.Encode([]rune(shown))
+		data := make([]byte, 0, 12+2*(len(s)+len(p)))
+		data = binary.LittleEndian.AppendUint16(data, 0) // the substitute name's offset
+		data = binary.LittleEndian.AppendUint16(data, uint16(2*len(s)))
+		data = binary.LittleEndian.AppendUint16(data, uint16(2*len(s)))
+		data = binary.LittleEndian.AppendUint16(data, uint16(2*len(p)))
+		data = binary.LittleEndian.AppendUint32(data, 0) // flags: not relative
+		for _, u := range append(s, p...) {
+			data = binary.LittleEndian.AppendUint16(data, u)
+		}
+		return setReparse(h, windows.IO_REPARSE_TAG_SYMLINK, data)
+	})
+}
+
 // setReparse sets a reparse point of tag, holding data, on the empty folder open at h, with
 // FSCTL_SET_REPARSE_POINT, and answers the system's error.
 func setReparse(h windows.Handle, tag uint32, data []byte) error {

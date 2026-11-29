@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 // Readlink reads a link or a junction from a handle on the name itself, opened with Identify, and
@@ -87,6 +89,55 @@ func TestLinkTargetRefusesABufferItsLengthsDoNotFit(t *testing.T) {
 		got, err := linkTarget(c.b)
 		if err == nil || errors.Is(err, fs.ErrNotExist) != c.notThere {
 			t.Errorf("%s: %q, %v, and want a refusal (fs.ErrNotExist: %v)", c.name, got, err, c.notThere)
+		}
+	}
+}
+
+// linkTarget refuses a symbolic link that is not relative and whose substitute name is not under
+// \??\, an NT name such as \Device\NamedPipe\<name> or \DosDevices\UNC\<host>\pipe\<name>,
+// matching fs.ErrInvalid: os.Symlink writes no such link. A link's \??\ name, a relative link's
+// stored name and a junction's NT name are read as before.
+//
+// What it costs when this fails: confine's walk takes such a target for a folder on the link's own
+// drive, finds nothing there, and the system's own look follows the link to a pipe.
+func TestLinkTargetRefusesALinksNTNameNotUnderTheDosPrefix(t *testing.T) {
+	t.Parallel()
+	buffer := func(tag, flags uint32, sub string) []byte {
+		u := windows.StringToUTF16(sub)
+		u = u[:len(u)-1]
+		b := binary.LittleEndian.AppendUint32(nil, tag)
+		for _, v := range []uint16{0, 0, 0, uint16(2 * len(u)), uint16(2 * len(u)), 0} {
+			b = binary.LittleEndian.AppendUint16(b, v)
+		}
+		if tag == windows.IO_REPARSE_TAG_SYMLINK {
+			b = binary.LittleEndian.AppendUint32(b, flags)
+		}
+		for _, v := range u {
+			b = binary.LittleEndian.AppendUint16(b, v)
+		}
+		return b
+	}
+	const link, junction = windows.IO_REPARSE_TAG_SYMLINK, windows.IO_REPARSE_TAG_MOUNT_POINT
+	for _, c := range []struct {
+		tag, flags uint32
+		sub, want  string
+	}{
+		{link, 0, `\Device\NamedPipe\x`, ""},
+		{link, 0, `\DosDevices\UNC\localhost\pipe\x`, ""},
+		{link, 0, `\Device\Mup\localhost\pipe\x`, ""},
+		{link, 0, `C:\dir`, ""},
+		{link, 0, `\??\C:\dir`, `C:\dir`},
+		{link, 0, `\??\UNC\host\share`, `\\host\share`},
+		{link, symlinkRelative, `\dir`, `\dir`},
+		{link, symlinkRelative, `dir\file`, `dir\file`},
+		{junction, 0, `\Device\NamedPipe\`, `\Device\NamedPipe\`},
+	} {
+		got, err := linkTarget(buffer(c.tag, c.flags, c.sub))
+		switch {
+		case c.want == "" && !errors.Is(err, fs.ErrInvalid):
+			t.Errorf("linkTarget of %q (tag %#x, flags %d) = %q, %v, and want fs.ErrInvalid", c.sub, c.tag, c.flags, got, err)
+		case c.want != "" && (err != nil || got != c.want):
+			t.Errorf("linkTarget of %q (tag %#x, flags %d) = %q, %v, and want %q", c.sub, c.tag, c.flags, got, err, c.want)
 		}
 	}
 }

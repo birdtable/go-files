@@ -126,15 +126,14 @@ func localDrive(vol string) error {
 	return dosName(vol, dosDevice, mountedVolume)
 }
 
-// dosName refuses vol unless device, QueryDosDevice, names a device for it and not a folder in
-// the object manager's \??\ form, which subst makes, and volume (mountedVolume) finds the mount
-// manager's volume at its root and the mount manager lists the root as one of that volume's own.
-// A letter DefineDosDevice made with DDD_RAW_TARGET_PATH names a device, or a folder on one, in
-// this logon session only: the mount manager does not know one to a folder, and
-// does not list one to a whole volume among that volume's paths. A global letter the
-// mount manager did not make, one Session Manager\DOS Devices or a driver defines, is not listed
-// either, and is refused though every session sees it. Every refusal matches
-// fs.ErrInvalid, a failed look among them.
+// dosName refuses vol unless device, QueryDosDevice, names a device for it and not a folder in the
+// object manager's \??\ form, which subst makes, and volume (mountedVolume) finds the mount
+// manager's volume at its root and the mount manager lists the root as one of that volume's own. A
+// letter DefineDosDevice made with DDD_RAW_TARGET_PATH names a device, or a folder on one, in this
+// logon session only: the mount manager does not know one to a folder, and does not list one to a
+// whole volume among that volume's paths. A global letter the mount manager did not make, one
+// Session Manager\DOS Devices or a driver defines, is not listed either, and is refused though
+// every session sees it. Every refusal matches fs.ErrInvalid, a failed look among them.
 func dosName(vol string, device func(vol string) (string, error), volume func(top string) error) error {
 	dev, err := device(vol)
 	if err != nil {
@@ -293,8 +292,7 @@ func removeHeld(h windows.Handle, at string) error {
 	return nil
 }
 
-// wide is name in UTF-16, as os.Stat converts it, with no NUL at the end. A NUL in name is
-// refused.
+// wide is name in UTF-16, as os.Stat converts it, with no NUL at the end. A NUL in name is refused.
 func wide(name string) ([]uint16, error) {
 	w, err := windows.UTF16FromString(name)
 	if err != nil {

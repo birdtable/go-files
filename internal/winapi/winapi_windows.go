@@ -1,7 +1,6 @@
-// Package winapi holds the Windows calls write, confine, lock and appdirs share, one copy each,
-// and the make of a file or folder with the owner-only access list each of them
-// gives what it makes private. It imports the standard library and
-// golang.org/x/sys alone.
+// Package winapi holds the Windows calls write, confine, lock and appdirs share, one copy each, and
+// the make of a file or folder with the owner-only access list each of them gives what it makes
+// private. It imports the standard library and golang.org/x/sys alone.
 package winapi
 
 import (
