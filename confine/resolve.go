@@ -86,17 +86,17 @@ func Resolve(path string) (string, error) {
 
 // Below answers the name of path in folder, in this system's form, as a root takes it, and "." for
 // folder itself. path is resolved as Resolve resolves it, then each folder of the answer, from the
-// last up to the top of its volume, is compared with folder by file ID, as os.SameFile compares
-// them, never by spelling: an 8.3 short name, another case on a volume that folds case, and a
-// link to folder all name folder. The name answered is spelled as the resolved path spells it
-// below the folder that matched. A path not in folder is refused with an *fs.PathError matching
-// ErrOutside, and so is every refusal of Resolve's. path is absolute, clean or not, as Resolve takes
-// it. folder is absolute and clean, and a folder now.
+// last up to the top of its volume, is compared with folder by file ID, as os.SameFile compares them,
+// never by spelling: an 8.3 short name, another case on a volume that folds case, and a link to
+// folder all name folder. The name answered is spelled as the resolved path spells it below the
+// folder that matched. A path not in folder is refused with an *fs.PathError matching ErrOutside, and
+// so is every refusal of Resolve's. path is absolute, clean or not, as Resolve takes it. folder is
+// absolute and clean, a folder now, and walked as Resolve walks a path before any look by name.
 func Below(folder, path string) (string, error) {
 	if err := absClean(folder); err != nil {
 		return "", err
 	}
-	if err := notDevice(opResolve, folder); err != nil {
+	if _, _, err := resolveChecked(folder, func() {}); err != nil { // notDevice first, in absTaken
 		return "", err
 	}
 	if _, err := absTaken(path); err != nil {
@@ -316,12 +316,13 @@ func notDevice(op, path string) error {
 }
 
 // deviceWhy says why Windows reads path as no path on a drive or a volume, on a host's pipes share
-// (pipesShare) or as a device or a pipe (fileid.DevicePath), or "": always "" elsewhere.
+// (pipesShare, but the pipes' device, \\.\pipe\ and \\?\pipe\, read as a host . or ?) or as a device
+// or a pipe (fileid.DevicePath), or "": always "" elsewhere.
 func deviceWhy(path string) string {
-	switch {
-	case pipesShare(path):
+	switch dev := fileid.DevicePath(path); {
+	case pipesShare(path) && (!dev || !strings.EqualFold(strings.TrimRight(names(path[4:])[0], ". "), "pipe")):
 		return "is on a host's pipes share"
-	case fileid.DevicePath(path):
+	case dev:
 		return "names a device or a pipe"
 	}
 	return ""

@@ -293,8 +293,7 @@ func removeHeld(h windows.Handle, at string) error {
 	return nil
 }
 
-// wide is name in UTF-16, as os.Stat converts it, with no NUL at the end. A NUL in name is
-// refused.
+// wide is name in UTF-16, as os.Stat converts it, with no NUL at the end. A NUL in name is refused.
 func wide(name string) ([]uint16, error) {
 	w, err := windows.UTF16FromString(name)
 	if err != nil {
