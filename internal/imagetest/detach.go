@@ -52,8 +52,9 @@ type host struct {
 }
 
 // detach takes the image at img off by the first of p's ways that does, as Plan says. A way that
-// passes and leaves the image listed is looked at again, as listedOff says, and still listed (an
-// eject that unmounted the volume and kept the disk) counts as failed. Between two ways it waits, as settle says, never past the deadline. Tries that
+// passes and leaves the image listed is looked at again, as looked says, and still listed (an
+// eject that unmounted the volume and kept the disk) counts as failed. Between two ways it waits,
+// as settle says, never past the deadline. Tries that
 // failed before the image came off are logged, not failed: the rule was judged before the cleanup,
 // and a cleanup that got there is not the rule's result. When the image is still attached at the
 // deadline, the test fails, says it is the image's cleanup, not the rule, and names what is
@@ -77,11 +78,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		way := p.Ways[min(i, len(p.Ways)-1)]
 		out, runErr := h.run(way, disk)
 		was := disk
-		disk, err = h.disk()
-		if runErr == nil && err == nil && disk != "" && waitErr == nil {
-			disk, err, waitErr = listedOff(h, disk, p.Gap)
-		}
-		if err == nil && disk == "" {
+		if disk, err, waitErr = looked(h, runErr == nil, waitErr, p.Gap); err == nil && disk == "" {
 			if len(failed) > 0 {
 				t.Logf("the image's cleanup, not the rule: %s came off by %s after %d tries failed:\n%s", img, strings.Join(way, " "), len(failed), strings.Join(failed, "\n"))
 			}
@@ -105,11 +102,15 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	}
 }
 
-// listedOff looks at the image's disk again after a way that passed and left it listed, after each
-// wait on the mount table until it is off or gap has passed, however near the deadline: hdiutil's
-// listing can name an image for a while after its own detach printed it ejected and exited 0. It
-// answers the disk last looked at, or "" when it is off, and the wait's error when one fails.
-func listedOff(h host, disk string, gap time.Duration) (_ string, err, waitErr error) {
+// looked is the image's disk after a way, or "" when it is off. When the way passed, no wait has
+// failed (waitErr nil), and the image is still listed, it looks again after each wait on the mount
+// table until the image is off or gap has passed, however near the deadline: hdiutil's listing can
+// name an image for a while after its own detach printed it ejected and exited 0. It answers the
+// disk last looked at, and waitErr, or the error of a wait of its own that failed.
+func looked(h host, passed bool, waitErr error, gap time.Duration) (disk string, err, _ error) {
+	if disk, err = h.disk(); err != nil || disk == "" || !passed || waitErr != nil {
+		return disk, err, waitErr
+	}
 	end := h.now().Add(gap)
 	for h.now().Before(end) {
 		if _, waitErr = h.wait(end); waitErr != nil {
