@@ -44,7 +44,7 @@ func remove(root *os.Root, name string, reached func(step string)) (err error) {
 		return err
 	}
 	defer closing(in, &err)
-	return removeName(in, part, filepath.ToSlash(name), false)
+	return removeName(in, part, filepath.ToSlash(name), false, func() bool { return false })
 }
 
 // RemoveAll removes name in root and everything beneath it, under Remove's refusals of the name.
@@ -54,7 +54,9 @@ func remove(root *os.Root, name string, reached func(step string)) (err error) {
 // there, or that another process removes during the walk, counts as removed, as os.RemoveAll
 // counts it; on Windows so does a name another process removed and still holds open, which is
 // delete-pending, and one gone by the time its denial is looked into, as goneAt tells them apart
-// from every other denial. Each name is removed as Remove
+// from every other denial. On Windows a folder whose names left are all delete-pending is not empty
+// until their handles close, so its removal is tried again in Remove's window while they are; one
+// that holds any other name is refused at once. Each name is removed as Remove
 // removes one, so on Windows each has its own window.
 // The first error ends it and is returned, and what was removed before it stays removed.
 func RemoveAll(root *os.Root, name string) error {
@@ -116,10 +118,11 @@ func folderOfName(root *os.Root, name string, reached func(step string)) (*os.Ro
 }
 
 // removeName removes part in dir, by os.Root's Remove, which follows no link at a last component;
-// on Windows it is tried again as Remove's doc says. A refusal is an *fs.PathError naming at, and
-// with goneOK a part gone, as goneAt says, is nil, as removed.
-func removeName(dir *os.Root, part, at string, goneOK bool) error {
-	err := retried(func() error { return dir.Remove(part) })
+// on Windows it is tried again as Remove's doc says, and in the walk while pendingLeft holds, as
+// retried says. A refusal is an *fs.PathError naming at, and with goneOK a part gone, as goneAt
+// says, is nil, as removed.
+func removeName(dir *os.Root, part, at string, goneOK bool, pendingLeft func() bool) error {
+	err := retried(func() error { return dir.Remove(part) }, pendingLeft)
 	if err == nil || goneOK && goneAt(dir, part, err) {
 		return nil
 	}
@@ -149,7 +152,7 @@ func removeTree(dir *os.Root, part, at string, reached func(step string), owner 
 		}
 	}
 	reached(stepRemoving)
-	return removeName(dir, part, at, true)
+	return removeName(dir, part, at, true, func() bool { return look.IsDir() && pendingOnly(dir, part, look, at) })
 }
 
 // emptied removes everything in the folder part in dir, given its owner's write bit first as

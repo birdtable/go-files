@@ -95,8 +95,40 @@ func newFolder(cur *os.Root, part string, _ fs.FileMode, k kind, listless bool) 
 // flushRoot is nothing: Windows cannot open a folder to flush it.
 func flushRoot(*os.Root) error { return nil }
 
-// retried is op, tried again for about 600 ms while another process holds the file (winapi.Retried).
-func retried(op func() error) error { return winapi.Retried(op) }
+// retried is op, tried again for about 600 ms while another process holds the file (winapi.Retried),
+// and while it is a folder's removal refused as not empty and pendingLeft holds: a folder whose
+// names are all delete-pending is not empty to Windows until each one's last handle closes.
+func retried(op func() error, pendingLeft func() bool) error {
+	return winapi.RetriedOn(op, func(err error) bool {
+		return (errors.Is(err, windows.ERROR_DIR_NOT_EMPTY) || errors.Is(err, windows.STATUS_DIRECTORY_NOT_EMPTY)) && pendingLeft()
+	})
+}
+
+// pendingOnly is whether the folder part in dir, opened by next, which refuses it unless it is the
+// folder look found, holds names, and every one is delete-pending or gone (going). A folder that
+// holds any other name, or that cannot be opened or read, is not.
+func pendingOnly(dir *os.Root, part string, look fs.FileInfo, at string) bool {
+	sub, err := next(dir, part, look, at)
+	if err != nil {
+		return false
+	}
+	defer sub.Close() //nolint:errcheck // read only; nothing is written through it
+	d, err := sub.Open(".")
+	if err != nil {
+		return false
+	}
+	defer d.Close() //nolint:errcheck // read only; nothing is written through it
+	names, err := d.Readdirnames(-1)
+	if err != nil || len(names) == 0 {
+		return false
+	}
+	for _, n := range names {
+		if !going(d, n) {
+			return false
+		}
+	}
+	return true
+}
 
 // heldPast is err, a removal refused past the window, made to match fs.ErrPermission where it is a
 // sharing violation, as a denial already does.
@@ -107,13 +139,10 @@ func heldPast(err error) error {
 	return err
 }
 
-// deniedGone is whether err, a denial at part in dir, is part's going: delete-pending, removed by
-// another process that still holds it open, its name kept until that handle closes, or gone since,
-// that handle closed. A delete-pending name answers the one Win32 denial every other refusal of
-// access does, so part is opened again by dir's handle, following no reparse point, for its
-// attributes alone and sharing all, and only the open's STATUS_DELETE_PENDING or
-// STATUS_OBJECT_NAME_NOT_FOUND is that: nothing is at the name now. An open that passes, or is
-// refused any other way, leaves err the refusal it is, as does a dir that cannot be opened again.
+// deniedGone is whether err, a denial at part in dir, is part's going (going): delete-pending,
+// removed by another process that still holds it open, its name kept until that handle closes, or
+// gone since. A delete-pending name answers the one Win32 denial every other refusal of access
+// does. A dir that cannot be opened again leaves err the refusal it is.
 func deniedGone(dir *os.Root, part string, err error) bool {
 	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		return false
@@ -123,7 +152,15 @@ func deniedGone(dir *os.Root, part string, err error) bool {
 		return false
 	}
 	defer d.Close() //nolint:errcheck // read only; nothing is written through it
-	h, err := winapi.OpenAt(windows.Handle(d.Fd()), part, winapi.How{Access: windows.FILE_READ_ATTRIBUTES,
+	return going(d, part)
+}
+
+// going is whether name in the folder open at d is delete-pending or gone: opened by d's handle,
+// following no reparse point, for its attributes alone and sharing all, only the open's
+// STATUS_DELETE_PENDING or STATUS_OBJECT_NAME_NOT_FOUND is that. An open that passes, or is refused
+// any other way, is not.
+func going(d *os.File, name string) bool {
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), name, winapi.How{Access: windows.FILE_READ_ATTRIBUTES,
 		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Attributes: windows.OBJ_CASE_INSENSITIVE})
 	if err == nil {
 		windows.CloseHandle(h) //nolint:errcheck,gosec // opened for its status alone
