@@ -110,6 +110,55 @@ func TestAPathToAPipeOrADeviceIsRefusedBeforeAnyOpen(t *testing.T) {
 	openedByHand(t, other, seen)
 }
 
+// A path on a host's pipes share, IPC$ or pipe, names a pipe as \\.\pipe\ does, and an open of one
+// connects to that pipe as a client: Resolve, Below's folder and its path, Nearest's start, Folds'
+// root and Final's path refuse each spelling winapi.PipesShare reads, matching fs.ErrInvalid (and
+// ErrOutside, but Folds), before anything is opened, and the pipe's server, asked after them, has
+// seen no client. A UNC path on any other share is not refused by its name: \\localhost\C$\ answers
+// as a share, not as a pipe.
+//
+// What it costs when this fails: a path a less-trusted account wrote leads confine's open to that
+// account's pipe, or to a pipe on another host, whose server learns which account runs the program.
+func TestAPathOnAHostsPipesShareIsRefusedBeforeAnyOpen(t *testing.T) {
+	t.Parallel()
+	name, reached := listeningPipe(t)
+	dir := t.TempDir()
+	refused := func(what string, err error, outside bool) {
+		t.Helper()
+		switch {
+		case err == nil:
+			t.Errorf("%s: no error, and want a refusal", what)
+		case !errors.Is(err, fs.ErrInvalid) || outside && !errors.Is(err, ErrOutside):
+			t.Errorf("%s: %v, and want fs.ErrInvalid (and ErrOutside: %v)", what, err, outside)
+		case !strings.Contains(err.Error(), "a host's pipes share"):
+			t.Errorf("%s: %v does not say it is on a host's pipes share", what, err)
+		}
+	}
+	for _, p := range []string{`\\localhost\pipe\` + name, `\\localhost\IPC$\` + name, `\\127.0.0.1\pipe\` + name,
+		`\\?\UNC\localhost\pipe\` + name, `\\?\GLOBALROOT\Device\Mup\localhost\pipe\` + name, `\\localhost\pipe.\` + name} {
+		_, err := Resolve(p)
+		refused("Resolve of "+p, err, true)
+		_, err = Below(p, dir)
+		refused("Below of the folder "+p, err, true)
+		_, err = Below(dir, p)
+		refused("Below of the path "+p, err, true)
+		_, err = Nearest(p, "go.mod", "")
+		refused("Nearest from "+p, err, true)
+		_, err = Folds(p)
+		refused("Folds of "+p, err, false)
+		_, err = Final(p)
+		refused("Final of "+p, err, true)
+	}
+	if err := reached(); err != nil {
+		t.Error(err)
+	}
+	other, seen := listeningPipe(t)
+	openedByHand(t, other, seen)
+	if err := notDevice(opResolve, `\\localhost\C$\`+name); err != nil {
+		t.Errorf("a path on the share C$: %v, and want it not refused by its name", err)
+	}
+}
+
 // A junction any account may plant can name a pipe, \Device\NamedPipe\<name> or \??\pipe\<name>,
 // or the pipes' own folder with the pipe's name below it in the path. Each of confine's calls that
 // takes a path refuses one: none answers a pipe as a folder or a file, a \??\pipe\ target is
