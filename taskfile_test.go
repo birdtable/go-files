@@ -1596,3 +1596,131 @@ func TestOnlyThePushTierUsesTheTestCache(t *testing.T) {
 		})
 	}
 }
+
+// TestTheHooksTaskRunsTheCommittedHookAndCopiesNothing runs the hooks task, as Taskfile.yml has it,
+// in a fresh clone of a repository that holds this tree. Before it, a push runs the hook a copy
+// left in the clone's own hooks folder, and not the tree's. After it, core.hooksPath is hooks, the
+// clone's own hooks folder holds what it held, that copy unchanged among it, and a push runs
+// hooks/pre-push as the clone holds it: a pre-push that refuses the push and says so refuses it, and
+// the same file changed after the task, with nothing copied, is what the next push runs.
+//
+// What it costs when this fails: a changed committed hook runs in no clone until each copies it
+// again, so a check added to the push tier is skipped by every clone that installed the old one.
+func TestTheHooksTaskRunsTheCommittedHookAndCopiesNothing(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	origin, clone := filepath.Join(root, "origin"), filepath.Join(root, "clone")
+	copyTree(t, origin)
+	// copyTree writes each file 0600; the hook is committed executable, as
+	// TestThePrePushHookIsCommittedExecutable holds this tree's, so the clone checks it out so.
+	if err := os.Chmod(filepath.Join(origin, "hooks", "pre-push"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	git(t, origin, exec.CommandContext(t.Context(), "git", "init", "-q"))
+	git(t, origin, exec.CommandContext(t.Context(), "git", "add", "-A"))
+	git(t, origin, exec.CommandContext(t.Context(), "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "the tree"))
+	git(t, root, exec.CommandContext(t.Context(), "git", "clone", "-q", origin, clone)) //nolint:gosec // G204: git, with literal flags and two folders of the test's own
+
+	own := filepath.Join(clone, ".git", "hooks")
+	if err := os.MkdirAll(own, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const copied = "#!/bin/sh\necho 'the copy in .git/hooks ran' >&2\nexit 0\n"
+	plant := func(dir, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "pre-push"), []byte(body), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plant(own, copied)
+	plant(filepath.Join(clone, "hooks"), "#!/bin/sh\necho 'the tree hook ran' >&2\nexit 1\n")
+	// push pushes the clone's head to a new branch of origin, and answers whether git took it and
+	// what it said.
+	n := 0
+	push := func() (bool, string) {
+		t.Helper()
+		n++
+		cmd := exec.CommandContext(t.Context(), "git", "push", "origin", "HEAD:refs/heads/push-"+strconv.Itoa(n)) //nolint:gosec // G204: git, with literal flags and a branch named by a count
+		cmd.Dir = clone
+		isolate(cmd)
+		out, err := cmd.CombinedOutput()
+		if exit := (*exec.ExitError)(nil); err != nil && !errors.As(err, &exit) {
+			t.Fatalf("git push: %v:\n%s", err, out)
+		}
+		return err == nil, string(out)
+	}
+	if ok, out := push(); !ok || !strings.Contains(out, "the copy in .git/hooks ran") || strings.Contains(out, "the tree hook ran") {
+		t.Fatalf("the control: before task hooks, a push ran no hook but the copy in .git/hooks, and took (%v):\n%s", ok, out)
+	}
+	before := hookNames(t, own)
+
+	cmd := taskCmd(t, "--silent", "hooks")
+	cmd.Dir = clone
+	isolate(cmd)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("task hooks: %v:\n%s", err, out)
+	}
+	get := exec.CommandContext(t.Context(), "git", "config", "--get", "core.hooksPath")
+	get.Dir = clone
+	isolate(get)
+	if out, err := get.Output(); err != nil || strings.TrimSpace(string(out)) != "hooks" {
+		t.Errorf("after task hooks, core.hooksPath is %q (%v), and want hooks", out, err)
+	}
+	if after := hookNames(t, own); !maps.Equal(after, before) {
+		t.Errorf("task hooks changed the clone's own hooks folder %s: it held %v, and holds %v, and want nothing copied", own, before, after)
+	}
+	if got, err := os.ReadFile(filepath.Join(own, "pre-push")); err != nil || string(got) != copied {
+		t.Errorf("task hooks changed the copy in .git/hooks: %q, %v, and want it left as it was", got, err)
+	}
+	if ok, out := push(); ok || !strings.Contains(out, "the tree hook ran") || strings.Contains(out, "the copy in .git/hooks ran") {
+		t.Errorf("after task hooks, a push took (%v), and want hooks/pre-push alone run, refusing it:\n%s", ok, out)
+	}
+	plant(filepath.Join(clone, "hooks"), "#!/bin/sh\necho 'the changed tree hook ran' >&2\nexit 1\n")
+	if ok, out := push(); ok || !strings.Contains(out, "the changed tree hook ran") {
+		t.Errorf("hooks/pre-push changed after task hooks: a push took (%v), and want the changed hook run, refusing it, with nothing copied:\n%s", ok, out)
+	}
+}
+
+// hookNames is the names in dir, the clone's own hooks folder, each with its file's size and mode.
+func hookNames(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{}
+	for _, e := range entries {
+		info, err := e.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		names[e.Name()] = fmt.Sprintf("%d %v", info.Size(), info.Mode())
+	}
+	return names
+}
+
+// TestThePrePushHookIsCommittedExecutable fails when git holds hooks/pre-push in a mode other than
+// 100755. git runs a hook from core.hooksPath only where the file may be executed, so a clone that
+// checks out a hook of mode 100644 runs no hook at a push, and says nothing. Where git reads no
+// repository here, a tree from the module cache or a tarball, nothing is held, and it passes.
+func TestThePrePushHookIsCommittedExecutable(t *testing.T) {
+	t.Parallel()
+	repo := exec.CommandContext(t.Context(), "git", "rev-parse", "--git-dir")
+	isolate(repo)
+	if out, err := repo.CombinedOutput(); err != nil {
+		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+			t.Logf("git reads no repository here, so it holds no hook: %s", bytes.TrimSpace(out))
+			return
+		}
+		t.Fatalf("git rev-parse --git-dir: %v", err)
+	}
+	ls := exec.CommandContext(t.Context(), "git", "ls-files", "--stage", "--", "hooks/pre-push")
+	isolate(ls)
+	out, err := ls.Output()
+	if err != nil {
+		t.Fatalf("git ls-files --stage -- hooks/pre-push: %v", err)
+	}
+	if mode, _, _ := strings.Cut(string(out), " "); mode != "100755" {
+		t.Fatalf("git holds hooks/pre-push as %q, and want mode 100755, so a clone runs it at a push:\n%s", mode, out)
+	}
+}

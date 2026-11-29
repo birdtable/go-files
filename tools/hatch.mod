@@ -3,9 +3,7 @@
 // checks, and a planted tree with no go-files source still builds it.
 module github.com/birdtable/go-files/tools
 
-go 1.27.2
-
-toolchain go1.27.4
+go 1.27.4
 
 tool github.com/birdtable/hatch/cmd/hatch
 
