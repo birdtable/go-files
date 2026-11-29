@@ -60,7 +60,7 @@ Added, each `experimental`: in `confine`, `Final`; in `filestest`, `HoldLog`.
 
 ### Size
 
-Non-test Go lines outside `internal/` except `internal/winapi`, as `task size` counts them, go from 14,525 at v0.18.0 to 15,896, 1,371 more, which is the ceiling of 15,896. treesum is 548, unchanged, at its ceiling of 548.
+Non-test Go lines outside `internal/` except `internal/winapi`, and outside `treesum/`, as `task size` counts them, go from 14,525 at v0.18.0 to 15,896, 1,371 more, which is the ceiling of 15,896. treesum is 548, unchanged, at its ceiling of 548.
 
 - `confine`: 4,488 to 5,162, 674 more: 502 in `Final`'s files (`final.go`, `final_rule.go`, and one for each of macOS, Linux, Windows and the other systems), the rest in the Windows device and pipe refusals.
 - `internal/winapi`: 659 to 991, 332 more, in the opens that ask for identification alone and the rule of a host's pipes share.
