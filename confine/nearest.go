@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 )
 
 // Nearest answers the nearest folder, at start or above it, that holds marker, as an absolute path.
@@ -17,13 +18,15 @@ import (
 // walk, refused matching fs.ErrInvalid. On Windows a start that names a device or a pipe, not a path
 // on a drive or a volume, is refused before any look, matching fs.ErrInvalid and ErrOutside, read as
 // given and again once absolute, as Go takes a \??\ path for one on the working drive. A folder
-// without marker, or whose marker's inner name is not a folder, sends the walk up; any other error
-// stops it and is returned, so a folder that cannot be read is never taken for one with no marker.
-// A folder of the walk that is there and is no folder, a file or a link to one, as when start is
-// a file or runs through one (<dir>/a-file/b), stops the walk at the first the walk comes to,
-// refused as an *fs.PathError naming it, matching syscall.ENOTDIR as Resolve's answer does, on
-// every system alike: Linux and macOS answer a look below a file "not a folder", Windows "not
-// there", so where a look fails so, Nearest asks the folder itself. A file above top is not asked.
+// without marker, or without a folder of the marker's path (.app of .app/pin.yaml), sends the walk
+// up; any other error stops it and is returned, so a folder that cannot be read is never taken for
+// one with no marker. A name the walk comes to that is there and is no folder, a file or a link to
+// one, stops the walk, refused as an *fs.PathError naming it, matching syscall.ENOTDIR as
+// Resolve's answer does, on every system alike: a folder of the walk, as when start is a file or
+// runs through one (<dir>/a-file/b), and a folder of the marker's path in a folder the walk asks
+// (<dir>/.app a file where .app/pin.yaml needs a folder), a broken marker, never walked past to a
+// marker above it. Linux and macOS answer a look below a file "not a folder", Windows "not there",
+// so where a look fails so, Nearest asks the names on its way itself. A file above top is not asked.
 // top is the last folder asked, "" the volume's top (/, C:\, \\host\share\). A top that is not start
 // or above it, spelled as the walk spells it once absolute (on Windows in the same case too), is
 // refused before any look, matching ErrOutside. With no marker, an *fs.PathError naming marker,
@@ -72,12 +75,19 @@ func nearest(start, marker, top string, look func(string) (fs.FileInfo, error)) 
 		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errNotDir) {
 			return "", err
 		}
-		switch {
-		case sure:
-		case !throughName(err):
-			sure = true // the system came to a missing name through folders alone, so none above is a file
-		default:
-			if sure, err = aFolder(d, look); err != nil {
+		if !throughName(err) {
+			// The system came to a missing name through folders alone: none on d's way is a file,
+			// nor on its folders' above, and no folder of the marker's path in d is one.
+			sure = true
+			continue
+		}
+		if !sure {
+			if sure, err = aFolder(d, "on the way to the start", look); err != nil {
+				return "", err
+			}
+		}
+		if sure {
+			if err := innerFolders(d, name, look); err != nil {
 				return "", err
 			}
 		}
@@ -85,12 +95,29 @@ func nearest(start, marker, top string, look func(string) (fs.FileInfo, error)) 
 	return "", &fs.PathError{Op: "nearest", Path: marker, Err: fs.ErrNotExist}
 }
 
-// aFolder is whether d, a folder of the walk whose look failed through a name that may not be a
-// folder, is a folder or a link to one (true), or is not there or lies below a name that is not
-// a folder (false), so the walk goes up and asks again. When d is there and is no folder, a file
-// or a link to one, its error is an *fs.PathError naming d, matching errNotDir, as Resolve's
-// answer for a path through a file; any other failed look's error is returned.
-func aFolder(d string, look func(string) (fs.FileInfo, error)) (bool, error) {
+// innerFolders refuses, in d, a folder, the first folder of name's path, from the top, that is there
+// and is no folder, by aFolder's error; it is nil at the first that is not there, or when each is a
+// folder.
+func innerFolders(d, name string, look func(string) (fs.FileInfo, error)) error {
+	var inner []string
+	for p := filepath.Dir(name); p != "."; p = filepath.Dir(p) {
+		inner = append(inner, p)
+	}
+	for _, p := range slices.Backward(inner) {
+		ok, err := aFolder(filepath.Join(d, p), "in the marker's path", look)
+		if err != nil || !ok {
+			return err
+		}
+	}
+	return nil
+}
+
+// aFolder is whether d, a name whose look below it failed through a name that may not be a folder,
+// is a folder or a link to one (true), or is not there or lies below a name that is not a folder
+// (false). When d is there and is no folder, a file or a link to one, its error is an
+// *fs.PathError naming d, saying it is so where, matching errNotDir, as Resolve's answer for a path
+// through a file; any other failed look's error is returned.
+func aFolder(d, where string, look func(string) (fs.FileInfo, error)) (bool, error) {
 	fi, err := look(d)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) || throughName(err) {
@@ -109,7 +136,7 @@ func aFolder(d string, look func(string) (fs.FileInfo, error)) (bool, error) {
 	if err == nil && fi.IsDir() {
 		return true, nil
 	}
-	return false, &fs.PathError{Op: "nearest", Path: d, Err: fmt.Errorf("it is on the way to the start and is not a folder: %w", errNotDir)}
+	return false, &fs.PathError{Op: "nearest", Path: d, Err: fmt.Errorf("it is %s and is not a folder: %w", where, errNotDir)}
 }
 
 // upTo cuts walk, start's folders from it up, after top, or refuses top as not among them.

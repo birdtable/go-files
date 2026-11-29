@@ -45,14 +45,13 @@ func TestNearestAnswersTheNearestFolderThatHoldsTheMarker(t *testing.T) {
 	a, b := filepath.Join(tmp, "a"), filepath.Join(tmp, "a", "b")
 	put(t, filepath.Join(start, "here"), filepath.Join(a, "two-up"), filepath.Join(tmp, "at-top"),
 		filepath.Join(b, ".app", "pin.yaml"), filepath.Join(b, "near"), filepath.Join(tmp, "near"),
-		filepath.Join(start, "f"), filepath.Join(a, "f", "x"))
+		filepath.Join(b, ".app", "pin.yaml"), filepath.Join(b, "near"), filepath.Join(tmp, "near"))
 	rows := []struct{ marker, top, want, why string }{
 		{"here", "", start, "the marker at the start"},
 		{"two-up", "", a, "the marker two folders up"},
 		{"at-top", tmp, tmp, "the marker at the top"},
 		{".app/pin.yaml", "", b, "a marker of two names"},
 		{"near", "", b, "a nearer marker, over a farther one"},
-		{"f/x", "", a, "past a folder whose marker's inner name is a file"},
 		{"two-up", filepath.Join(tmp, "a", "..", "a"), a, "a top written unclean"},
 	}
 	for _, r := range rows {
@@ -258,22 +257,43 @@ func TestNearestStopsAtAFileOnTheWayToTheStart(t *testing.T) {
 	}
 }
 
-// What it costs when this fails: a link to a folder on the way to the start, or a marker whose
-// inner name is a file, is taken for a file on the way, and the walk stops short of the marker.
-func TestNearestWalksPastALinkToAFolderAndAsksAFolderAtMostOnce(t *testing.T) {
+// What it costs when this fails: a folder whose marker's path is blocked by a file, a broken
+// marker, is walked past, and a marker above it, a parent's or one another account planted, is
+// taken for it, on one system and not another.
+func TestNearestStopsAtAFileInTheMarkersPath(t *testing.T) {
 	t.Parallel()
 	tmp, start := nearestTree(t)
 	a := filepath.Join(tmp, "a")
 	toA := filepath.Join(tmp, "to-a")
-	put(t, filepath.Join(a, "f"), filepath.Join(tmp, "f", "x"))
+	put(t, filepath.Join(start, "f"), filepath.Join(start, "g", "h"), filepath.Join(a, "k"),
+		filepath.Join(tmp, "f", "x"), filepath.Join(tmp, "g", "h", "x"), filepath.Join(tmp, "k", "x"),
+		filepath.Join(tmp, "l", "x"))
+	plantLink(t, filepath.Join(start, "f"), filepath.Join(start, "l"))
 	plantLink(t, a, toA)
-	if got, err := confine.Nearest(toA, "f/x", tmp); err != nil || got != tmp {
-		t.Errorf("from a link to a folder whose marker's inner name is a file: %q, %v, want %q", got, err, tmp)
+	rows := []struct{ start, marker, at, why string }{
+		{start, "f/x", filepath.Join(start, "f"), "the marker's folder a file, at the start"},
+		{start, "g/h/x", filepath.Join(start, "g", "h"), "the marker's inner folder a file, below a folder"},
+		{start, "l/x", filepath.Join(start, "l"), "the marker's folder a link to a file"},
+		{start, "k/x", filepath.Join(a, "k"), "the marker's folder a file, two folders up"},
+		{toA, "k/x", filepath.Join(toA, "k"), "the marker's folder a file, in a link to a folder, which is walked through"},
 	}
+	for _, r := range rows {
+		got, err := confine.Nearest(r.start, r.marker, tmp)
+		var pe *fs.PathError
+		if !errors.Is(err, syscall.ENOTDIR) || errors.Is(err, fs.ErrNotExist) || !errors.As(err, &pe) || pe.Path != r.at || got != "" {
+			t.Errorf("%s: Nearest(%q, %q) = %q, %v, want a PathError naming %s, matching syscall.ENOTDIR and not fs.ErrNotExist", r.why, r.start, r.marker, got, err, r.at)
+		}
+	}
+}
 
+// What it costs when this fails: a walk with no marker asks every folder twice, the cost of the
+// file checks paid where no file is on the way.
+func TestNearestAsksAFolderOfTheWalkItselfAtMostOnce(t *testing.T) {
+	t.Parallel()
+	tmp, start := nearestTree(t)
 	var folders []string
 	_, err := confine.NearestLooked(start, ".app/pin.yaml", tmp, func(p string) (fs.FileInfo, error) {
-		if filepath.Base(p) != "pin.yaml" {
+		if b := filepath.Base(p); b != "pin.yaml" && b != ".app" {
 			folders = append(folders, p)
 		}
 		return os.Lstat(p)
