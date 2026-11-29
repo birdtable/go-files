@@ -150,6 +150,24 @@ func TestBelowRefusesANoIndexVolume(t *testing.T) { //nolint:paralleltest // ser
 	wantNoIndex(t, err, "Below (indexAtPath)")
 }
 
+// ResolveVia refuses a folder on a volume with no index before it hands that folder out, so the
+// caller is never handed an info os.SameFile cannot tell from another's; the answer's own check at
+// the end refuses the volume too, so the row requires that nothing was handed out first.
+func TestResolveViaRefusesANoIndexFolderBeforeHandingItOut(t *testing.T) { //nolint:paralleltest // serial: SeamNoIndex moves shared state in internal/fileid
+	// serial: SeamNoIndex moves shared state in internal/fileid
+	path := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	handed := 0
+	defer fileid.SeamNoIndex()()
+	_, err := ResolveVia(path, func(string, fs.FileInfo) error { handed++; return nil })
+	wantNoIndex(t, err, "ResolveVia (indexAtPath)")
+	if handed != 0 {
+		t.Errorf("ResolveVia on a volume that gives a file no index handed out %d folders, want none", handed)
+	}
+}
+
 func TestResolveCheckedRefusesANoIndexVolume(t *testing.T) { //nolint:paralleltest // serial: SeamNoIndex moves shared state in internal/fileid
 	// serial: SeamNoIndex moves shared state in internal/fileid
 	path := filepath.Join(t.TempDir(), "f")

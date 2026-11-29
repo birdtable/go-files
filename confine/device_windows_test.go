@@ -399,7 +399,7 @@ func TestAFolderTheWalkPassedTurnedToAPipeIsNoFileToResolve(t *testing.T) {
 		t.Fatalf("the control: Resolve of %s before the swap: rest %v, %v, and want its last name not there", path, rest, err)
 	}
 	swapped := false
-	got, rest, err := resolveSwapped(path, func(next string) {
+	got, rest, err := resolveSwapped(path, nil, func(next string) {
 		if swapped || !strings.HasSuffix(next, `\a\`+name) {
 			return
 		}

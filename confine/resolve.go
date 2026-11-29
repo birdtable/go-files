@@ -86,6 +86,60 @@ func Resolve(path string) (string, error) {
 	return joinNames(done, rest), nil
 }
 
+// ResolveVia is Resolve, with folder called at each folder the walk looks in, once each, in the
+// order the walk reaches them: the top of the volume and each folder below it, each link's or
+// junction's own folder, each folder a target leads to and each a .. returns to, and last the answer
+// where it is a folder. It is not called for the answer where it is any other file or is missing.
+// name is the folder as the walk spells it, with no link in it, and info is os.Stat's look at it
+// when the walk reached it, read from a handle on Windows, so os.SameFile compares info with a later
+// look by its file ID and opens nothing by name. A folder reached a second time, by any spelling, is
+// not handed out again. A non-nil error from folder ends the walk, and ResolveVia answers that error
+// as it is; nothing past that folder is looked at. Every refusal of Resolve's holds, and the system's
+// own look at path still runs after the last folder, so a caller takes only an answer that comes
+// back with a nil error. On a Windows volume whose 64-bit file index reads zero or all-ones, a
+// folder is refused with ErrNoFileIndex, as Below refuses one, since os.SameFile cannot tell it
+// apart from another.
+//
+// A folder handed out is a name read then: it may be renamed or replaced after the walk passes it,
+// and nothing here sees that. A caller that holds the folders, to refuse a path that passed through
+// a tree another account or a commit can change, opens each name and compares the open folder's
+// Stat with info by os.SameFile, or judges each name with trust.Path.
+func ResolveVia(path string, folder func(name string, info fs.FileInfo) error) (string, error) {
+	h := &handOut{path: path, hand: folder}
+	done, rest, err := resolveSwapped(path, h.passed, func(string) {}, func() {})
+	if err != nil {
+		return "", err
+	}
+	return joinNames(done, rest), nil
+}
+
+// handOut hands each folder the walk of path looks in to hand, once, with os.Stat's look at it.
+type handOut struct {
+	path   string
+	hand   func(string, fs.FileInfo) error
+	handed []fs.FileInfo
+}
+
+// passed hands folder out where it is a folder not handed out before. Its file index is held to
+// the look first, so a folder on a volume with no index is refused before any compare by file ID.
+func (h *handOut) passed(folder string) error {
+	fi, err := sysStat(folder)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return nil
+	}
+	if err := indexAtPath(folder, fi, folder, movedResolve(h.path)); err != nil {
+		return err
+	}
+	if slices.ContainsFunc(h.handed, func(o fs.FileInfo) bool { return os.SameFile(o, fi) }) {
+		return nil
+	}
+	h.handed = append(h.handed, fi)
+	return h.hand(folder, fi)
+}
+
 // Below answers the name of path in folder, in this system's form, as a root takes it, and "." for
 // folder itself. path is resolved as Resolve resolves it, then each folder of the answer, from the
 // last up to the top of its volume, is compared with folder by file ID, as os.SameFile compares them,
@@ -144,13 +198,14 @@ func Below(folder, path string) (string, error) {
 // runs between the two, so a test of this package swaps a link there. Where the walk found nothing
 // at its end, any answer of the system's but fs.ErrNotExist is refused as changed.
 func resolveChecked(path string, walked func()) (string, []string, error) {
-	return resolveSwapped(path, func(string) {}, walked)
+	return resolveSwapped(path, nil, func(string) {}, walked)
 }
 
 // resolveSwapped is resolveChecked with looking run before each of the walk's looks, with the
-// name it looks at, so a test of this package changes a folder the walk has passed.
-func resolveSwapped(path string, looking func(string), walked func()) (string, []string, error) {
-	done, rest, err := resolveWalk(path, looking)
+// name it looks at, so a test of this package changes a folder the walk has passed, and passed,
+// where not nil, as resolveWalk runs it.
+func resolveSwapped(path string, passed func(string) error, looking func(string), walked func()) (string, []string, error) {
+	done, rest, err := resolveWalk(path, passed, looking)
 	if err != nil {
 		return "", nil, err
 	}
@@ -204,10 +259,12 @@ func absTaken(path string) (string, error) {
 
 // resolve walks path one name at a time and answers the part that exists, with no link left in
 // it, and the names below it that do not exist, in order.
-func resolve(path string) (string, []string, error) { return resolveWalk(path, func(string) {}) }
+func resolve(path string) (string, []string, error) { return resolveWalk(path, nil, func(string) {}) }
 
-// resolveWalk is resolve, with looking run before each look, with the name it looks at.
-func resolveWalk(path string, looking func(string)) (string, []string, error) {
+// resolveWalk is resolve, with looking run before each look, with the name it looks at, and
+// passed, where not nil, run with the folder of each look before it and with the answer at the end
+// where every name exists; an error from passed ends the walk.
+func resolveWalk(path string, passed func(string) error, looking func(string)) (string, []string, error) {
 	taken, err := absTaken(path)
 	if err != nil {
 		return "", nil, err
@@ -223,6 +280,11 @@ func resolveWalk(path string, looking func(string)) (string, []string, error) {
 			continue
 		}
 		next := child(done, name)
+		if passed != nil {
+			if err := passed(done); err != nil {
+				return "", nil, err
+			}
+		}
 		looking(next)
 		fi, err := sysLstat(next)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -250,6 +312,11 @@ func resolveWalk(path string, looking func(string)) (string, []string, error) {
 			return "", nil, &fs.PathError{Op: opResolve, Path: path, Err: ErrLoop}
 		}
 		if done, todo, err = hop(done, next, target, todo); err != nil {
+			return "", nil, err
+		}
+	}
+	if passed != nil {
+		if err := passed(done); err != nil {
 			return "", nil, err
 		}
 	}
