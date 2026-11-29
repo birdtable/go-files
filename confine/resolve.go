@@ -198,12 +198,15 @@ func Below(folder, path string) (string, error) {
 // runs between the two, so a test of this package swaps a link there. Where the walk found nothing
 // at its end, any answer of the system's but fs.ErrNotExist is refused as changed.
 func resolveChecked(path string, walked func()) (string, []string, error) {
-	return resolveSwapped(path, nil, func(string) {}, walked)
+	return resolveSwapped(path, passNone, func(string) {}, walked)
 }
 
+// passNone is the passed of a walk that hands out no folder.
+func passNone(string) error { return nil }
+
 // resolveSwapped is resolveChecked with looking run before each of the walk's looks, with the
-// name it looks at, so a test of this package changes a folder the walk has passed, and passed,
-// where not nil, as resolveWalk runs it.
+// name it looks at, so a test of this package changes a folder the walk has passed, and passed
+// run as resolveWalk runs it.
 func resolveSwapped(path string, passed func(string) error, looking func(string), walked func()) (string, []string, error) {
 	done, rest, err := resolveWalk(path, passed, looking)
 	if err != nil {
@@ -259,11 +262,13 @@ func absTaken(path string) (string, error) {
 
 // resolve walks path one name at a time and answers the part that exists, with no link left in
 // it, and the names below it that do not exist, in order.
-func resolve(path string) (string, []string, error) { return resolveWalk(path, nil, func(string) {}) }
+func resolve(path string) (string, []string, error) {
+	return resolveWalk(path, passNone, func(string) {})
+}
 
 // resolveWalk is resolve, with looking run before each look, with the name it looks at, and
-// passed, where not nil, run with the folder of each look before it and with the answer at the end
-// where every name exists; an error from passed ends the walk.
+// passed run with the folder of each look before it and with the answer at the end where every
+// name exists; an error from passed ends the walk.
 func resolveWalk(path string, passed func(string) error, looking func(string)) (string, []string, error) {
 	taken, err := absTaken(path)
 	if err != nil {
@@ -280,10 +285,8 @@ func resolveWalk(path string, passed func(string) error, looking func(string)) (
 			continue
 		}
 		next := child(done, name)
-		if passed != nil {
-			if err := passed(done); err != nil {
-				return "", nil, err
-			}
+		if err := passed(done); err != nil {
+			return "", nil, err
 		}
 		looking(next)
 		fi, err := sysLstat(next)
@@ -300,27 +303,31 @@ func resolveWalk(path string, passed func(string) error, looking func(string)) (
 			done = next
 			continue
 		}
-		target, follow, err := readLink(next, fi)
-		switch {
-		case err != nil:
-			return "", nil, err
-		case !follow:
-			done = next
-			continue
-		}
-		if hops++; hops > maxHops {
-			return "", nil, &fs.PathError{Op: opResolve, Path: path, Err: ErrLoop}
-		}
-		if done, todo, err = hop(done, next, target, todo); err != nil {
+		if done, todo, err = through(path, done, next, fi, todo, &hops); err != nil {
 			return "", nil, err
 		}
 	}
-	if passed != nil {
-		if err := passed(done); err != nil {
-			return "", nil, err
-		}
+	if err := passed(done); err != nil {
+		return "", nil, err
 	}
 	return done, nil, nil
+}
+
+// through is where the walk of path is after next, a link, a junction or another reparse point in
+// the folder done, with todo the names still to walk: at next where it is kept as a folder, as a
+// whole volume's mount point is, and else where its target leads, one more of hops.
+func through(path, done, next string, fi fs.FileInfo, todo []string, hops *int) (string, []string, error) {
+	target, follow, err := readLink(next, fi)
+	switch {
+	case err != nil:
+		return "", nil, err
+	case !follow:
+		return next, todo, nil
+	}
+	if *hops++; *hops > maxHops {
+		return "", nil, &fs.PathError{Op: opResolve, Path: path, Err: ErrLoop}
+	}
+	return hop(done, next, target, todo)
 }
 
 // dots is where the walk is after name, a . or a .., in the folder done.
