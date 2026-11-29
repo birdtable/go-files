@@ -1724,3 +1724,44 @@ func TestThePrePushHookIsCommittedExecutable(t *testing.T) {
 		t.Fatalf("git holds hooks/pre-push as %q, and want mode 100755, so a clone runs it at a push:\n%s", mode, out)
 	}
 }
+
+// TestTheHooksFolderHoldsPrePushAlone fails when the hooks folder holds anything but pre-push, in
+// git or on disk. `task hooks` sets core.hooksPath to that folder, so git runs every hook the
+// checked-out tree has there: a branch that adds hooks/post-checkout, post-merge, post-rewrite or
+// pre-commit would run its code when it is checked out, merged or rebased, in any clone where
+// `task hooks` ran. CI runs this test, so a pull request that adds such a file is red there before
+// anyone checks it out. Where git reads no repository here, a tree from the module cache or a
+// tarball, git holds nothing and only the folder is read.
+func TestTheHooksFolderHoldsPrePushAlone(t *testing.T) {
+	t.Parallel()
+	entries, err := os.ReadDir("hooks")
+	if err != nil {
+		t.Fatalf("read the hooks folder: %v", err)
+	}
+	var onDisk []string
+	for _, e := range entries {
+		onDisk = append(onDisk, e.Name())
+	}
+	if len(onDisk) != 1 || onDisk[0] != "pre-push" {
+		t.Errorf("the hooks folder holds %q, and want pre-push alone: git runs every hook there, as the tree has it", onDisk)
+	}
+	repo := exec.CommandContext(t.Context(), "git", "rev-parse", "--git-dir")
+	isolate(repo)
+	if out, err := repo.CombinedOutput(); err != nil {
+		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+			t.Logf("git reads no repository here, so it holds no hook: %s", bytes.TrimSpace(out))
+			return
+		}
+		t.Fatalf("git rev-parse --git-dir: %v", err)
+	}
+	ls := exec.CommandContext(t.Context(), "git", "ls-files", "-z", "--", "hooks")
+	isolate(ls)
+	out, err := ls.Output()
+	if err != nil {
+		t.Fatalf("git ls-files -z -- hooks: %v", err)
+	}
+	held := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+	if len(held) != 1 || held[0] != "hooks/pre-push" {
+		t.Errorf("git holds %q in the hooks folder, and want hooks/pre-push alone: git runs every hook there, as the tree has it", held)
+	}
+}

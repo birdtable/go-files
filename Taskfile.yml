@@ -561,6 +561,7 @@ tasks:
     desc: run the committed hooks folder's pre-push at each push, once per clone
     # core.hooksPath names the tree's hooks folder, so git runs hooks/pre-push as committed, and a
     # changed hook runs at the next push with nothing copied. A hook a copy left in .git/hooks is
-    # left there: with core.hooksPath set, git reads that folder no more.
+    # left there: with core.hooksPath set, git reads that folder no more. git runs every hook the
+    # checked-out tree has in hooks, so TestTheHooksFolderHoldsPrePushAlone holds it to pre-push.
     cmds:
       - git config core.hooksPath hooks
