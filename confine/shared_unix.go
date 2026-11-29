@@ -70,5 +70,6 @@ func retried(op func() error) error { return op() }
 // heldPast is err: a removal here is never refused for a file held open.
 func heldPast(err error) error { return err }
 
-// deletePending is false: a name removed here is gone at once, however it is held.
-func deletePending(*os.Root, string, error) bool { return false }
+// deniedGone is false: a name removed here is gone at once, however it is held, and a denial is
+// never a name's going.
+func deniedGone(*os.Root, string, error) bool { return false }

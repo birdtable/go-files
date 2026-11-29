@@ -107,12 +107,14 @@ func heldPast(err error) error {
 	return err
 }
 
-// deletePending is whether err, a denial at part in dir, is part's being delete-pending: removed by
-// another process that still holds it open, its name kept until that handle closes. Both answer
-// one Win32 denial, so part is opened again by dir's handle, following no reparse point, for its
-// attributes alone and sharing all, and only the open's STATUS_DELETE_PENDING is that. An open
-// that passes, or is refused any other way, leaves err the refusal it is.
-func deletePending(dir *os.Root, part string, err error) bool {
+// deniedGone is whether err, a denial at part in dir, is part's going: delete-pending, removed by
+// another process that still holds it open, its name kept until that handle closes, or gone since,
+// that handle closed. A delete-pending name answers the one Win32 denial every other refusal of
+// access does, so part is opened again by dir's handle, following no reparse point, for its
+// attributes alone and sharing all, and only the open's STATUS_DELETE_PENDING or
+// STATUS_OBJECT_NAME_NOT_FOUND is that: nothing is at the name now. An open that passes, or is
+// refused any other way, leaves err the refusal it is, as does a dir that cannot be opened again.
+func deniedGone(dir *os.Root, part string, err error) bool {
 	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		return false
 	}
@@ -127,5 +129,5 @@ func deletePending(dir *os.Root, part string, err error) bool {
 		windows.CloseHandle(h) //nolint:errcheck,gosec // opened for its status alone
 		return false
 	}
-	return errors.Is(err, windows.STATUS_DELETE_PENDING)
+	return errors.Is(err, windows.STATUS_DELETE_PENDING) || errors.Is(err, windows.STATUS_OBJECT_NAME_NOT_FOUND)
 }

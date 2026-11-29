@@ -53,7 +53,8 @@ func remove(root *os.Root, name string, reached func(step string)) (err error) {
 // looked at, or nothing is there when it is looked at once more by its name. A name that is not
 // there, or that another process removes during the walk, counts as removed, as os.RemoveAll
 // counts it; on Windows so does a name another process removed and still holds open, which is
-// delete-pending, as goneAt tells it apart from every other denial. Each name is removed as Remove
+// delete-pending, and one gone by the time its denial is looked into, as goneAt tells them apart
+// from every other denial. Each name is removed as Remove
 // removes one, so on Windows each has its own window.
 // The first error ends it and is returned, and what was removed before it stays removed.
 func RemoveAll(root *os.Root, name string) error {
@@ -194,9 +195,9 @@ func lookedAgain(dir *os.Root, part string, err error) (gone bool, _ error) {
 }
 
 // goneAt is whether err, from a look at part in dir or its remove, says nothing is there: not
-// there, or on Windows delete-pending, as deletePending tells it from every other denial.
+// there, or on Windows a denial of a name going, as deniedGone tells it from every other denial.
 func goneAt(dir *os.Root, part string, err error) bool {
-	return errors.Is(err, fs.ErrNotExist) || deletePending(dir, part, err)
+	return errors.Is(err, fs.ErrNotExist) || deniedGone(dir, part, err)
 }
 
 // ownerBits gives the folder part in dir, which look found, its owner's write bit when owner owns
