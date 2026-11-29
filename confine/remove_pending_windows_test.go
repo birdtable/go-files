@@ -171,28 +171,28 @@ func TestOnWindowsRemoveAllKeepsADenialThatIsNotDeletePendingARefusal(t *testing
 // for the whole window, or one put in another's place is taken for it.
 func TestOnWindowsNothingLiveIsWhetherAFolderRefusedAsNotEmptyMayYetEmpty(t *testing.T) {
 	t.Parallel()
-	file := func(t *testing.T, path string) { must(t, os.WriteFile(path, []byte("f"), 0o644)) }
+	file := func(path string) { must(t, os.WriteFile(path, []byte("f"), 0o644)) }
 	for _, c := range []struct {
 		name          string
-		before, after func(t *testing.T, d string)
+		before, after func(d string)
 		want          bool
 	}{
-		{"a live name alone", func(t *testing.T, d string) { file(t, filepath.Join(d, "live.txt")) }, nil, false},
-		{"a live name beside a delete-pending one", func(t *testing.T, d string) {
-			file(t, filepath.Join(d, "live.txt"))
-			file(t, filepath.Join(d, "c.txt"))
+		{"a live name alone", func(d string) { file(filepath.Join(d, "live.txt")) }, nil, false},
+		{"a live name beside a delete-pending one", func(d string) {
+			file(filepath.Join(d, "live.txt"))
+			file(filepath.Join(d, "c.txt"))
 			pending(t, filepath.Join(d, "c.txt"))
 		}, nil, false},
-		{"delete-pending names only", func(t *testing.T, d string) {
+		{"delete-pending names only", func(d string) {
 			for _, n := range []string{"a.txt", "b.txt"} {
-				file(t, filepath.Join(d, n))
+				file(filepath.Join(d, n))
 				pending(t, filepath.Join(d, n))
 			}
 		}, nil, true},
 		{"no name", nil, nil, true},
-		{"a folder gone since its look", nil, func(t *testing.T, d string) { must(t, os.Remove(d)) }, true},
-		{"a folder delete-pending since its look", nil, func(t *testing.T, d string) { pending(t, d) }, true},
-		{"another folder at its name since its look", nil, func(t *testing.T, d string) {
+		{"a folder gone since its look", nil, func(d string) { must(t, os.Remove(d)) }, true},
+		{"a folder delete-pending since its look", nil, func(d string) { pending(t, d) }, true},
+		{"another folder at its name since its look", nil, func(d string) {
 			must(t, os.Rename(d, d+"-aside"))
 			must(t, os.Mkdir(d, 0o755))
 		}, false},
@@ -201,13 +201,13 @@ func TestOnWindowsNothingLiveIsWhetherAFolderRefusedAsNotEmptyMayYetEmpty(t *tes
 		d := filepath.Join(dir, "d")
 		must(t, os.Mkdir(d, 0o755))
 		if c.before != nil {
-			c.before(t, d)
+			c.before(d)
 		}
 		root := rootAt(t, dir)
 		look, err := root.Lstat("d")
 		must(t, err)
 		if c.after != nil {
-			c.after(t, d)
+			c.after(d)
 		}
 		if got := nothingLive(root, "d", look, "d"); got != c.want {
 			t.Errorf("nothingLive of a folder holding %s: %v, and want %v", c.name, got, c.want)
