@@ -96,21 +96,25 @@ func newFolder(cur *os.Root, part string, _ fs.FileMode, k kind, listless bool) 
 func flushRoot(*os.Root) error { return nil }
 
 // retried is op, tried again for about 600 ms while another process holds the file (winapi.Retried),
-// and while it is a folder's removal refused as not empty and pendingLeft holds: a folder whose
-// names are all delete-pending is not empty to Windows until each one's last handle closes.
-func retried(op func() error, pendingLeft func() bool) error {
+// and while it is a folder's removal refused as not empty and emptying holds: a folder whose
+// names left are all delete-pending is not empty to Windows until each one's last handle closes.
+func retried(op func() error, emptying func() bool) error {
 	return winapi.RetriedOn(op, func(err error) bool {
-		return (errors.Is(err, windows.ERROR_DIR_NOT_EMPTY) || errors.Is(err, windows.STATUS_DIRECTORY_NOT_EMPTY)) && pendingLeft()
+		return (errors.Is(err, windows.ERROR_DIR_NOT_EMPTY) || errors.Is(err, windows.STATUS_DIRECTORY_NOT_EMPTY)) && emptying()
 	})
 }
 
-// pendingOnly is whether the folder part in dir, opened by next, which refuses it unless it is the
-// folder look found, holds names, and every one is delete-pending or gone (going). A folder that
-// holds any other name, or that cannot be opened or read, is not.
-func pendingOnly(dir *os.Root, part string, look fs.FileInfo, at string) bool {
+// nothingLive is whether the folder part in dir holds no name but ones going (going), so that a
+// removal refused as not empty may pass once their handles close: opened by next, which refuses
+// it unless it is the folder look found, it lists no names, or only names delete-pending or gone.
+// A folder gone, or going itself, by a look again at part (goneAt), is too: its removal tried
+// again answers it gone. One that holds any other name, another folder at part, or a folder that
+// cannot be read, is not.
+func nothingLive(dir *os.Root, part string, look fs.FileInfo, at string) bool {
 	sub, err := next(dir, part, look, at)
 	if err != nil {
-		return false
+		_, err = dir.Lstat(part)
+		return goneAt(dir, part, err)
 	}
 	defer sub.Close() //nolint:errcheck // read only; nothing is written through it
 	d, err := sub.Open(".")
@@ -119,7 +123,7 @@ func pendingOnly(dir *os.Root, part string, look fs.FileInfo, at string) bool {
 	}
 	defer d.Close() //nolint:errcheck // read only; nothing is written through it
 	names, err := d.Readdirnames(-1)
-	if err != nil || len(names) == 0 {
+	if err != nil {
 		return false
 	}
 	for _, n := range names {

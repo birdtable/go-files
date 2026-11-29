@@ -68,8 +68,8 @@ func flushRoot(r *os.Root) error {
 // a folder is empty once the names in it are removed.
 func retried(op func() error, _ func() bool) error { return op() }
 
-// pendingOnly is false: a name removed here is gone at once, however it is held.
-func pendingOnly(*os.Root, string, fs.FileInfo, string) bool { return false }
+// nothingLive is false: a name removed here is gone at once, however it is held.
+func nothingLive(*os.Root, string, fs.FileInfo, string) bool { return false }
 
 // heldPast is err: a removal here is never refused for a file held open.
 func heldPast(err error) error { return err }
