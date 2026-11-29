@@ -306,14 +306,25 @@ func absClean(path string) error {
 	return nil
 }
 
-// notDevice refuses path, under op, before anything opens it, where Windows reads it as a device or a
-// pipe (fileid.DevicePath) or on a host's pipes share (pipesShare), with an *fs.PathError matching
-// fs.ErrInvalid and ErrOutside. Any other UNC path is not refused. Elsewhere it refuses nothing.
+// notDevice refuses path, under op, before anything opens it, where deviceWhy says why, with an
+// *fs.PathError matching fs.ErrInvalid and ErrOutside. Any other UNC path is not refused.
 func notDevice(op, path string) error {
-	if fileid.DevicePath(path) || pipesShare(path) {
-		return &fs.PathError{Op: op, Path: path, Err: fmt.Errorf("it names a device or a pipe, or a path on a host's pipes share, not a path on a drive or a volume: %w", errors.Join(fs.ErrInvalid, ErrOutside))}
+	if why := deviceWhy(path); why != "" {
+		return &fs.PathError{Op: op, Path: path, Err: fmt.Errorf("it %s, not a path on a drive or a volume: %w", why, errors.Join(fs.ErrInvalid, ErrOutside))}
 	}
 	return nil
+}
+
+// deviceWhy says why Windows reads path as no path on a drive or a volume, on a host's pipes share
+// (pipesShare) or as a device or a pipe (fileid.DevicePath), or "": always "" elsewhere.
+func deviceWhy(path string) string {
+	switch {
+	case pipesShare(path):
+		return "is on a host's pipes share"
+	case fileid.DevicePath(path):
+		return "names a device or a pipe"
+	}
+	return ""
 }
 
 // topOf is the top of path's volume: its volume name and one separator, "/" on Unix.
