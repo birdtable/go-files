@@ -14,6 +14,14 @@ import (
 // finalFoldersOnly is whether Final answers only a folder here, and refuses a file: Windows answers a file, one with a second name by the name it was opened by.
 const finalFoldersOnly = false
 
+// finalLinkRaceCalls is how many times the link, look and unlink race test calls Final. Each call
+// and each turn of the race costs more here than on Linux or macOS, most under -race, and at
+// finalRaceCalls the test ran confine past its 600 s package timeout on windows-latest
+// (https://github.com/birdtable/go-files/actions/runs/46212353209). A quarter of it fits with
+// room: on windows-latest under -race, "50000 calls under a race that ran 17822 times, in 1m27s"
+// (https://github.com/birdtable/go-files/actions/runs/46223901817).
+const finalLinkRaceCalls = finalRaceCalls / 4
+
 // finalShortName is path's 8.3 short name, or path itself where the volume makes none.
 func finalShortName(t *testing.T, path string) string {
 	t.Helper()
