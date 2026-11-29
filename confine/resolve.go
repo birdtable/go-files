@@ -306,14 +306,12 @@ func absClean(path string) error {
 	return nil
 }
 
-// notDevice refuses path, under op, where Windows reads it as a device or a pipe, not a path on a
-// drive or a volume: a \\.\ path, or a \\?\ one that names neither a drive nor a Volume{GUID}, as
-// fileid.DevicePath reads it, before anything opens it, with an *fs.PathError matching
-// fs.ErrInvalid and ErrOutside. A UNC path is not refused: it names a share, which an open connects
-// to, authenticating the caller to its host. Elsewhere it refuses nothing.
+// notDevice refuses path, under op, before anything opens it, where Windows reads it as a device or a
+// pipe (fileid.DevicePath) or on a host's pipes share (pipesShare), with an *fs.PathError matching
+// fs.ErrInvalid and ErrOutside. Any other UNC path is not refused. Elsewhere it refuses nothing.
 func notDevice(op, path string) error {
-	if fileid.DevicePath(path) {
-		return &fs.PathError{Op: op, Path: path, Err: fmt.Errorf("it names a device or a pipe, not a path on a drive or a volume: %w", errors.Join(fs.ErrInvalid, ErrOutside))}
+	if fileid.DevicePath(path) || pipesShare(path) {
+		return &fs.PathError{Op: op, Path: path, Err: fmt.Errorf("it names a device or a pipe, or a path on a host's pipes share, not a path on a drive or a volume: %w", errors.Join(fs.ErrInvalid, ErrOutside))}
 	}
 	return nil
 }

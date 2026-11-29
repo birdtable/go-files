@@ -4,7 +4,8 @@
 // file on Unix, and on Windows a LockFileEx lock of one byte past the end of any log, so a reader is
 // never refused a range. Its two system files hold the kernel's lock calls, as lock's two do: the
 // register path-lock row refuses them in every other file.
-// It imports the standard library, golang.org/x/sys and confine on Windows, and internal/fileid.
+// It imports the standard library, golang.org/x/sys, and confine and internal/winapi on Windows, and
+// internal/fileid.
 package loghold
 
 import (

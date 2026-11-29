@@ -284,7 +284,8 @@ linters:
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # internal/loghold is Append's open, refusals and hold, which write and filestest share. Its
         # Unix file takes the standard library and fileid; its Windows file x/sys for LockFileEx, and
-        # confine for the count of a file's names.
+        # confine for the count of a file's names, and internal/winapi for RootOnPipes, the check of a
+        # root on a host's pipes that write.Append asks, for filestest.HoldLog to ask it too.
         layer-loghold:
           files: ["**/internal/loghold/*.go", "!$test", "!**/internal/loghold/*_windows.go"]
           list-mode: strict
@@ -292,7 +293,7 @@ linters:
         layer-loghold-windows:
           files: ["**/internal/loghold/*_windows.go", "!$test"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/fileid$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/winapi$]
         layer-loghold-tests:
           files: ["**/internal/loghold/*_test.go"]
           list-mode: strict
