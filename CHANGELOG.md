@@ -3,6 +3,75 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.19.0 (2026-11-29)
+
+v0.19.0 adds `confine.Final` and `filestest.HoldLog`, hardens go-files on Windows against paths that name a device or a pipe, and removes, moves or changes no exported name.
+
+`confine.Final` answers the system's own name for the folder or file an absolute path opens, read from a handle open on it. Two spellings of one file answer the same name, so a record keyed by a path can be keyed by that answer. It answers on Linux and Windows, and on macOS for a folder on APFS alone. It refuses a name on a Windows share, and every path on any other system, matching `errors.ErrUnsupported`.
+
+`filestest.HoldLog` holds a log the way a `write.Append` in progress holds it, so a program's test can show that its own `Append` waits on a held log.
+
+On Windows, `trust`, `confine`, `appdirs`, `lock` and `write` refuse a path that names a device or a pipe before anything is opened, and `lock` and `write` refuse a path or a root on a host's pipes share, as `confine` does. Every open go-files makes with `CreateFile` asks for identification alone, so a pipe that a junction leads to can learn who the caller is but cannot act as it.
+
+The repository's tidy check no longer needs a release to hold a package the tree adds, and the release tier's budget on a Mac is 20 s.
+
+The full release checks, `task release`, ran on macOS at the tagged commit. On Linux, macOS and Windows, the test workflow ran at the tagged commit in CI: go vet, the tests with the race detector, lint, the API check and the vulnerability check. No full release checks ran on Linux or Windows for this release.
+
+### Added
+
+- `filestest.HoldLog(t, root, name)` holds the log at `name` beneath `root` as a `write.Append` in progress holds it, on macOS, Linux and Windows, until the release it answers is called or the test ends. A program's test can then show that its own `Append` waits on a held log and ends with its ctx's error.
+  - It is `Append`'s own hold, which `lock.Take` is not on Windows. `Append`'s open, refusals and hold moved from `write` into an internal package that both import; `Append` itself is unchanged.
+  - A log that is not there is made empty, as `write.File` makes a file. A link, a folder or anything else that is not a plain file, and a log with a second name, fail the test, saying the name.
+- `confine.Final(path)` answers the system's own name for the folder or file an absolute path opens, read from a handle open on it, so two spellings of one file answer the same bytes.
+  - **Linux** answers from the link `/proc/self/fd/<n>`, read with `readlinkat` from its own handle. That handle is opened by `openat2`, crossing no mount and following no magic link, beneath a `/proc` held to a procfs's root as `trust` reads `/proc`. A name this account may not read answers too, as it is opened with `O_PATH`. In a folder that folds case, the answer is the spelling the name was first looked up by since it entered the kernel's cache, which may not be the stored one.
+  - **Windows** answers from `GetFinalPathNameByHandle` with `VOLUME_NAME_DOS`: the long name in its stored case, with its drive, for an 8.3 short name or another case. It drops the `\\?\` prefix only where the name is shorter than `MAX_PATH` and `GetFullPathName` gives it back unchanged, so a name ending in a dot or a space, a device's name and a long name keep it.
+    - A path that names a device or a pipe, not a path on a drive or a volume, is refused before anything is opened, matching `fs.ErrInvalid` and `ErrOutside`. The open asks for identification alone, and a pipe or a device that a link on the way leads to is refused, matching `fs.ErrInvalid`.
+    - An answer on a share is refused, matching `errors.ErrUnsupported`: a UNC name, a remote volume and a mapped drive alike. A share answers by the host and the share it was reached by, so `C:\a` and `\\localhost\C$\a` are one folder with two answers, and its server decides what one folder is.
+  - **macOS** answers a folder alone, from `fcntl`'s `F_GETPATH`: its stored case, and its name through the firmlink for `/System/Volumes/Data`.
+    - It answers only where the folder's volume, and the volume of every folder of the answer up to `/`, is APFS. A name on or beneath any other volume (HFS+, msdos, exFAT, a network or FUSE volume) is refused, matching `errors.ErrUnsupported`. On HFS+ a folder may have a second name, as a Time Machine disk's folders do, and `F_GETPATH` answers whichever name was looked at last; msdos and exFAT answer the spelling a name was first looked up by, not the stored one; and a network or FUSE volume's server decides what one folder is.
+    - No volume type closes a volume whose bytes another account wrote and attached, such as a disk image or a removable disk, which may give a folder two names on APFS too. A caller judges such a volume with `trust.Path` first.
+    - Anything but a folder (a file, a link at the last name, a FIFO or a device) is refused by the open, which takes a folder alone, before anything is opened, matching `errors.ErrUnsupported`: a FIFO's waiting writer finds no reader, a device's open does not run, and a file's access is not asked. A file is refused because `F_GETPATH` answers whichever of its names any process looked at last. A part of the path that is no folder keeps the system's `ENOTDIR`, and a folder this account may not read is refused, matching `fs.ErrPermission`.
+  - **On every system:** every link before the last name is followed, and a link at the last name is not, so on Linux and Windows a link answers its own name. A file with a second name, by a hard link, answers on Linux and Windows the name it was opened by. A relative path is refused, matching `fs.ErrInvalid` and `ErrOutside`, and a name not there is `fs.ErrNotExist`. An answer that is no longer the file opened, by `os.SameFile`, is refused with `ErrChanged`, though on a Windows volume that gives no file index there is nothing to compare.
+  - **Where it cannot answer:** on any system but Linux, macOS and Windows, and wherever the call fails or answers no absolute path (on Linux: no `/proc`, a `/proc` that is not a procfs's root, a mount on the way to `/proc/self/fd/<n>` or on the link itself, or no `openat2`), it is an `*fs.PathError` matching `errors.ErrUnsupported`, never `fs.ErrNotExist`.
+  - **What it promises:** the answer is a key only for a path whose folders no other account or process renames while `Final` runs. A folder of the path renamed during the call and put back may have `Final` answer another name of what it opened, so a caller that cannot promise that judges the path with `trust.Path` first.
+
+### Changed
+
+- The repository's tidy check, in `task tidy` and in CI, tidies `tools/hatch.mod` alone, as the `go.mod` of an empty folder, and `tools/hatch.mod` holds hatch's own closure at the same versions. That file names a module of its own that requires the published go-files, so tidied over the whole tree it had to find each package the tree imports in that release, and a package the tree added was red until a release held it. The library is unchanged.
+- The release tier's budget on a Mac (`host: Darwin-arm64`) is 20 s, in place of 15 s: three runs of the release tier at v0.18.0 took 16 s to 19 s there, so 15 s would hold a green release red. The library is unchanged.
+
+### Security
+
+- Hardening on Windows: `trust`, `confine` and `appdirs` refuse a path that names a device or a pipe before anything is opened, matching `fs.ErrInvalid` (`trust`: `ErrNotPlain`). Such a path is `\\.\`, or a `\\?\` or `\??\` path that names neither a drive nor a `Volume{GUID}`.
+  - Every open go-files makes with `CreateFile`, and `internal/winapi`'s `OpenAt`, asks for identification alone (`SECURITY_SQOS_PRESENT` with `SECURITY_IDENTIFICATION`), so a pipe that a junction leads to can learn who the caller is but cannot act as it. `confine`'s `Resolve` walk looks and reads links by those opens, `trust`'s `MkdirPrivate` looks for the part of its folder that is there by them, and `Free` and `Volume` ask the system from a handle of their own.
+  - A UNC path is not refused: opening one connects to the named host and authenticates the caller to it, so a program that takes paths from another account refuses them itself.
+  - The lint keeps a raw `CreateFile` and a by-name `os` open out of the three packages' Windows code.
+- Hardening on Windows: `lock` and `write` refuse a path, a note or a root on a host's named pipes before any open beneath it, matching `fs.ErrInvalid`, as `confine` does.
+  - A path is refused by its name when it names a device or a pipe, or is on a host's pipes share (`IPC$` or `pipe`, in any UNC spelling, or a `\\?\GLOBALROOT\Device\Mup\` name).
+  - A root, or the folder of a path, is refused by its own handle (its final path, or its file type where the system reads none), so a junction to the pipes' folder is refused too.
+  - `lock`'s looks and opens by path, and the opens of the folder a lock file, a private folder or `appdirs`' temp folder is made in, ask for identification alone, and each make refuses a folder on a host's pipes.
+  - `confine`'s pipes share rule now reads a `GLOBALROOT` name, empty components, and a share name's trailing dots and spaces. `confine`'s documentation says how far a root on any other share is trusted: only as far as every account that may change a folder above it on the server.
+
+### API
+
+Against v0.18.0, no exported name is removed, moved or changed: the API check's breaks from v0.18.0 to v0.19.0 have no lines, alike on darwin, linux and windows.
+
+Added, each `experimental`: in `confine`, `Final`; in `filestest`, `HoldLog`.
+
+### Size
+
+Non-test Go lines outside `internal/` except `internal/winapi`, and outside `treesum/`, as `task size` counts them, go from 14,525 at v0.18.0 to 15,896, 1,371 more, which is the ceiling of 15,896. treesum is 548, unchanged, at its ceiling of 548.
+
+- `confine`: 4,488 to 5,162, 674 more: 502 in `Final`'s files (`final.go`, `final_rule.go`, and one for each of macOS, Linux, Windows and the other systems), the rest in the Windows device and pipe refusals.
+- `internal/winapi`: 659 to 991, 332 more, in the opens that ask for identification alone and the rule of a host's pipes share.
+- `appdirs` 1,545 to 1,684, 139 more; `lock` 753 to 855, 102 more; `trust` 4,450 to 4,543, 93 more: the same Windows hardening.
+- `filestest`: 236 to 291, 55 more, in `holdlog.go`.
+- `nowait`: 44 to 47, 3 more, in its doc.
+- `write`: 2,241 to 2,214, 27 fewer, as `Append`'s open, refusals and hold moved into the internal package `filestest` shares.
+- `splice`: unchanged.
+
+go-files v0.19.0 requires golang.org/x/sys v0.50.0, golang.org/x/text v0.44.0 and, for its tests alone, github.com/birdtable/go-testkit v0.3.1, as v0.18.0 did. go.mod is unchanged since v0.18.0.
+
 ## v0.18.0 (2026-11-26)
 
 v0.18.0 adds one function to `appdirs`, `Volume`, which answers what kind of volume holds a path, `Local`, `Network`, `FUSE`, `SyncPlaceholder` or `Unknown`, so a program that keeps a database or a lock file there can refuse a volume whose locks and fsync it may not trust; only `Local` reads as local, and an error and `Unknown` are separate answers. It adds one to `write`, `LogWriter`, an `io.Writer` over `Append` for `log/slog`'s handlers and other line loggers, which appends each whole line through `Append` and refuses a Write that does not end in a newline. Neither macOS's File Provider detection nor Windows' Cloud Files detection is yet proved on a real domain or sync root, and until the run of go-files#19 proves them, a caller should take `SyncPlaceholder` on macOS and Windows as best effort. `Local` says what the system mounts: a sync client that keeps a plain folder as whole files, and a network behind the block device, are not seen. The pre-push tier is now judged by its CPU time. No exported name is removed, moved or changed.
