@@ -12,7 +12,8 @@ import (
 // busy is a host whose image is held by the system's disk helpers until freeAt from the first
 // try, as diskarbitrationd holds a volume just used: every way before then answers "Resource
 // busy", and the first at or after it takes the image off. Its volume is mounted on mnt until
-// unmountAt, or never when that is 0, or from the start not at all when gone. Its clock moves only
+// unmountAt, or never when that is 0, or from the start not at all when gone. Once a way takes the
+// image off, its listing names the image for lag more, as hdiutil's can. Its clock moves only
 // in its waits, so what it records is a count of work at times it set, never the machine's.
 type busy struct {
 	t        *testing.T
@@ -26,6 +27,8 @@ type busy struct {
 	waits    int
 	holderOf string
 	freeOn   int
+	lag      time.Duration
+	offAt    time.Duration
 	waitErr  error
 }
 
@@ -57,13 +60,16 @@ func (b *busy) host() host {
 				b.t.Fatalf("a hundred tries, and still trying: the deadline does not end them")
 			}
 			if b.elapsed() >= b.freeAt || len(b.tries) == b.freeOn {
+				if !b.off {
+					b.offAt = b.elapsed()
+				}
 				b.off = true
 				return nil, nil
 			}
 			return []byte(way[0] + ": Resource busy"), errors.New("exit status 1")
 		},
 		disk: func() (string, error) {
-			if b.off {
+			if b.off && b.elapsed() >= b.offAt+b.lag {
 				return "", nil
 			}
 			return disk, nil
@@ -216,6 +222,52 @@ func TestEveryWayIsTriedOnceHoweverShortTheDeadline(t *testing.T) {
 	detach(got, b.host(), img, mnt, p)
 	if !slices.Equal(b.tries, seconds(0, 0, 0, 0)) || b.waits != 0 || len(got.errs) != 1 {
 		t.Errorf("tried at %v after %d waits, failing %q, and want each of the 4 ways once, with no wait, and one failure", b.tries, b.waits, got.errs)
+	}
+}
+
+// A way that passes and leaves the image named by the listing is looked at again after a wait of at
+// most the gap, however short the deadline, and an image off by then came off by that way: hdiutil's
+// listing can name an image for a while after its own detach has printed it ejected and exited 0.
+// Named still past the gap, the way counts as failed, and the next goes, so the wait is the gap's
+// at most for each way that passes.
+//
+// What it costs when this fails: trust's eject test fails on a loaded Mac for its cleanup, though
+// hdiutil printed the disk ejected and the image came off, and a push waits on a retry that says
+// nothing (go-files main 1fb0aef, its pre-push tier); or a listing that never lets go holds each
+// way that passes past the gap, and a red cleanup runs on past its deadline.
+func TestAWayThatPassesIsLookedAtAgainWhileTheListingLags(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		freeOn int
+		lag    time.Duration
+		tries  []time.Duration
+		waits  int
+		log    string
+		err    string
+	}{
+		{"the first way passes and is listed 1s more", 1, time.Second, seconds(0), 1, "", ""},
+		{"hdiutil passes after 3 tries failed and is listed 1s more", 4, time.Second, seconds(0, 0, 0, 0), 1, "came off by /usr/bin/hdiutil detach -force after 3 tries failed", ""},
+		{"the first way passes and is listed past the gap", 1, time.Hour, seconds(0, 3, 3, 3), 1, "", "/usr/sbin/diskutil eject force " + disk + ": it passed, and the image is still attached"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBusy(t, time.Hour)
+			b.freeOn, b.lag = c.freeOn, c.lag
+			p := Ejects()
+			p.Within = 0
+			got := &said{TB: t}
+			detach(got, b.host(), img, mnt, p)
+			if !slices.Equal(b.tries, c.tries) || b.waits != c.waits {
+				t.Errorf("tried at %v after %d waits, and want %v after %d", b.tries, b.waits, c.tries, c.waits)
+			}
+			if c.log == "" && len(got.logs) != 0 || c.log != "" && (len(got.logs) != 1 || !strings.Contains(got.logs[0], c.log)) {
+				t.Errorf("the log is %q, and want %q", got.logs, c.log)
+			}
+			if c.err == "" && len(got.errs) != 0 || c.err != "" && (len(got.errs) != 1 || !strings.Contains(got.errs[0], c.err)) {
+				t.Errorf("the test failed with %q, and want %q", got.errs, c.err)
+			}
+		})
 	}
 }
 
