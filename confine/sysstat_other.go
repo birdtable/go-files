@@ -3,6 +3,7 @@
 package confine
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 )
@@ -17,3 +18,7 @@ func sysLstat(path string) (fs.FileInfo, error) { return os.Lstat(path) }
 func openFolderPath(root string) (*os.File, error) {
 	return os.OpenFile(root, os.O_RDONLY|noWait, 0) //nolint:gosec // G304: Folds reads the folder its caller names, and asks this descriptor
 }
+
+// throughName is whether err, a look's, says a name on the path walked through is not a folder:
+// ENOTDIR, which no name that is only missing gives.
+func throughName(err error) bool { return errors.Is(err, errNotDir) }

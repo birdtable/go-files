@@ -27,7 +27,7 @@ go get github.com/birdtable/go-files@latest
 ```
 
 Then import the packages you need, such as `github.com/birdtable/go-files/write`. go-files needs
-Go 1.27.2 or later, and brings only two modules with it:
+Go 1.27.4 or later, and brings only two modules with it:
 
 - `golang.org/x/sys`, for the system calls the standard library does not offer, such as opening
   a file relative to a folder with no link followed, locking a file, renaming without replacing,

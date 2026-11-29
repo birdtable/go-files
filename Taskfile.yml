@@ -18,7 +18,7 @@
 # member also names a stamp, .task/pass/<member>-<go version>, in generates:: its first command
 # removes the stamp, its last writes it, and a member whose stamp is missing runs, whatever the
 # checksum says. The stamp is named by `go env GOVERSION`, so a member that passed under one Go runs
-# again under another, as go.mod's toolchain line is a minimum and a newer Go may run in its place.
+# again under another, as go.mod's go line is a minimum and a newer Go may run in its place.
 # vuln's stamp most of all: govulncheck's findings in the standard
 # library are the Go it runs under.
 # The members that read more than the tree never skip: test (whose packages go test's own cache may
@@ -237,7 +237,9 @@ tasks:
       # row's list; a row loosened, dropped or matching no file leaves its plant unreported, and this
       # is red. A code plant imports testkit, which no package's code may; a test
       # plant imports lib, which stands for any package of the module no row allows. The run is for
-      # windows, the one system that builds every plant, the _windows.go ones among them.
+      # windows, the one system that builds every plant, the _windows.go ones among them. The
+      # module-cycle row's plants import go-proc and go-run, each a stub module the scratch module
+      # requires by a replace, so the plants load with no network.
       - cmd: |
           bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint) || exit 1
           # task's own mktemp on Windows names a /tmp there is none of unless TMPDIR names the account's
@@ -290,8 +292,19 @@ tasks:
           gate/p.go gate golang.org/x/sys/cpu layer-no-row
           lock/build/p.go build golang.org/x/sys/cpu layer-no-row
           internal/other/p_test.go other $mod/lib layer-no-row
+          trust/cycle.go trust github.com/birdtable/go-proc/gitrun module-cycle
+          confine/cycle_test.go confine github.com/birdtable/go-run module-cycle
+          cycle_test.go gofiles_test github.com/birdtable/go-proc module-cycle
+          internal/imagetest/cycle.go imagetest github.com/birdtable/go-run module-cycle
           "
           mkdir -p "$work/lib" && printf 'package lib\n' >"$work/lib/stub.go" || exit 1
+          for m in go-proc go-run; do
+            mkdir -p "$work/stub/$m/gitrun" &&
+              printf 'module github.com/birdtable/%s\n\ngo 1.27.4\n' "$m" >"$work/stub/$m/go.mod" &&
+              printf 'package stub\n' >"$work/stub/$m/stub.go" &&
+              printf 'package gitrun\n' >"$work/stub/$m/gitrun/stub.go" &&
+              printf '\nrequire github.com/birdtable/%s v0.0.0\n\nreplace github.com/birdtable/%s => ./stub/%s\n' "$m" "$m" "$m" >>"$work/go.mod" || exit 1
+          done
           echo "$plants" | while read -r f pkg imp list; do
             [ -n "$f" ] || continue
             mkdir -p "$work/$(dirname "$f")" && printf 'package %s\n\nimport _ "%s"\n' "$pkg" "$imp" >"$work/$f" || exit 1
@@ -403,7 +416,7 @@ tasks:
         timeout: 2m
 
   size:
-    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 15,970, or treesum's of 548
+    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 16,055, or treesum's of 548
     sources: ["**/*.go", Taskfile.yml]
     generates: [".task/pass/size-{{.GOVERSION}}"]
     cmds:
@@ -545,10 +558,10 @@ tasks:
         timeout: 2m
 
   hooks:
-    desc: install the pre-push hook, once per clone
+    desc: run the committed hooks folder's pre-push at each push, once per clone
+    # core.hooksPath names the tree's hooks folder, so git runs hooks/pre-push as committed, and a
+    # changed hook runs at the next push with nothing copied. A hook a copy left in .git/hooks is
+    # left there: with core.hooksPath set, git reads that folder no more. git runs every hook the
+    # checked-out tree has in hooks, so TestTheHooksFolderHoldsPrePushAlone holds it to pre-push.
     cmds:
-      - cmd: |
-          hooks=$(git rev-parse --git-path hooks)
-          mkdir -p "$hooks"
-          cp hooks/pre-push "$hooks/pre-push"
-          chmod +x "$hooks/pre-push"
+      - git config core.hooksPath hooks

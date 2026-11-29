@@ -11,7 +11,9 @@ import (
 const (
 	opRemove = "remove"
 
-	stepLooked = "between the look at a folder and its open, to empty it"
+	stepLooked   = "between the look at a folder and its open, to empty it"
+	stepRemoving = "between the look at a name, and a folder's emptying, and its remove"
+	stepRefused  = "between a look refused and the look again that tells a name gone from a refusal"
 )
 
 // Remove removes name in root, a file, a link or an empty folder, with no link followed at any
@@ -42,15 +44,19 @@ func remove(root *os.Root, name string, reached func(step string)) (err error) {
 		return err
 	}
 	defer closing(in, &err)
-	return removeName(in, part, filepath.ToSlash(name))
+	return removeName(in, part, filepath.ToSlash(name), false)
 }
 
 // RemoveAll removes name in root and everything beneath it, under Remove's refusals of the name.
 // A link or junction met in the tree is removed as the link, never walked into. A folder in the
 // tree is opened as the walk opens one, and refused, matching ErrOutside, unless it is the folder
-// looked at. A name that is not there is nil, as os.RemoveAll answers. Each name is removed as
-// Remove removes one, so on Windows each has its own window. The first error ends it and is
-// returned, and what was removed before it stays removed.
+// looked at, or nothing is there when it is looked at once more by its name. A name that is not
+// there, or that another process removes during the walk, counts as removed, as os.RemoveAll
+// counts it; on Windows so does a name another process removed and still holds open, which is
+// delete-pending, and one gone by the time its denial is looked into, as goneAt tells them apart
+// from every other denial. Each name is removed as Remove
+// removes one, so on Windows each has its own window.
+// The first error ends it and is returned, and what was removed before it stays removed.
 func RemoveAll(root *os.Root, name string) error {
 	return removeAll(root, name, func(string) {}, noOwner)
 }
@@ -62,7 +68,8 @@ func RemoveAll(root *os.Root, name string) error {
 // folder without its owner's search or read bit keeps its mode and is the system's refusal, as
 // RemoveAll's is. A folder another account owns keeps its mode and is removed as RemoveAll removes
 // it. A link in the tree is never followed and never changed, and a folder swapped in is refused,
-// matching ErrOutside, before its mode is touched. On Windows it is RemoveAll, which removes a file
+// matching ErrOutside, before its mode is touched, unless nothing is there when it is looked at once
+// more, as RemoveAll says. On Windows it is RemoveAll, which removes a file
 // or folder with the read-only attribute already. The folder name is in is not changed, and the
 // first error ends it, leaving each folder given the bit before it with it.
 func RemoveAllOwned(root *os.Root, name string) error {
@@ -109,10 +116,11 @@ func folderOfName(root *os.Root, name string, reached func(step string)) (*os.Ro
 }
 
 // removeName removes part in dir, by os.Root's Remove, which follows no link at a last component;
-// on Windows it is tried again as Remove's doc says. A refusal is an *fs.PathError naming at.
-func removeName(dir *os.Root, part, at string) error {
+// on Windows it is tried again as Remove's doc says. A refusal is an *fs.PathError naming at, and
+// with goneOK a part gone, as goneAt says, is nil, as removed.
+func removeName(dir *os.Root, part, at string, goneOK bool) error {
 	err := retried(func() error { return dir.Remove(part) })
-	if err == nil {
+	if err == nil || goneOK && goneAt(dir, part, err) {
 		return nil
 	}
 	if pe, ok := errors.AsType[*fs.PathError](err); ok {
@@ -122,9 +130,13 @@ func removeName(dir *os.Root, part, at string) error {
 }
 
 // removeTree removes part in dir, and first, when it is a folder and not a link, everything in it.
+// A part gone at its look, at its remove, or as emptied finds it, is removed.
 func removeTree(dir *os.Root, part, at string, reached func(step string), owner int) error {
 	look, err := dir.Lstat(part)
-	if errors.Is(err, fs.ErrNotExist) {
+	if err != nil {
+		reached(stepRefused)
+	}
+	if goneAt(dir, part, err) {
 		return nil
 	}
 	if err != nil {
@@ -132,39 +144,60 @@ func removeTree(dir *os.Root, part, at string, reached func(step string), owner 
 	}
 	if look.IsDir() && linkKind(look.Mode()) == "" {
 		reached(stepLooked)
-		if err := emptied(dir, part, look, at, reached, owner); err != nil {
+		if gone, err := emptied(dir, part, look, at, reached, owner); gone || err != nil {
 			return err
 		}
 	}
-	return removeName(dir, part, at)
+	reached(stepRemoving)
+	return removeName(dir, part, at, true)
 }
 
 // emptied removes everything in the folder part in dir, given its owner's write bit first as
 // ownerBits gives it, opened by next, which refuses it unless it is the folder look found, and closes it
-// before the folder itself is removed.
-func emptied(dir *os.Root, part string, look fs.FileInfo, at string, reached func(step string), owner int) (err error) {
+// before the folder itself is removed. Where one of these finds it changed or gone, gone is whether
+// part is gone, as lookedAgain says.
+func emptied(dir *os.Root, part string, look fs.FileInfo, at string, reached func(step string), owner int) (gone bool, err error) {
 	if err := ownerBits(dir, part, look, at, owner); err != nil {
-		return err
+		return lookedAgain(dir, part, err)
 	}
 	sub, err := next(dir, part, look, at)
 	if err != nil {
-		return err
+		return lookedAgain(dir, part, err)
 	}
 	defer closing(sub, &err)
 	f, err := sub.Open(".")
 	if err != nil {
-		return err
+		return lookedAgain(dir, part, err)
 	}
 	names, err := f.Readdirnames(-1)
 	if err = errors.Join(err, f.Close()); err != nil {
-		return err
+		return lookedAgain(dir, part, err)
 	}
 	for _, n := range names {
 		if err := removeTree(sub, n, at+"/"+n, reached, owner); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return false, nil
+}
+
+// lookedAgain looks at part in dir once more, after err, which found the folder there changed
+// (ErrOutside) or gone: nothing there now is that folder removed, by another process, and gone.
+// Anything there, another file or folder than the one looked at, keeps err, as does any other err.
+func lookedAgain(dir *os.Root, part string, err error) (gone bool, _ error) {
+	if !errors.Is(err, ErrOutside) && !goneAt(dir, part, err) {
+		return false, err
+	}
+	if _, again := dir.Lstat(part); goneAt(dir, part, again) {
+		return true, nil
+	}
+	return false, err
+}
+
+// goneAt is whether err, from a look at part in dir or its remove, says nothing is there: not
+// there, or on Windows a denial of a name going, as deniedGone tells it from every other denial.
+func goneAt(dir *os.Root, part string, err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || deniedGone(dir, part, err)
 }
 
 // ownerBits gives the folder part in dir, which look found, its owner's write bit when owner owns

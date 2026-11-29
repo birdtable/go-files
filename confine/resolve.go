@@ -62,8 +62,7 @@ var ErrLoop = fmt.Errorf("the path passes more than %d links, as a loop of links
 // answer has a missing name, the system's look at path must find nothing too, or it is refused with ErrChanged, a name made there by another process
 // while the path was walked among them, and that is all that is checked: the missing tail is
 // where the walk leads, not where the system would make a file, and the two differ for a link the walk reads otherwise than the
-// system follows it, as a /proc link of a process in another mount namespace, or on Windows a
-// junction to an NT name with no drive (\Device\...).
+// system follows it, as a /proc link of a process in another mount namespace.
 //
 // It refuses, with an *fs.PathError matching ErrOutside: a path that is not absolute (fs.ErrInvalid
 // too), on Windows a path that names a device or a pipe, not a path on a drive or a volume (\\.\,

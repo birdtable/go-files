@@ -15,11 +15,14 @@ first: those are reported privately, never in an issue.
 You need Go and nothing else. Every tool is pinned in its own modfile under `tools/` and built by
 `go tool` on first use, so your program never inherits the tools' dependencies.
 
-    go tool -modfile=tools/task.mod task hooks       # once per clone: installs the pre-push hook
+    go tool -modfile=tools/task.mod task hooks       # once per clone: each push runs hooks/pre-push, as committed
     go tool -modfile=tools/task.mod task pre-commit  # quick: format, vet, lint, the secret scan, the promise index
     go tool -modfile=tools/task.mod task pre-push    # everything a push runs, tests with -race included
 
 A test that fails, a run of no test and a skipped test are all red.
+
+After `task hooks`, git runs the hooks folder as the checked-out tree has it, so check out someone
+else's pull request only in a clone where `task hooks` has not run, or read it on GitHub.
 
 ## Pull requests
 
