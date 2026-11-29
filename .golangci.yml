@@ -340,6 +340,16 @@ linters:
           files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict
           allow: [$gostd]
+        # No file of go-files, a test among them, imports go-proc or go-run, whatever a strict row
+        # above allows: both modules require go-files, go-run today and go-proc for its gitrun
+        # package, so an import here makes a module cycle. `task lint` plants an import of each.
+        module-cycle:
+          files: ["$all"]
+          deny:
+            - pkg: github.com/birdtable/go-proc
+              desc: "module cycle: go-proc requires go-files (its gitrun package), so no file here imports a go-proc package"
+            - pkg: github.com/birdtable/go-run
+              desc: "module cycle: go-run requires go-files, so no file here imports a go-run package"
         # slot layer-rows end
         # The library register's bans for go-files, each kept for the
         # security or correctness reason its desc states: a
