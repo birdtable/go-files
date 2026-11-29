@@ -1,6 +1,8 @@
 package write
 
 import (
+	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -578,4 +580,34 @@ func folderOnPipes(dir, path string) (err error) {
 	}
 	defer func() { err = errors.Join(err, d.Close()) }()
 	return winapi.OnPipes(d, path)
+}
+
+// removeHeld removes name beneath root while it holds holds: opened with DELETE beneath its folder,
+// following no reparse point and sharing read alone, so no writer, rename or removal reaches it
+// while it is held; hashed through that handle, and removed by its delete disposition.
+func removeHeld(root *os.Root, name string, holds [sha256.Size]byte, o options) (err error) {
+	d, err := root.Open(filepath.Dir(name))
+	if err != nil {
+		return missing(err)
+	}
+	defer func() { err = errors.Join(err, d.Close()) }()
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), filepath.Base(name), winapi.How{Access: windows.DELETE | windows.GENERIC_READ,
+		Share: windows.FILE_SHARE_READ, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE, Attributes: windows.OBJ_CASE_INSENSITIVE})
+	if err != nil {
+		return missing(winapi.Dos(err))
+	}
+	f := os.NewFile(uintptr(h), name)
+	defer func() { err = errors.Join(err, f.Close()) }()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is %v, not a plain file, and only one is removed", name, fi.Mode().Type())
+	}
+	if ok, err := holding(f, holds); !ok {
+		return cmp.Or(err, ErrChanged)
+	}
+	o.reached("hashed")
+	return winapi.Delete(h)
 }
