@@ -605,7 +605,7 @@ func removeHeld(root *os.Root, name string, holds [sha256.Size]byte, o options) 
 	if !fi.Mode().IsRegular() {
 		return fmt.Errorf("%s is %v, not a plain file, and only one is removed", name, fi.Mode().Type())
 	}
-	if got, err := digestOf(f); err != nil || got != holds {
+	if ok, err := holding(f, holds); !ok {
 		return cmp.Or(err, ErrChanged)
 	}
 	o.reached("hashed")

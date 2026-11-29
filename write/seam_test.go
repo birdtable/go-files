@@ -19,7 +19,7 @@ func syncWith(flush func(root *os.Root, dir string) error) Option {
 // Append, "held" once the log is held and "checked" once it matched the name, before its names
 // are counted; in Swap, "told" after its looks, before it reads the files' indexes, "swap" after it
 // reads them, before the old file is moved aside, and "aside" once it is, before the new file is
-// moved in; in RemoveIn, "hashed" once the file is hashed, before its last look, and on Unix "looked" after that look, before the removal. A test swaps a file
+// moved in; in RemoveIn, "hashed" once the file is hashed, before its last look, and on Unix "looked" after that look and the second hash, before the removal. A test swaps a file
 // or a folder there, or kills the writer, which no test can time
 // from outside.
 func stepWith(at func(string)) Option {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,12 +21,12 @@ import (
 // other Option is refused, matching fs.ErrInvalid, before anything is opened.
 //
 // On Unix the file is opened once a look finds a plain file, and only where the descriptor is
-// that same file; it is hashed through the descriptor, held open, and looked at again just before
-// its unlinkat, which must find the same file (device and inode) with the change time and size it
-// had once opened, so a write through any descriptor since is refused. A write of the same size
-// within one tick of the file system's clock after the open keeps the change time, and is not
-// seen. Unix removes by name alone, so a file, or an empty folder, put at the name between that
-// last look and the unlinkat is removed in its place: that window is left. On Windows the file is
+// that same file; it is hashed through the descriptor, held open, and just before its unlinkat
+// looked at again, which must find the same file (device and inode), and hashed again through
+// the descriptor, which must find it still holds holds, so a write, or a store through a mapping,
+// since the first hash is refused; the file is read twice. Unix removes by name alone, so between
+// that second hash and the unlinkat a write to the file is not seen, and a file or an empty folder
+// put at the name is removed in its place: that window is the one left. On Windows the file is
 // opened beneath its folder with DELETE, following no reparse point and sharing read alone, so no
 // writer, rename or removal reaches it while it is held; it is hashed through that handle and
 // removed by its delete disposition, so the file hashed is the file removed.
@@ -69,6 +70,14 @@ func digestOf(r io.Reader) ([sha256.Size]byte, error) {
 	h := sha256.New()
 	_, err := io.Copy(h, r)
 	return [sha256.Size]byte(h.Sum(nil)), err
+}
+
+// holding is whether f holds holds, read from its start by offset, so where f stands is neither
+// read from nor moved, and a second read sees what a write or a store through a mapping put there
+// since the first.
+func holding(f *os.File, holds [sha256.Size]byte) (bool, error) {
+	got, err := digestOf(io.NewSectionReader(f, 0, math.MaxInt64))
+	return err == nil && got == holds, err
 }
 
 // missing is err, a look's or an open's, as ErrChanged where nothing is at the name.

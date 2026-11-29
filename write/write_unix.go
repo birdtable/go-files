@@ -10,8 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"syscall"
-
-	"golang.org/x/sys/unix"
 )
 
 const noWait = syscall.O_NONBLOCK // a pipe at the name answers at once, and its stat refuses it
@@ -154,19 +152,16 @@ func folderOnPipes(string, string) error { return nil }
 
 // removeHeld removes name beneath root while it holds holds: hashed through the descriptor regular
 // opens, held open so its inode is not freed and given to another file, and removed by name once a
-// last look finds the same file there. A file put at the name after that look is removed in its
-// place: Unix has no removal by descriptor.
+// last look finds the same file there and a second hash through that descriptor finds it still
+// holds holds. A file put at the name after that second hash is removed in its place: Unix has no
+// removal by descriptor.
 func removeHeld(root *os.Root, name string, holds [sha256.Size]byte, o options) (err error) {
 	f, fi, err := regular(root, name, o)
 	if err != nil {
 		return missing(err)
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
-	was, err := stamp(f)
-	if err != nil {
-		return err
-	}
-	if got, err := digestOf(f); err != nil || got != holds {
+	if ok, err := holding(f, holds); !ok {
 		return cmp.Or(err, ErrChanged)
 	}
 	o.reached("hashed")
@@ -177,26 +172,9 @@ func removeHeld(root *os.Root, name string, holds [sha256.Size]byte, o options) 
 	if !os.SameFile(now, fi) {
 		return fmt.Errorf("%w: another file took its name once it was hashed", ErrChanged)
 	}
-	is, err := stamp(f)
-	if err != nil {
-		return err
-	}
-	if is.Ctim != was.Ctim || is.Size != was.Size {
-		return fmt.Errorf("%w: it was written to once it was opened", ErrChanged)
+	if ok, err := holding(f, holds); !ok {
+		return cmp.Or(err, fmt.Errorf("%w: it was written to once it was hashed", ErrChanged))
 	}
 	o.reached("looked")
 	return missing(root.Remove(name))
-}
-
-// stamp is f's own stat, by fstat: a write through any descriptor moves its change time, and its
-// size where the write grows or cuts the file.
-func stamp(f *os.File) (st unix.Stat_t, err error) {
-	c, err := f.SyscallConn()
-	if err != nil {
-		return st, err
-	}
-	if cerr := c.Control(func(fd uintptr) { err = unix.Fstat(int(fd), &st) }); cerr != nil {
-		return st, cerr
-	}
-	return st, err
 }

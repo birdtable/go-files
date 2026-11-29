@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // rootAt opens dir as an os.Root, closed when the test ends.
@@ -151,9 +150,8 @@ func swapAtHashed(t *testing.T) (dir string, err, swap error) {
 }
 
 // writeAtHashed has RemoveIn remove "made", which holds "w", while a descriptor opened before the
-// call writes "X" over it once the name was hashed, again until the file's time moves past the
-// time it had, and answers the folder, RemoveIn's error and the write's. Where RemoveIn's open is
-// refused, the seam is never reached and nothing is written.
+// call writes "X" over it once the name was hashed, and answers the folder, RemoveIn's error and
+// the write's. Where RemoveIn's open is refused, the seam is never reached and nothing is written.
 func writeAtHashed(t *testing.T) (dir string, err, wrote error) {
 	t.Helper()
 	dir = t.TempDir()
@@ -165,23 +163,9 @@ func writeAtHashed(t *testing.T) (dir string, err, wrote error) {
 	}
 	t.Cleanup(func() { _ = w.Close() })
 	err = RemoveIn(rootAt(t, dir), "made", sha256.Sum256([]byte("w")), stepWith(func(at string) {
-		if at != "hashed" {
-			return
+		if at == "hashed" {
+			_, wrote = w.WriteAt([]byte("X"), 0)
 		}
-		was, err := os.Stat(made)
-		for end := time.Now().Add(5 * time.Second); err == nil; {
-			var is fs.FileInfo
-			if _, err = w.WriteAt([]byte("X"), 0); err == nil {
-				is, err = os.Stat(made)
-			}
-			switch {
-			case err == nil && !is.ModTime().Equal(was.ModTime()):
-				return
-			case err == nil && time.Now().After(end):
-				err = errors.New("the file's time did not move in 5s of writes")
-			}
-		}
-		wrote = err
 	}))
 	return dir, err, wrote
 }

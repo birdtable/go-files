@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // RemoveIn refuses a pipe at the name, not as ErrChanged, at once and without reading it. Windows
@@ -45,8 +47,8 @@ func TestRemoveInLeavesAFileSwappedInOnceTheNameWasHashed(t *testing.T) {
 }
 
 // A file written to through a descriptor opened before RemoveIn, once the file was hashed, is
-// never removed: its last look finds the file's change time moved and refuses with ErrChanged.
-// The write keeps the size, so the change time alone tells it.
+// never removed: the second hash, through the descriptor held, after the last look, finds it holds
+// something else and refuses with ErrChanged.
 //
 // What it costs when this fails: a roll-back removes a file another process wrote to in place
 // while it was hashed, which holds what the run never wrote.
@@ -61,6 +63,56 @@ func TestRemoveInLeavesAFileWrittenToOnceItWasHashed(t *testing.T) {
 	}
 	holds(t, filepath.Join(dir, "made"), "X")
 	alone(t, dir, "made")
+}
+
+// mappedShared maps the first byte of path shared, for write, and closes the descriptor it was
+// mapped from: the mapping outlives it, and a store through it holds no descriptor open.
+func mappedShared(t *testing.T, path string) []byte {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := unix.Mmap(int(f.Fd()), 0, 1, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_SHARED)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Munmap(view) })
+	return view
+}
+
+// A file stored to through a shared mapping made before RemoveIn, once the file was hashed, is
+// never removed: the second hash, through the descriptor held, sees the store and refuses with
+// ErrChanged. A store keeps the size and moves no change time until the page is flushed, and on
+// Linux a page stored to before the call takes later stores without moving it, so the second row
+// stores "w" before the call.
+//
+// What it costs when this fails: a roll-back removes a file a process that keeps it mapped wrote
+// to while it was hashed, which holds what the run never wrote.
+func TestRemoveInLeavesAFileStoredToThroughAMappingOnceItWasHashed(t *testing.T) {
+	t.Parallel()
+	for _, before := range []bool{false, true} {
+		dir := t.TempDir()
+		made := filepath.Join(dir, "made")
+		put0(t, made, "w")
+		view := mappedShared(t, made)
+		if before {
+			view[0] = 'w'
+		}
+		err := RemoveIn(rootAt(t, dir), "made", sha256.Sum256([]byte("w")), stepWith(func(at string) {
+			if at == "hashed" {
+				view[0] = 'X'
+			}
+		}))
+		if !errors.Is(err, ErrChanged) {
+			t.Errorf("a file stored to through a mapping once it was hashed (stored to before the call: %v): %v, and want ErrChanged", before, err)
+		}
+		holds(t, made, "X")
+		alone(t, dir, "made")
+	}
 }
 
 // A file renamed away once RemoveIn's last look found it, before the removal, is ErrChanged with
