@@ -133,15 +133,14 @@ func MakeFolder(open Open, path string, refuse Listless) error {
 // Before path's name is made, the descriptor is tried on a throwaway name in the same folder
 // (probe): one this account cannot then open by name to read and write is refuse.Err, with the
 // denial, and nothing is made at path: under a restricted token, write-restricted or not, or an
-// AppContainer, whose checks also ask for SIDs the list does not name, or on a share that keeps
-// the list as sent and knows this account by another SID, what is made with this account's list
-// is still not its to reach. No SID is added: a restricted token's are mostly ones plain tokens
-// hold. A name there already is answered as there before any probe is made (there), so a Take
-// of a lock or a step of Mkdir over what is there makes nothing, as before the probe, also where
-// nothing can be made, as on a read-only or full volume; any other answer of the look goes on, and
-// a name made or removed since meets the exclusive create, as it did. The name at path is then
-// made as the probe found it would be reached, with no DELETE, so no other open of it must share
-// delete.
+// AppContainer, whose checks also ask for SIDs the list does not name, or on a share that keeps the
+// list as sent and knows this account by another SID, what is made with this account's list is
+// still not its to reach. No SID is added: a restricted token's are mostly ones plain tokens hold.
+// A name there already is answered as there before any probe is made (there), so a Take of a lock
+// or a step of Mkdir over what is there makes nothing, as before the probe, also where nothing can
+// be made, as on a read-only or full volume; any other answer of the look goes on, and a name made
+// or removed since meets the exclusive create, as it did. The name at path is then made as the
+// probe found it would be reached, with no DELETE, so no other open of it must share delete.
 func makePrivate(open Open, path string, how How, refuse Listless, took func(windows.Handle) error) (err error) {
 	if err := Stripped(path); err != nil {
 		return err

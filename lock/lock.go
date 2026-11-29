@@ -27,11 +27,10 @@ import (
 // Held is what a caller gets when somebody else has the lock. Not an error
 // in the usual sense: the caller stands down quietly, or tries later.
 //
-// By and Since are what the holder's note says, and nothing proves them:
-// whoever can make a name in the note's folder can write that file, and a
-// killed holder's note names a process number the system may since have
-// given to another. They are for a message only; never signal By or wait
-// for it to exit.
+// By and Since are what the holder's note says, and nothing proves them: whoever can make a name in
+// the note's folder can write that file, and a killed holder's note names a process number the
+// system may since have given to another. They are for a message only; never signal By or wait for
+// it to exit.
 type Held struct {
 	By    int       // the process the holder's note names, 0 when the note is missing or torn
 	Since time.Time // when the note says that process took the lock
@@ -66,28 +65,25 @@ var errNoteIsLock = errors.New("is the lock file, so no note is written or remov
 // Take locks path, or declines at once with Held, naming the holder when it
 // wrote a note (Note) at note, and Held{} when it did not or note is "".
 //
-// note is the note's whole path, the caller's, as lock names none:
-// the one string Note writes, Take, Wait and Release remove and Holder reads, so
-// it may be wherever the note's readers look. "" is no note: Take removes none,
-// declines with Held{}, and Note is refused with ErrNoNote. A note that cleans
-// to path is refused before anything is opened. One the volume reads as the
-// lock file (another case, a second name) is left alone by Take and Wait, which
-// win the lock and remove nothing there, and refused by Note and Release, as a
-// note written or removed there could take the lock file's name.
+// note is the note's whole path, the caller's, as lock names none: the one string Note writes,
+// Take, Wait and Release remove and Holder reads, so it may be wherever the note's readers look. ""
+// is no note: Take removes none, declines with Held{}, and Note is refused with ErrNoNote. A note
+// that cleans to path is refused before anything is opened. One the volume reads as the lock file
+// (another case, a second name) is left alone by Take and Wait, which win the lock and remove
+// nothing there, and refused by Note and Release, as a note written or removed there could take the
+// lock file's name.
 //
-// Take writes no note of its own, so nothing learns of this process unless it
-// calls Note, and it removes a note an earlier holder left at note, which
-// names a process that holds nothing; a removal that fails leaves that note,
-// for a message only, as Held says. A missing lock file is made with mode
-// 0600, set on the descriptor, or on Windows with an access list that only
-// this account and SYSTEM reach, none of its folder's inherited, where a
-// volume that keeps no access lists (FAT, exFAT) is refused with
-// ErrNoAccessList and nothing is made; one that is there keeps its mode and
-// owner. Its folder must exist. A link at path, or what is not a plain file,
-// is refused, never followed. A file this process may not open to read and
-// write, or a missing one in a folder it may not make a file in, is refused,
-// nothing made, matching fs.ErrPermission on every system, never Held. Release
-// leaves the file behind: removing it races every process that has it open.
+// Take writes no note of its own, so nothing learns of this process unless it calls Note, and it
+// removes a note an earlier holder left at note, which names a process that holds nothing; a
+// removal that fails leaves that note, for a message only, as Held says. A missing lock file is
+// made with mode 0600, set on the descriptor, or on Windows with an access list that only this
+// account and SYSTEM reach, none of its folder's inherited, where a volume that keeps no access
+// lists (FAT, exFAT) is refused with ErrNoAccessList and nothing is made; one that is there keeps
+// its mode and owner. Its folder must exist. A link at path, or what is not a plain file, is
+// refused, never followed. A file this process may not open to read and write, or a missing one in
+// a folder it may not make a file in, is refused, nothing made, matching fs.ErrPermission on every
+// system, never Held. Release leaves the file behind: removing it races every process that has it
+// open.
 //
 // On Windows a path or a note that names a device or a pipe, or is on a host's
 // pipes share, or whose folder is a host's pipes, a link on the way among them,
@@ -99,10 +95,9 @@ var errNoteIsLock = errors.New("is the lock file, so no note is written or remov
 // Unix, where both lock the whole file. Hold that call's own instead.
 func Take(path, note string) (*Lock, error) { return acquire(in{}, path, note, nil, nil, false) }
 
-// Wait locks path as Take does, with its note at note as Take's, but waits for
-// the holder until ctx ends, and then fails with Held and the context's error,
-// both found by errors.Is and errors.As. It always tries once. Any other
-// failure is said as it is.
+// Wait locks path as Take does, with its note at note as Take's, but waits for the holder until ctx
+// ends, and then fails with Held and the context's error, both found by errors.Is and errors.As. It
+// always tries once. Any other failure is said as it is.
 func Wait(ctx context.Context, path, note string) (*Lock, error) {
 	return acquire(in{}, path, note, waiter(ctx), nil, false)
 }
@@ -185,11 +180,10 @@ func waiter(ctx context.Context) func() error {
 }
 
 // acquire takes the lock at path, looked up as at says, and tries again each time waited returns
-// nil; Take has no waited and tries once. note is Take's note, or "". between runs after the lock file
-// is opened and checked and before each lock, for the package's tests alone:
-// it is read only under testing.Testing(), and Take and Wait pass nil. listless, set by a test
-// alone and read only under testing.Testing() (in winapi), takes every volume as one with no
-// access lists.
+// nil; Take has no waited and tries once. note is Take's note, or "". between runs after the lock
+// file is opened and checked and before each lock, for the package's tests alone: it is read only
+// under testing.Testing(), and Take and Wait pass nil. listless, set by a test alone and read only
+// under testing.Testing() (in winapi), takes every volume as one with no access lists.
 func acquire(at in, path, note string, waited func() error, between func(), listless bool) (*Lock, error) {
 	if at.root == nil {
 		if err := pathOnPipes(path, note); err != nil {
@@ -333,15 +327,13 @@ func (l *Lock) Note(v any) error {
 	return nil
 }
 
-// Holder reads the note at path, as Take's note, without taking the lock: who
-// holds it, since when, and the raw JSON of the holder's Note, nil when none. A
-// note that is missing, torn, a link, or not a plain file (a pipe, a socket)
-// reads as Held{}, "another process holds the lock", never as free and
-// never as an error. Holder does not say whether the lock is held; only Take
-// does. What it reads is not proven to be the holder's, as Held says.
-// On Windows a note path that names a device or a pipe, or is on a host's pipes
-// share, or whose folder is a host's pipes, is refused before any open, with an
-// error matching fs.ErrInvalid, as Take refuses it.
+// Holder reads the note at path, as Take's note, without taking the lock: who holds it, since when,
+// and the raw JSON of the holder's Note, nil when none. A note that is missing, torn, a link, or
+// not a plain file (a pipe, a socket) reads as Held{}, "another process holds the lock", never as
+// free and never as an error. Holder does not say whether the lock is held; only Take does. What it
+// reads is not proven to be the holder's, as Held says. On Windows a note path that names a device
+// or a pipe, or is on a host's pipes share, or whose folder is a host's pipes, is refused before
+// any open, with an error matching fs.ErrInvalid, as Take refuses it.
 func Holder(path string) (Held, []byte, error) { return holder(in{}, path) }
 
 // holder is Holder of the note at path, looked up as at says.

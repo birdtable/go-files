@@ -147,9 +147,10 @@ const symlinkRelative = 1
 
 // Readlink is os.Readlink by OpenPath: the target of the link or junction at path's last name,
 // spelled as os.Readlink spells it (C:\dir, \\host\share\dir, the stored text of a relative link,
-// \\?\Volume{...}\ for a volume), read from a handle opened on the name itself, so no open of
-// path lets a pipe's server act as the caller. A reparse point of another kind is answered as
-// os.Readlink answers it, with an error matching fs.ErrNotExist. An error is an *fs.PathError.
+// \\?\Volume{...}\ for a volume), read from a handle opened on the name itself, so no open of path
+// lets a pipe's server act as the caller. A reparse point of another kind is answered as
+// os.Readlink answers it, with an error matching fs.ErrNotExist, and a link that is not relative
+// and not under \??\ is refused (ErrNTTarget). An error is an *fs.PathError.
 func Readlink(path string) (string, error) {
 	f, err := OpenPath(path, false)
 	if err != nil {
@@ -171,8 +172,11 @@ func Readlink(path string) (string, error) {
 	return target, nil
 }
 
-// linkTarget is the target b holds, a REPARSE_DATA_BUFFER: a link's or a junction's substitute
-// name, a relative link's as stored and any other as a DOS path, as os.Readlink reads it.
+// ErrNTTarget is a link, not relative, whose target is an NT name os.Symlink writes in no link.
+var ErrNTTarget = fmt.Errorf("the link is not relative and its target is an NT name not under \\??\\, which no path on a drive spells: %w", fs.ErrInvalid)
+
+// linkTarget is the target b holds, a REPARSE_DATA_BUFFER, or its refusal, as Readlink answers: a
+// link's or a junction's substitute name, a relative link's as stored and any other as a DOS path.
 func linkTarget(b []byte) (string, error) {
 	le := binary.LittleEndian
 	if len(b) < 16 {
@@ -202,6 +206,9 @@ func linkTarget(b []byte) (string, error) {
 	s := windows.UTF16ToString(u)
 	if relative {
 		return s, nil
+	}
+	if le.Uint32(b) == windows.IO_REPARSE_TAG_SYMLINK && !strings.HasPrefix(s, `\??\`) {
+		return "", fmt.Errorf("%q: %w", s, ErrNTTarget)
 	}
 	return dosTarget(s), nil
 }

@@ -63,7 +63,7 @@ var ErrLoop = fmt.Errorf("the path passes more than %d links, as a loop of links
 // while the path was walked among them, and that is all that is checked: the missing tail is
 // where the walk leads, not where the system would make a file, and the two differ for a link the walk reads otherwise than the
 // system follows it, as a /proc link of a process in another mount namespace, or on Windows a
-// symbolic link to an NT name with no drive (\Device\...).
+// junction to an NT name with no drive (\Device\...).
 //
 // It refuses, with an *fs.PathError matching ErrOutside: a path that is not absolute (fs.ErrInvalid
 // too), on Windows a path that names a device or a pipe, not a path on a drive or a volume (\\.\,
@@ -73,7 +73,8 @@ var ErrLoop = fmt.Errorf("the path passes more than %d links, as a loop of links
 // among its names, a target with a name that ends in a dot or a space, which the system strips, a
 // junction whose target is not absolute, a device path (\\.\), a target on a host's pipes share (an
 // NT name under \Device\Mup\ too), and any name there it would look at next, as below a link to the
-// host alone, by name before it is opened (fs.ErrInvalid too), a target past \\?\ that is not a
+// host alone, by name before it is opened, and a symbolic link, not relative, whose target is not
+// under \??\, which os.Symlink never writes (fs.ErrInvalid too), a target past \\?\ that is not a
 // whole volume or names one not mounted at the link, and a reparse point that is neither a link
 // nor a junction, never matching fs.ErrNotExist. The answer is a name read now: a link changed
 // after the answer is not seen. To act on a file inside a folder, open it with Open.
