@@ -107,3 +107,29 @@ func ReadCappedBeforeOpen(root *os.Root, name string, limit int64, before func()
 		}
 	})
 }
+
+// ResolveViaSwapped is ResolveVia with seam run at the steps of its walk: "hand" with a folder's
+// name before it is handed out, "look" with a name before the walk looks at it, and "enter" with a
+// folder's name before the walk goes into it, so a test changes a folder there. It is built into
+// the test binary only.
+func ResolveViaSwapped(path string, folder func(string, fs.FileInfo) error, seam func(step, name string)) (string, error) {
+	h := &handOut{path: path, hand: folder}
+	done, rest, err := resolveSwapped(path, func(name string) error {
+		seam("hand", name)
+		return h.passed(name)
+	}, func(name string) { seam("look", name) }, func() {})
+	if err != nil {
+		return "", err
+	}
+	return joinNames(done, rest), nil
+}
+
+// ResolveLooking is Resolve with looking run before each of its walk's looks, with the name it
+// looks at. It is built into the test binary only.
+func ResolveLooking(path string, looking func(string)) (string, error) {
+	done, rest, err := resolveSwapped(path, passNone, looking, func() {})
+	if err != nil {
+		return "", err
+	}
+	return joinNames(done, rest), nil
+}
