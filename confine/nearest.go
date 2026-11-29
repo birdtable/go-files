@@ -21,8 +21,8 @@ import (
 // without marker, or without a folder of the marker's path (.app of .app/pin.yaml), sends the walk
 // up; any other error stops it and is returned, so a folder that cannot be read is never taken for
 // one with no marker. A name the walk comes to that is there and is no folder, a file or a link to
-// one, stops the walk, refused as an *fs.PathError naming it, matching syscall.ENOTDIR as
-// Resolve's answer does, on every system alike: a folder of the walk, as when start is a file or
+// one, stops the walk, refused as an *fs.PathError naming it, matching syscall.ENOTDIR and not
+// fs.ErrNotExist, on every system alike: a folder of the walk, as when start is a file or
 // runs through one (<dir>/a-file/b), and a folder of the marker's path in a folder the walk asks
 // (<dir>/.app a file where .app/pin.yaml needs a folder), a broken marker, never walked past to a
 // marker above it. Linux and macOS answer a look below a file "not a folder", Windows "not there",
@@ -119,8 +119,8 @@ func innerFolders(d, name string, look func(string) (fs.FileInfo, error)) error 
 // aFolder is whether d, a name whose look below it failed through a name that may not be a folder,
 // is a folder or a link to one (true), or is not there or lies below a name that is not a folder
 // (false). When d is there and is no folder, a file or a link to one, its error is an
-// *fs.PathError naming d, saying it is so where, matching errNotDir, as Resolve's answer for a path
-// through a file; any other failed look's error is returned.
+// *fs.PathError naming d, saying it is so where, a noFolderOnTheWay; any other failed look's error is
+// returned.
 func aFolder(d, where string, look func(string) (fs.FileInfo, error)) (bool, error) {
 	fi, err := look(d)
 	if err != nil {
@@ -140,8 +140,18 @@ func aFolder(d, where string, look func(string) (fs.FileInfo, error)) (bool, err
 	if err == nil && fi.IsDir() {
 		return true, nil
 	}
-	return false, &fs.PathError{Op: "nearest", Path: d, Err: fmt.Errorf("it is %s and is not a folder: %w", where, errNotDir)}
+	return false, &fs.PathError{Op: "nearest", Path: d, Err: noFolderOnTheWay(where)}
 }
+
+// noFolderOnTheWay is the refusal of a name that is there and is no folder, said where. It matches
+// syscall.ENOTDIR and wraps nothing, so it never matches fs.ErrNotExist: on Windows ENOTDIR is
+// ERROR_PATH_NOT_FOUND, which does.
+type noFolderOnTheWay string
+
+func (w noFolderOnTheWay) Error() string { return "it is " + string(w) + " and is not a folder" }
+
+// Is matches syscall.ENOTDIR alone.
+func (noFolderOnTheWay) Is(target error) bool { return target == errNotDir }
 
 // upTo cuts walk, start's folders from it up, after top, or refuses top as not among them.
 func upTo(walk []string, top string) ([]string, error) {

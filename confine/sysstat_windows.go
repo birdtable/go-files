@@ -8,6 +8,7 @@ import (
 	"syscall"
 
 	"github.com/birdtable/go-files/internal/winapi"
+	"golang.org/x/sys/windows"
 )
 
 // sysStat is os.Stat by opens that let no pipe's server act as the caller (winapi.Stat).
@@ -32,7 +33,8 @@ func openFolderPath(root string) (*os.File, error) { return winapi.OpenPath(root
 
 // throughName is whether err, a look's, may say a name on the path walked through is not a folder:
 // Windows answers a path below a file as one below a missing folder, ERROR_PATH_NOT_FOUND, and
-// only a missing last name as ERROR_FILE_NOT_FOUND.
+// only a missing last name as ERROR_FILE_NOT_FOUND; a link to a file looked at with a trailing
+// separator, so followed, answers ERROR_DIRECTORY.
 func throughName(err error) bool {
-	return errors.Is(err, errNotDir) || errors.Is(err, syscall.ERROR_PATH_NOT_FOUND)
+	return errors.Is(err, errNotDir) || errors.Is(err, syscall.ERROR_PATH_NOT_FOUND) || errors.Is(err, windows.ERROR_DIRECTORY)
 }
