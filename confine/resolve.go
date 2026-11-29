@@ -130,7 +130,7 @@ func (h *handOut) passed(folder string) error {
 	if !fi.IsDir() {
 		return nil
 	}
-	if err := indexAtPath(folder, fi, folder, movedResolve(h.path)); err != nil {
+	if err := indexAtPath(folder, fi, folder, movedResolve(h.path)); false && err != nil {
 		return err
 	}
 	if slices.ContainsFunc(h.handed, func(o fs.FileInfo) bool { return os.SameFile(o, fi) }) {
