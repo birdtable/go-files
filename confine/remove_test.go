@@ -2,10 +2,12 @@ package confine
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -173,4 +175,111 @@ func relTo(top, name string) string {
 		return name
 	}
 	return rel
+}
+
+// Two RemoveAllOwned of one tree at once, as two sweeps of one home run, both answer nil, and the
+// tree is gone: a name the other sweep removed between this one's look and its remove counts as
+// removed, as os.RemoveAll counts it, and neither answers a component changed while it was walked,
+// nor no such file or directory. Each round is a fresh tree, four folders wide and three deep, each
+// folder holding three files.
+//
+// What it costs when this fails: two sweeps of one home fail at random, and a caller wraps the
+// removal in a retry loop that hides a real refusal among the races it was written for.
+func TestRemoveAllOwnedTwiceAtOnceBothRemoveTheTree(t *testing.T) {
+	t.Parallel()
+	for round := range 10 {
+		dir := t.TempDir()
+		raceTree(t, filepath.Join(dir, "tree"), 3)
+		var errs [2]error
+		var wg sync.WaitGroup
+		for i := range errs {
+			root := rootAt(t, dir)
+			wg.Go(func() { errs[i] = RemoveAllOwned(root, "tree") })
+		}
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Errorf("round %d, sweep %d of two at once: %v, and want nil", round, i, err)
+			}
+		}
+		gone(t, dir, "tree")
+	}
+}
+
+// raceTree makes the folder at, holding three files and, above depth 0, four folders made the same
+// way one depth lower.
+func raceTree(t *testing.T, at string, depth int) {
+	t.Helper()
+	must(t, os.MkdirAll(at, 0o755))
+	for i := range 3 {
+		must(t, os.WriteFile(filepath.Join(at, fmt.Sprintf("f%d.txt", i)), []byte("f"), 0o644))
+	}
+	if depth == 0 {
+		return
+	}
+	for i := range 4 {
+		raceTree(t, filepath.Join(at, fmt.Sprintf("d%d", i)), depth-1)
+	}
+}
+
+// A folder another process removes between RemoveAll's look at it and its open, to be emptied, the
+// step whose check answers that the component changed, counts as removed: RemoveAll and
+// RemoveAllOwned answer nil, and the tree is gone.
+//
+// What it costs when this fails: a sweep that meets a tree another sweep is removing fails where
+// os.RemoveAll answers nil, though nothing it was asked to remove is left.
+func TestRemoveAllCountsAFolderRemovedBeforeItIsEmptied(t *testing.T) {
+	t.Parallel()
+	for what, owner := range map[string]int{"RemoveAll": noOwner, "RemoveAllOwned": os.Geteuid()} {
+		for _, at := range []string{"tree", filepath.Join("tree", "sub"), filepath.Join("tree", "sub", "deeper")} {
+			root, dir := removeFolder(t)
+			looked := 0
+			err := removeAll(root, "tree", func(step string) {
+				if step != stepLooked {
+					return
+				}
+				looked++
+				if looked == 1+strings.Count(at, string(filepath.Separator)) {
+					must(t, os.RemoveAll(filepath.Join(dir, at)))
+				}
+			}, owner)
+			if err != nil {
+				t.Errorf("%s, with %s removed before it was emptied: %v, and want nil", what, at, err)
+			}
+			gone(t, dir, "tree")
+			holds(t, dir, filepath.Join("real", "HEAD"), "head")
+		}
+	}
+}
+
+// A file, or an emptied folder, another process removes between RemoveAll's look at it and its
+// remove counts as removed: RemoveAll and RemoveAllOwned answer nil, not no such file or directory,
+// and the tree is gone. The tree holds the one name, so the first remove reached is that name's.
+//
+// What it costs when this fails: a sweep that meets a tree another sweep is removing fails on a
+// name the other took a moment before, though nothing it was asked to remove is left.
+func TestRemoveAllCountsANameRemovedBeforeItsRemove(t *testing.T) {
+	t.Parallel()
+	for what, owner := range map[string]int{"RemoveAll": noOwner, "RemoveAllOwned": os.Geteuid()} {
+		for inner, makeIt := range map[string]func(string) error{
+			"a file":   func(p string) error { return os.WriteFile(p, []byte("i"), 0o644) },
+			"a folder": func(p string) error { return os.Mkdir(p, 0o755) },
+		} {
+			dir := t.TempDir()
+			must(t, os.Mkdir(filepath.Join(dir, "tree"), 0o755))
+			must(t, makeIt(filepath.Join(dir, "tree", "inner")))
+			removed := false
+			err := removeAll(rootAt(t, dir), "tree", func(step string) {
+				if step != stepRemoving || removed {
+					return
+				}
+				removed = true
+				must(t, os.Remove(filepath.Join(dir, "tree", "inner")))
+			}, owner)
+			if !removed || err != nil {
+				t.Errorf("%s, with %s inside removed before its remove (reached %v): %v, and want nil", what, inner, removed, err)
+			}
+			gone(t, dir, "tree")
+		}
+	}
 }
