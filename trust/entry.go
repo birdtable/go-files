@@ -19,10 +19,10 @@ import (
 // may own the folder it is mounted on, as /run/user/<uid> is. The entries are judged shallowest
 // first, and the walk of each one's parent takes as its Who.Mounts the entries already judged
 // above it, so a named /var/tmp under a named nosuid /var passes, and no entry vouches for itself
-// or for one above it. The first entry refused is an *Unsafe whose Path is that
-// entry, matching ErrMountEntry; one that names nothing is refused so too, never matching
-// fs.ErrNotExist, which a caller would read as a name not yet made. A host whose mountRoot is nil,
-// as Windows', where Who.Mounts is not read, judges none.
+// or for one above it. The first entry refused is an *Unsafe whose Path is that entry, matching
+// ErrMountEntry; one that names nothing is refused so too, never matching fs.ErrNotExist, which a
+// caller would read as a name not yet made; one swapped between its reads is read again, as a name
+// of the path is. A host whose mountRoot is nil, as Windows', where Who.Mounts is not read, judges none.
 func mountEntries(mounts []string, fileSystems []uint32, h host) error {
 	if h.mountRoot == nil {
 		return nil
@@ -69,7 +69,7 @@ func mountEntry(m string, fileSystems []uint32, above []string, h host) error {
 		return refuse(m, "the mounts named as trusted hold "+q+", and a name above it is not one only root may change: "+u.Observed, Fix{},
 			fmt.Errorf("%w: %w", ErrMountEntry, u))
 	}
-	n, err := h.look(m)
+	n, err := lookWhole(m, h)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return gone(err)
