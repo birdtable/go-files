@@ -77,9 +77,12 @@ func Dos(err error) error {
 // Retried is op, tried again for about 600 ms, waiting 5 ms and twice as long up to 320 ms, while
 // it is a sharing violation or an access denial, as a file another process holds answers; a denial
 // by an access list too reaches the caller that late.
-func Retried(op func() error) error {
+func Retried(op func() error) error { return RetriedOn(op, func(error) bool { return false }) }
+
+// RetriedOn is Retried, op also tried again in that window while again holds for its error.
+func RetriedOn(op func() error, again func(error) bool) error {
 	err := op()
-	for wait := 5 * time.Millisecond; (errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)) && wait <= 320*time.Millisecond; wait *= 2 {
+	for wait := 5 * time.Millisecond; (errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED) || err != nil && again(err)) && wait <= 320*time.Millisecond; wait *= 2 {
 		<-time.After(wait)
 		err = op()
 	}

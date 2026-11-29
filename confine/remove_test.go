@@ -180,16 +180,21 @@ func relTo(top, name string) string {
 // Two RemoveAllOwned of one tree at once, as two sweeps of one home run, both answer nil, and the
 // tree is gone: a name the other sweep removed between this one's look and its remove counts as
 // removed, as os.RemoveAll counts it, and neither answers a component changed while it was walked,
-// nor no such file or directory. Each round is a fresh tree, four folders wide and three deep, each
-// folder holding three files.
+// nor no such file or directory. Ten rounds are a fresh tree four folders wide and three deep, and
+// two hundred more a tree one deep, quick to make, so the two sweeps meet over a folder whose child
+// the other holds delete-pending many more times; each folder holds three files.
 //
 // What it costs when this fails: two sweeps of one home fail at random, and a caller wraps the
 // removal in a retry loop that hides a real refusal among the races it was written for.
 func TestRemoveAllOwnedTwiceAtOnceBothRemoveTheTree(t *testing.T) {
 	t.Parallel()
-	for round := range 10 {
+	for round := range 210 {
+		depth := 1
+		if round < 10 {
+			depth = 3
+		}
 		dir := t.TempDir()
-		raceTree(t, filepath.Join(dir, "tree"), 3)
+		raceTree(t, filepath.Join(dir, "tree"), depth)
 		var errs [2]error
 		var wg sync.WaitGroup
 		for i := range errs {
