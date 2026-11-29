@@ -193,14 +193,15 @@ func makeSymlink(target, link string, folder bool) error {
 // the walk's next look would open it, and LinkFolder and LinkFile refuse such a target, matching
 // fs.ErrInvalid. The share's name moved out of the target is refused too: a folder's link to the
 // host alone, \\localhost, with pipe\<name> below it in the path, by the share's name before the
-// walk opens it, and a symbolic link whose substitute name is the NT name
-// \Device\Mup\localhost\pipe\<name>, not relative, by its target; a row whose link the system will
-// not make fails, saying why, as no test here is skipped. Final opens a link at the last name
-// itself, and the pipe's server, asked after those, has seen no client. Nearest and Final do not
-// walk: the system follows a link before the last name in their opens, at identification alone, as their docs say, so Nearest from each path
-// and Final of the pipe's name below the folder's link are logged as this system's answer, with
-// whether the pipe saw a client, and Final's is refused, as no folder or file where the system
-// opens it.
+// walk opens it, and a symbolic link, not relative, whose substitute name is an NT name not under
+// \??\ (\Device\Mup\localhost\pipe\<name>, \DosDevices\UNC\localhost\pipe\<name> or
+// \Device\NamedPipe\<name>), which no link Go makes holds, by that alone; a row whose link the
+// system will not make fails, saying why, as no test here is skipped. Final opens a link at the
+// last name itself, and the pipe's server, asked after those, has seen no client. Nearest and Final
+// do not walk: the system follows a link before the last name in their opens, at identification
+// alone, as their docs say, so Nearest from each path and Final of the pipe's name below the
+// folder's link are logged as this system's answer, with whether the pipe saw a client, and Final's
+// is refused, as no folder or file where the system opens it.
 //
 // What it costs when this fails: a link a less-trusted account planted in a folder the program
 // resolves leads confine's walk to that account's pipe, or to a pipe on another host, whose server
@@ -236,19 +237,23 @@ func TestALinkToAHostsPipesShareIsRefusedByItsTarget(t *testing.T) {
 		_, err = Below(p, dir)
 		refused("Below of the folder "+p, err, true, "a host's pipes share")
 	}
-	for _, row := range []struct {
-		link, what string
-		plant      func(link string) error
-		paths      func(link string) []string
-	}{
-		{"to-host", `a folder's link to \\localhost, the host alone, with pipe\<name> below it`,
+	type linkRow = struct {
+		link, what, says string
+		plant            func(link string) error
+		paths            func(link string) []string
+	}
+	raw := func(link, sub, shown string) linkRow {
+		return linkRow{link, "a symbolic link whose substitute name is " + sub + ", not relative", `an NT name not under \??\`,
+			func(l string) error { return plantRawSymlink(l, sub, shown) },
+			func(l string) []string { return []string{l} }}
+	}
+	for _, row := range []linkRow{
+		{"to-host", `a folder's link to \\localhost, the host alone, with pipe\<name> below it`, "a host's pipes share",
 			func(l string) error { return makeSymlink(`\\localhost`, l, true) },
 			func(l string) []string { return []string{filepath.Join(l, "pipe", name)} }},
-		{"to-mup", `a symbolic link whose substitute name is \Device\Mup\localhost\pipe\<name>, not relative`,
-			func(l string) error {
-				return plantRawSymlink(l, `\Device\Mup\localhost\pipe\`+name, `\\localhost\pipe\`+name)
-			},
-			func(l string) []string { return []string{l} }},
+		raw("to-mup", `\Device\Mup\localhost\pipe\`+name, `\\localhost\pipe\`+name),
+		raw("to-dosdevices", `\DosDevices\UNC\localhost\pipe\`+name, `\\localhost\pipe\`+name),
+		raw("to-namedpipe", `\Device\NamedPipe\`+name, `\\.\pipe\`+name),
 	} {
 		link := filepath.Join(dir, row.link)
 		if err := row.plant(link); err != nil {
@@ -257,11 +262,11 @@ func TestALinkToAHostsPipesShareIsRefusedByItsTarget(t *testing.T) {
 		}
 		for _, p := range row.paths(link) {
 			_, err := Resolve(p)
-			refused("Resolve of "+p+", "+row.what, err, true, "a host's pipes share")
+			refused("Resolve of "+p+", "+row.what, err, true, row.says)
 			_, err = Below(dir, p)
-			refused("Below of the path "+p+", "+row.what, err, true, "a host's pipes share")
+			refused("Below of the path "+p+", "+row.what, err, true, row.says)
 			_, err = Below(p, dir)
-			refused("Below of the folder "+p+", "+row.what, err, true, "a host's pipes share")
+			refused("Below of the folder "+p+", "+row.what, err, true, row.says)
 		}
 		if err := reached(); err != nil {
 			t.Errorf("after %s: %v", row.what, err)
