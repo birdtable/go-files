@@ -19,12 +19,10 @@ import (
 // may own the folder it is mounted on, as /run/user/<uid> is. The entries are judged shallowest
 // first, and the walk of each one's parent takes as its Who.Mounts the entries already judged
 // above it, so a named /var/tmp under a named nosuid /var passes, and no entry vouches for itself
-// or for one above it. The first entry refused is an *Unsafe whose Path is that
-// entry, matching ErrMountEntry; one that names nothing is refused so too, never matching
-// fs.ErrNotExist, which a caller would read as a name not yet made. A host whose mountRoot is nil,
-// as Windows', where Who.Mounts is not read, judges none. An entry that names another file
-// between the look's reads, as one another process mounts over and unmounts again, is read again
-// as each name of the path is, and refused with ErrReplaced when it does at every try.
+// or for one above it. The first entry refused is an *Unsafe whose Path is that entry, matching
+// ErrMountEntry; one that names nothing is refused so too, never matching fs.ErrNotExist, which a
+// caller would read as a name not yet made; one swapped between its reads is read again, as a name
+// of the path is. A host whose mountRoot is nil, as Windows', where Who.Mounts is not read, judges none.
 func mountEntries(mounts []string, fileSystems []uint32, h host) error {
 	if h.mountRoot == nil {
 		return nil
