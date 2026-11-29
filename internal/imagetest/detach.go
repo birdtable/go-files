@@ -10,8 +10,9 @@ import (
 
 // Plan is how a detach takes an image off: the ways it tries, in order, each a program by its full
 // path and its arguments, given the image's own disk last; the deadline from its start, Within;
-// and the most one wait between two ways lasts, Gap. Every way is tried once, however short
-// Within is; after the last, it is tried again after each wait, until Within has passed.
+// and the most one wait between two ways lasts, Gap, which is also the most a way that passed waits
+// for the listing to let the image go. Every way is tried once, however short Within is; after the
+// last, it is tried again after each wait, until Within has passed.
 type Plan struct {
 	Ways   [][]string
 	Within time.Duration
@@ -51,8 +52,8 @@ type host struct {
 }
 
 // detach takes the image at img off by the first of p's ways that does, as Plan says. A way that
-// passes and leaves the image attached (an eject that unmounted the volume and kept the disk)
-// counts as failed. Between two ways it waits, as settle says, never past the deadline. Tries that
+// passes and leaves the image listed is looked at again, as listedOff says, and still listed (an
+// eject that unmounted the volume and kept the disk) counts as failed. Between two ways it waits, as settle says, never past the deadline. Tries that
 // failed before the image came off are logged, not failed: the rule was judged before the cleanup,
 // and a cleanup that got there is not the rule's result. When the image is still attached at the
 // deadline, the test fails, says it is the image's cleanup, not the rule, and names what is
@@ -76,7 +77,11 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		way := p.Ways[min(i, len(p.Ways)-1)]
 		out, runErr := h.run(way, disk)
 		was := disk
-		if disk, err = h.disk(); err == nil && disk == "" {
+		disk, err = h.disk()
+		if runErr == nil && err == nil && disk != "" && waitErr == nil {
+			disk, err, waitErr = listedOff(h, disk, p.Gap)
+		}
+		if err == nil && disk == "" {
 			if len(failed) > 0 {
 				t.Logf("the image's cleanup, not the rule: %s came off by %s after %d tries failed:\n%s", img, strings.Join(way, " "), len(failed), strings.Join(failed, "\n"))
 			}
@@ -98,6 +103,23 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s",
 			img, disk, p.Within, strings.Join(failed, "\n"), mnt, on, merr, h.holders())
 	}
+}
+
+// listedOff looks at the image's disk again after a way that passed and left it listed, after each
+// wait on the mount table until it is off or gap has passed, however near the deadline: hdiutil's
+// listing can name an image for a while after its own detach printed it ejected and exited 0. It
+// answers the disk last looked at, or "" when it is off, and the wait's error when one fails.
+func listedOff(h host, disk string, gap time.Duration) (_ string, err, waitErr error) {
+	end := h.now().Add(gap)
+	for h.now().Before(end) {
+		if _, waitErr = h.wait(end); waitErr != nil {
+			return disk, nil, waitErr
+		}
+		if disk, err = h.disk(); err != nil || disk == "" {
+			return disk, err, nil
+		}
+	}
+	return disk, nil, nil
 }
 
 // settle is the wait between two ways, which ends on the first of three: nothing is mounted on or
