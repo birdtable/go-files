@@ -385,18 +385,22 @@ func reached(d *os.File, name string) error {
 	return windows.CloseHandle(h)
 }
 
-// removed removes what the make's handle h has open, and closes h: by its delete disposition with
-// POSIX semantics, so the name leaves the folder at once though another process, as a scanner,
-// holds it open, or, where the volume refuses that, by the classic disposition, as Rename falls
-// back. The probe runs only on a volume that keeps access lists, so on NTFS or ReFS.
-func removed(h windows.Handle) error {
+// removed removes what the make's handle h has open, by Delete, and closes h. The probe runs only on
+// a volume that keeps access lists, so on NTFS or ReFS.
+func removed(h windows.Handle) error { return errors.Join(Delete(h), windows.CloseHandle(h)) }
+
+// Delete removes what h, opened with DELETE, has open, by its delete disposition with POSIX
+// semantics, so the name leaves the folder at once though another process, as a scanner, holds it
+// open, or, where the volume refuses that, by the classic disposition, as Rename falls back. h
+// stays open.
+func Delete(h windows.Handle) error {
 	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS)
 	err := windows.SetFileInformationByHandle(h, windows.FileDispositionInfoEx, (*byte)(unsafe.Pointer(&flags)), uint32(unsafe.Sizeof(flags))) //nolint:gosec // G103: the pointer is to flags, a FILE_DISPOSITION_INFO_EX, for the one call
 	if err != nil {
 		del := byte(1) // FILE_DISPOSITION_INFO's DeleteFile
 		err = windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, &del, 1)
 	}
-	return errors.Join(err, windows.CloseHandle(h))
+	return err
 }
 
 // there is ERROR_ALREADY_EXISTS when path's last name is in the folder d, opened with no reparse

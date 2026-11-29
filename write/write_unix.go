@@ -3,6 +3,8 @@
 package write
 
 import (
+	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -147,3 +149,27 @@ func rootOnPipes(*os.Root, string) error { return nil }
 // folderOnPipes refuses nothing: off Windows no path names a device or a pipe by its spelling, and
 // a pipe at a name is refused by the open beneath the root.
 func folderOnPipes(string, string) error { return nil }
+
+// removeHeld removes name beneath root while it holds holds: hashed through the descriptor regular
+// opens, held open so its inode is not freed and given to another file, and removed by name once a
+// last look finds the same file there. A file put at the name after that look is removed in its
+// place: Unix has no removal by descriptor.
+func removeHeld(root *os.Root, name string, holds [sha256.Size]byte, o options) (err error) {
+	f, fi, err := regular(root, name, o)
+	if err != nil {
+		return missing(err)
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	if got, err := digestOf(f); err != nil || got != holds {
+		return cmp.Or(err, ErrChanged)
+	}
+	o.reached("hashed")
+	now, err := root.Lstat(name)
+	if err != nil {
+		return missing(err)
+	}
+	if !os.SameFile(now, fi) {
+		return fmt.Errorf("%w: another file took its name once it was hashed", ErrChanged)
+	}
+	return root.Remove(name)
+}
