@@ -11,7 +11,8 @@ import (
 const (
 	opRemove = "remove"
 
-	stepLooked = "between the look at a folder and its open, to empty it"
+	stepLooked   = "between the look at a folder and its open, to empty it"
+	stepRemoving = "between the look at a name, and a folder's emptying, and its remove"
 )
 
 // Remove removes name in root, a file, a link or an empty folder, with no link followed at any
@@ -136,6 +137,7 @@ func removeTree(dir *os.Root, part, at string, reached func(step string), owner 
 			return err
 		}
 	}
+	reached(stepRemoving)
 	return removeName(dir, part, at)
 }
 
