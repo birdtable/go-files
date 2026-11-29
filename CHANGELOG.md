@@ -71,7 +71,7 @@ Non-test Go lines outside `internal/` except `internal/winapi`, and outside `tre
 - `write`: 2,241 to 2,214, 27 fewer, as `Append`'s open, refusals and hold moved into the internal package `filestest` shares.
 - `splice`: unchanged.
 
-go-files v0.19.0 requires golang.org/x/sys v0.50.0, golang.org/x/text v0.44.0 and, for its tests alone, github.com/birdtable/go-testkit v0.3.1, as v0.18.0 did. go.mod is unchanged since v0.18.0.
+go-files v0.19.0 requires golang.org/x/sys v0.50.0, golang.org/x/text v0.44.0 and, for its tests alone, github.com/birdtable/go-testkit v0.3.1, as v0.18.0 did. go.mod's go line is 1.27.2, from 1.27.1, for GO-2026-6604 in the standard library on Windows; its requirements are unchanged since v0.18.0.
 
 ## v0.18.0 (2026-11-26)
 
