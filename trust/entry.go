@@ -22,7 +22,9 @@ import (
 // or for one above it. The first entry refused is an *Unsafe whose Path is that
 // entry, matching ErrMountEntry; one that names nothing is refused so too, never matching
 // fs.ErrNotExist, which a caller would read as a name not yet made. A host whose mountRoot is nil,
-// as Windows', where Who.Mounts is not read, judges none.
+// as Windows', where Who.Mounts is not read, judges none. An entry that names another file
+// between the look's reads, as one another process mounts over and unmounts again, is read again
+// as each name of the path is, and refused with ErrReplaced when it does at every try.
 func mountEntries(mounts []string, fileSystems []uint32, h host) error {
 	if h.mountRoot == nil {
 		return nil
@@ -69,7 +71,7 @@ func mountEntry(m string, fileSystems []uint32, above []string, h host) error {
 		return refuse(m, "the mounts named as trusted hold "+q+", and a name above it is not one only root may change: "+u.Observed, Fix{},
 			fmt.Errorf("%w: %w", ErrMountEntry, u))
 	}
-	n, err := h.look(m)
+	n, err := lookWhole(m, h)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return gone(err)
