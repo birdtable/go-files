@@ -72,27 +72,31 @@ func nearest(start, marker, top string, look func(string) (fs.FileInfo, error)) 
 		if err == nil {
 			return d, nil
 		}
-		if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, errNotDir) {
+		if sure, err = past(d, name, err, sure, look); err != nil {
 			return "", err
-		}
-		if !throughName(err) {
-			// The system came to a missing name through folders alone: none on d's way is a file,
-			// nor on its folders' above, and no folder of the marker's path in d is one.
-			sure = true
-			continue
-		}
-		if !sure {
-			if sure, err = aFolder(d, "on the way to the start", look); err != nil {
-				return "", err
-			}
-		}
-		if sure {
-			if err := innerFolders(d, name, look); err != nil {
-				return "", err
-			}
 		}
 	}
 	return "", &fs.PathError{Op: "nearest", Path: marker, Err: fs.ErrNotExist}
+}
+
+// past is the walk's step up from d, where the look of name failed with miss: miss, when it is
+// not "not there" or "not a folder"; a file on d's way or in name's path in d, by aFolder's error;
+// and whether every folder left to walk is a folder (sure, as before it, once true).
+func past(d, name string, miss error, sure bool, look func(string) (fs.FileInfo, error)) (bool, error) {
+	if !errors.Is(miss, fs.ErrNotExist) && !errors.Is(miss, errNotDir) {
+		return sure, miss
+	}
+	if !throughName(miss) {
+		// The system came to a missing name through folders alone: none on d's way is a file,
+		// nor on its folders' above, and no folder of the marker's path in d is one.
+		return true, nil
+	}
+	if !sure {
+		if ok, err := aFolder(d, "on the way to the start", look); err != nil || !ok {
+			return false, err
+		}
+	}
+	return true, innerFolders(d, name, look)
 }
 
 // innerFolders refuses, in d, a folder, the first folder of name's path, from the top, that is there
