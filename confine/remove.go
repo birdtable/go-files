@@ -13,6 +13,7 @@ const (
 
 	stepLooked   = "between the look at a folder and its open, to empty it"
 	stepRemoving = "between the look at a name, and a folder's emptying, and its remove"
+	stepRefused  = "between a look refused and the look again that tells a name gone from a refusal"
 )
 
 // Remove removes name in root, a file, a link or an empty folder, with no link followed at any
@@ -131,6 +132,9 @@ func removeName(dir *os.Root, part, at string, goneOK bool) error {
 // A part gone at its look, at its remove, or as emptied finds it, is removed.
 func removeTree(dir *os.Root, part, at string, reached func(step string), owner int) error {
 	look, err := dir.Lstat(part)
+	if err != nil {
+		reached(stepRefused)
+	}
 	if goneAt(dir, part, err) {
 		return nil
 	}

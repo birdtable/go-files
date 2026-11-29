@@ -86,6 +86,41 @@ func TestOnWindowsRemoveAllCountsADeletePendingNameAsRemoved(t *testing.T) {
 	}
 }
 
+// A name delete-pending at RemoveAll's look, and gone by the time the denial is looked into,
+// as the other sweep's handle closes between the two, counts as removed: the look again finds
+// nothing at the name. RemoveAll and RemoveAllOwned each answer nil, for a file and for a folder.
+//
+// What it costs when this fails: two sweeps of one tree at once on Windows still fail at random
+// with "statat <name>: Access is denied." on a name that is not there, where os.RemoveAll answers
+// nil, whenever the other sweep lets its name go in that gap.
+func TestOnWindowsRemoveAllCountsANameGoneSinceItsDenialAsRemoved(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		makeIt func(string) error
+	}{
+		{"a file", func(p string) error { return os.WriteFile(p, []byte("f"), 0o644) }},
+		{"a folder", func(p string) error { return os.Mkdir(p, 0o755) }},
+	} {
+		for what, owner := range map[string]int{"RemoveAll": noOwner, "RemoveAllOwned": os.Geteuid()} {
+			dir := t.TempDir()
+			must(t, c.makeIt(filepath.Join(dir, "x")))
+			let := pending(t, filepath.Join(dir, "x"))
+			reached := false
+			err := removeAll(rootAt(t, dir), "x", func(step string) {
+				if step == stepRefused {
+					reached = true
+					let()
+				}
+			}, owner)
+			if !reached || err != nil {
+				t.Errorf("%s of %s delete-pending at its look and gone before its denial is looked into (reached %v): %v, and want nil", what, c.name, reached, err)
+			}
+			gone(t, dir, "x")
+		}
+	}
+}
+
 // A denial that is not a name's being delete-pending stays the refusal it is: a file whose list
 // denies its removal, in a folder that grants no removal of what it holds, is refused by RemoveAll
 // and RemoveAllOwned, of the file and of the folder holding it, with an *fs.PathError naming the
