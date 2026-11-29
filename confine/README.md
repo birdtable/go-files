@@ -83,10 +83,11 @@ component; it decides nothing.
 A path that names a device or a pipe, not a path on a drive or a volume (`\\.\`, or `\\?\` or `\??\`
 naming neither a drive nor a `Volume{GUID}`), is refused before anything is opened. Each look at a
 path by its name asks for identification alone, so a pipe a link or a junction leads to learns who
-the caller is and may act as it in nothing. A UNC path is not refused, but as a root on a host's pipes
-share, below: an open of one connects to the
-named host and authenticates the caller to it, so a program that takes paths from another account
-refuses one itself, where `filepath.VolumeName` starts with `\\`.
+the caller is and may act as it in nothing. A path on a host's pipes share (the share `IPC$` or
+`pipe`, in any UNC spelling or a `\\?\GLOBALROOT\Device\Mup\` name) names a pipe too, and is refused
+by its name before anything is opened, as a root there is, below. Any other UNC path is not refused:
+an open of one connects to the named host and authenticates the caller to it, so a program that
+takes paths from another account refuses one itself, where `filepath.VolumeName` starts with `\\`.
 
 A root on any other share is trusted only as far as every account that may change a folder above
 it on the server: a junction there is followed on the server, where no check here sees it. A
@@ -96,6 +97,7 @@ refuses UNC paths.
 | guard | test |
 |---|---|
 | a device or pipe path refused, matching `fs.ErrInvalid`, before any open: `Resolve`, `Below`'s folder and path, `Nearest`'s start (matching `ErrOutside` too), `Folds`' root, `Final`'s path (matching `ErrOutside` too), and the target of `LinkFolder` and `LinkFile` | `TestAPathToAPipeOrADeviceIsRefusedBeforeAnyOpen` |
+| on Windows, a path on a host's pipes share (`IPC$` or `pipe`, by `winapi.PipesShare`'s rule, as for a root) refused by its name, matching `fs.ErrInvalid` and `ErrOutside`, before any open: `Resolve`, `Below`'s folder and path, `Nearest`'s start, `Folds`' root and `Final`'s path; the pipe named seeing no client; a path on any other share not refused by its name | `TestAPathOnAHostsPipesShareIsRefusedBeforeAnyOpen` |
 | a junction to a pipe, or to the pipes' folder with the pipe's name below it, is no folder or file to any call that takes a path; `Nearest` takes the junction itself as a marker, as any link, and `Final` names the junction itself, as any link at the last name, neither reaching the pipe; `Final` of the pipe below it opens it at identification alone and refuses it by its file type, not a disk | `TestAJunctionToAPipeIsNoFolderOrFileToConfine` |
 | `Nearest`'s marker that is a pipe, a device or a socket, on every system, refused matching `fs.ErrInvalid` where it is found, no folder above asked; `Nearest`'s device check made on the start as given, before it is made absolute, as Go takes `\??\` for a path on the working drive | `TestNearestRefusesAMarkerThatIsAPipeADeviceOrASocket`, `TestAPathToAPipeOrADeviceIsRefusedBeforeAnyOpen` |
 | `Resolve`'s walk looks by `winapi.Lstat` and reads links by `winapi.Readlink`, and a folder it passed turned to a junction to the pipes' folder is refused | `TestAFolderTheWalkPassedTurnedToAPipeIsNoFileToResolve`; the level in internal/winapi's tests |

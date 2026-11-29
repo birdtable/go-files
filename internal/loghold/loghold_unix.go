@@ -30,3 +30,6 @@ func names(_ *os.File, fi fs.FileInfo) (uint64, error) {
 	}
 	return uint64(st.Nlink), nil //nolint:unconvert // Nlink is uint16 on macOS and uint64 on Linux
 }
+
+// RootOnPipes refuses nothing: only Windows has a pipes' device a root can be opened on.
+func RootOnPipes(*os.Root, string) error { return nil }

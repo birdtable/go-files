@@ -102,7 +102,7 @@ linters:
         # arch.ports.23: operating-system packages only in the host layer.
         os-host:
           # slot os-host begin
-          files: ["$all", "!**/write/**", "!**/confine/**", "!**/trust/**", "!**/lock/**", "!**/appdirs/**", "!**/treesum/**", "!**/internal/winapi/**", "!**/internal/procfs/**", "!**/internal/testtoken/**", "!**/internal/imagetest/**", "!**/internal/loghold/*_windows.go"]
+          files: ["$all", "!**/write/**", "!**/confine/**", "!**/trust/**", "!**/lock/**", "!**/appdirs/**", "!**/treesum/**", "!**/internal/winapi/**", "!**/internal/procfs/**", "!**/internal/testtoken/**", "!**/internal/imagetest/**", "!**/internal/loghold/*_windows.go", "!**/filestest/*_windows_test.go"]
           # go-files: each package is its own host layer; the layer rows below name what each may import
           # slot os-host end
           deny:
@@ -272,7 +272,8 @@ linters:
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # filestest, the test helpers that write a file, write a program and take a
         # private folder, takes write, appdirs, confine and trust; its tests take it, trusttest,
-        # internal/testtoken and github.com/birdtable/go-testkit besides.
+        # internal/testtoken and github.com/birdtable/go-testkit besides, and its Windows tests
+        # golang.org/x/sys, to make the pipe a root on a host's pipes must not reach.
         layer-filestest:
           files: ["**/filestest/*.go", "!$test"]
           list-mode: strict
@@ -280,10 +281,11 @@ linters:
         layer-filestest-tests:
           files: ["**/filestest/*_test.go"]
           list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # internal/loghold is Append's open, refusals and hold, which write and filestest share. Its
         # Unix file takes the standard library and fileid; its Windows file x/sys for LockFileEx, and
-        # confine for the count of a file's names.
+        # confine for the count of a file's names, and internal/winapi for RootOnPipes, the check of a
+        # root on a host's pipes that write.Append asks, for filestest.HoldLog to ask it too.
         layer-loghold:
           files: ["**/internal/loghold/*.go", "!$test", "!**/internal/loghold/*_windows.go"]
           list-mode: strict
@@ -291,7 +293,7 @@ linters:
         layer-loghold-windows:
           files: ["**/internal/loghold/*_windows.go", "!$test"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/fileid$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/winapi$]
         layer-loghold-tests:
           files: ["**/internal/loghold/*_test.go"]
           list-mode: strict

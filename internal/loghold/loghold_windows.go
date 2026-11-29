@@ -8,6 +8,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/birdtable/go-files/confine"
+	"github.com/birdtable/go-files/internal/winapi"
 )
 
 const noWait = 0 // an open of a name never waits for a writer here
@@ -29,3 +30,7 @@ func letGo(f *os.File) error { return windows.UnlockFileEx(windows.Handle(f.Fd()
 func names(f *os.File, _ fs.FileInfo) (int, error) {
 	return confine.NamesFile(f)
 }
+
+// RootOnPipes refuses root, before any open beneath it, where its folder is a host's pipes, by
+// winapi.RootOnPipes, the check write.Append asks first.
+func RootOnPipes(root *os.Root, name string) error { return winapi.RootOnPipes(root, name) }

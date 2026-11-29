@@ -13,18 +13,14 @@
 // spellings of one file answer the same bytes.
 // The README says how, on each system.
 //
-// On Windows a path that names a device or a pipe, not a path on a drive or a volume (\\.\, or
-// \\?\ or \??\ naming neither a drive nor a Volume{GUID}), is refused before anything is opened,
-// and each look at a path by its name, Resolve's walk and Below's, Nearest's and Folds' among them,
-// asks for identification alone, so a pipe a link leads to learns who the caller is and may act as
-// it in nothing. A UNC path (\\host\share\...) is not refused: a share is a place for files, and an
-// open of one connects to the named host and authenticates the caller to it. A program that takes
-// paths from another account refuses UNC paths itself, where filepath.VolumeName starts with \\.
-// A root on a host's pipes share, IPC$ or pipe, in any spelling, is refused before any open
-// beneath it. A root on any other share is trusted only as far as every account that may change a
-// folder above it on the server: a junction there is followed on the server, where no check here
-// sees it, so a program that takes a root on a share another account writes refuses UNC roots
-// itself.
+// On Windows a path that names a device or a pipe (\\.\, or \\?\ or \??\ naming neither a drive nor a
+// Volume{GUID}), and a path or a root on a host's pipes share, IPC$ or pipe, in any spelling, are refused
+// before anything is opened, and each look at a path by its name asks for identification alone, so a
+// pipe a link leads to learns who the caller is and may act as it in nothing. Any other UNC path is not
+// refused: an open of one connects to the named host and authenticates the caller to it, so a program
+// that takes paths from another account refuses one itself, where filepath.VolumeName starts with \\.
+// A root on any other share is trusted only as far as every account that may change a folder above it
+// on the server, where a junction is followed and no check here sees it.
 //
 // Built on os.Root, and golang.org/x/sys for openat2 on Linux and the Windows calls. It adds no
 // link followed at any component, renames that never replace or that swap, folders made by handle
