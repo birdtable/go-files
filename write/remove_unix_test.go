@@ -23,3 +23,21 @@ func TestRemoveInRefusesAPipeAtTheName(t *testing.T) {
 	}
 	alone(t, dir, "pipe", "pipe.held")
 }
+
+// A file put at the name once the file there was hashed is never removed: RemoveIn's last look
+// finds another file and refuses with ErrChanged.
+//
+// What it costs when this fails: a roll-back removes a file another process put at the name
+// between the hash and the removal, which it never hashed.
+func TestRemoveInLeavesAFileSwappedInOnceTheNameWasHashed(t *testing.T) {
+	t.Parallel()
+	dir, err, swap := swapAtHashed(t)
+	if swap != nil {
+		t.Fatalf("the swap at the seam: %v", swap)
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("a file swapped in once the name was hashed: %v, and want ErrChanged", err)
+	}
+	holds(t, filepath.Join(dir, "made"), "o")
+	alone(t, dir, "made")
+}

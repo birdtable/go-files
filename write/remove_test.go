@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -134,39 +133,18 @@ func TestRemoveInSaysAFolderNotFlushed(t *testing.T) {
 	alone(t, dir)
 }
 
-// A file put at the name once the file there was hashed is never removed: on Unix RemoveIn's last
-// look finds another file and refuses with ErrChanged; on Windows the handle hashed shares no
-// delete, so the swap is refused and the file hashed is the one removed.
-//
-// What it costs when this fails: a roll-back removes a file another process put at the name
-// between the hash and the removal, which it never hashed.
-func TestRemoveInLeavesAFileSwappedInOnceTheNameWasHashed(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	root := rootAt(t, dir)
+// swapAtHashed has RemoveIn remove "made", which holds "w", while the seam renames "other" ("o")
+// over it once the name was hashed, and answers the folder, RemoveIn's error and the rename's.
+func swapAtHashed(t *testing.T) (dir string, err, swap error) {
+	t.Helper()
+	dir = t.TempDir()
 	made, other := filepath.Join(dir, "made"), filepath.Join(dir, "other")
 	put0(t, made, "w")
 	put0(t, other, "o")
-	var swap error
-	err := RemoveIn(root, "made", sha256.Sum256([]byte("w")), stepWith(func(at string) {
+	err = RemoveIn(rootAt(t, dir), "made", sha256.Sum256([]byte("w")), stepWith(func(at string) {
 		if at == "hashed" {
 			swap = os.Rename(other, made)
 		}
 	}))
-	switch {
-	case swap == nil:
-		if !errors.Is(err, ErrChanged) {
-			t.Errorf("a file swapped in once the name was hashed: %v, and want ErrChanged", err)
-		}
-		holds(t, made, "o")
-		alone(t, dir, "made")
-	case runtime.GOOS != "windows":
-		t.Fatalf("the swap at the seam: %v", swap)
-	default:
-		if err != nil {
-			t.Errorf("a swap Windows refused: %v, and want the file hashed removed", err)
-		}
-		holds(t, other, "o")
-		alone(t, dir, "other")
-	}
+	return dir, err, swap
 }
