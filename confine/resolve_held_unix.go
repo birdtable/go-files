@@ -4,6 +4,7 @@ package confine
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"time"
@@ -27,7 +28,7 @@ func openHeldTop(top string) (*os.File, error) {
 // lookHeld is os.Lstat's look at name in dir, as next.
 func lookHeld(dir *os.File, next, name string) (fs.FileInfo, *os.File, error) {
 	var st unix.Stat_t
-	if err := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil { //nolint:gosec // G115: a descriptor fits an int
+	if err := unix.Fstatat(int(dir.Fd()), name, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil {
 		return nil, nil, &fs.PathError{Op: "lstat", Path: next, Err: err}
 	}
 	return statInfo{name, st}, nil, nil
@@ -41,7 +42,7 @@ func readHeld(dir, _ *os.File, next, name string, fi fs.FileInfo) (string, bool,
 	}
 	for n := 256; ; n *= 2 {
 		buf := make([]byte, n)
-		k, err := unix.Readlinkat(int(dir.Fd()), name, buf) //nolint:gosec // G115: a descriptor fits an int
+		k, err := unix.Readlinkat(int(dir.Fd()), name, buf)
 		switch {
 		case errors.Is(err, unix.ENOENT) || errors.Is(err, unix.EINVAL):
 			return "", false, enteredOther(next)
@@ -56,7 +57,7 @@ func readHeld(dir, _ *os.File, next, name string, fi fs.FileInfo) (string, bool,
 // enterHeld opens name in dir, a folder alone and no link, and holds it only where it is the file
 // the look found, by device and inode.
 func enterHeld(dir, _ *os.File, next, name string, fi fs.FileInfo, _ string) (*os.File, error) {
-	fd, err := unix.Openat(int(dir.Fd()), name, heldFlags, 0) //nolint:gosec // G115: a descriptor fits an int
+	fd, err := unix.Openat(int(dir.Fd()), name, heldFlags, 0)
 	switch {
 	case errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP):
 		return nil, enteredOther(next)
@@ -106,4 +107,10 @@ func (s statInfo) Mode() fs.FileMode {
 		m |= fs.ModeDevice
 	}
 	return m
+}
+
+// enteredOther is the refusal of next, a folder the walk looked at and went into, where what it
+// went into is not what it looked at, or is gone: it matches ErrChanged.
+func enteredOther(next string) error {
+	return &fs.PathError{Op: opResolve, Path: next, Err: fmt.Errorf("%w: it was another file, or none, when the walk went into it", ErrChanged)}
 }

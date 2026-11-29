@@ -145,7 +145,7 @@ type walker interface {
 type byName struct{ looking func(string) }
 
 // named is the walk by name with no hook.
-var named = byName{looking: func(string) {}}
+func named() byName { return byName{looking: func(string) {}} }
 
 func (byName) pass(string, string) error { return nil }
 
@@ -220,7 +220,7 @@ func Below(folder, path string) (string, error) {
 // runs between the two, so a test of this package swaps a link there. Where the walk found nothing
 // at its end, any answer of the system's but fs.ErrNotExist is refused as changed.
 func resolveChecked(path string, walked func()) (string, []string, error) {
-	return resolveSwapped(path, named, walked)
+	return resolveSwapped(path, named(), walked)
 }
 
 // resolveSwapped is resolveChecked with the walk's looks made by w, so a test of this package
@@ -281,7 +281,7 @@ func absTaken(path string) (string, error) {
 // resolve walks path one name at a time and answers the part that exists, with no link left in
 // it, and the names below it that do not exist, in order.
 func resolve(path string) (string, []string, error) {
-	return resolveWalk(path, named)
+	return resolveWalk(path, named())
 }
 
 // resolveWalk is resolve, with each look made by w, w.pass run before each look and once at the
@@ -291,69 +291,86 @@ func resolveWalk(path string, w walker) (string, []string, error) {
 	if err != nil {
 		return "", nil, err
 	}
-	done := topOf(taken)
-	todo := names(belowTop(taken, done))
-	w.moved(done)
+	s := &walkAt{path: path, w: w, done: topOf(taken)}
+	s.todo = names(belowTop(taken, s.done))
+	w.moved(s.done)
 	defer w.close()
-	hops := 0
-	for len(todo) > 0 {
-		name := todo[0]
-		todo = todo[1:]
-		if name == "." || name == ".." {
-			done = dots(done, name)
-			w.moved(done)
-			continue
-		}
-		next := child(done, name)
-		if err := w.pass(next, name); err != nil {
+	for len(s.todo) > 0 {
+		rest, missing, err := s.step()
+		switch {
+		case err != nil:
 			return "", nil, err
-		}
-		fi, err := w.look(next, name)
-		if errors.Is(err, fs.ErrNotExist) {
-			return notThere(done, next, append([]string{name}, todo...))
-		}
-		if err != nil {
-			return "", nil, err
-		}
-		if fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) == 0 {
-			if err := throughFile(next, fi, todo); err != nil {
-				return "", nil, err
-			}
-			if err := w.enter(next, name, fi, ""); err != nil {
-				return "", nil, err
-			}
-			done = next
-			continue
-		}
-		if done, todo, err = through(path, w, done, next, name, fi, todo, &hops); err != nil {
-			return "", nil, err
+		case missing:
+			return s.done, rest, nil
 		}
 	}
 	if err := w.pass("", ""); err != nil {
 		return "", nil, err
 	}
-	return done, nil, nil
+	return s.done, nil, nil
 }
 
-// through is where the walk of path is after next, the name name, a link, a junction or another
-// reparse point in the folder done, with todo the names still to walk: at next where it is kept as
-// a folder, as a whole volume's mount point is, and else where its target leads, one more of hops.
-func through(path string, w walker, done, next, name string, fi fs.FileInfo, todo []string, hops *int) (string, []string, error) {
-	target, follow, err := w.readLink(next, name, fi)
+// walkAt is a walk of path under way: in the folder done, with todo the names still to walk and
+// hops the links followed.
+type walkAt struct {
+	path string
+	w    walker
+	done string
+	todo []string
+	hops int
+}
+
+// step walks the next name of todo, and answers missing, with the names from it on, where it is
+// not there.
+func (s *walkAt) step() ([]string, bool, error) {
+	name := s.todo[0]
+	s.todo = s.todo[1:]
+	if name == "." || name == ".." {
+		s.done = dots(s.done, name)
+		s.w.moved(s.done)
+		return nil, false, nil
+	}
+	next := child(s.done, name)
+	if err := s.w.pass(next, name); err != nil {
+		return nil, false, err
+	}
+	fi, err := s.w.look(next, name)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		_, rest, err := notThere(s.done, next, append([]string{name}, s.todo...))
+		return rest, err == nil, err
+	case err != nil:
+		return nil, false, err
+	case fi.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0:
+		return nil, false, s.through(next, name, fi)
+	}
+	if err := throughFile(next, fi, s.todo); err != nil {
+		return nil, false, err
+	}
+	s.done = next
+	return nil, false, s.w.enter(next, name, fi, "")
+}
+
+// through walks past next, the name name, a link, a junction or another reparse point in the
+// folder done: to next where it is kept as a folder, as a whole volume's mount point is, and else
+// to where its target leads, one more of hops.
+func (s *walkAt) through(next, name string, fi fs.FileInfo) error {
+	target, follow, err := s.w.readLink(next, name, fi)
 	switch {
 	case err != nil:
-		return "", nil, err
+		return err
 	case !follow:
-		return next, todo, w.enter(next, name, fi, target)
+		s.done = next
+		return s.w.enter(next, name, fi, target)
 	}
-	if *hops++; *hops > maxHops {
-		return "", nil, &fs.PathError{Op: opResolve, Path: path, Err: ErrLoop}
+	if s.hops++; s.hops > maxHops {
+		return &fs.PathError{Op: opResolve, Path: s.path, Err: ErrLoop}
 	}
-	done, todo, err = hop(done, next, target, todo)
-	if err == nil {
-		w.moved(done)
+	if s.done, s.todo, err = hop(s.done, next, target, s.todo); err != nil {
+		return err
 	}
-	return done, todo, err
+	s.w.moved(s.done)
+	return nil
 }
 
 // dots is where the walk is after name, a . or a .., in the folder done.

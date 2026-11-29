@@ -144,12 +144,6 @@ func closeHeld(f *os.File) {
 	}
 }
 
-// enteredOther is the refusal of next, a folder the walk looked at and went into, where what it
-// went into is not what it looked at, or is gone: it matches ErrChanged.
-func enteredOther(next string) error {
-	return &fs.PathError{Op: opResolve, Path: next, Err: fmt.Errorf("%w: it was another file, or none, when the walk went into it", ErrChanged)}
-}
-
 // onShare refuses path, before any open, where it is on a host's pipes share, however the walk came
 // to it, with an *fs.PathError matching fs.ErrInvalid and ErrOutside; nil off Windows.
 func onShare(path string) error {
