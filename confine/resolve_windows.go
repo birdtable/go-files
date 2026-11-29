@@ -99,13 +99,10 @@ func devicePath(path string) bool {
 	return os.IsPathSeparator(path[1]) && (path[2] == '?' || path[2] == '.') || path[1] == '?' && path[2] == '?'
 }
 
-// cleanAbs refuses an absolute target on a host's pipes share, where its next look would open a
-// pipe, matching fs.ErrInvalid and ErrOutside, and one with a . or a .. among its names: the system
-// opens such a name as it is written, with no .. taken, and the walk would take it.
+// cleanAbs refuses an absolute target with a . or a .. among its names: the system opens such a
+// name as it is written, with no .. taken, and the walk would take it. hop has refused a target on
+// a host's pipes share before.
 func cleanAbs(next, target string) error {
-	if pipesShare(target) {
-		return &fs.PathError{Op: opResolve, Path: next, Err: fmt.Errorf("its target %q is on a host's pipes share, not a path on a drive or a volume: %w", target, errors.Join(fs.ErrInvalid, ErrOutside))}
-	}
 	if slices.ContainsFunc(names(target[len(filepath.VolumeName(target)):]), func(n string) bool { return n == "." || n == ".." }) {
 		return &fs.PathError{Op: opResolve, Path: next, Err: fmt.Errorf("its target %q has a . or a .. among its names: %w", target, ErrOutside)}
 	}

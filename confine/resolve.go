@@ -72,10 +72,13 @@ var ErrLoop = fmt.Errorf("the path passes more than %d links, as a loop of links
 // (fs.ErrInvalid too), more than 32 links (ErrLoop), and on Windows a target on a drive with no
 // root (C:x), which leads to the drive's working folder, an absolute target with a . or a ..
 // among its names, a target with a name that ends in a dot or a space, which the system strips, a
-// junction whose target is not absolute, a device path (\\.\), a target past \\?\ that is not a
-// whole volume or names one not mounted at the link, and a reparse point that is neither a link
-// nor a junction, never matching fs.ErrNotExist. The answer is a name read now: a link changed
-// after the answer is not seen. To act on a file inside a folder, open it with Open.
+// junction whose target is not absolute, a device path (\\.\), a target on a host's pipes share,
+// in any spelling winapi.PipesShare reads, an NT name under \Device\Mup\ among them, and any name
+// on such a share the walk would look at next, as one below a link to the host alone, each by its
+// name before it is opened (fs.ErrInvalid too), a target past \\?\ that is not a whole volume or
+// names one not mounted at the link, and a reparse point that is neither a link nor a junction,
+// never matching fs.ErrNotExist. The answer is a name read now: a link changed after the answer is
+// not seen. To act on a file inside a folder, open it with Open.
 func Resolve(path string) (string, error) {
 	done, rest, err := resolveChecked(path, func() {})
 	if err != nil {
@@ -154,6 +157,9 @@ func resolveSwapped(path string, looking func(string), walked func()) (string, [
 	}
 	walked()
 	changed := &fs.PathError{Op: opResolve, Path: path, Err: fmt.Errorf("%w: the system's own look at it found another file than the walk", ErrChanged)}
+	if err := errors.Join(offShare(path), offShare(done)); err != nil {
+		return "", nil, err
+	}
 	sys, sysErr := sysStat(path)
 	if len(rest) > 0 {
 		if sysErr == nil {
@@ -221,6 +227,9 @@ func resolveWalk(path string, looking func(string)) (string, []string, error) {
 			continue
 		}
 		next := child(done, name)
+		if err := offShare(next); err != nil {
+			return "", nil, err
+		}
 		looking(next)
 		fi, err := sysLstat(next)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -276,6 +285,9 @@ func notThere(done, next string, rest []string) (string, []string, error) {
 // hop answers where the walk goes on from the link at next, in the folder done, with target read
 // from it: the folder the walk starts again from, and the names to walk from there.
 func hop(done, next, target string, todo []string) (string, []string, error) {
+	if pipesShare(target) {
+		return "", nil, &fs.PathError{Op: opResolve, Path: next, Err: fmt.Errorf("its target %q is on a host's pipes share, not a path on a drive or a volume: %w", target, errors.Join(fs.ErrInvalid, ErrOutside))}
+	}
 	vol := filepath.VolumeName(target)
 	switch {
 	case vol != "" && !filepath.IsAbs(target):
@@ -302,6 +314,17 @@ func hop(done, next, target string, todo []string) (string, []string, error) {
 func absClean(path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return &fs.PathError{Op: opResolve, Path: path, Err: fmt.Errorf("it is not an absolute, clean path: %w", errors.Join(fs.ErrInvalid, ErrOutside))}
+	}
+	return nil
+}
+
+// offShare refuses name, before the walk or the system's own look opens it, where it is on a host's
+// pipes share, however the walk came to it: from a link's target, from the names still to walk
+// after a target of the host alone, or both. It is an *fs.PathError matching fs.ErrInvalid and
+// ErrOutside. It refuses nothing but on Windows.
+func offShare(name string) error {
+	if pipesShare(name) {
+		return &fs.PathError{Op: opResolve, Path: name, Err: fmt.Errorf("it is on a host's pipes share, not a path on a drive or a volume, and the walk does not open it: %w", errors.Join(fs.ErrInvalid, ErrOutside))}
 	}
 	return nil
 }
