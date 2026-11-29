@@ -159,6 +159,98 @@ func TestAPathOnAHostsPipesShareIsRefusedBeforeAnyOpen(t *testing.T) {
 	}
 }
 
+// plantSymlink makes link a symbolic link to target, a folder's link where folder is, by
+// CreateSymbolicLink itself: os.Symlink looks at its target to choose the kind, and would open a
+// pipe there. Making one needs the right to make links, which CI holds as an administrator.
+func plantSymlink(t *testing.T, target, link string, folder bool) {
+	t.Helper()
+	l, err := windows.UTF16PtrFromString(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to, err := windows.UTF16PtrFromString(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kind uint32
+	if folder {
+		kind = windows.SYMBOLIC_LINK_FLAG_DIRECTORY
+	}
+	if err := windows.CreateSymbolicLink(l, to, kind); err != nil {
+		t.Fatalf("make the link %s to %s (CI holds the right as an administrator): %v", link, target, err)
+	}
+}
+
+// A symbolic link any account that may make one plants can lead to a host's pipes share: to a pipe
+// there, \\localhost\pipe\<name>, or to the share itself, \\localhost\pipe, with the pipe's name
+// below the link in the path. Resolve and Below's path and its folder refuse each by the link's
+// target, matching fs.ErrInvalid and ErrOutside and saying it is on a host's pipes share, before
+// the walk's next look would open it, and LinkFolder and LinkFile refuse such a target, matching
+// fs.ErrInvalid. Final opens a link at the last name itself, and the pipe's server, asked after
+// those, has seen no client. Nearest and Final do not walk: the system follows a link before the
+// last name in their opens, at identification alone, as their docs say, so Nearest from each path
+// and Final of the pipe's name below the folder's link are logged as this system's answer, with
+// whether the pipe saw a client, and Final's is refused, as no folder or file where the system
+// opens it.
+//
+// What it costs when this fails: a link a less-trusted account planted in a folder the program
+// resolves leads confine's walk to that account's pipe, or to a pipe on another host, whose server
+// learns which account runs the program.
+func TestALinkToAHostsPipesShareIsRefusedByItsTarget(t *testing.T) {
+	t.Parallel()
+	name, reached := listeningPipe(t)
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	toPipe, toShare := filepath.Join(dir, "to-pipe"), filepath.Join(dir, "to-share")
+	plantSymlink(t, `\\localhost\pipe\`+name, toPipe, false)
+	plantSymlink(t, `\\localhost\pipe`, toShare, true)
+	refused := func(what string, err error, outside bool, says string) {
+		t.Helper()
+		switch {
+		case err == nil:
+			t.Errorf("%s: no error, and want a refusal", what)
+		case !errors.Is(err, fs.ErrInvalid) || outside && !errors.Is(err, ErrOutside):
+			t.Errorf("%s: %v, and want fs.ErrInvalid (and ErrOutside: %v)", what, err, outside)
+		case !strings.Contains(err.Error(), says):
+			t.Errorf("%s: %v does not say %s", what, err, says)
+		}
+	}
+	for _, p := range []string{toPipe, filepath.Join(toShare, name)} {
+		_, err := Resolve(p)
+		refused("Resolve of "+p, err, true, "a host's pipes share")
+		_, err = Below(dir, p)
+		refused("Below of the path "+p, err, true, "a host's pipes share")
+		_, err = Below(p, dir)
+		refused("Below of the folder "+p, err, true, "a host's pipes share")
+	}
+	for i, target := range []string{`\\localhost\pipe\` + name, `\\localhost\pipe`} {
+		refused("LinkFolder to "+target, LinkFolder(root, target, fmt.Sprint("d", i)), false, "is on a host's pipes share")
+		refused("LinkFile to "+target, LinkFile(root, target, fmt.Sprint("f", i)), false, "is on a host's pipes share")
+	}
+	_, err = Final(toPipe)
+	t.Logf("native: Final of the link %s itself: %v", toPipe, err)
+	if err := reached(); err != nil {
+		t.Error(err)
+	}
+	for _, p := range []string{toPipe, filepath.Join(toShare, name)} {
+		got, err := Nearest(p, "marker", dir)
+		t.Logf("native: Nearest from %s, its looks through the link by the system: %q, %v; %v", p, got, err, reachedSays(reached()))
+	}
+	other, seen := listeningPipe(t)
+	below := filepath.Join(toShare, other)
+	_, err = Final(below)
+	t.Logf("native: Final of %s, through the folder's link to \\\\localhost\\pipe: %v; %v", below, err, reachedSays(seen()))
+	if err == nil {
+		t.Errorf("Final of %s answered, and want it refused: by its file type, no folder or file, where the system opens it", below)
+	}
+	opened, by := listeningPipe(t)
+	openedByHand(t, opened, by)
+}
+
 // A junction any account may plant can name a pipe, \Device\NamedPipe\<name> or \??\pipe\<name>,
 // or the pipes' own folder with the pipe's name below it in the path. Each of confine's calls that
 // takes a path refuses one: none answers a pipe as a folder or a file, a \??\pipe\ target is
