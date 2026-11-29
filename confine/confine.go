@@ -1,17 +1,15 @@
 // Package confine keeps a path beneath a folder and off every link on the way.
 //
-// It holds only what os.Root does not do: os.Root follows a relative link that stays
-// inside its folder, and refuses an absolute one wherever it leads, and confine follows none.
-// Local takes a path from outside, NoLinks walks a name by handle, Open opens with no link
-// followed, ReadCapped reads a regular file so opened up to a cap, IsRunnable says from a file so
-// opened, and IsRunnableFile from any open file, whether this system would run it, Names and
-// NamesFile how many names a file so opened has,
-// by hard links, RenameNoReplace and RenameExchange move names in one step under the same
-// refusals, LinkFolder makes a link to a folder, a junction on Windows, and CopyTree copies a tree
-// root to root, making each link inside it again and refusing one that leads outside.
-// Final answers the system's own name for a folder or file, read from a handle open on it, so two
-// spellings of one file answer the same bytes.
-// The README says how, on each system.
+// It holds only what os.Root does not do: os.Root follows a relative link that stays inside its
+// folder, and refuses an absolute one wherever it leads, and confine follows none. Local takes a
+// path from outside, NoLinks walks a name by handle, Open opens with no link followed, ReadCapped
+// reads a regular file so opened up to a cap, IsRunnable says from a file so opened, and
+// IsRunnableFile from any open file, whether this system would run it, Names and NamesFile how many
+// names a file so opened has, by hard links, RenameNoReplace and RenameExchange move names in one
+// step under the same refusals, LinkFolder makes a link to a folder, a junction on Windows, and
+// CopyTree copies a tree root to root, making each link inside it again and refusing one that leads
+// outside. Final answers the system's own name for a folder or file, read from a handle open on it,
+// so two spellings of one file answer the same bytes. The README says how, on each system.
 //
 // On Windows a path that names a device or a pipe (\\.\, or \\?\ or \??\ naming neither a drive nor
 // a Volume{GUID}), and a path or a root on a host's pipes share, IPC$ or pipe, in any spelling, are

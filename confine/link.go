@@ -17,16 +17,15 @@ const opLink = "link"
 // folder is made in the last of them, and the mount point is set on that folder's own handle. A
 // folder left half made, when the system refuses the mount point, is removed by that handle.
 //
-// It refuses, with an error matching ErrOutside, an at that is not a clean name below the root
-// (the root itself among them), a link or junction at any component of at's folder, and on
-// Windows a component that ends in a dot or a space. A name already at at, a link included, is
-// fs.ErrExist, and nothing is replaced or followed. A target that is not a clean absolute path
-// to a folder there now is refused with an *os.LinkError matching fs.ErrInvalid, or the stat's
-// own error when nothing is there. On Windows so is a target that is not on a drive letter of a
-// fixed or removable disk of this machine (a share, a letter mapped to one, and a letter subst
-// made are refused), one with a component that ends in a dot or a space, and one whose mount
-// point data would not fit. A refusal makes nothing. On NetBSD and
-// every other system it refuses with errors.ErrUnsupported.
+// It refuses, with an error matching ErrOutside, an at that is not a clean name below the root (the
+// root itself among them), a link or junction at any component of at's folder, and on Windows a
+// component that ends in a dot or a space. A name already at at, a link included, is fs.ErrExist,
+// and nothing is replaced or followed. A target that is not a clean absolute path to a folder there
+// now is refused with an *os.LinkError matching fs.ErrInvalid, or the stat's own error when nothing
+// is there. On Windows so is a target that is not on a drive letter of a fixed or removable disk of
+// this machine (a share, a letter mapped to one, and a letter subst made are refused), one with a
+// component that ends in a dot or a space, and one whose mount point data would not fit. A refusal
+// makes nothing. On NetBSD and every other system it refuses with errors.ErrUnsupported.
 func LinkFolder(root *os.Root, target, at string) error {
 	return linkChecked(root, target, at, true)
 }

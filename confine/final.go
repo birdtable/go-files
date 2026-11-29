@@ -56,22 +56,21 @@ const opFinal = "final"
 // HFS+ a folder may have a second name too, as a Time Machine disk's folders do, and then every
 // name beneath it, a volume mounted there too, answers by whichever of the folder's names was
 // looked at last, and HFS+'s count of a folder's names counts its entries, so it cannot tell; a
-// network or FUSE volume's server decides what is one folder. On msdos and exfat F_GETPATH answers the
-// spelling a name was first looked up by since it entered the cache, not the stored one. So on
+// network or FUSE volume's server decides what is one folder. On msdos and exfat F_GETPATH answers
+// the spelling a name was first looked up by since it entered the cache, not the stored one. So on
 // macOS Final answers only on APFS, which keeps one spelling and, as the system writes it, gives a
 // folder no second name: only where the opened file's volume and the volume of every folder of the
-// answer up to / are apfs (fstatfs's type name), and it refuses a name on another volume, msdos
-// and exfat too, or beneath one, matching errors.ErrUnsupported. No type closes a volume whose
-// bytes another account wrote and attached, a disk image or a removable disk, which may give a
-// folder two names on APFS too: a caller judges such a volume with trust.Path first.
-// On Windows a share answers by the host and the share it was reached by, so one folder answers
-// C:\a by its drive and \\localhost\C$\a by the share, and its server decides what is one folder.
-// So on Windows Final refuses an answer on a share, matching errors.ErrUnsupported: one in the UNC
-// form, \\host\share\ or \\?\UNC\host\share\, and one on a remote volume, as the handle's NT name
-// tells (\Device\Mup\), a mapped drive too.
-// On Linux, in a folder that folds case (Folds tells it), the kernel answers the spelling the name
-// was first looked up by since it entered its cache, which may not be the stored one, so a caller
-// keying a name there folds the answer itself.
+// answer up to / are apfs (fstatfs's type name), and it refuses a name on another volume, msdos and
+// exfat too, or beneath one, matching errors.ErrUnsupported. No type closes a volume whose bytes
+// another account wrote and attached, a disk image or a removable disk, which may give a folder two
+// names on APFS too: a caller judges such a volume with trust.Path first. On Windows a share
+// answers by the host and the share it was reached by, so one folder answers C:\a by its drive and
+// \\localhost\C$\a by the share, and its server decides what is one folder. So on Windows Final
+// refuses an answer on a share, matching errors.ErrUnsupported: one in the UNC form, \\host\share\
+// or \\?\UNC\host\share\, and one on a remote volume, as the handle's NT name tells (\Device\Mup\),
+// a mapped drive too. On Linux, in a folder that folds case (Folds tells it), the kernel answers
+// the spelling the name was first looked up by since it entered its cache, which may not be the
+// stored one, so a caller keying a name there folds the answer itself.
 //
 // A path that is not absolute is refused, matching fs.ErrInvalid and ErrOutside, and a name that is
 // not there with the system's error, matching fs.ErrNotExist. On macOS, whose open for F_GETPATH

@@ -205,9 +205,8 @@ func openWalked(w stop, name string, flag int, reached func(step string)) (*os.F
 	return f, nil
 }
 
-// create makes w.name in w.dir by an exclusive create. When another process made it first, and
-// flag does not ask for os.O_EXCL, it answers nil and no error. Without os.O_CREATE it makes
-// nothing.
+// create makes w.name in w.dir by an exclusive create. When another process made it first, and flag
+// does not ask for os.O_EXCL, it answers nil and no error. Without os.O_CREATE it makes nothing.
 func create(root *os.Root, w stop, name string, flag int, perm fs.FileMode, reached func(step string)) (*os.File, error) {
 	if flag&os.O_CREATE == 0 {
 		return nil, &fs.PathError{Op: opOpen, Path: filepath.ToSlash(name), Err: fs.ErrNotExist}

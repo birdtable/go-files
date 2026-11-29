@@ -20,24 +20,23 @@ const (
 // ownerReadSearch is the bits of a mode Mkdir needs: this account reads and searches a folder made.
 const ownerReadSearch fs.FileMode = 0o500
 
-// Mkdir makes each missing folder of name beneath root, and answers the last as a root of its
-// own, with no link followed at any component. Each folder is made in the handle of the folder
-// above it, then opened with no link followed and checked: a link, or anything that is not a
-// folder, at any component is refused with an error matching ErrOutside, and nothing is made
-// through it or done to it. A folder this call made must still be one when opened, this
-// account's and empty, and on Windows hold the owner-only list it was made with, read from its
-// handle: one swapped in for it before its mode is set, a link, another account's folder, a
-// folder that holds anything, renamed from beside it, or on Windows one with any other list, is
-// refused with ErrOutside, its mode not changed and nothing removed. A folder made that holds
-// anything is refused with ErrNotEmpty, which matches ErrOutside, whether it was swapped in or
-// another process put a name in the folder made, as one that found it there does. One swap is not refused:
-// an empty folder of this account, with that list on Windows, renamed
-// in at the name, by an account that may write the folder above, is taken as the one made and
-// given perm, as mkdirat answers with no handle and nothing tells that folder from a new one.
-// A folder above made sticky, as a shared one is, refuses another account
+// Mkdir makes each missing folder of name beneath root, and answers the last as a root of its own,
+// with no link followed at any component. Each folder is made in the handle of the folder above it,
+// then opened with no link followed and checked: a link, or anything that is not a folder, at any
+// component is refused with an error matching ErrOutside, and nothing is made through it or done to
+// it. A folder this call made must still be one when opened, this account's and empty, and on
+// Windows hold the owner-only list it was made with, read from its handle: one swapped in for it
+// before its mode is set, a link, another account's folder, a folder that holds anything, renamed
+// from beside it, or on Windows one with any other list, is refused with ErrOutside, its mode not
+// changed and nothing removed. A folder made that holds anything is refused with ErrNotEmpty, which
+// matches ErrOutside, whether it was swapped in or another process put a name in the folder made,
+// as one that found it there does. One swap is not refused: an empty folder of this account, with
+// that list on Windows, renamed in at the name, by an account that may write the folder above, is
+// taken as the one made and given perm, as mkdirat answers with no handle and nothing tells that
+// folder from a new one. A folder above made sticky, as a shared one is, refuses another account
 // that rename. The answered root is held to be the very folder opened, so no swap on the way can
-// redirect what the caller makes in it. A folder that was there keeps its mode. name is clean
-// and local, as Local gives it; "." answers root itself, opened again, and makes nothing.
+// redirect what the caller makes in it. A folder that was there keeps its mode. name is clean and
+// local, as Local gives it; "." answers root itself, opened again, and makes nothing.
 //
 // perm must give this account read and search (0o500), so the folder can be opened to set its
 // mode and walked into; one that does not, or has bits beyond the nine permission bits, is
@@ -51,11 +50,10 @@ const ownerReadSearch fs.FileMode = 0o500
 // inherits: narrower than perm's group and other bits, which are taken. A perm without owner read,
 // write and search (0o700), or with any bit beyond the nine permission bits, is refused with
 // ErrNoMode before anything is made, as the list would give more than it asks (one refused with
-// fs.ErrInvalid above matches both), and a volume that
-// keeps no access lists (FAT, exFAT) with ErrNoAccessList, at the first folder to make. Nothing is
-// flushed there, as Windows cannot flush a folder. So
-// Mkdir(root, name, 0o755) there still makes the owner-only list: a folder other accounts reach is
-// made with MkdirShared.
+// fs.ErrInvalid above matches both), and a volume that keeps no access lists (FAT, exFAT) with
+// ErrNoAccessList, at the first folder to make. Nothing is flushed there, as Windows cannot flush a
+// folder. So Mkdir(root, name, 0o755) there still makes the owner-only list: a folder other
+// accounts reach is made with MkdirShared.
 //
 // A refusal is an *fs.PathError naming, slash-separated, the component it stopped at.
 func Mkdir(root *os.Root, name string, perm fs.FileMode) (*os.Root, error) {

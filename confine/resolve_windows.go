@@ -100,8 +100,7 @@ func devicePath(path string) bool {
 }
 
 // cleanAbs refuses an absolute target with a . or a .. among its names: the system opens such a
-// name as it is written, with no .. taken, and the walk would take it. hop has refused a target on
-// a host's pipes share before.
+// name as it is written, with no .. taken, and the walk would take it.
 func cleanAbs(next, target string) error {
 	if slices.ContainsFunc(names(target[len(filepath.VolumeName(target)):]), func(n string) bool { return n == "." || n == ".." }) {
 		return &fs.PathError{Op: opResolve, Path: next, Err: fmt.Errorf("its target %q has a . or a .. among its names: %w", target, ErrOutside)}

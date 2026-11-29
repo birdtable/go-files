@@ -47,17 +47,16 @@ const maxName = 255
 //     rule above but the length refuses: macOS keeps a name decomposed, so ≮ is < and a slash
 //     there, and the < is Windows'.
 //
-// A name in any normal form passes: macOS takes a name in any of them, so é composed and e with
-// a combining acute are one name there, and the key settles them. The key is the name decomposed
-// (NFD), each character folded to one of its case, its upper case and then the first of that
-// case's simple folding orbit in lower case, and composed again (NFC), by golang.org/x/text's
+// A name in any normal form passes: macOS takes a name in any of them, so é composed and e with a
+// combining acute are one name there, and the key settles them. The key is the name decomposed
+// (NFD), each character folded to one of its case, its upper case and then the first of that case's
+// simple folding orbit in lower case, and composed again (NFC), by golang.org/x/text's
 // unicode/norm. So S, s and the long s ſ share one key, ß and ẞ are ss, é and e with a combining
 // acute share one, the Kelvin sign is k, and a CJK compatibility ideograph's key is the unified
 // one. Two names Portable passes are one name to a folder that folds case or a canonical normal
 // form, on any system, only when their keys are equal. Left open: a folder that folds the
-// compatibility forms, as a ZFS dataset made with normalization=formKC or formKD, reads a
-// fullwidth ｇ as g, so .ｇit passes with its own key and is .git there, and a and ａ are two keys
-// for one name.
+// compatibility forms, as a ZFS dataset made with normalization=formKC or formKD, reads a fullwidth
+// ｇ as g, so .ｇit passes with its own key and is .git there, and a and ａ are two keys for one name.
 func Portable(name string) (key string, err error) {
 	if why := unportable(name); why != "" {
 		return "", fmt.Errorf("%q is not a portable name: %s: %w", name, why, fs.ErrInvalid)
