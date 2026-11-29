@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -222,5 +223,62 @@ func TestNearestRefusesAMarkerThatIsAPipeADeviceOrASocket(t *testing.T) {
 		case c.refused && slices.Contains(asked, filepath.Join(tmp, "a", "mark")):
 			t.Errorf("a marker of mode %v at %s: the walk asked a folder above it, %v", c.mode, at, asked)
 		}
+	}
+}
+
+// What it costs when this fails: a start below a file, a path a caller built from a name it was
+// given, answers a marker above the file, or "not there", and differently on Linux, macOS and
+// Windows, so a caller cannot tell "below a file" from "no marker" alike on every system.
+func TestNearestStopsAtAFileOnTheWayToTheStart(t *testing.T) {
+	t.Parallel()
+	tmp, _ := nearestTree(t)
+	file := filepath.Join(tmp, "a", "f")
+	toFile := filepath.Join(tmp, "a", "to-f")
+	put(t, file, filepath.Join(tmp, "mark"))
+	plantLink(t, file, toFile)
+	rows := []struct{ start, at, why string }{
+		{filepath.Join(file, "b", "c"), file, "a start two folders below a file"},
+		{filepath.Join(file, "b"), file, "a start just below a file"},
+		{file, file, "a start that is a file"},
+		{filepath.Join(toFile, "b"), toFile, "a start below a link to a file"},
+	}
+	for _, r := range rows {
+		got, err := confine.Nearest(r.start, "mark", tmp)
+		var pe *fs.PathError
+		if !errors.Is(err, syscall.ENOTDIR) || errors.Is(err, fs.ErrNotExist) || !errors.As(err, &pe) || pe.Path != r.at || got != "" {
+			t.Errorf("%s: Nearest(%q, mark) = %q, %v, want a PathError naming %s, matching syscall.ENOTDIR and not fs.ErrNotExist", r.why, r.start, got, err, r.at)
+		}
+	}
+
+	below := filepath.Join(file, "b")
+	got, err := confine.Nearest(filepath.Join(below, "c"), "mark", below)
+	var pe *fs.PathError
+	if !errors.Is(err, fs.ErrNotExist) || !errors.As(err, &pe) || pe.Path != "mark" || got != "" {
+		t.Errorf("a top below the file, which is not asked: %q, %v, want a PathError naming the marker, matching fs.ErrNotExist", got, err)
+	}
+}
+
+// What it costs when this fails: a link to a folder on the way to the start, or a marker whose
+// inner name is a file, is taken for a file on the way, and the walk stops short of the marker.
+func TestNearestWalksPastALinkToAFolderAndAsksAFolderAtMostOnce(t *testing.T) {
+	t.Parallel()
+	tmp, start := nearestTree(t)
+	a := filepath.Join(tmp, "a")
+	toA := filepath.Join(tmp, "to-a")
+	put(t, filepath.Join(a, "f"), filepath.Join(tmp, "f", "x"))
+	plantLink(t, a, toA)
+	if got, err := confine.Nearest(toA, "f/x", tmp); err != nil || got != tmp {
+		t.Errorf("from a link to a folder whose marker's inner name is a file: %q, %v, want %q", got, err, tmp)
+	}
+
+	var folders []string
+	_, err := confine.NearestLooked(start, ".app/pin.yaml", tmp, func(p string) (fs.FileInfo, error) {
+		if filepath.Base(p) != "pin.yaml" {
+			folders = append(folders, p)
+		}
+		return os.Lstat(p)
+	})
+	if !errors.Is(err, fs.ErrNotExist) || len(folders) > 1 {
+		t.Errorf("no marker of two names from %s: asked the folders %q, %v, want one asked at most", start, folders, err)
 	}
 }
