@@ -194,10 +194,10 @@ func makeSymlink(target, link string, folder bool) error {
 // fs.ErrInvalid. The share's name moved out of the target is refused too: a folder's link to the
 // host alone, \\localhost, with pipe\<name> below it in the path, by the share's name before the
 // walk opens it, and a symbolic link whose substitute name is the NT name
-// \Device\Mup\localhost\pipe\<name>, not relative, by its target; each row is skipped, saying why,
-// where the system will not make its link. Final opens a link at the last name itself, and the
-// pipe's server, asked after those, has seen no client. Nearest and Final do not walk: the system follows a link before the
-// last name in their opens, at identification alone, as their docs say, so Nearest from each path
+// \Device\Mup\localhost\pipe\<name>, not relative, by its target; a row whose link the system will
+// not make fails, saying why, as no test here is skipped. Final opens a link at the last name
+// itself, and the pipe's server, asked after those, has seen no client. Nearest and Final do not
+// walk: the system follows a link before the last name in their opens, at identification alone, as their docs say, so Nearest from each path
 // and Final of the pipe's name below the folder's link are logged as this system's answer, with
 // whether the pipe saw a client, and Final's is refused, as no folder or file where the system
 // opens it.
@@ -250,23 +250,22 @@ func TestALinkToAHostsPipesShareIsRefusedByItsTarget(t *testing.T) {
 			},
 			func(l string) []string { return []string{l} }},
 	} {
-		t.Run(row.link, func(t *testing.T) {
-			link := filepath.Join(dir, row.link)
-			if err := row.plant(link); err != nil {
-				t.Skipf("the system will not make %s (CI holds the right as an administrator): %v", row.what, err)
-			}
-			for _, p := range row.paths(link) {
-				_, err := Resolve(p)
-				refused("Resolve of "+p+", "+row.what, err, true, "a host's pipes share")
-				_, err = Below(dir, p)
-				refused("Below of the path "+p+", "+row.what, err, true, "a host's pipes share")
-				_, err = Below(p, dir)
-				refused("Below of the folder "+p+", "+row.what, err, true, "a host's pipes share")
-			}
-			if err := reached(); err != nil {
-				t.Errorf("after %s: %v", row.what, err)
-			}
-		})
+		link := filepath.Join(dir, row.link)
+		if err := row.plant(link); err != nil {
+			t.Errorf("the system will not make %s, so its row is not run (CI holds the right as an administrator): %v", row.what, err)
+			continue
+		}
+		for _, p := range row.paths(link) {
+			_, err := Resolve(p)
+			refused("Resolve of "+p+", "+row.what, err, true, "a host's pipes share")
+			_, err = Below(dir, p)
+			refused("Below of the path "+p+", "+row.what, err, true, "a host's pipes share")
+			_, err = Below(p, dir)
+			refused("Below of the folder "+p+", "+row.what, err, true, "a host's pipes share")
+		}
+		if err := reached(); err != nil {
+			t.Errorf("after %s: %v", row.what, err)
+		}
 	}
 	for i, target := range []string{`\\localhost\pipe\` + name, `\\localhost\pipe`} {
 		refused("LinkFolder to "+target, LinkFolder(root, target, fmt.Sprint("d", i)), false, "is on a host's pipes share")

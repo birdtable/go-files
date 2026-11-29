@@ -227,11 +227,7 @@ func resolveWalk(path string, looking func(string)) (string, []string, error) {
 			continue
 		}
 		next := child(done, name)
-		if err := offShare(next); err != nil {
-			return "", nil, err
-		}
-		looking(next)
-		fi, err := sysLstat(next)
+		fi, err := walkLook(next, looking)
 		if errors.Is(err, fs.ErrNotExist) {
 			return notThere(done, next, append([]string{name}, todo...))
 		}
@@ -261,6 +257,16 @@ func resolveWalk(path string, looking func(string)) (string, []string, error) {
 		}
 	}
 	return done, nil, nil
+}
+
+// walkLook is the walk's look at next, with looking run before it: refused, before it opens anything,
+// where next is on a host's pipes share (offShare).
+func walkLook(next string, looking func(string)) (fs.FileInfo, error) {
+	if err := offShare(next); err != nil {
+		return nil, err
+	}
+	looking(next)
+	return sysLstat(next)
 }
 
 // dots is where the walk is after name, a . or a .., in the folder done.
