@@ -25,6 +25,8 @@ type busy struct {
 	tries    []time.Duration
 	waits    int
 	holderOf string
+	freeOn   int
+	waitErr  error
 }
 
 const (
@@ -54,7 +56,7 @@ func (b *busy) host() host {
 			if b.tries = append(b.tries, b.elapsed()); len(b.tries) > 100 {
 				b.t.Fatalf("a hundred tries, and still trying: the deadline does not end them")
 			}
-			if b.elapsed() >= b.freeAt {
+			if b.elapsed() >= b.freeAt || len(b.tries) == b.freeOn {
 				b.off = true
 				return nil, nil
 			}
@@ -74,6 +76,9 @@ func (b *busy) host() host {
 		},
 		wait: func(until time.Time) (bool, error) {
 			b.waits++
+			if b.waitErr != nil {
+				return false, b.waitErr
+			}
 			if at := b.start.Add(b.unmount); b.mountedNow() && b.unmount > 0 && at.Before(until) {
 				b.clock = at
 				return true, nil
@@ -214,51 +219,6 @@ func TestEveryWayIsTriedOnceHoweverShortTheDeadline(t *testing.T) {
 	}
 }
 
-// A wait that fails, as every wait does where the system will not make the kqueue on the mount
-// table, ends the waits and not the ways: each way left is tried once, back to back, and the test
-// is red with the wait's error, whether a later way takes the image off or none does.
-//
-// What it costs when this fails: a Mac that will not make a kqueue stops at the first way, a
-// diskutil eject that fails once in a while on a busy Mac, and hdiutil's forced detach, the one way
-// that takes a busy image off, is never tried, so the image stays attached for days (go-files#41).
-func TestAWaitThatFailsLeavesEachWayTriedOnceAndIsRed(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		name  string
-		offAt int
-		tries int
-		want  string
-	}{
-		{"off by the last way", 4, 4, "came off by /usr/bin/hdiutil detach -force, with no wait between its ways, as the wait failed: no kqueue"},
-		{"off by none", 0, 4, img + " is still attached as " + disk + " 30s after it was first tried, with no wait between its ways, as the wait failed: no kqueue"},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			b := newBusy(t, time.Hour)
-			h := b.host()
-			waits := 0
-			h.wait = func(time.Time) (bool, error) { waits++; return false, errors.New("no kqueue") }
-			run := h.run
-			h.run = func(way []string, d string) ([]byte, error) {
-				if len(b.tries)+1 == c.offAt {
-					b.tries = append(b.tries, b.elapsed())
-					b.off = true
-					return nil, nil
-				}
-				return run(way, d)
-			}
-			got := &said{TB: t}
-			detach(got, h, img, mnt, Ejects())
-			if len(b.tries) != c.tries || waits != 1 {
-				t.Errorf("%d tries after %d waits, and want each of the %d ways once, after the one wait that failed", len(b.tries), waits, c.tries)
-			}
-			if len(got.errs) != 1 || !strings.Contains(got.errs[0], c.want) {
-				t.Errorf("the test failed with %q, and want one failure that says %q", got.errs, c.want)
-			}
-		})
-	}
-}
-
 // said is a test's TB that keeps what detach logs and fails instead of saying it.
 type said struct {
 	testing.TB
@@ -270,4 +230,42 @@ func (s *said) Logf(format string, args ...any) {
 }
 func (s *said) Errorf(format string, args ...any) {
 	s.errs = append(s.errs, fmt.Sprintf(format, args...))
+}
+
+// A wait that fails is no reason to leave hdiutil's detach untried: each way left is tried once,
+// back to back, and the test is red with the wait's error, whether the image came off or not.
+//
+// What it costs when this fails: a Mac that will not watch its mount table stops the cleanup after
+// diskutil's first try, and leaves attached an image hdiutil's detach would have taken off; or a
+// cleanup with no wait between its ways passes, and nobody learns the wait is gone.
+func TestAWaitThatFailsLeavesEveryWayTriedOnceAndTheTestRed(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		freeOn int
+		errs   []string
+		logs   int
+	}{
+		{"never off", 0, []string{"the wait between two ways failed, so each way was tried once with none: kqueue: no", img + " is still attached as " + disk}, 0},
+		{"off by hdiutil", 4, []string{"the wait between two ways failed, so each way was tried once with none: kqueue: no"}, 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBusy(t, time.Hour)
+			b.freeOn, b.waitErr = c.freeOn, errors.New("kqueue: no")
+			got := &said{TB: t}
+			detach(got, b.host(), img, mnt, Ejects())
+			if !slices.Equal(b.tries, seconds(0, 0, 0, 0)) || b.waits != 1 || len(got.logs) != c.logs {
+				t.Errorf("tried at %v after %d waits, logging %q, and want each of the 4 ways once after the one wait that failed, with %d logs", b.tries, b.waits, got.logs, c.logs)
+			}
+			if len(got.errs) != len(c.errs) {
+				t.Fatalf("the test failed with %q, and want %d failures", got.errs, len(c.errs))
+			}
+			for i, want := range c.errs {
+				if !strings.Contains(got.errs[i], want) {
+					t.Errorf("failure %d is %q, and want it to say %q", i, got.errs[i], want)
+				}
+			}
+		})
+	}
 }

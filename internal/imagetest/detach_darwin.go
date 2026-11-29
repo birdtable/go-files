@@ -30,8 +30,8 @@ func Detach(t testing.TB, img, mnt string, p Plan) {
 
 // system is the host of a detach of img on mnt on this Mac, and what ends it. Its wait is a kqueue
 // on the mount table (EVFILT_FS), made before anything is asked, so a volume that goes between a
-// look and the wait still wakes it. A kqueue the system will not make is the error of every wait,
-// so the detach tries each way once, with no wait, and is red with it.
+// look and the wait still wakes it. A kqueue the system will not make is the error of the first
+// wait, so the detach tries each way once, with no wait, and is red with it, as detach says.
 func system(img, mnt string) (host, func() error) {
 	w, err := watchMounts()
 	wait := w.wait
