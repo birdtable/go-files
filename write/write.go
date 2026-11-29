@@ -699,18 +699,14 @@ func grouped(f *os.File, perm fs.FileMode, src fs.FileInfo, given int) (fs.FileM
 
 func still(root *os.Root, name string, sum [sha256.Size]byte, o options) error {
 	f, _, err := regular(root, name, o)
-	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%w: %w", ErrChanged, err)
-	}
 	if err != nil {
-		return err
+		return missing(err)
 	}
-	h := sha256.New()
-	_, err = io.Copy(h, f)
+	got, err := digestOf(f)
 	if err := errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	if [sha256.Size]byte(h.Sum(nil)) != sum {
+	if got != sum {
 		return ErrChanged
 	}
 	return nil
