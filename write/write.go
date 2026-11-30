@@ -773,7 +773,7 @@ func (h *firstLook) second(root *os.Root, name string, o options) error {
 	if !os.SameFile(now, h.fi) {
 		return errors.Join(fmt.Errorf("%w: another file took its name once it was hashed", ErrChanged), h.close())
 	}
-	if err := h.kept(now, o); err != nil {
+	if err := h.kept(now, o, false); err != nil {
 		return errors.Join(err, h.close())
 	}
 	ok, err := holding(h.f, *o.holds)
@@ -787,16 +787,21 @@ func (h *firstLook) second(root *os.Root, name string, o options) error {
 	return nil
 }
 
-// relook is the look Windows' rename takes before each try after a denial (over): the name opened
-// and hashed again as hold does, held by os.SameFile to the file of the first look, and closed
-// before the try, so a program that wrote to the file while the rename waited for it is seen as
-// ErrChanged. A nil firstLook, a write with no IfHolds, gives none.
-func (h *firstLook) relook(root *os.Root, name string, o options) func() error {
+// relook is the look Windows' rename takes before each try after a denial (over): the name's size
+// compared first, then the name opened and hashed again as hold does, held by os.SameFile to the
+// file of the first look and by kept to its size, mode and owner, and closed before the try, so a
+// program that wrote to the file while the rename waited for it is seen as ErrChanged. cleared says
+// over cleared the file's read-only attribute itself, which kept then takes as the write's own. A
+// nil firstLook, a write with no IfHolds, gives none.
+func (h *firstLook) relook(root *os.Root, name string, o options) func(cleared bool) error {
 	if h == nil {
 		return nil
 	}
-	return func() error {
+	return func(cleared bool) error {
 		o.reached("relook")
+		if fi, err := root.Lstat(name); err == nil && fi.Size() != h.fi.Size() { // before the hash reads it whole
+			return fmt.Errorf("%w: its size changed while the rename waited, from %d to %d bytes", ErrChanged, h.fi.Size(), fi.Size())
+		}
 		now, err := hold(root, name, *o.holds, o)
 		if err != nil {
 			return err
@@ -808,7 +813,7 @@ func (h *firstLook) relook(root *os.Root, name string, o options) func() error {
 		if !same {
 			return fmt.Errorf("%w: another file took its name while the rename waited", ErrChanged)
 		}
-		return h.kept(now.fi, o)
+		return h.kept(now.fi, o, cleared)
 	}
 }
 
@@ -823,13 +828,19 @@ func (h *firstLook) info(root *os.Root, name string) (fs.FileInfo, error) {
 
 // kept holds the file now at the name, the held one, to what the first look saw: its size, so a
 // file written to since is refused before it is read whole, and the mode under KeepMode and the
-// owner under KeepOwner, so a chmod or chown another program made is not undone by the write.
-func (h *firstLook) kept(now fs.FileInfo, o options) error {
+// owner under KeepOwner, so a chmod or chown another program made is not undone by the write. With
+// cleared, the mode is held to the first look's as the write's own clear of the read-only attribute
+// leaves it (writable), so that change is not taken for another program's.
+func (h *firstLook) kept(now fs.FileInfo, o options, cleared bool) error {
 	if now.Size() != h.fi.Size() {
 		return fmt.Errorf("%w: its size changed once it was hashed, from %d to %d bytes", ErrChanged, h.fi.Size(), now.Size())
 	}
-	if o.keepMode && now.Mode().Perm() != h.fi.Mode().Perm() {
-		return fmt.Errorf("%w: its mode changed once it was hashed, from %v to %v", ErrChanged, h.fi.Mode().Perm(), now.Mode().Perm())
+	want := h.fi.Mode().Perm()
+	if cleared {
+		want = writable(want)
+	}
+	if o.keepMode && now.Mode().Perm() != want {
+		return fmt.Errorf("%w: its mode changed once it was hashed, from %v to %v", ErrChanged, want, now.Mode().Perm())
 	}
 	uid, gid, ok := idsOf(now)
 	if was, wgid, wok := idsOf(h.fi); o.keepOwner && ok && wok && (uid != was || gid != wgid) {
