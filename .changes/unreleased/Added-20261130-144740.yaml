@@ -1,0 +1,3 @@
+kind: Added
+body: '`write.Unbounded()` is a `LogOption` for a log that is never moved aside, whose readers count by byte offset or by line from its start: `Append`, `AppendAfter` and a `LogWriter` given it read no cap and ask for no `Aside`. With an `Aside` that names a file it is refused, matching `fs.ErrInvalid`, before anything is opened. Without it, `Append` is as before and `ErrNoAside` stands.'
+time: 2026-11-30T14:47:40.000000+01:00
