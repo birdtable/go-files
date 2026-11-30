@@ -259,19 +259,20 @@ func TestIfHoldsLooksAgainBeforeEachRenameTry(t *testing.T) {
 	alone(t, dir, "app.toml")
 }
 
-// Under IfHolds, a holder opened os.O_RDWR, which shares no delete, and writing other bytes at 20 ms
-// before its close: whatever the volume's rename does with such a holder, the write never answers nil
-// over bytes a look saw change. If a try after a denial looked again, the write is ErrChanged and
-// the holder's bytes stay; if the rename was never denied, it went through before the holder wrote,
-// and the holder wrote to the file the rename replaced. The test logs which one this volume took.
+// Under IfHolds, a holder opened os.O_RDWR, which shares no delete, denies the rename over the file
+// it holds. It writes other bytes through its own handle at 20 ms and lets go at 40 ms, so a try
+// after the write is denied and looks again before the holder is gone: the write is ErrChanged, the
+// holder's bytes stay and no temp file is left. A holder that wrote and let go in one step could do
+// both between a try's look and its rename, the window the IfHolds doc gives, so it lets go later.
 //
-// What it costs when this fails: a look that saw the change still let the rename through.
+// What it costs when this fails: a program that wrote through a handle open to write, while this one
+// waited to rename over the file, loses its write, and the write that replaced it answers nil.
 func TestIfHoldsWithAHolderOpenToWrite(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.toml")
 	put0(t, path, "old")
-	wrote := make(chan error, 1)
+	wrote, closed := make(chan error, 1), make(chan error, 1)
 	held, relooks := false, 0
 	err := File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
 		switch at {
@@ -285,28 +286,25 @@ func TestIfHoldsWithAHolderOpenToWrite(t *testing.T) {
 			held = true
 			time.AfterFunc(20*time.Millisecond, func() {
 				_, err := f.WriteAt([]byte("odd"), 0)
-				wrote <- errors.Join(err, f.Close())
+				wrote <- err
 			})
+			time.AfterFunc(40*time.Millisecond, func() { closed <- f.Close() })
 		}
 	}))
 	if !held {
 		t.Fatal("the old file was never held")
 	}
-	if werr := <-wrote; werr != nil {
-		t.Fatalf("the holder's write: %v", werr)
+	if werr := errors.Join(<-wrote, <-closed); werr != nil {
+		t.Fatalf("the holder: %v", werr)
 	}
-	t.Logf("the tries looked %d times; the write answered %v", relooks, err)
-	if relooks > 0 {
-		if !errors.Is(err, ErrChanged) {
-			t.Errorf("a try looked again and the holder had written: %v, and want ErrChanged", err)
-		}
-		holds(t, path, "odd")
-	} else {
-		if err != nil {
-			t.Errorf("the rename was never denied, and the write failed: %v", err)
-		}
-		holds(t, path, "new")
+	t.Logf("the tries looked %d times", relooks)
+	if relooks == 0 {
+		t.Error("no try looked again, so the holder never denied the rename: the row does not reach the relook")
 	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("an old file its holder wrote to while the rename was tried again: %v, and want ErrChanged", err)
+	}
+	holds(t, path, "odd")
 	alone(t, dir, "app.toml")
 }
 
