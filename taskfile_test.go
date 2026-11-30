@@ -442,6 +442,15 @@ const testBudget = 300
 // what `go mod download` left in the module cache, as a tier must.
 const offline = "GOPROXY=off"
 
+// offRunner is the environment of a budget run that is to see the rows of gate/budgets.yaml: it
+// says no hosted runner, whatever the test's own environment says, since budget gives a hosted
+// runner (GITHUB_ACTIONS set, as in CI) no budget on any kind of host. budget reads an empty value
+// as unset, and exec.Cmd takes the last value of a name.
+const offRunner = "GITHUB_ACTIONS="
+
+// onRunner is the environment of a budget run on a hosted runner, as GitHub Actions sets it.
+const onRunner = "GITHUB_ACTIONS=true"
+
 // budgetDir makes a folder budget runs in: gate/budget.sh as the tree has it, a gate/budgets.yaml
 // that names this host with testBudget for each tier's wall budget and pre-push's CPU limit, or
 // with the rows files gives it at gate/budgets.yaml (under their own host line, if they start with
@@ -553,7 +562,7 @@ func TestBudgetFailsALateTierButACommitStartedAboveLoad15(t *testing.T) {
 			dir := budgetDir(t, map[string]string{"Taskfile.yml": endTaskfile})
 			cmd := taskCmd(t, "-d", dir, "end")
 			isolate(cmd)
-			cmd.Env = append(cmd.Env, "T="+c.tier, offline)
+			cmd.Env = append(cmd.Env, "T="+c.tier, offline, offRunner)
 			if c.state == none {
 				cmd.Env = append(cmd.Env, "NOSTATE=1")
 			} else {
@@ -581,6 +590,64 @@ func TestBudgetFailsALateTierButACommitStartedAboveLoad15(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hostedLine is what budget says of a tier on a hosted runner, as a regular expression.
+func hostedLine(tier string) string {
+	return fmt.Sprintf(`^%s took \d+s( at load [0-9.]+)?; no budget on a hosted runner \(GITHUB_ACTIONS set; its job's timeout holds it\), so none applies$`, tier)
+}
+
+// TestAHostedRunnerHasNoBudgetOnAnyHost runs each tier's budget step with GITHUB_ACTIONS set, as
+// on a GitHub-hosted runner, against a budgets file whose host line names this host, as
+// gate/budgets.yaml names Darwin-arm64, which macos-latest is: a release and a commit started long
+// past their budget pass, and a push whose CPU limit is 0 passes, each saying no budget applies on
+// a hosted runner. The same rows off a hosted runner fail (the end step's and the push tier's
+// tests), so it is GITHUB_ACTIONS, read before the host, that takes the row away. A push's members
+// that fail still fail it there.
+//
+// What it costs when this fails: a release-tier run on macos-latest is held to the Mac's 20 s
+// budget, which a cold runner cannot meet, and a tag waits on a red run with nothing wrong.
+func TestAHostedRunnerHasNoBudgetOnAnyHost(t *testing.T) {
+	t.Parallel()
+	late := strconv.FormatInt(time.Now().Unix()-10*testBudget, 10)
+	for _, c := range []struct{ tier, state string }{
+		{"release", late + " "},
+		{"release", late + " 16"},
+		{"pre-commit", late + " 1"},
+	} {
+		t.Run(c.tier+" at "+c.state, func(t *testing.T) {
+			t.Parallel()
+			dir := budgetDir(t, map[string]string{"Taskfile.yml": endTaskfile})
+			cmd := taskCmd(t, "-d", dir, "end")
+			isolate(cmd)
+			cmd.Env = append(cmd.Env, "T="+c.tier, "STATE="+c.state, offline, onRunner)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("budget on a hosted runner: %v, and want it to pass with no budget:\n%s", err, out)
+			}
+			if !saysLine(out, regexp.MustCompile(hostedLine(c.tier))) {
+				t.Fatalf("budget on a hosted runner said no line matching %s:\n%s", hostedLine(c.tier), out)
+			}
+			if left := startsLeft(t, dir); len(left) != 0 {
+				t.Fatalf("budget left %v behind in .task/budget, and want its file read once and removed", left)
+			}
+		})
+	}
+	over := fmt.Sprintf("pre-push-budget: %d\npre-push-cpu-limit: 0\n", testBudget)
+	t.Run("pre-push over its CPU limit", func(t *testing.T) {
+		t.Parallel()
+		out, err := pushTier(t, over, `"true"`, onRunner)
+		if err != nil || !saysLine(out, regexp.MustCompile(hostedLine("pre-push"))) {
+			t.Fatalf("pre-push on a hosted runner: %v, and want it to pass saying no budget applies:\n%s", err, out)
+		}
+	})
+	t.Run("pre-push whose members fail", func(t *testing.T) {
+		t.Parallel()
+		out, err := pushTier(t, over, `"false"`, onRunner)
+		if err == nil {
+			t.Fatalf("pre-push on a hosted runner passed with members that fail:\n%s", out)
+		}
+	})
 }
 
 // startsLeft is the files in dir's .task/budget, where a tier's start step writes.
@@ -637,7 +704,7 @@ func TestATierTimesItselfWhateverTheEnvironmentSays(t *testing.T) {
 			dir := budgetDir(t, map[string]string{"Taskfile.yml": stubbed})
 			cmd := taskCmd(t, "-d", dir, c.tier)
 			isolate(cmd)
-			cmd.Env = append(cmd.Env, "LOAD="+fakeLoad, "START=1", "TIER="+c.other, "tier="+c.other, "step=end", offline)
+			cmd.Env = append(cmd.Env, "LOAD="+fakeLoad, "START=1", "TIER="+c.other, "tier="+c.other, "step=end", offline, offRunner)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("task %s: %v, and want it to pass within its budget:\n%s", c.tier, err, out)
@@ -679,7 +746,7 @@ func TestTwoRunsOfATierInOneTreeEachTimeThemselves(t *testing.T) {
 	for i := range runs {
 		r := &run{cmd: taskCmd(t, "-d", dir, "pre-commit")}
 		isolate(r.cmd)
-		r.cmd.Env = append(r.cmd.Env, offline)
+		r.cmd.Env = append(r.cmd.Env, offline, offRunner)
 		r.cmd.Stderr = &r.errs
 		in, err := r.cmd.StdinPipe()
 		if err != nil {
@@ -781,14 +848,15 @@ func warmPushTools(t *testing.T) {
 
 // pushTier runs pre-push, as Taskfile.yml has it, with hatch budget offline, in a folder whose
 // gate/budgets.yaml names this host with the rows given, its members put by the one command cmd.
+// It runs off a hosted runner, or with the environment env names, which comes after.
 // A run of pre-push leaves no start behind: its one step keeps none in a file.
-func pushTier(t *testing.T, rows, cmd string) ([]byte, error) {
+func pushTier(t *testing.T, rows, cmd string, env ...string) ([]byte, error) {
 	t.Helper()
 	warmPushTools(t)
 	dir := budgetDir(t, map[string]string{"Taskfile.yml": stubTiers(t, cmd), "gate/budgets.yaml": rows})
 	run := taskCmd(t, "-d", dir, "pre-push")
 	isolate(run)
-	run.Env = append(run.Env, offline)
+	run.Env = append(append(run.Env, offline, offRunner), env...)
 	out, err := run.CombinedOutput()
 	if left := startsLeft(t, dir); len(left) != 0 {
 		t.Fatalf("pre-push left %v in .task/budget, and want no start kept in a file", left)
@@ -1596,6 +1664,68 @@ func taskBlock(t *testing.T, file, name string) string {
 		rest = rest[:i[0]+1]
 	}
 	return rest
+}
+
+// buildsOrFetches marks a command of Taskfile.yml that builds a tool or the module, builds for a
+// system, or downloads modules: a go command that does, changie and gate/api.sh through go tool.
+var buildsOrFetches = regexp.MustCompile(`\bgo (?:tool|run|build|vet|test|list|mod)\b|gate/api\.sh|\bgo -C\b`)
+
+// TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang holds every command of each
+// release member, and release's start step, that builds a tool, builds for a system or downloads
+// modules to a timeout of 10 minutes or more. The members are read from release-members' deps, so
+// a member added there is held too, and each must have at least one such command with a timeout. A
+// cold CI runner builds each tool and fetches the module graph from nothing, and go-socket's first
+// release-tier run failed its API check on a timeout of 2 minutes there; the Mac's budget, in
+// gate/budgets.yaml, judges speed.
+//
+// What it costs when this fails: a release-tier run fails a member on a cold runner for being
+// slow, with nothing hung, and a tag waits on a rerun.
+func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	deps := regexp.MustCompile(`(?m)^  release-members:\n    internal: true\n    deps: \[(.*)\]$`).FindStringSubmatch(file)
+	if deps == nil {
+		t.Fatal("Taskfile.yml has no release-members with a deps line of the shape the test reads")
+	}
+	// A dep with vars, as {task: test, vars: {...}}, stands for its task.
+	list := regexp.MustCompile(`\{task: ([a-z-]+), vars: \{[^}]*\}\}`).ReplaceAllString(deps[1], "$1")
+	names := strings.Split(list, ", ")
+	if len(names) < 10 {
+		t.Fatalf("release-members' deps read as %q, and want every member", names)
+	}
+	timeout := regexp.MustCompile(`\n\s+timeout: (\d+)(m|s)\n?`)
+	// buildsNothing is each release member none of whose commands builds or fetches, and why.
+	buildsNothing := map[string]string{
+		"fmt": "gofmt is a program of the Go install, and reads the tree alone",
+	}
+	for _, name := range append(names, "release") {
+		if !regexp.MustCompile(`^[a-z-]+$`).MatchString(name) {
+			t.Fatalf("release-members' deps hold %q, which the test cannot read as a task", name)
+		}
+		held := 0
+		// Each item of the task's list (a cmd, a for:, a task:) runs one command.
+		for _, item := range strings.Split(taskBlock(t, file, name), "\n      - ") {
+			m := timeout.FindStringSubmatch(item)
+			if m == nil || !buildsOrFetches.MatchString(item) && !strings.Contains(item, "step=start") {
+				continue
+			}
+			held++
+			if n, _ := strconv.Atoi(m[1]); m[2] != "m" || n < 10 {
+				t.Errorf("%s has a command with a timeout of %s%s, and want 10m or more: it guards a hang, not speed:\n%s", name, m[1], m[2], strings.TrimSpace(item))
+			}
+		}
+		why, exempt := buildsNothing[name]
+		switch {
+		case held == 0 && !exempt:
+			t.Errorf("%s has no command with a timeout that builds or fetches, and want one", name)
+		case held != 0 && exempt:
+			t.Errorf("%s is listed as building nothing (%s), and has a command that builds or fetches", name, why)
+		}
+	}
 }
 
 // TestOnlyThePushTierUsesTheTestCache reads each tier's commands as go-task would run them (--dry

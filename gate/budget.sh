@@ -26,8 +26,8 @@
 # would be whatever the caller's environment said, as `LOAD=16 git push`.
 # The tier and step are set by the Taskfile's words, and every other name is set here
 # before it is read. GITHUB_ACTIONS is read, as the one name from the environment that decides
-# anything: it marks a hosted runner, whose job's timeout holds it, so release's budget off a hosted
-# runner is not applied there.
+# anything: it marks a hosted runner, whose job's timeout holds it, so no tier's budget is applied
+# there, on any kind of host.
 unset IFS
 case "$tier" in
 pre-commit | pre-push | release) ;;
@@ -95,13 +95,18 @@ if [ "$elapsed" -lt 0 ]; then
 	echo "budget: $tier started at $start, after now, so its time would be ${elapsed}s" >&2
 	exit 1
 fi
-# The row: the tier's own on the kind of host the file names; release's own on Linux or
-# Windows amd64 off a hosted runner; and none elsewhere, where the time is printed.
+# The row: none on a hosted runner, whatever its kind of host, the one the file names included
+# (macos-latest is Darwin-arm64); off one, the tier's own on the kind of host the file names, and
+# release's own on Linux or Windows amd64; and none elsewhere. Where there is none, the time is
+# printed. GITHUB_ACTIONS is read before the host is matched, so no host row reaches a hosted runner.
 host=$(uname -sm 2>/dev/null | tr ' ' '-')
 row=""
-if [ "$host" = "$(awk -F': *' '$1 == "host" { print $2 }' gate/budgets.yaml)" ]; then
+why="for this kind of host ($host)"
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+	why="on a hosted runner (GITHUB_ACTIONS set; its job's timeout holds it)"
+elif [ "$host" = "$(awk -F': *' '$1 == "host" { print $2 }' gate/budgets.yaml)" ]; then
 	row=$tier
-elif [ "$tier" = release ] && [ -z "${GITHUB_ACTIONS:-}" ]; then
+elif [ "$tier" = release ]; then
 	case "$host" in
 	Linux-x86_64 | MINGW64_NT-*-x86_64 | MSYS_NT-*-x86_64) row=release-session ;;
 	esac
@@ -114,7 +119,7 @@ fi
 if [ -z "$row" ]; then
 	at=""
 	if [ -n "$load" ]; then at=" at load $load"; fi
-	echo "$tier took $(($(date +%s) - start))s$at; no budget for this kind of host ($host), so none applies"
+	echo "$tier took $(($(date +%s) - start))s$at; no budget $why, so none applies"
 	exit 0
 fi
 set -- --budgets gate/budgets.yaml --row '^(?P<id>[a-z-]+)-budget: (?P<limit>[0-9]+)$' --tier "$row" --since "$start" --window 1 --noun "$tier"
