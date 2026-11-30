@@ -13,7 +13,8 @@ import (
 // whole lines to an io.Writer. Each Write must hold one or more complete lines, each ending in a
 // newline, and appends each line, without its newline, through Append to the log at name beneath
 // root, with ctx, limit and opts, so each line is one write and the cap holds as it does for
-// Append. An empty line inside a Write is appended as an empty line.
+// Append; given Unbounded, it never moves its log. An empty line inside a Write is appended as an
+// empty line.
 //
 // A Write whose bytes do not end in a newline, an empty one among them, is refused with an error
 // matching fs.ErrInvalid, and nothing of it is written: it is never kept back for the next Write,

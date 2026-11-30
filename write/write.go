@@ -57,6 +57,7 @@ type options struct {
 	check     func(*os.File) error
 	holds     *[sha256.Size]byte
 	aside     string // Append's alone, by Aside
+	unbounded bool   // Append's alone, by Unbounded: the log is never moved aside
 	// set by the package's tests alone (seam_test.go), read only under testing.Testing()
 	step       func(at string)
 	flush      func(root *os.Root, dir string) error
