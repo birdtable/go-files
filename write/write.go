@@ -192,7 +192,10 @@ func Check(check func(*os.File) error) Option { return func(o *options) { o.chec
 // open, is tried again for about 635 ms, and each try after a denial first
 // opens the name again, which must be the same file, and hashes it, closing it
 // before the try; a writer is not seen only between a try's look and that
-// try's rename. For Swap the window is between its look and its first move,
+// try's rename. Each look after the first also refuses, with ErrChanged and
+// before it hashes, a file whose size changed, and under KeepMode or KeepOwner
+// one whose mode or owner changed: those are the first look's, and the new file
+// is given them. For Swap the window is between its look and its first move,
 // as Swap's doc says. The caller holds its own lock for any of these.
 func IfHolds(sum [sha256.Size]byte) Option { return func(o *options) { o.holds = &sum } }
 
@@ -363,7 +366,7 @@ func put(root *os.Root, name string, src io.Reader, o options) (err error) {
 	}
 	defer func() { err = errors.Join(err, first.close()) }()
 	o.replacing = true
-	perm, o, err := kept(root, name, o)
+	perm, o, err := kept(root, name, o, first)
 	if err != nil {
 		return err
 	}
@@ -423,12 +426,13 @@ func put(root *os.Root, name string, src io.Reader, o options) (err error) {
 // by uid and gid, or else Owner's. What cannot be read, for any reason but that nothing is there,
 // is the write's error, not a guess. Where the new file cannot keep what the old one has (heldBy,
 // irregular, Windows), it is refused before anything is made. Over a plain file kept from, Shared is
-// as overOld says: Windows makes the new file with the owner-only list, as without Shared.
-func kept(root *os.Root, name string, o options) (fs.FileMode, options, error) {
+// as overOld says: Windows makes the new file with the owner-only list, as without Shared. Under
+// IfHolds the mode and owner are the held file's, from first, which the second look holds them to.
+func kept(root *os.Root, name string, o options, first *firstLook) (fs.FileMode, options, error) {
 	if !o.keepMode && !o.keepOwner {
 		return o.perm, o, nil
 	}
-	fi, err := root.Lstat(name)
+	fi, err := first.info(root, name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return o.perm, o, nil
@@ -769,6 +773,9 @@ func (h *firstLook) second(root *os.Root, name string, o options) error {
 	if !os.SameFile(now, h.fi) {
 		return errors.Join(fmt.Errorf("%w: another file took its name once it was hashed", ErrChanged), h.close())
 	}
+	if err := h.kept(now, o); err != nil {
+		return errors.Join(err, h.close())
+	}
 	ok, err := holding(h.f, *o.holds)
 	if cerr := h.close(); err != nil || cerr != nil {
 		return errors.Join(err, cerr)
@@ -801,8 +808,34 @@ func (h *firstLook) relook(root *os.Root, name string, o options) func() error {
 		if !same {
 			return fmt.Errorf("%w: another file took its name while the rename waited", ErrChanged)
 		}
-		return nil
+		return h.kept(now.fi, o)
 	}
+}
+
+// info is the FileInfo KeepMode and KeepOwner take the file's mode and owner from: the first look's,
+// under IfHolds, or else a look at name now.
+func (h *firstLook) info(root *os.Root, name string) (fs.FileInfo, error) {
+	if h != nil {
+		return h.fi, nil
+	}
+	return root.Lstat(name)
+}
+
+// kept holds the file now at the name, the held one, to what the first look saw: its size, so a
+// file written to since is refused before it is read whole, and the mode under KeepMode and the
+// owner under KeepOwner, so a chmod or chown another program made is not undone by the write.
+func (h *firstLook) kept(now fs.FileInfo, o options) error {
+	if now.Size() != h.fi.Size() {
+		return fmt.Errorf("%w: its size changed once it was hashed, from %d to %d bytes", ErrChanged, h.fi.Size(), now.Size())
+	}
+	if o.keepMode && now.Mode().Perm() != h.fi.Mode().Perm() {
+		return fmt.Errorf("%w: its mode changed once it was hashed, from %v to %v", ErrChanged, h.fi.Mode().Perm(), now.Mode().Perm())
+	}
+	uid, gid, ok := idsOf(now)
+	if was, wgid, wok := idsOf(h.fi); o.keepOwner && ok && wok && (uid != was || gid != wgid) {
+		return fmt.Errorf("%w: its owner changed once it was hashed, from %d:%d to %d:%d", ErrChanged, was, wgid, uid, gid)
+	}
+	return nil
 }
 
 // close closes the descriptor once; a second close, or a nil firstLook, does nothing.
