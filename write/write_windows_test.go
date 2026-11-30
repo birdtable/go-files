@@ -16,6 +16,8 @@ import (
 	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/birdtable/go-files/internal/winapi"
 )
 
 // A read-only file is replaced, and the new file is not read-only.
@@ -261,6 +263,59 @@ func TestIfHoldsAndKeepModeReplaceAReadOnlyFileAReaderHeldForAMoment(t *testing.
 	holds(t, path, "new")
 	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o200 != 0 {
 		t.Errorf("the new file is %v (%v), and want it read-only, as KeepMode keeps", fi.Mode().Perm(), err)
+	}
+	alone(t, dir, "app.toml")
+}
+
+// Under IfHolds and KeepMode, an old file writable at the first look that another program makes
+// read-only after the second look (the step "rehashed") is not undone: over clears the attribute it
+// finds, a reader denies the first try, and the look before the next try sees that the first look had
+// the owner's write bit, so the clear was not of the write's own making: ErrChanged, the old bytes, and
+// the file read-only again. The reader lets go at the first "relook".
+//
+// What it costs when this fails: a program that made a shared file read-only while this one waited
+// to rename over it has that undone with nil, and the new file is writable.
+func TestIfHoldsAndKeepModeRefuseAFileMadeReadOnlyAfterTheSecondLook(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	var r *os.File
+	var closed error
+	relooks := 0
+	err := File(path, []byte("new"), KeepMode(), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		switch at {
+		case "written":
+			var err error
+			if r, err = os.Open(path); err != nil {
+				t.Fatal(err)
+			}
+		case "rehashed":
+			if err := os.Chmod(path, 0o444); err != nil {
+				t.Fatal(err)
+			}
+		case "relook":
+			if relooks++; relooks == 1 {
+				closed, r = r.Close(), nil
+			}
+		}
+	}))
+	if r != nil {
+		closed = errors.Join(closed, r.Close())
+	}
+	if closed != nil {
+		t.Fatalf("the reader: %v", closed)
+	}
+	t.Logf("the tries looked %d times", relooks)
+	if relooks == 0 {
+		t.Error("no try looked again, so the reader never denied the rename: the row does not reach the look")
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("the write answered %v, and want ErrChanged: the file was made read-only after the second look", err)
+	}
+	holds(t, path, "old")
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o200 != 0 {
+		t.Errorf("the old file is %v (%v), and want it read-only, as the other program made it", fi.Mode().Perm(), err)
 	}
 	alone(t, dir, "app.toml")
 }
@@ -974,39 +1029,75 @@ func TestAFileSwappedInAfterKeptsLookIsRefused(t *testing.T) {
 		opt  Option
 	}{{"KeepMode", KeepMode()}, {"KeepOwner", KeepOwner()}} {
 		for _, in := range []string{"File", "FileIn"} {
-			t.Run(keep.name+" "+in, func(t *testing.T) {
-				t.Parallel()
-				dir := t.TempDir()
-				path := filepath.Join(dir, "app.toml")
-				put0(t, path, "old")
-				swap := stepWith(func(at string) {
-					if at != "kept" {
-						return
-					}
-					other := filepath.Join(dir, "other")
-					put0(t, other, "theirs")
-					if err := os.Rename(other, path); err != nil {
-						t.Errorf("swap: %v", err)
-					}
+			for _, holds := range []bool{false, true} {
+				name := keep.name + " " + in
+				if holds {
+					name += " IfHolds"
+				}
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					swappedIn(t, keep.opt, in, holds)
 				})
-				var err error
-				if in == "File" {
-					err = File(path, []byte("new"), keep.opt, swap, NoSync())
-				} else {
-					root, open := os.OpenRoot(dir)
-					if open != nil {
-						t.Fatal(open)
-					}
-					err = errors.Join(FileIn(root, "app.toml", []byte("new"), keep.opt, swap, NoSync()), root.Close())
-				}
-				if err == nil || !strings.Contains(err.Error(), "changed between its look and its open, and nothing was written") {
-					t.Errorf("%s with %s and a file swapped in after the look: %v, and want it refused as changed between its look and its open", in, keep.name, err)
-				}
-				holds(t, path, "theirs")
-				alone(t, dir, "app.toml")
-			})
+			}
 		}
 	}
+}
+
+// swappedIn is one row of TestAFileSwappedInAfterKeptsLookIsRefused: a file put at the name at the
+// step "kept", by a POSIX rename as this library's own goes, which replaces a file a handle that
+// shares delete holds. Without IfHolds the write is refused as changed between its look and its open;
+// with IfHolds, where kept takes the first look's file, it is ErrChanged, as before #460.
+func swappedIn(t *testing.T, keep Option, in string, ifHolds bool) {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	opts := []Option{keep, NoSync(), stepWith(func(at string) {
+		if at != "kept" {
+			return
+		}
+		put0(t, filepath.Join(dir, "other"), "theirs")
+		if err := posixRename(dir, "other", "app.toml"); err != nil {
+			t.Errorf("swap: %v", err)
+		}
+	})}
+	if ifHolds {
+		opts = append(opts, IfHolds(sha256.Sum256([]byte("old"))))
+	}
+	var err error
+	if in == "File" {
+		err = File(path, []byte("new"), opts...)
+	} else {
+		root, open := os.OpenRoot(dir)
+		if open != nil {
+			t.Fatal(open)
+		}
+		err = errors.Join(FileIn(root, "app.toml", []byte("new"), opts...), root.Close())
+	}
+	switch {
+	case ifHolds && !errors.Is(err, ErrChanged):
+		t.Errorf("%s with IfHolds and a file swapped in after the first look: %v, and want ErrChanged", in, err)
+	case !ifHolds && (err == nil || !strings.Contains(err.Error(), "changed between its look and its open, and nothing was written")):
+		t.Errorf("%s and a file swapped in after the look: %v, and want it refused as changed between its look and its open", in, err)
+	}
+	holds(t, path, "theirs")
+	alone(t, dir, "app.toml")
+}
+
+// posixRename renames from over to in dir by POSIX semantics, as winapi.Rename does for a write.
+func posixRename(dir, from, to string) error {
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), from, winapi.How{Access: windows.DELETE | windows.FILE_READ_ATTRIBUTES,
+		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h) //nolint:errcheck // the test's own handle
+	return winapi.Rename(h, windows.Handle(d.Fd()), to, true)
 }
 
 // fileInternalInformation is FILE_INFORMATION_CLASS's FileInternalInformation, which x/sys does not
