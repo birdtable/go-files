@@ -392,7 +392,7 @@ func put(root *os.Root, name string, src io.Reader, o options) (err error) {
 	if err := first.second(root, name, o); err != nil {
 		return errors.Join(err, shut(g, o))
 	}
-	o.relookWith(first.relook(root, name, o))
+	o.relookWith(first.relook(root, name, o), o.reached)
 	placed, err = place(root, tmp, name, mine, g, o)
 	said, err := settled(placed, name, err, shut(g, o))
 	if err != nil {

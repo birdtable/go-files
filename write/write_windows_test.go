@@ -311,6 +311,42 @@ func TestIfHoldsWithAHolderOpenToWrite(t *testing.T) {
 	alone(t, dir, "app.toml")
 }
 
+// Under IfHolds, another program that opens the old file to write, writes other bytes and lets go,
+// all in the moment between a rename try's look and its rename (the step "renaming"), never has its
+// bytes written over: each try holds the file from its look through its rename, shared to read and
+// to delete and not to write, so the program's open is refused, and the write goes on over the bytes
+// the look hashed. Before #462 the look let go of the file before the rename, and the program's
+// bytes were replaced with nil answered: the window the IfHolds doc named for Windows.
+//
+// What it costs when this fails: a program that writes a shared file at the moment this one renames
+// over it loses its write, and the write that replaced it answers nil.
+func TestIfHoldsHoldsTheFileFromEachTrysLookThroughItsRename(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	var wrote error
+	tried := false
+	err := File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if at == "renaming" && !tried {
+			tried = true
+			wrote = os.WriteFile(path, []byte("odd"), 0o600)
+		}
+	}))
+	if !tried {
+		t.Fatal("the write never reached the step \"renaming\"")
+	}
+	t.Logf("the other program's write at the rename: %v; the write answered %v", wrote, err)
+	if wrote == nil {
+		t.Error("another program wrote to the file between a try's look and its rename: the look did not hold the file")
+	}
+	if err != nil {
+		t.Errorf("the write answered %v, and want nil: the bytes it hashed are the ones it replaced", err)
+	}
+	holds(t, path, "new")
+	alone(t, dir, "app.toml")
+}
+
 // An old file a reader holds open past the tries is not replaced: the access denial reaches the
 // caller as it is, the old file stays, and no temp file is left.
 //

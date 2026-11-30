@@ -245,6 +245,9 @@ func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 		if err != nil {
 			return err
 		}
+		if s.at != nil {
+			s.at("renaming")
+		}
 		return errors.Join(winapi.Rename(windows.Handle(g.file.Fd()), windows.Handle(d.Fd()), filepath.Base(name), true), d.Close())
 	})
 	if err == nil && g.late != nil {
@@ -395,6 +398,8 @@ type sysOptions struct {
 	listless bool
 	// relook is IfHolds' look before each rename try after a denial (firstLook.relook), set by put
 	relook func() error
+	// at is put's test step, for the step "renaming" just before each rename try
+	at func(string)
 }
 
 func noLinks(err error) error {
@@ -421,7 +426,7 @@ func indexed(f *os.File, o options) (bool, error) {
 func (s sysOptions) forceNoIndex() bool { return s.noIndex }
 
 // relookWith sets the look over takes before each rename try after a denial; nil takes none.
-func (s *sysOptions) relookWith(look func() error) { s.relook = look }
+func (s *sysOptions) relookWith(look func() error, at func(string)) { s.relook, s.at = look, at }
 
 // toldAt opens name beneath root for its file index alone, with FILE_READ_ATTRIBUTES (the index
 // needs no more) and following no link (OpenAt opens the reparse point itself, not its target on
