@@ -93,12 +93,12 @@ func TestRenamePOSIXGoesOverAFileHeldWithDeleteSharedAndNotOverOneHeldWithout(t 
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer windows.CloseHandle(held)
+			defer func() { closeOnce(&held) }()
 			src, err := OpenAt(windows.Handle(d.Fd()), "new", How{Access: windows.DELETE | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer windows.CloseHandle(src)
+			defer func() { closeOnce(&src) }()
 			err = RenamePOSIX(src, windows.Handle(d.Fd()), "old")
 			t.Logf("RenamePOSIX: %v", err)
 			if errors.Is(err, ErrNoPOSIXRename) {
@@ -108,6 +108,10 @@ func TestRenamePOSIXGoesOverAFileHeldWithDeleteSharedAndNotOverOneHeldWithout(t 
 				if err != nil {
 					t.Fatalf("the rename over a file held with delete shared: %v", err)
 				}
+				// The test's own handles let go first: src was opened with DELETE access, which an open
+				// that shares no delete, as os.ReadFile's, is refused beside.
+				closeOnce(&src)
+				closeOnce(&held)
 				if b, err := os.ReadFile(dir + `\old`); err != nil || string(b) != "new" {
 					t.Errorf("old holds %q (%v), and want new", b, err)
 				}
@@ -117,6 +121,14 @@ func TestRenamePOSIXGoesOverAFileHeldWithDeleteSharedAndNotOverOneHeldWithout(t 
 				t.Errorf("the rename over a file held without delete shared: %v, and want a sharing violation or an access denial", err)
 			}
 		})
+	}
+}
+
+// closeOnce closes *h once, and makes it 0 so a second call does nothing.
+func closeOnce(h *windows.Handle) {
+	if *h != 0 {
+		_ = windows.CloseHandle(*h)
+		*h = 0
 	}
 }
 
