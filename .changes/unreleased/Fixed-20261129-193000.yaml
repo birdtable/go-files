@@ -1,3 +1,0 @@
-kind: Fixed
-body: '`trust.Path` and `trust.ReadOwned` read a folder of `Who.Mounts` again when it names another file between their reads, as a mount placed over it and taken off again does, as they read each name of the path: a pass while a try is left, and an `*Unsafe` matching `ErrReplaced` once every try met a swap. Before, the first such swap came back as a bare error, no `*Unsafe` and matching no refusal, so a caller could not tell it from an error reading the folder, and `trusttest.Bind` failed while a second process''s Bind over the same entry stood a moment before it was undone.'
-time: 2026-11-29T19:30:00.000000+01:00
