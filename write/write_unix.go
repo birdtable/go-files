@@ -112,6 +112,9 @@ func pin(*os.Root, string, fs.FileInfo) (func() error, error) {
 // sysOptions are options one system alone reads: none here.
 type sysOptions struct{}
 
+// relookWith takes nothing: a rename here is one call, with no tries to look again before.
+func (*sysOptions) relookWith(func() error) {}
+
 // forceNoIndex is fileid's test seam, which no volume here reads: every file has an inode.
 func (sysOptions) forceNoIndex() bool { return false }
 

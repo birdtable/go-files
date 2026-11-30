@@ -916,3 +916,39 @@ func TestSwapSwapsAFileItMayNotRead(t *testing.T) {
 		})
 	}
 }
+
+// On Unix a rename over a file the write holds goes through, so the swap swapAtWritten makes always
+// happens, and IfHolds' second look refuses it with ErrChanged (#455): the case the cross-system test
+// can meet only where the system lets the rename through.
+//
+// What it costs when this fails: on the systems where the swap can happen, the second look is never
+// tested.
+func TestASwapAtWrittenIsMadeAndRefusedOnUnix(t *testing.T) {
+	t.Parallel()
+	dir, err, swap := swapAtWritten(t)
+	if swap != nil {
+		t.Fatalf("the rename at step written: %v", swap)
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("another file at the name once it was hashed: %v, and want ErrChanged", err)
+	}
+	holds(t, filepath.Join(dir, "app.toml"), "old")
+	alone(t, dir, "app.toml")
+}
+
+// On Unix a file removed at step written is gone from its name at once, and IfHolds' second look
+// refuses the write with ErrChanged (#455).
+//
+// What it costs when this fails: the refusal of a removed file says it is something other than a
+// change, and a caller that retries on ErrChanged alone gives up on it.
+func TestAFileRemovedAtWrittenIsErrChangedOnUnix(t *testing.T) {
+	t.Parallel()
+	dir, err, removed := removeAtWritten(t)
+	if removed != nil {
+		t.Fatalf("the removal at step written: %v", removed)
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("a file removed once it was hashed: %v, and want ErrChanged", err)
+	}
+	alone(t, dir)
+}

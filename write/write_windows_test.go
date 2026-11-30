@@ -212,6 +212,102 @@ func TestAnOldFileAReaderHoldsForAMomentIsReplaced(t *testing.T) {
 	alone(t, dir, "app.toml")
 }
 
+// Under IfHolds, the file is written to while the rename over it is denied and tried again: a
+// reader holds it open through os.Open, which shares no delete, so the rename is denied until the
+// reader lets go (TestAnOldFileAReaderHoldsForAMomentIsReplaced), and another handle writes other
+// bytes of the same length at 20 ms, before the reader closes at 40 ms. Each try after a denial
+// looks at the file and hashes it again first (#455), so the write is ErrChanged, the other
+// handle's bytes stay, and no temp file is left; the step "relook" shows the tries looked.
+//
+// What it costs when this fails: on Windows a program that wrote to a shared file while this one
+// waited to rename over it loses its write, and the write that replaced it answers nil.
+func TestIfHoldsLooksAgainBeforeEachRenameTry(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	wrote, closed := make(chan error, 1), make(chan error, 1)
+	held, relooks := false, 0
+	err := File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		switch at {
+		case "relook":
+			relooks++
+		case "written":
+			r, err := os.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = true
+			time.AfterFunc(20*time.Millisecond, func() { wrote <- os.WriteFile(path, []byte("odd"), 0o600) })
+			time.AfterFunc(40*time.Millisecond, func() { closed <- r.Close() })
+		}
+	}))
+	if !held {
+		t.Fatal("the old file was never held")
+	}
+	if werr := errors.Join(<-wrote, <-closed); werr != nil {
+		t.Fatalf("the other handles: %v", werr)
+	}
+	t.Logf("the tries looked %d times", relooks)
+	if relooks == 0 {
+		t.Error("no try looked again, so the rename was never denied and tried again: the row does not reach the relook")
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("an old file written to while the rename was tried again: %v, and want ErrChanged", err)
+	}
+	holds(t, path, "odd")
+	alone(t, dir, "app.toml")
+}
+
+// Under IfHolds, a holder opened os.O_RDWR, which shares no delete, denies the rename over the file
+// it holds. It writes other bytes through its own handle at 20 ms and lets go at 40 ms, so a try
+// after the write is denied and looks again before the holder is gone: the write is ErrChanged, the
+// holder's bytes stay and no temp file is left. A holder that wrote and let go in one step could do
+// both between a try's look and its rename, the window the IfHolds doc gives, so it lets go later.
+//
+// What it costs when this fails: a program that wrote through a handle open to write, while this one
+// waited to rename over the file, loses its write, and the write that replaced it answers nil.
+func TestIfHoldsWithAHolderOpenToWrite(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	wrote, closed := make(chan error, 1), make(chan error, 1)
+	held, relooks := false, 0
+	err := File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		switch at {
+		case "relook":
+			relooks++
+		case "written":
+			f, err := os.OpenFile(path, os.O_RDWR, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			held = true
+			time.AfterFunc(20*time.Millisecond, func() {
+				_, err := f.WriteAt([]byte("odd"), 0)
+				wrote <- err
+			})
+			time.AfterFunc(40*time.Millisecond, func() { closed <- f.Close() })
+		}
+	}))
+	if !held {
+		t.Fatal("the old file was never held")
+	}
+	if werr := errors.Join(<-wrote, <-closed); werr != nil {
+		t.Fatalf("the holder: %v", werr)
+	}
+	t.Logf("the tries looked %d times", relooks)
+	if relooks == 0 {
+		t.Error("no try looked again, so the holder never denied the rename: the row does not reach the relook")
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("an old file its holder wrote to while the rename was tried again: %v, and want ErrChanged", err)
+	}
+	holds(t, path, "odd")
+	alone(t, dir, "app.toml")
+}
+
 // An old file a reader holds open past the tries is not replaced: the access denial reaches the
 // caller as it is, the old file stays, and no temp file is left.
 //
