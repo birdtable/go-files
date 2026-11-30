@@ -242,6 +242,71 @@ func TestAppendAfterRefusesALineLongerThanItReadsBack(t *testing.T) {
 	}
 }
 
+// An answer of 64 KiB is written and read back by the next call; an answer of 64 KiB and a byte is
+// refused with the cap error before anything is written, Unbounded and with Aside alike, and the
+// log is not moved.
+//
+// What it costs when this fails: AppendAfter writes a line it then refuses to read back, and every
+// later call on that log is refused, for good on a chain, whose next alone could write the short line.
+func TestAppendAfterRefusesAnAnswerLongerThanItReadsBack(t *testing.T) {
+	t.Parallel()
+	const most = 64 << 10
+	x := strings.Repeat("x", most)
+	opts := map[string][]LogOption{"Unbounded": {Unbounded()}, "Aside": {Aside("c.log.1")}}
+	for what, o := range opts {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			root := openRoot(t, dir)
+			log := filepath.Join(dir, "c.log")
+			put0(t, log, "a\n")
+			limit := int64(2 * most) // room for the line of 64 KiB, so Aside's log is not moved
+			err := AppendAfter(t.Context(), root, "c.log", func([]byte) ([]byte, error) { return []byte(x + "x"), nil }, limit, o...)
+			if err == nil || !strings.Contains(err.Error(), "64 KiB") {
+				t.Errorf("an answer of 64 KiB and a byte: %v, and want the cap named", err)
+			}
+			holds(t, log, "a\n")
+			alone(t, dir, "c.log")
+			if err := AppendAfter(t.Context(), root, "c.log", func([]byte) ([]byte, error) { return []byte(x), nil }, limit, o...); err != nil {
+				t.Fatalf("an answer of 64 KiB: %v", err)
+			}
+			var seen []byte
+			if err := AppendAfter(t.Context(), root, "c.log", func(last []byte) ([]byte, error) { seen = last; return nil, nil }, limit, o...); err != nil {
+				t.Fatalf("the call after the line of 64 KiB: %v", err)
+			}
+			if string(seen) != x {
+				t.Errorf("the call after saw %d bytes, and want the %d written", len(seen), most)
+			}
+			holds(t, log, "a\n"+x+"\n")
+		})
+	}
+}
+
+// A refusal at the move, a link at the name aside, comes after next has run, as the move depends on
+// its answer's length: next ran once, the call is refused, and the log and the link's target are as
+// they were.
+//
+// What it costs when this fails: the log is moved over the link, or the answer is written past the
+// cap; a caller reading the doc counts on next not having run.
+func TestAppendAfterRefusedAtTheMoveHasRunNextAndWritesNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root := openRoot(t, dir)
+	put0(t, filepath.Join(dir, "c.log"), "x\n")
+	put0(t, filepath.Join(dir, "mine"), "mine\n")
+	plantLink(t, "mine", filepath.Join(dir, "c.log.1"))
+	ran := 0
+	err := AppendAfter(t.Context(), root, "c.log", func([]byte) ([]byte, error) { ran++; return []byte("next"), nil }, 3, Aside("c.log.1"))
+	if err == nil || ran != 1 {
+		t.Errorf("AppendAfter answered %v and next ran %d times, and want a refusal after one run", err, ran)
+	}
+	holds(t, filepath.Join(dir, "c.log"), "x\n")
+	holds(t, filepath.Join(dir, "mine"), "mine\n")
+	if fi, err := os.Lstat(filepath.Join(dir, "c.log.1")); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
+		t.Errorf("c.log.1 is %v (%v), and want the link left", fi, err)
+	}
+}
+
 // A line next answers that would take the log past limit moves the log aside, and next runs again
 // over the new log, with nil; only its last answer is written.
 //
@@ -269,6 +334,41 @@ func TestAppendAfterOverTheCapMovesTheLogAndAsksAgain(t *testing.T) {
 	}
 	holds(t, filepath.Join(dir, "c.log.1"), "x\n")
 	holds(t, filepath.Join(dir, "c.log"), "none\n")
+	alone(t, dir, "c.log", "c.log.1")
+}
+
+// After the move, next runs over the new log as it is then: a line another writer put there between
+// the move and this writer's next hold is what next sees, not nil, and the answer goes after it.
+//
+// What it costs when this fails: a chain's writer that lost the race to the new log computes its line
+// as the first of an empty log, and the chain holds two first lines.
+func TestAppendAfterOverTheCapSeesALineAnotherWriterPutInTheNewLog(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root := openRoot(t, dir)
+	log := filepath.Join(dir, "c.log")
+	put0(t, log, "xxxx\n")
+	looks := 0
+	var calls []string
+	err := AppendAfter(t.Context(), root, "c.log", func(last []byte) ([]byte, error) {
+		calls = append(calls, string(last))
+		return append([]byte("seen "), last...), nil
+	}, 12, Aside("c.log.1"), LogOption(stepWith(func(at string) {
+		if at != "look" {
+			return
+		}
+		if looks++; looks == 2 { // the try after the move: another writer makes the new log first
+			put0(t, log, "ab\n")
+		}
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(calls, " ") != "xxxx ab" {
+		t.Errorf("next saw %q, and want xxxx and then the other writer's ab", calls)
+	}
+	holds(t, filepath.Join(dir, "c.log.1"), "xxxx\n")
+	holds(t, log, "ab\nseen ab\n")
 	alone(t, dir, "c.log", "c.log.1")
 }
 

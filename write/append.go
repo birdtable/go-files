@@ -94,14 +94,17 @@ func logSettle(opts []LogOption) options {
 // even when nothing is written to it.
 //
 // The read goes back at most 64 KiB for the last whole line, without its newline, and at most 64 KiB
-// past a torn line: a log whose line is longer is refused, and nothing is written.
+// past a torn line: a log whose line is longer is refused, and nothing is written. An answer longer
+// than 64 KiB is refused too, before anything is written, so a log AppendAfter alone writes is never one.
 //
-// next runs under the hold, so it must not block, nor append to the same log itself, which would wait
-// on its own hold. It may run more than once in one call: when what it answers would take the log
-// past limit, the log is moved aside and next runs again over the new log, with nil, and only its last
-// answer is written. So next must do nothing but answer, and a chain, which counts on its last line,
-// must take Unbounded. Every refusal of Append's, of a name, an option, a link or a second name, is
-// AppendAfter's, and next does not run; a nil next is refused with an error matching fs.ErrInvalid.
+// next runs under the hold, so it must not block or append to the same log, which would wait on its own
+// hold. It may run more than once in one call: when its answer would take the log past limit, the log is
+// moved aside and next runs again over the new log as it is then, nil where it holds no whole line yet, or
+// the line another writer put there first; only its last answer is written. So next must do nothing but
+// answer, and a chain, which counts on its last line, must take Unbounded. Every refusal of Append's, of a
+// name, an option, a link or a second name, is AppendAfter's, before next runs; a nil next is refused, matching fs.ErrInvalid.
+// A refusal at the move, of a name aside that is the log by another spelling or is not a plain file, comes
+// after next has run, as the move depends on its answer's length, and nothing is written.
 func AppendAfter(ctx context.Context, root *os.Root, name string, next func(last []byte) ([]byte, error), limit int64, opts ...LogOption) error {
 	if next == nil {
 		return fmt.Errorf("%s: AppendAfter has no next to compute the line, so none is written: %w", name, fs.ErrInvalid)
@@ -120,6 +123,9 @@ func after(next func(last []byte) ([]byte, error)) func(*os.File, int64, bool) (
 		line, err := next(last)
 		if err != nil || len(line) == 0 {
 			return nil, err
+		}
+		if len(line) > afterMost { // a line AppendAfter would refuse to read back is never written
+			return nil, fmt.Errorf("next's answer of %d bytes is longer than the %d KiB AppendAfter reads back, so no line is written", len(line), afterMost>>10)
 		}
 		return append(slices.Clip(line), '\n'), nil
 	}
