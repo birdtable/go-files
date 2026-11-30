@@ -162,7 +162,7 @@ func source(file string, o options) (*os.File, fs.FileInfo, error) {
 // it. A link or a pipe at file or at kept is refused, and not as ErrChanged. opts are File's, and
 // the mode is kept's: a Mode in opts is not applied, and is refused where File refuses it, and a
 // Shared is taken and not applied, and with Mode is refused as File refuses it. On
-// Windows its rename is tried again for about 600 ms, as File's is.
+// Windows its rename is tried again for about 635 ms, as File's is.
 func PutBack(kept, file string, holds [sha256.Size]byte, opts ...Option) error {
 	if settle(opts).gone {
 		return fmt.Errorf("%s: %w", file, errGone)
@@ -191,7 +191,7 @@ func PutBack(kept, file string, holds [sha256.Size]byte, opts ...Option) error {
 // is, as Gone says. from and to may be one root or two, as KeepIn's may: kept is read through
 // from, and file is hashed and replaced through to, by a temp file beside it, so no rename or link
 // crosses the roots. Every step goes through the root its name is beneath, as KeepIn's do. On
-// Windows its rename is tried again for about 600 ms, as File's is.
+// Windows its rename is tried again for about 635 ms, as File's is.
 func PutBackIn(from *os.Root, kept string, to *os.Root, file string, holds [sha256.Size]byte, opts ...Option) error {
 	err := errors.Join(rootOnPipes(from, kept), rootOnPipes(to, file))
 	if err == nil {
