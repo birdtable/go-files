@@ -194,8 +194,10 @@ func Check(check func(*os.File) error) Option { return func(o *options) { o.chec
 // before the try; a writer is not seen only between a try's look and that
 // try's rename. Each look after the first also refuses, with ErrChanged and
 // before it hashes, a file whose size changed, and under KeepMode or KeepOwner
-// one whose mode or owner changed: those are the first look's, and the new file
-// is given them. For Swap the window is between its look and its first move,
+// one whose mode or owner changed, compared again once the hash has read it:
+// those are the first look's, and the new file is given them. On Windows those
+// later looks compare the size and the read-only attribute alone: the owner
+// and the access list are held at the first look. For Swap the window is between its look and its first move,
 // as Swap's doc says. The caller holds its own lock for any of these.
 func IfHolds(sum [sha256.Size]byte) Option { return func(o *options) { o.holds = &sum } }
 
@@ -262,6 +264,10 @@ var (
 	// trust refuse with too, and matches errors.ErrUnsupported.
 	ErrNoFileIndex = fileid.ErrNoFileIndex
 )
+
+// errLookOpen is heldBy's answer where the name opens another file than the one looked at: kept
+// takes it under IfHolds for ErrChanged.
+var errLookOpen = errors.New("changed between its look and its open, and nothing was written")
 
 // File replaces path with content. On Windows a rename another process holds
 // back for a moment, a scanner or an indexer, is tried again for about
@@ -443,6 +449,9 @@ func kept(root *os.Root, name string, o options, first *firstLook) (fs.FileMode,
 	}
 	o.reached("kept")
 	if err := heldBy(root, name, fi, o); err != nil {
+		if first != nil && (errors.Is(err, errLookOpen) || errors.Is(err, fs.ErrNotExist)) {
+			return 0, o, fmt.Errorf("%w: another file took its name, or none is there, once it was hashed: %w", ErrChanged, err)
+		}
 		return 0, o, err
 	}
 	o = overOld(o)
@@ -776,12 +785,20 @@ func (h *firstLook) second(root *os.Root, name string, o options) error {
 	if err := h.kept(now, o, false); err != nil {
 		return errors.Join(err, h.close())
 	}
+	o.reached("compared")
 	ok, err := holding(h.f, *o.holds)
+	var after fs.FileInfo // the mode and owner again, once the hash has read the file
+	if err == nil && ok {
+		after, err = h.f.Stat()
+	}
 	if cerr := h.close(); err != nil || cerr != nil {
 		return errors.Join(err, cerr)
 	}
 	if !ok {
 		return fmt.Errorf("%w: it was written to once it was hashed", ErrChanged)
+	}
+	if err := h.kept(after, o, false); err != nil {
+		return err
 	}
 	o.reached("rehashed")
 	return nil
@@ -807,13 +824,14 @@ func (h *firstLook) relook(root *os.Root, name string, o options) func(cleared b
 			return err
 		}
 		same := os.SameFile(now.fi, h.fi)
-		if err := now.close(); err != nil {
-			return err
+		after, err := now.f.Stat() // the mode and owner as the hash leaves them
+		if cerr := now.close(); err != nil || cerr != nil {
+			return errors.Join(err, cerr)
 		}
 		if !same {
 			return fmt.Errorf("%w: another file took its name while the rename waited", ErrChanged)
 		}
-		return h.kept(now.fi, o, cleared)
+		return h.kept(after, o, cleared)
 	}
 }
 
@@ -836,6 +854,9 @@ func (h *firstLook) kept(now fs.FileInfo, o options, cleared bool) error {
 		return fmt.Errorf("%w: its size changed once it was hashed, from %d to %d bytes", ErrChanged, h.fi.Size(), now.Size())
 	}
 	want := h.fi.Mode().Perm()
+	if cleared && want&0o200 != 0 { // over cleared an attribute the first look did not see: another program set it
+		return fmt.Errorf("%w: it was made read-only once it was hashed", ErrChanged)
+	}
 	if cleared {
 		want = writable(want)
 	}

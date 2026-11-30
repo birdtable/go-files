@@ -1054,3 +1054,41 @@ func TestIfHoldsRefusesAModeOwnerOrSizeChangedWhileTheTempWasWritten(t *testing.
 		})
 	}
 }
+
+// Under IfHolds and KeepMode, a chmod another program makes while the second look hashes the file,
+// after that look compared the mode (the step "compared"), is not undone: the mode is compared again
+// once the hash has read the file, and the write is ErrChanged with the old bytes and the new mode
+// left. The window left unseen is the one the IfHolds doc gives: from that last comparison to the
+// rename.
+//
+// What it costs when this fails: a program that tightened a shared file's mode while this one
+// hashed it has its change undone with nil, for as long as the hash of a large file takes.
+func TestIfHoldsRefusesAChmodMadeWhileTheSecondLookHashes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reached := false
+	err := File(path, []byte("new"), KeepMode(), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if at == "compared" {
+			reached = true
+			if err := os.Chmod(path, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}))
+	if !reached {
+		t.Fatal("the write never reached the step \"compared\"")
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("the write answered %v, and want ErrChanged", err)
+	}
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Errorf("the old file is %v (%v), and want 0600, the mode it was changed to", fi.Mode().Perm(), err)
+	}
+	holds(t, path, "old")
+	alone(t, dir, "app.toml")
+}

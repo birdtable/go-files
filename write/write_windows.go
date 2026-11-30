@@ -180,7 +180,7 @@ func heldBy(root *os.Root, name string, fi fs.FileInfo, o options) (err error) {
 	defer func() { err = errors.Join(err, f.Close()) }()
 	got, err := f.Stat()
 	if err == nil && !os.SameFile(got, fi) {
-		err = fmt.Errorf("%s changed between its look and its open, and nothing was written", name)
+		err = fmt.Errorf("%s %w", name, errLookOpen)
 	}
 	if err != nil {
 		return err
