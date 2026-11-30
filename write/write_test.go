@@ -352,12 +352,14 @@ func TestIfHoldsRefusesAStaleDigest(t *testing.T) {
 // writes over the change another program made while it wrote, and the other program's edit is lost.
 func TestIfHoldsRefusesAFileRewrittenWhileTheTempWasWritten(t *testing.T) {
 	t.Parallel()
-	for name, write := range map[string]func(dir, path string, opts ...Option) error{
-		"File": func(_, path string, opts ...Option) error { return File(path, []byte("new"), opts...) },
-		"FileIn": func(dir, path string, opts ...Option) error {
+	// Each write takes its subtest's t, so a root it opens is closed before that subtest's folder is
+	// removed: Windows removes no folder a handle is open in.
+	for name, write := range map[string]func(t *testing.T, dir, path string, opts ...Option) error{
+		"File": func(_ *testing.T, _, path string, opts ...Option) error { return File(path, []byte("new"), opts...) },
+		"FileIn": func(t *testing.T, dir, path string, opts ...Option) error {
 			return FileIn(rootAt(t, dir), filepath.Base(path), []byte("new"), opts...)
 		},
-		"PutBack": func(dir, path string, opts ...Option) error {
+		"PutBack": func(t *testing.T, _, path string, opts ...Option) error {
 			kept := filepath.Join(t.TempDir(), "kept")
 			put0(t, kept, "new")
 			return PutBack(kept, path, sha256.Sum256([]byte("old")), opts...)
@@ -369,7 +371,7 @@ func TestIfHoldsRefusesAFileRewrittenWhileTheTempWasWritten(t *testing.T) {
 			path := filepath.Join(dir, "app.toml")
 			put0(t, path, "old")
 			var wrote error
-			err := write(dir, path, IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+			err := write(t, dir, path, IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
 				if at == "written" {
 					wrote = os.WriteFile(path, []byte("odd"), 0o600)
 				}

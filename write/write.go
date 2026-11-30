@@ -788,6 +788,7 @@ func (h *firstLook) relook(root *os.Root, name string, o options) func() error {
 		return nil
 	}
 	return func() error {
+		o.reached("relook")
 		now, err := hold(root, name, *o.holds, o)
 		if err != nil {
 			return err
