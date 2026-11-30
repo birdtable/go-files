@@ -16,8 +16,6 @@ import (
 	"unicode/utf16"
 
 	"golang.org/x/sys/windows"
-
-	"github.com/birdtable/go-files/internal/winapi"
 )
 
 // A read-only file is replaced, and the new file is not read-only.
@@ -1043,9 +1041,9 @@ func TestAFileSwappedInAfterKeptsLookIsRefused(t *testing.T) {
 	}
 }
 
-// swappedIn is one row of TestAFileSwappedInAfterKeptsLookIsRefused: a file put at the name at the
-// step "kept", by a POSIX rename as this library's own goes, which replaces a file a handle that
-// shares delete holds. Without IfHolds the write is refused as changed between its look and its open;
+// swappedIn is one row of TestAFileSwappedInAfterKeptsLookIsRefused: another file put at the name at
+// the step "kept", by File itself, whose rename goes by POSIX semantics and so replaces a file that a
+// handle sharing delete holds. Without IfHolds the write is refused as changed between its look and its open;
 // with IfHolds, where kept takes the first look's file, it is ErrChanged, as before #460.
 func swappedIn(t *testing.T, keep Option, in string, ifHolds bool) {
 	t.Helper()
@@ -1056,8 +1054,7 @@ func swappedIn(t *testing.T, keep Option, in string, ifHolds bool) {
 		if at != "kept" {
 			return
 		}
-		put0(t, filepath.Join(dir, "other"), "theirs")
-		if err := posixRename(dir, "other", "app.toml"); err != nil {
+		if err := File(path, []byte("theirs")); err != nil {
 			t.Errorf("swap: %v", err)
 		}
 	})}
@@ -1082,22 +1079,6 @@ func swappedIn(t *testing.T, keep Option, in string, ifHolds bool) {
 	}
 	holds(t, path, "theirs")
 	alone(t, dir, "app.toml")
-}
-
-// posixRename renames from over to in dir by POSIX semantics, as winapi.Rename does for a write.
-func posixRename(dir, from, to string) error {
-	d, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer d.Close()
-	h, err := winapi.OpenAt(windows.Handle(d.Fd()), from, winapi.How{Access: windows.DELETE | windows.FILE_READ_ATTRIBUTES,
-		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
-	if err != nil {
-		return err
-	}
-	defer windows.CloseHandle(h) //nolint:errcheck // the test's own handle
-	return winapi.Rename(h, windows.Handle(d.Fd()), to, true)
 }
 
 // fileInternalInformation is FILE_INFORMATION_CLASS's FileInternalInformation, which x/sys does not
