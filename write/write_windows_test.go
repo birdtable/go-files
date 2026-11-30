@@ -212,6 +212,47 @@ func TestAnOldFileAReaderHoldsForAMomentIsReplaced(t *testing.T) {
 	alone(t, dir, "app.toml")
 }
 
+// Under IfHolds, a program that holds the old file open to write, as os.OpenFile with O_RDWR does
+// without sharing it for delete, and writes other bytes of the same length to it while the rename
+// is denied and tried again, is seen: each try after a denial looks at the file and hashes it again
+// first (#455). The write is ErrChanged, the holder's bytes stay, and no temp file is left.
+//
+// What it costs when this fails: on Windows a program that wrote to a shared file while this one
+// waited to rename over it loses its write, and the write that replaced it answers nil.
+func TestIfHoldsLooksAgainBeforeEachRenameTry(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	wrote := make(chan error, 1)
+	held := false
+	err := File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if at != "written" {
+			return
+		}
+		f, err := os.OpenFile(path, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = true
+		time.AfterFunc(20*time.Millisecond, func() {
+			_, err := f.WriteAt([]byte("odd"), 0)
+			wrote <- errors.Join(err, f.Close())
+		})
+	}))
+	if !held {
+		t.Fatal("the old file was never held")
+	}
+	if werr := <-wrote; werr != nil {
+		t.Fatalf("the holder's write: %v", werr)
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("an old file written to while the rename was tried again: %v, and want ErrChanged", err)
+	}
+	holds(t, path, "odd")
+	alone(t, dir, "app.toml")
+}
+
 // An old file a reader holds open past the tries is not replaced: the access denial reaches the
 // caller as it is, the old file stays, and no temp file is left.
 //

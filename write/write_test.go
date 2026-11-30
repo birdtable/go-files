@@ -344,6 +344,122 @@ func TestIfHoldsRefusesAStaleDigest(t *testing.T) {
 	holds(t, path, "new")
 }
 
+// IfHolds looks at the file a second time just before the rename (#455): a file another program
+// rewrites while the temp file is written and flushed, here with bytes of the same length, is
+// refused with ErrChanged, its content stays and no temp file is left, for File, FileIn and PutBack.
+//
+// What it costs when this fails: a program that read a shared file, as a shared trust list,
+// writes over the change another program made while it wrote, and the other program's edit is lost.
+func TestIfHoldsRefusesAFileRewrittenWhileTheTempWasWritten(t *testing.T) {
+	t.Parallel()
+	for name, write := range map[string]func(dir, path string, opts ...Option) error{
+		"File": func(_, path string, opts ...Option) error { return File(path, []byte("new"), opts...) },
+		"FileIn": func(dir, path string, opts ...Option) error {
+			return FileIn(rootAt(t, dir), filepath.Base(path), []byte("new"), opts...)
+		},
+		"PutBack": func(dir, path string, opts ...Option) error {
+			kept := filepath.Join(t.TempDir(), "kept")
+			put0(t, kept, "new")
+			return PutBack(kept, path, sha256.Sum256([]byte("old")), opts...)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "app.toml")
+			put0(t, path, "old")
+			var wrote error
+			err := write(dir, path, IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+				if at == "written" {
+					wrote = os.WriteFile(path, []byte("odd"), 0o600)
+				}
+			}))
+			if wrote != nil {
+				t.Fatalf("the other writer at step written: %v", wrote)
+			}
+			if !errors.Is(err, ErrChanged) {
+				t.Errorf("a file rewritten once it was hashed: %v, and want ErrChanged", err)
+			}
+			holds(t, path, "odd")
+			alone(t, dir, "app.toml")
+		})
+	}
+}
+
+// swapAtWritten has File replace "app.toml", which holds "old", with IfHolds of "old", while the
+// seam renames "other", which holds the same bytes, over it once the temp file is written, and
+// answers the folder, File's error and the rename's.
+func swapAtWritten(t *testing.T) (dir string, err, swap error) {
+	t.Helper()
+	dir = t.TempDir()
+	path, other := filepath.Join(dir, "app.toml"), filepath.Join(dir, "other")
+	put0(t, path, "old")
+	put0(t, other, "old")
+	err = File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if at == "written" {
+			swap = os.Rename(other, path)
+		}
+	}))
+	return dir, err, swap
+}
+
+// removeAtWritten has File replace "app.toml", which holds "old", with IfHolds of "old", while the
+// seam removes it once the temp file is written, and answers the folder, File's error and the
+// removal's.
+func removeAtWritten(t *testing.T) (dir string, err, removed error) {
+	t.Helper()
+	dir = t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	err = File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if at == "written" {
+			removed = os.Remove(path)
+		}
+	}))
+	return dir, err, removed
+}
+
+// IfHolds' second look refuses a write whose file was removed while the temp file was written
+// (#455): nothing is put at the name, and no temp file is left. On Unix the refusal is ErrChanged
+// (TestAFileRemovedAtWrittenIsErrChangedOnUnix).
+//
+// What it costs when this fails: a program puts back a file another program removed on purpose.
+func TestIfHoldsRefusesAFileRemovedWhileTheTempWasWritten(t *testing.T) {
+	t.Parallel()
+	dir, err, removed := removeAtWritten(t)
+	if removed != nil {
+		t.Fatalf("the removal at step written: %v", removed)
+	}
+	if err == nil {
+		t.Error("a file removed once it was hashed was written again")
+	}
+	alone(t, dir)
+}
+
+// IfHolds holds the name to the file it hashed, not only to its bytes (#455): another file with the
+// same bytes renamed over the name while the temp file is written is refused with ErrChanged, and
+// stays. Where the system refuses that rename while the write holds the file, nothing was swapped,
+// and the write goes ahead.
+//
+// What it costs when this fails: a program writes over a file another program put there, whose
+// bytes only happen to match, and whose own hard links, owner or mode the write never looked at.
+func TestIfHoldsRefusesAnotherFileWithTheSameBytesAtTheName(t *testing.T) {
+	t.Parallel()
+	dir, err, swap := swapAtWritten(t)
+	if swap != nil {
+		if err != nil {
+			t.Errorf("nothing was swapped (%v), and the write failed: %v", swap, err)
+		}
+		holds(t, filepath.Join(dir, "app.toml"), "new")
+		return
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("another file at the name once it was hashed: %v, and want ErrChanged", err)
+	}
+	holds(t, filepath.Join(dir, "app.toml"), "old")
+	alone(t, dir, "app.toml")
+}
+
 // IfHolds hashes only a plain file: a link at the name is refused, and not read through.
 //
 // What it costs when this fails: a digest of a file the link leads to passes, and the write goes
