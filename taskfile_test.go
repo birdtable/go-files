@@ -1095,9 +1095,10 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 
 // TestThePushTierIsTheLeakTierAlone reads Taskfile.yml and hooks/pre-push: pre-push's one
 // command is hatch leak, with the private-names list named by GRAGAS_NAMES_FILE, and it has no
-// deps, so no test, lint or other member runs at a push; and the hook runs hatch's hook runner,
-// which holds each pushed commit to the hook, hatch's pins and the Taskfile, keeps the two variables
-// hatch leak reads, and runs task pre-push.
+// deps, so no test, lint or other member runs at a push; and the hook is a /bin/sh script whose one
+// command, its continued lines joined, is exactly hatch's hook runner, which holds each pushed
+// commit to the hook, hatch's pins and the Taskfile, keeps the two variables hatch leak reads, and
+// runs task pre-push. A line or flag added before or after it fails.
 //
 // What it costs when this fails: a push runs the tests again on the pusher's machine, as the tier
 // did before CI held them, or a push leaves without the leak checks, or with a pushed commit whose
@@ -1126,15 +1127,28 @@ func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{
-		"exec go tool -modfile=tools/hatch.mod hatch hook pre-push \"$@\"",
-		"--sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml",
-		"--keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE",
-		"-- go tool -modfile=tools/task.mod task pre-push",
-	} {
-		if !bytes.Contains(hook, []byte(want)) {
-			t.Errorf("hooks/pre-push has no %q:\n%s", want, hook)
+	// The hook's commands, each line that is not blank or a comment, with a line that ends in a
+	// backslash joined to the next as sh joins it.
+	var run []string
+	joined := ""
+	for line := range strings.Lines(string(hook)) {
+		line = strings.TrimSpace(line)
+		if joined == "" && (line == "" || strings.HasPrefix(line, "#")) {
+			continue
 		}
+		if part, ok := strings.CutSuffix(line, `\`); ok {
+			joined += strings.TrimSpace(part) + " "
+			continue
+		}
+		run = append(run, joined+line)
+		joined = ""
+	}
+	if joined != "" {
+		run = append(run, strings.TrimSpace(joined))
+	}
+	const want = `exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE -- go tool -modfile=tools/task.mod task pre-push`
+	if !bytes.HasPrefix(hook, []byte("#!/bin/sh\n")) || len(run) != 1 || run[0] != want {
+		t.Errorf("hooks/pre-push runs %q, and want a /bin/sh script whose one command is %q:\n%s", run, want, hook)
 	}
 }
 
