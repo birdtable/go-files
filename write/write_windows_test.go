@@ -212,6 +212,59 @@ func TestAnOldFileAReaderHoldsForAMomentIsReplaced(t *testing.T) {
 	alone(t, dir, "app.toml")
 }
 
+// Under IfHolds and KeepMode, a read-only old file a reader holds for a moment is replaced once the
+// reader lets go, and the new file is read-only: over clears the old file's read-only attribute
+// itself before its tries, and the look before a try after a denial does not take that change, the
+// write's own, for another program's. The reader lets go at the first "relook", so the try after it
+// is the one that looks and renames.
+//
+// What it costs when this fails: a read-only config written with KeepMode and IfHolds is refused as
+// changed by another program whenever a reader has it open for a moment, though only the write itself
+// touched it.
+func TestIfHoldsAndKeepModeReplaceAReadOnlyFileAReaderHeldForAMoment(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	if err := os.Chmod(path, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	var r *os.File
+	var closed error
+	relooks := 0
+	err := File(path, []byte("new"), KeepMode(), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		switch {
+		case at == "written":
+			var err error
+			if r, err = os.Open(path); err != nil {
+				t.Fatal(err)
+			}
+		case at == "relook":
+			if relooks++; relooks == 1 {
+				closed, r = r.Close(), nil
+			}
+		}
+	}))
+	if r != nil { // no try looked again: let go, so the folder can be removed
+		closed = errors.Join(closed, r.Close())
+	}
+	if closed != nil {
+		t.Fatalf("the reader: %v", closed)
+	}
+	t.Logf("the tries looked %d times", relooks)
+	if relooks == 0 {
+		t.Error("no try looked again, so the reader never denied the rename: the row does not reach the look")
+	}
+	if err != nil {
+		t.Errorf("the write answered %v, and want nil: the only change to the file was the write's own", err)
+	}
+	holds(t, path, "new")
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o200 != 0 {
+		t.Errorf("the new file is %v (%v), and want it read-only, as KeepMode keeps", fi.Mode().Perm(), err)
+	}
+	alone(t, dir, "app.toml")
+}
+
 // Under IfHolds, the file is written to while the rename over it is denied and tried again: a
 // reader holds it open through os.Open, which shares no delete, so the rename is denied until the
 // reader lets go (TestAnOldFileAReaderHoldsForAMomentIsReplaced). At the first "relook" step, which
