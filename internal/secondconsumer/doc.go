@@ -15,7 +15,7 @@
 // makes, in a folder of the program's own; so is whether its lock carries a note at all, which
 // lock writes only when the program calls Note, and the note's path, which the program hands Take
 // and Wait whole, as lock names no file of its own. On Windows, write and lock try again for about
-// 600 ms when another process holds a file open: that is a fact of the system, not a value of the
+// 635 ms when another process holds a file open: that is a fact of the system, not a value of the
 // program's.
 //
 // On Windows a file or folder go-files makes with no mode asked, the settings, a kept copy, a new
