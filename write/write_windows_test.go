@@ -278,10 +278,55 @@ func TestIfHoldsAndKeepModeRefuseAFileMadeReadOnlyAfterTheSecondLook(t *testing.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.toml")
 	put0(t, path, "old")
+	err := madeReadOnlyAfterTheSecondLook(t, path, KeepMode())
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("the write answered %v, and want ErrChanged: the file was made read-only after the second look", err)
+	}
+	holds(t, path, "old")
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o200 != 0 {
+		t.Errorf("the old file is %v (%v), and want it read-only, as the other program made it", fi.Mode().Perm(), err)
+	}
+	alone(t, dir, "app.toml")
+}
+
+// The same file and reader as above, without KeepMode: IfHolds alone, and with KeepOwner alone. The
+// read-only attribute is the file's mode, which only KeepMode keeps, so the write goes through with
+// nil, as the IfHolds doc, its README row and the changelog say: only the bytes and the size are held.
+//
+// What it costs when this fails: a caller that never asked to keep the mode is refused with
+// ErrChanged over a file whose bytes and size never changed, and retries for nothing.
+func TestIfHoldsWithoutKeepModeReplacesAFileMadeReadOnlyAfterTheSecondLook(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		name string
+		opts []Option
+	}{
+		{"IfHolds", nil},
+		{"KeepOwner_IfHolds", []Option{KeepOwner()}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "app.toml")
+			put0(t, path, "old")
+			if err := madeReadOnlyAfterTheSecondLook(t, path, row.opts...); err != nil {
+				t.Errorf("%s: the write answered %v, and want nil: without KeepMode the mode is not held", row.name, err)
+			}
+			holds(t, path, "new")
+			alone(t, dir, "app.toml")
+		})
+	}
+}
+
+// madeReadOnlyAfterTheSecondLook writes "new" over path, which holds "old", with opts and IfHolds:
+// a reader opens it at "written", so the first try is denied; another program makes it read-only at
+// "rehashed"; and the reader lets go at the first "relook". It fails the test when no try looked again.
+func madeReadOnlyAfterTheSecondLook(t *testing.T, path string, opts ...Option) error {
+	t.Helper()
 	var r *os.File
 	var closed error
 	relooks := 0
-	err := File(path, []byte("new"), KeepMode(), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+	opts = append(opts, IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
 		switch at {
 		case "written":
 			var err error
@@ -298,6 +343,7 @@ func TestIfHoldsAndKeepModeRefuseAFileMadeReadOnlyAfterTheSecondLook(t *testing.
 			}
 		}
 	}))
+	err := File(path, []byte("new"), opts...)
 	if r != nil {
 		closed = errors.Join(closed, r.Close())
 	}
@@ -308,14 +354,7 @@ func TestIfHoldsAndKeepModeRefuseAFileMadeReadOnlyAfterTheSecondLook(t *testing.
 	if relooks == 0 {
 		t.Error("no try looked again, so the reader never denied the rename: the row does not reach the look")
 	}
-	if !errors.Is(err, ErrChanged) {
-		t.Errorf("the write answered %v, and want ErrChanged: the file was made read-only after the second look", err)
-	}
-	holds(t, path, "old")
-	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o200 != 0 {
-		t.Errorf("the old file is %v (%v), and want it read-only, as the other program made it", fi.Mode().Perm(), err)
-	}
-	alone(t, dir, "app.toml")
+	return err
 }
 
 // Under IfHolds, the file is written to while the rename over it is denied and tried again: a
