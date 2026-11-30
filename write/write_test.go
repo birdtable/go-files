@@ -357,9 +357,11 @@ func TestIfHoldsRefusesAFileRewrittenWhileTheTempWasWritten(t *testing.T) {
 	for name, write := range map[string]func(t *testing.T, dir, path string, opts ...Option) error{
 		"File": func(_ *testing.T, _, path string, opts ...Option) error { return File(path, []byte("new"), opts...) },
 		"FileIn": func(t *testing.T, dir, path string, opts ...Option) error {
+			t.Helper()
 			return FileIn(rootAt(t, dir), filepath.Base(path), []byte("new"), opts...)
 		},
 		"PutBack": func(t *testing.T, _, path string, opts ...Option) error {
+			t.Helper()
 			kept := filepath.Join(t.TempDir(), "kept")
 			put0(t, kept, "new")
 			return PutBack(kept, path, sha256.Sum256([]byte("old")), opts...)
