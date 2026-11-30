@@ -1,3 +1,10 @@
 #!/bin/sh
-# Run as committed: `task hooks` sets the clone's core.hooksPath to this folder. A push runs the pre-push tier and stops on the first failure.
-exec go tool -modfile=tools/task.mod task pre-push
+# Run as committed: `task hooks` sets the clone's core.hooksPath to this folder. A push runs hatch's
+# hook runner, which holds every pushed commit to this hook and its sources, gives the task the pushed
+# refs (HATCH_HOOK_REFS), and runs task pre-push: the leak tier, what leaves and no test. The
+# tests run in CI on the pull request. GRAGAS_NAMES_FILE names the private-names list hatch leak reads,
+# and a push without it is refused.
+exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
+  --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml \
+  --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE \
+  -- go tool -modfile=tools/task.mod task pre-push

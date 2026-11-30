@@ -11,7 +11,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"math"
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the test runs the secrets task, and git to lay out its trees, as a person runs them; the module has no runner
 	"path/filepath"
@@ -443,11 +442,10 @@ const testBudget = 300
 const offline = "GOPROXY=off"
 
 // budgetDir makes a folder budget runs in: gate/budget.sh as the tree has it, a gate/budgets.yaml
-// that names this host with testBudget for each tier's wall budget and pre-push's CPU limit, or
-// with the rows files gives it at gate/budgets.yaml (under their own host line, if they start with
-// one), go.mod and hatch's and go-task's modfiles,
-// which go tool reads their pins from (pre-push's step runs its members by task), and the files
-// named in files, relative to it.
+// that names this host with testBudget for each tier's wall budget, or with the rows files gives it
+// at gate/budgets.yaml (under their own host line, if they start with one), go.mod and hatch's and
+// go-task's modfiles, which go tool reads their pins from, and the files named in files, relative
+// to it.
 func budgetDir(t *testing.T, files map[string]string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -457,7 +455,7 @@ func budgetDir(t *testing.T, files map[string]string) string {
 		t.Fatalf("uname -sm, which budget reads the host's kind from: %v", err)
 	}
 	host := strings.ReplaceAll(strings.TrimSpace(string(kind)), " ", "-")
-	rows := fmt.Sprintf("pre-commit-budget: %d\npre-push-budget: %d\npre-push-cpu-limit: %d\nrelease-budget: %d\n", testBudget, testBudget, testBudget, testBudget)
+	rows := fmt.Sprintf("pre-commit-budget: %d\nrelease-budget: %d\n", testBudget, testBudget)
 	if given, ok := files["gate/budgets.yaml"]; ok {
 		rows = given
 	}
@@ -504,8 +502,8 @@ tasks:
 // it, on the start and load a tier's start step wrote, against a budgets file that names this host,
 // with hatch budget offline: a tier within its budget passes; past it, a release fails at any load,
 // and a commit fails unless the load at its start was above 15, where it passes with the line that
-// says so. pre-push, which is judged by its CPU time, is refused at the end step, so no push is
-// judged by its wall time alone. A tier, start or load that is not a plain name or number is
+// says so. pre-push, the leak tier, has no budget, and is refused as a tier budget does not hold.
+// A tier, start or load that is not a plain name or number is
 // refused, so no spelling a number parser reads (1e9, 0x20) passes for a load; so are a missing
 // start, one after now, and a field more.
 func TestBudgetFailsALateTierButACommitStartedAboveLoad15(t *testing.T) {
@@ -546,7 +544,7 @@ func TestBudgetFailsALateTierButACommitStartedAboveLoad15(t *testing.T) {
 		{"a start after now is refused", "pre-commit", ahead + " 16", false, `^budget: pre-commit started at \d+, after now, so its time would be -\d+s$`},
 		{"a tier with no start is refused", "pre-commit", none, false, `^budget: \.task/budget/pre-commit\.\d+ is missing, so pre-commit has no start to time from$`},
 		{"a tier budget does not hold is refused", "pre-pushy", late + " 16", false, `^budget: the tier is 'pre-pushy', and wants`},
-		{"a push at the end step is refused", "pre-push", inTime + " 16", false, `^budget: pre-push has no step 'end': pre-push takes cpu, and pre-commit and release take start and end$`},
+		{"a push is refused, as pre-push has no budget", "pre-push", inTime + " 16", false, `^budget: the tier is 'pre-push', and wants pre-commit or release$`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -597,9 +595,9 @@ func startsLeft(t *testing.T, dir string) []string {
 	return names
 }
 
-// members is each tier's members task in Taskfile.yml, its deps line to be put by a command that
-// does nothing. pre-push's is not internal, so that the run of task its step hands hatch can name it.
-var members = regexp.MustCompile(`(?m)^(  (?:pre-commit|pre-push|release)-members:\n(?:    internal: true\n)?)    deps: \[[^\]\n]*\]$`)
+// members is each timed tier's members task in Taskfile.yml, its deps line to be put by a command
+// that does nothing. pre-push, the leak tier, has none: its one command is hatch leak.
+var members = regexp.MustCompile(`(?m)^(  (?:pre-commit|release)-members:\n(?:    internal: true\n)?)    deps: \[[^\]\n]*\]$`)
 
 // stubTiers is Taskfile.yml with each tier's members put by the one command cmd, a line of YAML.
 func stubTiers(t *testing.T, cmd string) string {
@@ -608,8 +606,8 @@ func stubTiers(t *testing.T, cmd string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := len(members.FindAllIndex(b, -1)); n != 3 {
-		t.Fatalf("Taskfile.yml has %d members tasks of the shape the test stubs, and want 3: pre-commit-members, pre-push-members and release-members", n)
+	if n := len(members.FindAllIndex(b, -1)); n != 2 {
+		t.Fatalf("Taskfile.yml has %d members tasks of the shape the test stubs, and want 2: pre-commit-members and release-members", n)
 	}
 	return string(members.ReplaceAll(b, []byte("${1}    cmds: ["+strings.ReplaceAll(cmd, "$", "$$")+"]")))
 }
@@ -629,8 +627,7 @@ func TestATierTimesItselfWhateverTheEnvironmentSays(t *testing.T) {
 	stubbed := stubTiers(t, `"true"`)
 	for _, c := range []struct{ tier, other string }{
 		{"pre-commit", "release"},
-		{"pre-push", "release"},
-		{"release", "pre-push"},
+		{"release", "pre-commit"},
 	} {
 		t.Run(c.tier, func(t *testing.T) {
 			t.Parallel()
@@ -646,10 +643,6 @@ func TestATierTimesItselfWhateverTheEnvironmentSays(t *testing.T) {
 			if !saysLine(out, regexp.MustCompile(line)) {
 				t.Fatalf("task %s said no line matching %s, so a start or tier came from the environment:\n%s", c.tier, line, out)
 			}
-			// pre-push is judged by its CPU time, under its own name.
-			if cpu := fmt.Sprintf(`^budget: pre-push used \d+\.\d s of CPU of %d s$`, testBudget); c.tier == "pre-push" && !saysLine(out, regexp.MustCompile(cpu)) {
-				t.Fatalf("task pre-push said no line matching %s:\n%s", cpu, out)
-			}
 			// A load the host has is said with one decimal, and where it has none, hatch says it
 			// is unknown; fakeLoad, in any line, came from the environment.
 			if saysLine(out, regexp.MustCompile(`\bload `+fakeLoad+`\b`)) {
@@ -664,8 +657,7 @@ func TestATierTimesItselfWhateverTheEnvironmentSays(t *testing.T) {
 // test reads each run's word before it lets either go on, so both start steps are done before
 // either end step, and lets the second go on only once the first has ended. Each run must time
 // itself from its own start and pass: a start kept under the tier's name alone is written twice
-// and read once, and the second run to end finds none. pre-push keeps no start: its one step holds
-// it, and runs its members.
+// and read once, and the second run to end finds none.
 func TestTwoRunsOfATierInOneTreeEachTimeThemselves(t *testing.T) {
 	t.Parallel()
 	dir := budgetDir(t, map[string]string{"Taskfile.yml": stubTiers(t, `"echo started; read -r line"`)})
@@ -779,104 +771,6 @@ func warmPushTools(t *testing.T) {
 	}
 }
 
-// pushTier runs pre-push, as Taskfile.yml has it, with hatch budget offline, in a folder whose
-// gate/budgets.yaml names this host with the rows given, its members put by the one command cmd.
-// A run of pre-push leaves no start behind: its one step keeps none in a file.
-func pushTier(t *testing.T, rows, cmd string) ([]byte, error) {
-	t.Helper()
-	warmPushTools(t)
-	dir := budgetDir(t, map[string]string{"Taskfile.yml": stubTiers(t, cmd), "gate/budgets.yaml": rows})
-	run := taskCmd(t, "-d", dir, "pre-push")
-	isolate(run)
-	run.Env = append(run.Env, offline)
-	out, err := run.CombinedOutput()
-	if left := startsLeft(t, dir); len(left) != 0 {
-		t.Fatalf("pre-push left %v in .task/budget, and want no start kept in a file", left)
-	}
-	return out, err
-}
-
-// TestThePushTierIsJudgedByItsCPUTime runs pre-push, as Taskfile.yml has it, under hatch budget
-// --cpu, its wall budget far over what a run takes: members within the CPU limit pass, saying the
-// CPU time they used; over it they fail, at a wall time within budget; members that fail fail the
-// tier; and a budgets file with no CPU row for pre-push refuses it, so a push is never judged by its
-// wall time alone. On a kind of host the file has no row for, budget runs the members itself:
-// members that fail fail the tier there too, and members that pass pass, saying no budget applies.
-//
-// What it costs when this fails: a push whose tier used more CPU than its limit passes, and the tier
-// grows slower unseen; a tier whose CPU row is gone falls back to wall time, which a loaded
-// machine fails; or, on Linux, Windows or an Intel Mac, a push whose tests or lint fail passes.
-func TestThePushTierIsJudgedByItsCPUTime(t *testing.T) {
-	t.Parallel()
-	wall := fmt.Sprintf("pre-push-budget: %d\n", testBudget)
-	// A kind of host no machine has, with every row: budget runs the members itself there, as on
-	// any host but the one gate/budgets.yaml names, and only prints the time.
-	otherHost := "host: Plan9-mips\n" + wall + fmt.Sprintf("pre-push-cpu-limit: %d\n", testBudget)
-	for _, c := range []struct {
-		name, rows, cmd string
-		pass            bool
-		line            string // a line of what the tier says, as a regular expression
-	}{
-		{"members within the CPU limit pass", wall + fmt.Sprintf("pre-push-cpu-limit: %d\n", testBudget), `"true"`, true, fmt.Sprintf(`^budget: pre-push used \d+\.\d s of CPU of %d s$`, testBudget)},
-		{"members over the CPU limit fail", wall + "pre-push-cpu-limit: 0\n", `"true"`, false, `^hatch budget: pre-push is over its CPU budget$`},
-		{"members that fail fail the tier", wall + fmt.Sprintf("pre-push-cpu-limit: %d\n", testBudget), `"false"`, false, `^hatch budget: pre-push: the command exited [1-9]\d*$`},
-		{"a tier with no CPU row is refused", wall, `"true"`, false, `has no single CPU limit for pre-push, and a tier is never judged by wall time alone under --cpu$`},
-		{"on a host with no row, members that fail fail the tier", otherHost, `"false"`, false, `^task: Failed to run task "pre-push-members": exit status 1$`},
-		{"on a host with no row, members that pass pass, saying no budget applies", otherHost, `"true"`, true, `^pre-push took \d+s( at load [0-9.]+)?; no budget for this kind of host \([^)]+\), so none applies$`},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			out, err := pushTier(t, c.rows, c.cmd)
-			switch {
-			case c.pass && err != nil:
-				t.Fatalf("task pre-push: %v, and want it to pass:\n%s", err, out)
-			case !c.pass && err == nil:
-				t.Fatalf("task pre-push passed, and want it to fail:\n%s", out)
-			}
-			if !saysLine(out, regexp.MustCompile(c.line)) {
-				t.Fatalf("task pre-push said no line matching %s:\n%s", c.line, out)
-			}
-		})
-	}
-}
-
-// TestThePushTiersWallTimeIsOnlyAHangGuard runs pre-push, as Taskfile.yml has it, under hatch budget
-// --cpu: with a wall budget of 3 s, members that sleep 4 s pass on their CPU time, saying the tier was
-// over its wall limit, and a loaded machine has 30 s before the hang guard; with a wall budget of
-// 1 s, members that sleep 30 s are killed at 10 times it, and the tier fails as hung. It runs over a second and guards no fail-open, so pre-push leaves it to release
-// (pushSkips).
-//
-// What it costs when this fails: a loaded machine fails a push whose CPU time is within its limit;
-// or a hung tier holds a push open with nothing to end it.
-func TestThePushTiersWallTimeIsOnlyAHangGuard(t *testing.T) {
-	t.Parallel()
-	rows := func(wall int) string {
-		return fmt.Sprintf("pre-push-budget: %d\npre-push-cpu-limit: %d\n", wall, testBudget)
-	}
-	for _, c := range []struct {
-		name, rows, cmd string
-		pass            bool
-		line            string // a line of what the tier says, as a regular expression
-	}{
-		{"members over the wall budget pass on their CPU time", rows(3), `"sleep 4"`, true, `^budget: pre-push is over its wall limit of 3 s, and passes or fails on its CPU time alone`},
-		{"members still running at 10 times the wall budget fail as hung", rows(1), `"sleep 30"`, false, `^hatch budget: pre-push: hung: still running at 10s, which is 10 times its wall limit, and its tree was killed$`},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			out, err := pushTier(t, c.rows, c.cmd)
-			switch {
-			case c.pass && err != nil:
-				t.Fatalf("task pre-push: %v, and want it to pass:\n%s", err, out)
-			case !c.pass && err == nil:
-				t.Fatalf("task pre-push passed, and want it to fail:\n%s", out)
-			}
-			if !saysLine(out, regexp.MustCompile(c.line)) {
-				t.Fatalf("task pre-push said no line matching %s:\n%s", c.line, out)
-			}
-		})
-	}
-}
-
 // TestATestSkippedIsRed runs Taskfile.yml's test member, as pre-push calls it, on a planted module:
 // one passing test is green; a test skipped, a test that fails, and a module with no test are each
 // red, with hatch's words for why. The test member rests each red on its own word in --red-when
@@ -927,7 +821,7 @@ func TestATestSkippedIsRed(t *testing.T) {
 					t.Fatalf("copying %s: %v", p, err)
 				}
 			}
-			cmd := taskCmd(t, "-d", dir, "test", "RACE_EXIT_SLEEP=none")
+			cmd := taskCmd(t, "-d", dir, "test")
 			isolate(cmd)
 			cmd.Env = append(cmd.Env, offline)
 			out, err := cmd.CombinedOutput()
@@ -978,7 +872,7 @@ func TestTheTestMemberRunsWithCgoWhateverItInherits(t *testing.T) {
 			t.Fatalf("copying %s: %v", p, err)
 		}
 	}
-	cmd := taskCmd(t, "-d", dir, "test", "RACE_EXIT_SLEEP=none")
+	cmd := taskCmd(t, "-d", dir, "test")
 	isolate(cmd)
 	cmd.Env = append(cmd.Env, offline, "CGO_ENABLED=0")
 	out, err := cmd.CombinedOutput()
@@ -991,10 +885,10 @@ func TestTheTestMemberRunsWithCgoWhateverItInherits(t *testing.T) {
 }
 
 // TestTheBudgetFileHoldsEachTiersBudgetAndFloor reads gate/budgets.yaml: on the kind of host its
-// host line names, a tier's budget is commit 2 s, push 10 s and release 20 s, and 60 s for release on
-// Linux or Windows amd64 outside a hosted runner. Each tier's floor, the least time measured, is
-// written beside its budget as a time above 0, and is not held to be under its budget. pre-push's
-// CPU limit is twice its CPU floor, rounded up to whole seconds.
+// host line names, a tier's budget is commit 2 s and release 20 s, and 60 s for release on Linux or
+// Windows amd64 outside a hosted runner. Each tier's floor, the least time measured, is written
+// beside its budget as a time above 0, and is not held to be under its budget. pre-push, the leak
+// tier, has no row: a budget row for it would be read by no step.
 func TestTheBudgetFileHoldsEachTiersBudgetAndFloor(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile(filepath.Join("gate", "budgets.yaml"))
@@ -1013,12 +907,12 @@ func TestTheBudgetFileHoldsEachTiersBudgetAndFloor(t *testing.T) {
 		}
 		got[k] = v
 	}
-	for k, want := range map[string]string{"host": "Darwin-arm64", "pre-commit-budget": "2", "pre-push-budget": "10", "release-budget": "20", "release-session-budget": "60"} {
+	for k, want := range map[string]string{"host": "Darwin-arm64", "pre-commit-budget": "2", "release-budget": "20", "release-session-budget": "60"} {
 		if got[k] != want {
 			t.Errorf("gate/budgets.yaml: %s is %q, and want %q", k, got[k], want)
 		}
 	}
-	for _, tier := range []string{"pre-commit", "pre-push", "release"} {
+	for _, tier := range []string{"pre-commit", "release"} {
 		floor, err := strconv.ParseFloat(got[tier+"-floor"], 64)
 		if err != nil {
 			t.Errorf("gate/budgets.yaml: %s-floor is %q, and wants the seconds measured: %v", tier, got[tier+"-floor"], err)
@@ -1028,18 +922,16 @@ func TestTheBudgetFileHoldsEachTiersBudgetAndFloor(t *testing.T) {
 			t.Errorf("gate/budgets.yaml: %s-floor is %v, and wants a time above 0", tier, floor)
 		}
 	}
-	// pre-push's CPU limit is twice its CPU floor, the least CPU time of three runs, rounded up to
-	// the whole seconds hatch reads a limit in.
-	cpuFloor, err := strconv.ParseFloat(got["pre-push-cpu-floor"], 64)
-	if err != nil || cpuFloor <= 0 {
-		t.Errorf("gate/budgets.yaml: pre-push-cpu-floor is %q, and wants the CPU seconds measured, above 0", got["pre-push-cpu-floor"])
-	} else if want := strconv.Itoa(int(math.Ceil(2 * cpuFloor))); got["pre-push-cpu-limit"] != want {
-		t.Errorf("gate/budgets.yaml: pre-push-cpu-limit is %q, and want %s, twice pre-push-cpu-floor rounded up to whole seconds", got["pre-push-cpu-limit"], want)
+	for k := range got {
+		if strings.HasPrefix(k, "pre-push-") {
+			t.Errorf("gate/budgets.yaml has the row %s, and pre-push, the leak tier, has no budget", k)
+		}
 	}
 }
 
-// What it costs when this fails: task api goes back into pre-push and fills its 10 s budget,
-// or leaves release too, and no run holds the exported surface before a tag.
+// What it costs when this fails: task api goes into pre-commit and slows every commit, or leaves
+// release, and no local run holds the exported surface before a tag. pre-push, the leak tier, runs
+// no member at all (TestThePushTierIsTheLeakTierAlone).
 func TestTheAPIGateRunsInReleaseAndNotInPrePush(t *testing.T) {
 	t.Parallel()
 	b, err := os.ReadFile("Taskfile.yml")
@@ -1052,7 +944,7 @@ func TestTheAPIGateRunsInReleaseAndNotInPrePush(t *testing.T) {
 		tier := strings.TrimSuffix(strings.TrimSpace(strings.SplitN(string(m[1]), ":", 2)[0]), "-members")
 		found[tier] = api.Match(m[0][len(m[1]):])
 	}
-	for tier, want := range map[string]bool{"pre-commit": false, "pre-push": false, "release": true} {
+	for tier, want := range map[string]bool{"pre-commit": false, "release": true} {
 		if has, ok := found[tier]; !ok {
 			t.Errorf("Taskfile.yml has no %s-members task of the shape members reads", tier)
 		} else if has != want {
@@ -1173,306 +1065,76 @@ func saysLine(out []byte, re *regexp.Regexp) bool {
 	return false
 }
 
-// TestOnlyThePushTierRunsTheTestsWithNoRaceExitSleep reads each tier's commands as go-task would
-// run them (--dry runs nothing), with RACE_EXIT_SLEEP=none in the environment as a caller could set
-// it. Pre-push exports GORACE with no exit sleep; release must not, so a race only a goroutine left
-// running after its test makes is still reported there, on every system its workflow runs. Pre-push
-// alone leaves tests to release by -skip, exactly pushSkips, by one -skip, and each
-// test it leaves is one this tree holds, so a rename cannot drop a test from both tiers.
-//
-// What it costs when this fails: no tier sees a race in a goroutine that outlives its test, or in
-// a helper process after its work, and a release ships one; or a test is left out of release too,
-// or the push leaves out a test its list no longer names, or a test a guard row names.
-func TestOnlyThePushTierRunsTheTestsWithNoRaceExitSleep(t *testing.T) {
-	t.Parallel()
-	for _, c := range []struct {
-		tier string
-		none bool
-	}{
-		{"pre-push", true},
-		{"release", false},
-	} {
-		t.Run(c.tier, func(t *testing.T) {
-			t.Parallel()
-			cmd := taskCmd(t, "--dry", dryTier(c.tier), "VERSION=v0.0.1")
-			isolate(cmd)
-			cmd.Env = append(cmd.Env, "RACE_EXIT_SLEEP=none")
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("task --dry %s: %v\n%s", c.tier, err, out)
-			}
-			if !bytes.Contains(out, []byte("hatch tests")) {
-				t.Fatalf("task --dry %s names no test run, and want its test member's commands:\n%s", c.tier, out)
-			}
-			if got := bytes.Contains(out, []byte("atexit_sleep_ms=0")); got != c.none {
-				t.Fatalf("task --dry %s: the race exit sleep is none: %v, and want %v:\n%s", c.tier, got, c.none, out)
-			}
-			raw, err := os.ReadFile("Taskfile.yml")
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := noGoflags(string(raw)); err != nil {
-				t.Fatalf("%v, and want no flag set outside the test member's command words", err)
-			}
-			left, err := leftOut(out, c.none)
-			if err != nil {
-				t.Fatalf("task --dry %s: %v, and want a test a guard row names to stay in the push tier: pre-push leaves %s to release by one -skip and no -run, release leaves none:\n%s", c.tier, err, pushSkips, out)
-			}
-			for _, name := range left {
-				if !heldTest(t, name) {
-					t.Errorf("task --dry %s leaves %s to release, and no test of this tree is named so", c.tier, name)
-				}
-			}
-		})
-	}
-}
-
-// dryTier is the task whose dry run shows a tier's members' commands: pre-push's own shows only its
-// step, which hands pre-push-members to hatch to run, as TestThePushTierIsJudgedByItsCPUTime's
-// members that fail show; each other tier runs its members itself.
-func dryTier(tier string) string {
-	if tier == "pre-push" {
-		return "pre-push-members"
-	}
-	return tier
-}
-
-// pushSkips is the tests pre-push leaves to release, as A|B, each over a second and guarding no
-// fail-open: a guard row whose break lets a push through names a test pre-push runs.
-const pushSkips = "TestOnlyThePushTierUsesTheTestCache|TestThePushTiersWallTimeIsOnlyAHangGuard"
-
-// leftOut is the names of the tests the test member leaves out of a tier, read from the go test
-// flags of its hatch tests commands as go test reads them (testFlags), or an error where it leaves
-// out more or less than the tier should: pre-push (push) by one -skip, exactly ^(pushSkips)$, and
-// release by none, and neither by a -run, whose anchors leave tests out as a -skip does.
-func leftOut(out []byte, push bool) ([]string, error) {
-	// A line ends with a backslash where the command goes on, and go test also reads its flags from
-	// GOFLAGS, which the dry run shows only where a command sets it (noGoflags reads the file).
-	text := strings.NewReplacer("\\\r\n", " ", "\\\n", " ").Replace(string(out))
-	if strings.Contains(text, "GOFLAGS") {
-		return nil, fmt.Errorf("a command sets GOFLAGS, which go test reads -skip and -run from")
-	}
-	var skips, runs []string
-	for line := range strings.Lines(text) {
-		if !strings.Contains(line, "hatch tests") {
-			continue
-		}
-		s, r, err := testFlags(line)
-		if err != nil {
-			return nil, err
-		}
-		skips, runs = append(skips, s...), append(runs, r...)
-	}
-	if len(runs) > 0 {
-		return nil, fmt.Errorf("the test member has -run %q, which leaves tests out", runs)
-	}
-	if !push {
-		if len(skips) > 0 {
-			return nil, fmt.Errorf("the test member has -skip %q, and release leaves none out", skips)
-		}
-		return nil, nil
-	}
-	if len(skips) != 1 || skips[0] != "^("+pushSkips+")$" {
-		return nil, fmt.Errorf("the test member has -skip %q", skips)
-	}
-	return strings.Split(pushSkips, "|"), nil
-}
-
-// noGoflags is an error where Taskfile.yml's text names GOFLAGS, in a task's env: or in a command:
-// go test reads -skip and -run from it, as a flag it leaves tests out by, which the dry run leaves out
-// of what it prints where GOFLAGS is set in a task's env.
-func noGoflags(file string) error {
-	if strings.Contains(file, "GOFLAGS") {
-		return fmt.Errorf("Taskfile.yml names GOFLAGS, which go test reads -skip and -run from")
-	}
-	return nil
-}
-
-// testFlags is the -skip and the -run values on a command line, as go test reads them: the flag with
-// one dash or two, or as -test.skip and -test.run, its value after a space or an =.
-func testFlags(line string) (skips, runs []string, err error) {
-	w := words(line)
-	for i := 0; i < len(w); i++ {
-		if !strings.HasPrefix(w[i], "-") {
-			continue
-		}
-		name, val, has := strings.Cut(strings.TrimLeft(w[i], "-"), "=")
-		name = strings.TrimPrefix(name, "test.")
-		if name != "skip" && name != "run" {
-			continue
-		}
-		if !has {
-			if i++; i == len(w) {
-				return nil, nil, fmt.Errorf("%s has no value", w[i-1])
-			}
-			val = w[i]
-		}
-		if name == "skip" {
-			skips = append(skips, val)
-		} else {
-			runs = append(runs, val)
-		}
-	}
-	return skips, runs, nil
-}
-
-// words splits a command line on blanks, a single or double quote holding blanks in a word, as a
-// shell does for the commands this file reads.
-func words(line string) []string {
-	var out []string
-	var cur strings.Builder
-	var quote rune
-	in, esc := false, false
-	for _, r := range line {
-		switch {
-		case esc:
-			cur.WriteRune(r)
-			esc = false
-		case r == '\\' && quote == 0:
-			esc, in = true, true
-		case quote != 0:
-			if r == quote {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-		case r == '\'' || r == '"':
-			quote, in = r, true
-		case r == ' ' || r == '\t' || r == '\r' || r == '\n':
-			if in {
-				out = append(out, cur.String())
-				cur.Reset()
-				in = false
-			}
-		default:
-			cur.WriteRune(r)
-			in = true
-		}
-	}
-	if in {
-		out = append(out, cur.String())
-	}
-	return out
-}
-
-// TestTheTiersTestFlagsAreReadAsGoTestReadsThem holds, for each spelling go test takes, that the
-// guard of TestOnlyThePushTierRunsTheTestsWithNoRaceExitSleep sees a test left out: -skip with a
-// space or an =, one dash or two, and -test.skip; the -run spellings likewise; and the one list the
-// push tier has, in either quote.
-//
-// What it costs when this fails: a test in a guard row leaves the push tier or the release tier by a
-// spelling the guard does not read, and no gate notices.
-func TestTheTiersTestFlagsAreReadAsGoTestReadsThem(t *testing.T) {
-	t.Parallel()
-	const head = "hatch tests --red-when failed -race "
-	const list = "'^(" + pushSkips + ")$'"
-	for _, c := range []struct {
-		name, flags string
-		push, ok    bool
-	}{
-		{"push: the one list", "-skip " + list, true, true},
-		{"push: the one list, double-quoted", `-skip "^(` + pushSkips + `)$"`, true, true},
-		{"push: the one list by -skip=", "-skip=" + list, true, true},
-		{"push: no -skip", "-shuffle=on", true, false},
-		{"push: -skip= a second", "-skip " + list + " -skip=TestB", true, false},
-		{"push: --skip a second", "-skip " + list + " --skip TestB", true, false},
-		{"push: --skip= a second", "-skip " + list + " --skip=TestB", true, false},
-		{"push: -test.skip= a second", "-skip " + list + " -test.skip=TestB", true, false},
-		{"push: another list", "-skip '^(TestB)$'", true, false},
-		{"push: -run", "-skip " + list + " -run '^TestA$'", true, false},
-		{"push: -run=", "-skip " + list + " -run=^TestA$", true, false},
-		{"push: --run=", "-skip " + list + " --run=^TestA$", true, false},
-		{"push: -test.run", "-skip " + list + " -test.run ^TestA$", true, false},
-		{"release: no flag", "-shuffle=on -count=1", false, true},
-		{"release: -skip", "-skip TestB", false, false},
-		{"release: -skip=", "-skip=TestB", false, false},
-		{"release: --skip", "--skip TestB", false, false},
-		{"release: --skip=", "--skip=TestB", false, false},
-		{"release: -test.skip=", "-test.skip=TestB", false, false},
-		{"release: -run", "-run '^TestA$'", false, false},
-		{"release: -run=", "-run=^TestA$", false, false},
-		{"release: --run", "--run ^TestA$", false, false},
-		{"release: --test.run=", "--test.run=^TestA$", false, false},
-		{"a -skip with no value", "-skip", false, false},
-		{"release: -skip on a continued line", "-shuffle=on -count=1 \\\n-skip=TestZ", false, false},
-		{"release: -run on a continued line", "-shuffle=on \\\n  -run ^TestA", false, false},
-		{"push: -skip on a continued line", "-skip " + list + " \\\n-skip=TestZ", true, false},
-		{"push: the list on a continued line", "-skip \\\n" + list, true, true},
-		{"release: an export of GOFLAGS", "-shuffle=on\nexport GOFLAGS=-skip=TestZ", false, false},
-		{"push: an export of GOFLAGS", "-skip " + list + "\nexport GOFLAGS=-skip=TestZ", true, false},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			_, err := leftOut([]byte(head+c.flags+" ./...\n"), c.push)
-			if (err == nil) != c.ok {
-				t.Errorf("leftOut(%q, push %v) is %v, and want an error: %v", c.flags, c.push, err, !c.ok)
-			}
-		})
-	}
-	for name, c := range map[string]struct {
-		file string
-		ok   bool
-	}{
-		"an env: of GOFLAGS in the test member": {"  test:\n    env:\n      GOFLAGS: -skip=TestZ\n", false},
-		"an export of GOFLAGS in a command":     {"  test:\n    cmds:\n      - export GOFLAGS=-skip=TestZ\n", false},
-		"no GOFLAGS":                            {"  test:\n    env:\n      CGO_ENABLED: \"1\"\n", true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if err := noGoflags(c.file); (err == nil) != c.ok {
-				t.Errorf("noGoflags is %v, and want an error: %v", err, !c.ok)
-			}
-		})
-	}
-}
-
-// heldTest is whether a test file of this tree declares the top-level test name.
-func heldTest(t *testing.T, name string) bool {
-	t.Helper()
-	decl := []byte("\nfunc " + name + "(t *testing.T) {")
-	held := false
-	err := filepath.WalkDir(".", func(p string, d fs.DirEntry, err error) error {
-		switch {
-		case err != nil:
-			return err
-		case d.IsDir() && (d.Name() == ".git" || d.Name() == ".task"):
-			return filepath.SkipDir
-		case d.IsDir() || !strings.HasSuffix(p, "_test.go"):
-			return nil
-		}
-		b, err := os.ReadFile(p)
-		if err == nil && bytes.Contains(b, decl) {
-			held = true
-		}
-		return err
-	})
-	if err != nil {
-		t.Fatalf("reading the tree's test files: %v", err)
-	}
-	return held
-}
-
-// TestThePushAndReleaseTiersHoldTheSize reads pre-push's and release's commands as go-task would run
-// them, every member forced so none is left out as up to date (--dry runs nothing), and wants
-// measure's size among them: the count is held to its ceiling at each push, not first at the tag.
+// TestTheReleaseTierAndCIHoldTheSize reads release's commands as go-task would run them, every
+// member forced so none is left out as up to date (--dry runs nothing), and wants measure's size
+// among them; and the test workflow runs the size member on every pull request: the count is held
+// to its ceiling before a pull request lands, not first at the tag. pre-push, the leak tier, holds
+// no size.
 //
 // What it costs when this fails: a pull request takes the module past its ceiling and no gate
 // sees it until the release, as main once sat 613 lines past a written ceiling.
-func TestThePushAndReleaseTiersHoldTheSize(t *testing.T) {
+func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 	t.Parallel()
-	for _, tier := range []string{"pre-push", "release"} {
-		t.Run(tier, func(t *testing.T) {
-			t.Parallel()
-			cmd := taskCmd(t, "--dry", "--force", dryTier(tier), "VERSION=v0.0.1")
-			isolate(cmd)
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("task --dry --force %s: %v\n%s", tier, err, out)
-			}
-			if !bytes.Contains(out, []byte("go run ./internal/cmd/measure size")) {
-				t.Fatalf("task --dry --force %s does not run measure size, so %s passes a tree past the ceiling:\n%s", tier, tier, out)
-			}
-		})
+	cmd := taskCmd(t, "--dry", "--force", "release", "VERSION=v0.0.1")
+	isolate(cmd)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("task --dry --force release: %v\n%s", err, out)
+	}
+	if !bytes.Contains(out, []byte("go run ./internal/cmd/measure size")) {
+		t.Errorf("task --dry --force release does not run measure size, so a tag can pass a tree past the ceiling:\n%s", out)
+	}
+	wf, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(wf, []byte("task --force size")) {
+		t.Error(".github/workflows/test.yml runs no task --force size, so a pull request lands past the ceiling unseen")
+	}
+}
+
+// TestThePushTierIsTheLeakTierAlone reads Taskfile.yml and hooks/pre-push: pre-push's one
+// command is hatch leak, with the private-names list named by GRAGAS_NAMES_FILE, and it has no
+// deps, so no test, lint or other member runs at a push; and the hook runs hatch's hook runner,
+// which holds each pushed commit to the hook, hatch's pins and the Taskfile, keeps the two variables
+// hatch leak reads, and runs task pre-push.
+//
+// What it costs when this fails: a push runs the tests again on the pusher's machine, as the tier
+// did before CI held them, or a push leaves without the leak checks, or with a pushed commit whose
+// hook or Taskfile is not the one that checked it.
+func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
+	t.Parallel()
+	tf, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := taskBlock(t, string(tf), "pre-push")
+	if strings.Contains(block, "deps:") {
+		t.Errorf("pre-push has deps, and want hatch leak alone:\n%s", block)
+	}
+	var cmds []string
+	for line := range strings.Lines(block) {
+		if c, ok := strings.CutPrefix(strings.TrimSpace(line), "- cmd: "); ok {
+			cmds = append(cmds, c)
+		}
+	}
+	const leak = "go tool -modfile=tools/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE"
+	if len(cmds) != 1 || cmds[0] != leak {
+		t.Errorf("pre-push runs %q, and want %q alone:\n%s", cmds, leak, block)
+	}
+	hook, err := os.ReadFile(filepath.Join("hooks", "pre-push"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"exec go tool -modfile=tools/hatch.mod hatch hook pre-push \"$@\"",
+		"--sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml",
+		"--keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE",
+		"-- go tool -modfile=tools/task.mod task pre-push",
+	} {
+		if !bytes.Contains(hook, []byte(want)) {
+			t.Errorf("hooks/pre-push has no %q:\n%s", want, hook)
+		}
 	}
 }
 
@@ -1598,49 +1260,51 @@ func taskBlock(t *testing.T, file, name string) string {
 	return rest
 }
 
-// TestOnlyThePushTierUsesTheTestCache reads each tier's commands as go-task would run them (--dry
-// runs nothing), with TEST_CACHE=used in the environment as a caller could set it. Pre-push runs the
-// tests with go test's cache, so in their written order and with no -count=1; release runs every
-// test, in a random order. Each tier, made to run every member, runs govulncheck: pre-push when
-// go.mod or go.sum changed, release always.
+// TestTheReleaseTierRunsEveryTestUncachedAndShuffled reads release's commands as go-task would run
+// them (--dry runs nothing), with TEST_CACHE=used and RACE_EXIT_SLEEP=none in the environment, as a
+// caller could set them: release runs every test, in a random order and never from go test's
+// cache, with no -skip or -run and the race detector's exit sleep as it is, and runs govulncheck.
+// No tier runs the tests otherwise: pre-push is the leak tier and runs none.
 //
-// What it costs when this fails: release reports a package from the cache, or in one order, and a
-// tag ships a test that passes only once or only in the order it was written; or a tier drops the
-// vulnerability check.
-func TestOnlyThePushTierUsesTheTestCache(t *testing.T) {
+// What it costs when this fails: release reports a package from the cache, or in one order, or
+// leaves a test out, and a tag ships a test that passes only once or only in the order it was
+// written; or a race only a goroutine left running after its test makes goes unseen; or release
+// drops the vulnerability check.
+func TestTheReleaseTierRunsEveryTestUncachedAndShuffled(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		tier   string
-		cached bool
-	}{
-		{"pre-push", true},
-		{"release", false},
-	} {
-		t.Run(c.tier, func(t *testing.T) {
-			t.Parallel()
-			cmd := taskCmd(t, "--dry", "--force", dryTier(c.tier), "VERSION=v0.0.1")
-			isolate(cmd)
-			cmd.Env = append(cmd.Env, "TEST_CACHE=used")
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("task --dry --force %s: %v\n%s", c.tier, err, out)
+	cmd := taskCmd(t, "--dry", "--force", "release", "VERSION=v0.0.1")
+	isolate(cmd)
+	cmd.Env = append(cmd.Env, "TEST_CACHE=used", "RACE_EXIT_SLEEP=none")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("task --dry --force release: %v\n%s", err, out)
+	}
+	var run string
+	for line := range strings.Lines(string(out)) {
+		if strings.Contains(line, "hatch tests ") && strings.Contains(line, " -race") {
+			run = line
+		}
+	}
+	if run == "" {
+		t.Fatalf("task --dry --force release names no test run, and want its test member's commands:\n%s", out)
+	}
+	for _, want := range []string{"-shuffle=on", "-count=1"} {
+		if !strings.Contains(run, want) {
+			t.Errorf("release runs the tests without %s:\n%s", want, run)
+		}
+	}
+	for f := range strings.FieldsSeq(run) {
+		for _, not := range []string{"-skip", "-run", "-test.skip", "-test.run", "--skip", "--run"} {
+			if f == not || strings.HasPrefix(f, not+"=") {
+				t.Errorf("release runs the tests with %s, and want every test:\n%s", f, run)
 			}
-			var run string
-			for line := range strings.Lines(string(out)) {
-				if strings.Contains(line, "hatch tests ") && strings.Contains(line, " -race") {
-					run = line
-				}
-			}
-			if run == "" {
-				t.Fatalf("task --dry --force %s names no test run, and want its test member's commands:\n%s", c.tier, out)
-			}
-			if got := !strings.Contains(run, "-count=1") && !strings.Contains(run, "-shuffle"); got != c.cached {
-				t.Fatalf("task --dry --force %s: the tests run cached: %v, and want %v:\n%s", c.tier, got, c.cached, run)
-			}
-			if !bytes.Contains(out, []byte("govulncheck ./...")) {
-				t.Fatalf("task --dry --force %s does not run govulncheck:\n%s", c.tier, out)
-			}
-		})
+		}
+	}
+	if bytes.Contains(out, []byte("atexit_sleep_ms=0")) {
+		t.Errorf("release runs the tests with no race exit sleep:\n%s", out)
+	}
+	if !bytes.Contains(out, []byte("govulncheck ./...")) {
+		t.Errorf("task --dry --force release does not run govulncheck:\n%s", out)
 	}
 }
 
@@ -1810,5 +1474,95 @@ func TestTheHooksFolderHoldsPrePushAlone(t *testing.T) {
 	held := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	if len(held) != 1 || held[0] != "hooks/pre-push" {
 		t.Errorf("git holds %q in the hooks folder, and want hooks/pre-push alone: git runs every hook there, as the tree has it", held)
+	}
+}
+
+// TestThePushTierRefusesANameOnTheListAndAPushWithoutTheList runs pre-push's command, hatch leak as
+// tools/hatch.mod pins it, in a planted repository whose main is its first commit: a commit on top
+// that adds a word on a private-names list made for the test is refused, naming the place and
+// never the word; the same commit with the list's variable unset is refused as a check that could
+// not run; and a commit that adds no listed word passes. The list holds a made-up word alone.
+//
+// What it costs when this fails: a push that names someone on the private list leaves for a public
+// repository, or a push from a machine without the list goes out unread.
+func TestThePushTierRefusesANameOnTheListAndAPushWithoutTheList(t *testing.T) {
+	t.Parallel()
+	const word = "zebrafinchnobody"
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	list := filepath.Join(root, "names.txt")
+	if err := os.WriteFile(list, []byte("# made for this test: no real name\n"+word+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gitleaksMod, err := os.ReadFile(filepath.Join("tools", "gitleaks.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitleaksSum, err := os.ReadFile(filepath.Join("tools", "gitleaks.sum"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string]string{
+		"go.mod":             "module example.invalid/planted\n\ngo 1.27.4\n",
+		"planted.go":         "// Package planted is a module for the push tier's test.\npackage planted\n",
+		"tools/gitleaks.mod": string(gitleaksMod),
+		"tools/gitleaks.sum": string(gitleaksSum),
+	}
+	for name, body := range files {
+		path := filepath.Join(repo, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commit := func(msg string) {
+		t.Helper()
+		git(t, repo, exec.CommandContext(t.Context(), "git", "add", "-A"))
+		git(t, repo, exec.CommandContext(t.Context(), "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", msg)) //nolint:gosec // G204: git, with literal flags and a message of the test's own
+	}
+	git(t, root, exec.CommandContext(t.Context(), "git", "init", "-q", repo)) //nolint:gosec // G204: git, with a folder of the test's own
+	commit("the planted module")
+	git(t, repo, exec.CommandContext(t.Context(), "git", "update-ref", "refs/remotes/origin/main", "HEAD"))
+	hatchMod, err := filepath.Abs(filepath.Join("tools", "hatch.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leak := func(env ...string) (int, string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "go", "tool", "-modfile="+hatchMod, "hatch", "leak", "--names-list-env", "SI_TEST_NAMES") //nolint:gosec // G204: go tool, with the tree's own pin
+		cmd.Dir = repo
+		isolate(cmd)
+		cmd.Env = append(cmd.Env, env...)
+		out, err := cmd.CombinedOutput()
+		t.Logf("hatch leak (%v):\n%s", env, out)
+		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
+			return exit.ExitCode(), string(out)
+		} else if err != nil {
+			t.Fatalf("hatch leak: %v:\n%s", err, out)
+		}
+		return 0, string(out)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "planted.go"), []byte("// Package planted is a module for the push tier's test.\npackage planted\n\n// Clean is a line that names no one.\nconst Clean = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commit("a line that names no one")
+	if code, out := leak("SI_TEST_NAMES=" + list); code != 0 {
+		t.Fatalf("a push that adds no listed word: exit %d, and want 0:\n%s", code, out)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "planted.go"), []byte("// Package planted is a module for the push tier's test.\npackage planted\n\n// Clean is a line that names no one.\nconst Clean = 1\n\n// Named is "+word+".\nconst Named = 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commit("a line that names one")
+	code, out := leak("SI_TEST_NAMES=" + list)
+	if code != 1 || !strings.Contains(out, "a name on the private list") {
+		t.Errorf("a push that adds a listed word: exit %d, and want 1, saying a name on the private list:\n%s", code, out)
+	}
+	if strings.Contains(out, word) {
+		t.Errorf("hatch leak printed the listed word itself:\n%s", out)
+	}
+	if code, out := leak(); code != 2 {
+		t.Errorf("a push with the list's variable unset: exit %d, and want 2, a check that could not run:\n%s", code, out)
 	}
 }

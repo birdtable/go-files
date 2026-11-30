@@ -1,8 +1,8 @@
-# Runs go vet, go test, lint, the API check and the vulnerability check on GitHub's hosted runners:
-# on Linux and Windows for every pull request, and on Linux, Windows and macOS for every push to
-# main, every v* tag, and by hand. The hosted macOS runners are a small pool shared across the
-# organisation, so a pull request does not wait on one; main and each tag still get all three
-# systems. A newer run for the same ref cancels the older one, which frees its runners. A macOS job
+# Runs go vet, go test, lint, the API check, the vulnerability check and the rest of what a push ran
+# before it became the leak tier (fmt, unread, build, size and the two gitleaks members) on GitHub's hosted runners, on
+# Linux, macOS and Windows, for every pull request, every push to main, every v* tag, and by hand. A
+# pull request lands on this run green on all three systems, with no run of the lander's own, and
+# the push tier tests nothing. A newer run for the same ref cancels the older one, which frees its runners. A macOS job
 # cancelled with no runner (no runner name, no step run) is rerun. It holds no secret, and its token
 # reads the repository's contents alone. Every module is fetched through the public Go module
 # proxy, as a program that imports go-files fetches them, and nothing is kept in the Actions cache.
@@ -27,7 +27,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -157,4 +157,39 @@ jobs:
         run: |
           if go tool -modfile=tools/task.mod task --force vuln; then result=pass; else result=fail; fi
           echo "vuln: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      # What the push tier ran before it became the leak tier, and CI ran no step for: fmt (gofmt), unread (no file the
+      # go command builds and lint does not read), build (each system the build member names), size
+      # (the non-test lines against the ceiling), and the two gitleaks members, secrets-tree over the
+      # tree and secrets over the whole history checked out above. Each is its own task member, run
+      # as lint is, and writes its own pass or fail line.
+      - name: fmt
+        if: ${{ !cancelled() }}
+        run: |
+          if go tool -modfile=tools/task.mod task --force fmt; then result=pass; else result=fail; fi
+          echo "fmt: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      - name: unread
+        if: ${{ !cancelled() }}
+        run: |
+          if go tool -modfile=tools/task.mod task --force unread; then result=pass; else result=fail; fi
+          echo "unread: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      - name: build
+        if: ${{ !cancelled() }}
+        run: |
+          if go tool -modfile=tools/task.mod task --force build; then result=pass; else result=fail; fi
+          echo "build: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      - name: size
+        if: ${{ !cancelled() }}
+        run: |
+          if go tool -modfile=tools/task.mod task --force size; then result=pass; else result=fail; fi
+          echo "size: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      - name: secrets
+        if: ${{ !cancelled() }}
+        run: |
+          if go tool -modfile=tools/task.mod task --force secrets-tree secrets; then result=pass; else result=fail; fi
+          echo "secrets: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
