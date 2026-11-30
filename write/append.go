@@ -68,7 +68,7 @@ func Unbounded() LogOption { return func(o *options) { o.unbounded = true } }
 // Windows, where Append locks a byte past the log's end and lock its first byte. On Windows a name whose last part ends in a dot or
 // a space is refused before anything is opened, with an error matching fs.ErrInvalid, as the
 // system strips the end and would reach another log. On Windows a move that another process holds back
-// is tried again for about 600 ms, as File's rename is: the window is a fact of the system, not
+// is tried again for about 635 ms, as File's rename is: the window is a fact of the system, not
 // the caller's. Any other failure is said as it is.
 func Append(ctx context.Context, root *os.Root, name string, line []byte, limit int64, opts ...LogOption) error {
 	return appendWith(ctx, root, name, line, limit, logSettle(opts))

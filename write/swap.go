@@ -41,7 +41,7 @@ var ErrNotSwapped = errors.New("the new file did not take the name, and the old 
 // On Unix each move is a hard link and the removal of the first name, so a crash between the two
 // leaves both names, never neither; a link the volume refuses moves nothing. On Windows each move is a rename that goes over
 // nothing, by the file's own handle opened beneath the folder, written through to the disk unless
-// NoSync, and tried again for about 600 ms while a scanner holds the file, as File's rename is.
+// NoSync, and tried again for about 635 ms while a scanner holds the file, as File's rename is.
 func Swap(file, fresh, aside string, opts ...Option) error {
 	if err := threeNames(file, fresh, aside); err != nil {
 		return err

@@ -511,7 +511,7 @@ func overOld(o options) options {
 // folder's handle to delete, following no link, and renamed by its handle with no replace, which
 // Windows allows of a program that runs. Unless NoSync the open asks for the rename written
 // through to the disk; a volume that refuses that is renamed plainly and answers late. A sharing
-// violation or a denial is tried again for about 600 ms (winapi.Retried), as a scanner holds a
+// violation or a denial is tried again for about 635 ms (winapi.Retried), as a scanner holds a
 // file that long.
 func move(root *os.Root, from, to string, o options) (late bool, err error) {
 	err = winapi.Retried(func() error {

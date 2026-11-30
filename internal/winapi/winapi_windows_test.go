@@ -12,7 +12,7 @@ import (
 // A rename refused as held is tried eight times, and any other refusal once. An access list that
 // denies the rename gives ERROR_ACCESS_DENIED, as a reader's hold of the old file does, and nothing
 // in the error tells the two apart, so that denial is tried the eight times too, and is returned as
-// it is after them: it costs about 600 ms, and widens nothing.
+// it is after them: it costs about 635 ms, and widens nothing.
 //
 // What it costs when this fails: a rename refused for another reason waits before it is said, or
 // the tries grow past their bound and a refused write hangs its caller.
