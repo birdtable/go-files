@@ -93,12 +93,12 @@ func TestRenamePOSIXGoesOverAFileHeldWithDeleteSharedAndNotOverOneHeldWithout(t 
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer windows.CloseHandle(held) //nolint:errcheck // the test's own handle
+			defer windows.CloseHandle(held)
 			src, err := OpenAt(windows.Handle(d.Fd()), "new", How{Access: windows.DELETE | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer windows.CloseHandle(src) //nolint:errcheck // the test's own handle
+			defer windows.CloseHandle(src)
 			err = RenamePOSIX(src, windows.Handle(d.Fd()), "old")
 			t.Logf("RenamePOSIX: %v", err)
 			if errors.Is(err, ErrNoPOSIXRename) {
