@@ -124,6 +124,8 @@ func TestAppendRefusesOptionsItCannotKeepAndWritesNoLine(t *testing.T) {
 		{"LogMode 0200", []LogOption{Aside("c.log.1"), LogMode(0o200)}, nil},
 		{"LogMode 0044", []LogOption{Aside("c.log.1"), LogMode(0o044)}, nil},
 		{"Shared, File's", []LogOption{Aside("c.log.1"), LogOption(Shared())}, fs.ErrInvalid},
+		{"Unbounded with Aside", []LogOption{Unbounded(), Aside("c.log.1")}, fs.ErrInvalid},
+		{"Aside with Unbounded", []LogOption{Aside("c.log.1"), Unbounded()}, fs.ErrInvalid},
 	}
 	ran := 0
 	for _, c := range cases {

@@ -20,6 +20,8 @@ const helperArg = "write-helper"
 //   - stop <path>: writes "new" over path, and once the temp file is written and closed, before
 //     the rename, says "written" on its stdout and waits for its stdin to end, to be killed;
 //   - append <path> <tag> <n> <limit>: appends n lines "<tag> <i>" to path, under the cap limit;
+//   - append-after <path> <n>: appends n lines to the Unbounded log at path by AppendAfter, each
+//     the number of its last line and one, or 1 where there is none;
 //   - run: says "running" on its stdout and waits for its stdin to end, a program Swap replaces
 //     while it runs;
 //   - umask <octal> <path> <perm>: writes path with Mode(perm), or no Mode when perm is "-",
@@ -42,6 +44,8 @@ func helper(mode string, args []string) int {
 		err = nil
 	case mode == "append" && len(args) == 4:
 		err = appendLines(args[0], args[1], args[2], args[3])
+	case mode == "append-after" && len(args) == 2:
+		err = countOn(args[0], args[1])
 	case mode == "umask-log" && len(args) == 3:
 		err = umaskLog(args[0], args[1], args[2])
 	case mode == "umask" && len(args) == 3:
@@ -73,6 +77,36 @@ func appendLines(path, tag, count, most string) error {
 		}
 	}
 	return root.Close()
+}
+
+// countOn appends count lines to the Unbounded log at path, each its last line's number and one.
+func countOn(path, count string) error {
+	n, err := strconv.Atoi(count)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	for range n {
+		if err := AppendAfter(context.Background(), root, filepath.Base(path), counted, 0, Unbounded()); err != nil {
+			return errors.Join(err, root.Close())
+		}
+	}
+	return root.Close()
+}
+
+// counted is the line after last in a count: its number and one, or 1 where there is no line.
+func counted(last []byte) ([]byte, error) {
+	if last == nil {
+		return []byte("1"), nil
+	}
+	i, err := strconv.Atoi(string(last))
+	if err != nil {
+		return nil, fmt.Errorf("the last line %q is no count: %w", last, err)
+	}
+	return []byte(strconv.Itoa(i + 1)), nil
 }
 
 // helperCmd is this test binary as a helper process in mode, ended with the test.

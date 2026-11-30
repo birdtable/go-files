@@ -57,6 +57,7 @@ type options struct {
 	check     func(*os.File) error
 	holds     *[sha256.Size]byte
 	aside     string // Append's alone, by Aside
+	unbounded bool   // Append's alone, by Unbounded: the log is never moved aside
 	// set by the package's tests alone (seam_test.go), read only under testing.Testing()
 	step       func(at string)
 	flush      func(root *os.Root, dir string) error
@@ -180,7 +181,7 @@ func Check(check func(*os.File) error) Option { return func(o *options) { o.chec
 
 // IfHolds writes only if the file at the name still holds what has this
 // SHA-256; one that holds anything else, or is gone, is refused with
-// ErrChanged. File, FileIn, PutBack and PutBackIn look twice: they hash the
+// ErrChanged. File, FileFrom, FileIn, PutBack and PutBackIn look twice: they hash the
 // file through a descriptor held open while the temp file is written and
 // flushed, and just before the rename look at the name again without
 // following it, which must find the same file, and hash it again through that
@@ -261,14 +262,14 @@ var (
 
 // File replaces path with content. On Windows a rename another process holds
 // back for a moment, a scanner or an indexer, is tried again for about
-// 600 ms: the window is a fact of the system, not the caller's, and a caller
+// 635 ms: the window is a fact of the system, not the caller's, and a caller
 // that must answer sooner has no option to shorten it.
 func File(path string, content []byte, opts ...Option) error {
 	return FileFrom(path, bytes.NewReader(content), opts...)
 }
 
 // FileFrom replaces path with what src gives until io.EOF. An error from src
-// leaves the old file. On Windows its rename is tried again for about 600 ms,
+// leaves the old file. On Windows its rename is tried again for about 635 ms,
 // as File's is.
 func FileFrom(path string, src io.Reader, opts ...Option) error {
 	root, err := openFolder(filepath.Dir(path), path, settle(opts))
@@ -285,7 +286,7 @@ func FileFrom(path string, src io.Reader, opts ...Option) error {
 // FileIn replaces name, beneath root, with content, as File does. Every step
 // goes through root, which refuses a name, or a link or folder swapped in on
 // the way, that leads out of it; a link at name itself is replaced. On Windows
-// its rename is tried again for about 600 ms, as File's is.
+// its rename is tried again for about 635 ms, as File's is.
 func FileIn(root *os.Root, name string, content []byte, opts ...Option) error {
 	if err := rootOnPipes(root, name); err != nil {
 		return fmt.Errorf("%s beneath %s: %w", name, root.Name(), err)
