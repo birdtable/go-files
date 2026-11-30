@@ -950,7 +950,7 @@ func TestATestSkippedIsRed(t *testing.T) {
 // over a task's own env:, so only the script itself can set it.
 //
 // What it costs when this fails: on Linux every push stops at "-race requires cgo" with no test
-// run, as go-files-private#457 found, and a push gets past it only by setting cgo in the shell,
+// run, and a push gets past it only by setting cgo in the shell,
 // which changes what vet, lint and build check; on a Mac, where the race detector needs no cgo,
 // the tests run, and the gap is not seen.
 func TestTheTestMemberRunsWithCgoWhateverItInherits(t *testing.T) {
