@@ -21,10 +21,15 @@ const (
 
 func unlinked(at in, path string, f *os.File) error { return atName(at, path, f) } // a handle at a link opens the link
 
-// tryLock takes LockFileEx's lock on the first byte of f, the file openLock opened and checked,
-// and is false while another holds it.
-func tryLock(f *os.File) (bool, error) {
-	err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, new(windows.Overlapped))
+// tryLock takes LockFileEx's lock on the first byte of f, the file openLock or probe opened and
+// checked: exclusive, or shared where shared is set, as a probe takes it. It fails at once, and is
+// false while another holds a lock that keeps this one out.
+func tryLock(f *os.File, shared bool) (bool, error) {
+	how := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
+	if !shared {
+		how |= windows.LOCKFILE_EXCLUSIVE_LOCK
+	}
+	err := windows.LockFileEx(windows.Handle(f.Fd()), how, 0, 1, 0, new(windows.Overlapped))
 	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 		return false, nil
 	}

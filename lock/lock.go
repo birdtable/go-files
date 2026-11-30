@@ -201,7 +201,7 @@ func acquire(at in, path, note string, waited func() error, between func(), list
 		if between != nil && testing.Testing() {
 			between() // a name replaced after the check, which no test can time otherwise
 		}
-		got, err := tryLock(f)
+		got, err := tryLock(f, false)
 		if err == nil && got {
 			if err := atName(at, path, f); err != nil { // the name was replaced after the check
 				return nil, errors.Join(err, unlock(f), f.Close())
@@ -430,23 +430,28 @@ func openLock(at in, path string, listless bool) (*os.File, error) {
 	if made {
 		err = f.Chmod(0o600) // whatever the umask
 	}
-	var fi os.FileInfo
 	if err == nil {
-		fi, err = f.Stat()
-	}
-	switch {
-	case err != nil:
-	case fi.Mode()&fs.ModeSymlink != 0: // on Windows the handle at a link is the link itself
-		err = fmt.Errorf("%s: %w", path, errLink)
-	case !fi.Mode().IsRegular():
-		err = fmt.Errorf("%s: %w", path, errNotPlain)
-	default:
-		err = unlinked(at, path, f)
+		err = plain(at, path, f)
 	}
 	if err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
 	return f, nil
+}
+
+// plain refuses f, opened at path as at says, unless it is a plain file that is no link, and the
+// file at path's name, not followed.
+func plain(at in, path string, f *os.File) error {
+	fi, err := f.Stat()
+	switch {
+	case err != nil:
+		return err
+	case fi.Mode()&fs.ModeSymlink != 0: // on Windows the handle at a link is the link itself
+		return fmt.Errorf("%s: %w", path, errLink)
+	case !fi.Mode().IsRegular():
+		return fmt.Errorf("%s: %w", path, errNotPlain)
+	}
+	return unlinked(at, path, f)
 }
 
 // atName refuses f unless the name at path, looked up as at says and not followed, is the file f has open.

@@ -12,10 +12,15 @@ import (
 	"syscall"
 )
 
-// tryLock takes flock(2) on f, the file openLock opened and checked, and is
-// false while another holds it.
-func tryLock(f *os.File) (bool, error) {
-	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+// tryLock takes flock(2) on f, the file openLock or probe opened and checked: exclusive, or shared
+// where shared is set, as a probe takes it. It is false while another holds a lock that keeps
+// this one out.
+func tryLock(f *os.File, shared bool) (bool, error) {
+	how := syscall.LOCK_EX
+	if shared {
+		how = syscall.LOCK_SH
+	}
+	err := syscall.Flock(int(f.Fd()), how|syscall.LOCK_NB)
 	if errors.Is(err, syscall.EWOULDBLOCK) {
 		return false, nil
 	}
