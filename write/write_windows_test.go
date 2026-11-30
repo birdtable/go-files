@@ -233,13 +233,13 @@ func TestIfHoldsAndKeepModeReplaceAReadOnlyFileAReaderHeldForAMoment(t *testing.
 	var closed error
 	relooks := 0
 	err := File(path, []byte("new"), KeepMode(), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
-		switch {
-		case at == "written":
+		switch at {
+		case "written":
 			var err error
 			if r, err = os.Open(path); err != nil {
 				t.Fatal(err)
 			}
-		case at == "relook":
+		case "relook":
 			if relooks++; relooks == 1 {
 				closed, r = r.Close(), nil
 			}
