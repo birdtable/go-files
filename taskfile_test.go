@@ -943,6 +943,53 @@ func TestATestSkippedIsRed(t *testing.T) {
 	}
 }
 
+// TestTheTestMemberRunsWithCgoWhateverItInherits runs Taskfile.yml's test member, as pre-push
+// calls it, on a planted module, with CGO_ENABLED=0 in its environment, as pre-push's members
+// inherit it from the global env through gate/budget.sh: the member still runs its race tests,
+// and the planted test, which reads CGO_ENABLED, finds 1. go-task lets an inherited value win
+// over a task's own env:, so only the script itself can set it.
+//
+// What it costs when this fails: on Linux every push stops at "-race requires cgo" with no test
+// run, as go-files-private#457 found, and a push gets past it only by setting cgo in the shell,
+// which changes what vet, lint and build check; on a Mac, where the race detector needs no cgo,
+// the tests run, and the gap is not seen.
+func TestTheTestMemberRunsWithCgoWhateverItInherits(t *testing.T) {
+	t.Parallel()
+	taskfile, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"Taskfile.yml": string(taskfile),
+		"go.mod":       "module example.com/planted\n\ngo 1.27.1\n",
+		"cgo_test.go": "package planted\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n" +
+			"func TestCgoIsOn(t *testing.T) {\n\tif got := os.Getenv(\"CGO_ENABLED\"); got != \"1\" {\n\t\tt.Fatalf(\"CGO_ENABLED is %q, and want 1\", got)\n\t}\n}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "tools"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join("tools", "hatch.mod"), filepath.Join("tools", "hatch.sum")} {
+		if err := copyFile(p, filepath.Join(dir, p)); err != nil {
+			t.Fatalf("copying %s: %v", p, err)
+		}
+	}
+	cmd := taskCmd(t, "-d", dir, "test", "RACE_EXIT_SLEEP=none")
+	isolate(cmd)
+	cmd.Env = append(cmd.Env, offline, "CGO_ENABLED=0")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("task test with CGO_ENABLED=0 inherited: %v, and want it green:\n%s", err, out)
+	}
+	if line := `^hatch tests: 1 passed, 0 failed, 0 skipped: green$`; !saysLine(out, regexp.MustCompile(line)) {
+		t.Fatalf("task test said no verdict matching %s:\n%s", line, out)
+	}
+}
+
 // TestTheBudgetFileHoldsEachTiersBudgetAndFloor reads gate/budgets.yaml: on the kind of host its
 // host line names, a tier's budget is commit 2 s, push 10 s and release 20 s, and 60 s for release on
 // Linux or Windows amd64 outside a hosted runner. Each tier's floor, the least time measured, is

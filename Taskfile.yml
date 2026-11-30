@@ -357,8 +357,6 @@ tasks:
 
   test:
     desc: every test, with the race detector, in a random order (in their order, cached passes reported as passes, at TEST_CACHE=used, as pre-push runs it); a skip fails, on every system
-    env:
-      CGO_ENABLED: "1"
     cmds:
       # hatch tests runs go test -json and judges the counts: a failure, no test run, or any
       # test skipped is red, the skipped named. It holds the stream, prints it on a red and drops it
@@ -390,7 +388,14 @@ tasks:
       # unlike t.Skip, reports no skip, and is one of go test's cacheable flags. The names are
       # written here, not in a variable a caller's environment could set over them, and
       # TestOnlyThePushTierRunsTheTestsWithNoRaceExitSleep holds the list.
+      #
+      # The race detector needs cgo on Linux and Windows, so the script exports CGO_ENABLED=1 itself,
+      # as warm's line does. A task's env: is no use here: go-task lets a value the run inherits win
+      # over it, and pre-push's members run under the global env's CGO_ENABLED=0, which gate/budget.sh
+      # hands on. macOS's race detector needs no cgo, so a Mac's pre-push never met this.
+      # TestTheTestMemberRunsWithCgoWhateverItInherits holds it.
       - cmd: |
+          export CGO_ENABLED=1
           {{if eq .RACE_EXIT_SLEEP "none"}}export GORACE="${GORACE:+$GORACE }atexit_sleep_ms=0"{{end}}
           go tool -modfile=tools/hatch.mod hatch tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red -race{{if ne .TEST_CACHE "used"}} -shuffle=on -count=1{{else}} -skip '^(TestOnlyThePushTierUsesTheTestCache|TestThePushTiersWallTimeIsOnlyAHangGuard)$'{{end}} -timeout=9m ./...
         timeout: 10m
