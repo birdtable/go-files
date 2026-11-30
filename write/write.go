@@ -188,11 +188,12 @@ func Check(check func(*os.File) error) Option { return func(o *options) { o.chec
 // descriptor, which must find it still holds the sum; the descriptor is closed
 // before the rename. On Unix the rename is one call, and a writer that changes
 // the file is not seen only between that second look and the rename. On
-// Windows a rename the system denies, as while another program holds the file
-// open, is tried again for about 635 ms, and each try after a denial first
-// opens the name again, which must be the same file, and hashes it, closing it
-// before the try; a writer is not seen only between a try's look and that
-// try's rename. For Swap the window is between its look and its first move,
+// Windows each rename try opens the name again, sharing no write, which must be
+// the same file and hash to the sum, and holds it open through its rename, by
+// POSIX semantics: no writer gets between a try's look and its rename. A program
+// holding the file open to write denies the try, tried again for about 635 ms
+// and then refused with that denial; on a volume with no POSIX rename (FAT) the
+// look is let go first, and that moment stands. For Swap the window is between its look and its first move,
 // as Swap's doc says. The caller holds its own lock for any of these.
 func IfHolds(sum [sha256.Size]byte) Option { return func(o *options) { o.holds = &sum } }
 
@@ -392,7 +393,7 @@ func put(root *os.Root, name string, src io.Reader, o options) (err error) {
 	if err := first.second(root, name, o); err != nil {
 		return errors.Join(err, shut(g, o))
 	}
-	o.relookWith(first.relook(root, name, o), o.reached)
+	o.relookWith(first.pin(o), o.reached)
 	placed, err = place(root, tmp, name, mine, g, o)
 	said, err := settled(placed, name, err, shut(g, o))
 	if err != nil {
@@ -780,28 +781,27 @@ func (h *firstLook) second(root *os.Root, name string, o options) error {
 	return nil
 }
 
-// relook is the look Windows' rename takes before each try after a denial (over): the name opened
-// and hashed again as hold does, held by os.SameFile to the file of the first look, and closed
-// before the try, so a program that wrote to the file while the rename waited for it is seen as
-// ErrChanged. A nil firstLook, a write with no IfHolds, gives none.
-func (h *firstLook) relook(root *os.Root, name string, o options) func() error {
+// pin is the look Windows' rename takes before each try (over, #455, #462): f is the file at the
+// name, opened by the try so that no other handle may write to it while it is open, and held open
+// through that try's rename. It must be the file of the first look, by os.SameFile, and hash to sum,
+// or the try is ErrChanged. A nil firstLook, a write with no IfHolds, gives none.
+func (h *firstLook) pin(o options) func(f *os.File) error {
 	if h == nil {
 		return nil
 	}
-	return func() error {
-		o.reached("relook")
-		now, err := hold(root, name, *o.holds, o)
+	return func(f *os.File) error {
+		now, err := f.Stat()
 		if err != nil {
 			return err
 		}
-		same := os.SameFile(now.fi, h.fi)
-		if err := now.close(); err != nil {
-			return err
-		}
-		if !same {
+		if !os.SameFile(now, h.fi) {
 			return fmt.Errorf("%w: another file took its name while the rename waited", ErrChanged)
 		}
-		return nil
+		ok, err := holding(f, *o.holds)
+		if err == nil && !ok {
+			err = fmt.Errorf("%w: it was written to while the rename waited", ErrChanged)
+		}
+		return err
 	}
 }
 

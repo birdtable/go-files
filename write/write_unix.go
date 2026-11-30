@@ -113,7 +113,7 @@ func pin(*os.Root, string, fs.FileInfo) (func() error, error) {
 type sysOptions struct{}
 
 // relookWith takes nothing: a rename here is one call, with no tries to look again before.
-func (*sysOptions) relookWith(func() error, func(string)) {}
+func (*sysOptions) relookWith(func(*os.File) error, func(string)) {}
 
 // forceNoIndex is fileid's test seam, which no volume here reads: every file has an inode.
 func (sysOptions) forceNoIndex() bool { return false }

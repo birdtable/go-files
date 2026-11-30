@@ -61,3 +61,68 @@ func TestAnNTStatusIsAnsweredAsItsWin32Error(t *testing.T) {
 		t.Error("Dos(nil) is not nil")
 	}
 }
+
+// RenamePOSIX replaces a file another handle holds open as long as that handle shares delete, as
+// IfHolds' held look does, and the file's content is the new one's after; a holder that shares no
+// delete refuses it, and that refusal is Win32's, never ErrNoPOSIXRename, so it is tried again and
+// not taken for a volume with no POSIX rename. The test's volume is NTFS, which has POSIX rename.
+//
+// What it costs when this fails: a write under IfHolds is refused on every try by its own held look,
+// or a holder's denial is taken for FAT and the held look is let go before the rename.
+func TestRenamePOSIXGoesOverAFileHeldWithDeleteSharedAndNotOverOneHeldWithout(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what  string
+		share uint32
+		ok    bool
+	}{
+		{"held sharing read and delete", windows.FILE_SHARE_READ | windows.FILE_SHARE_DELETE, true},
+		{"held sharing read and write, not delete", windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE, false},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			mustWrite(t, dir+`\old`, "old")
+			mustWrite(t, dir+`\new`, "new")
+			d, err := os.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			held, err := OpenAt(windows.Handle(d.Fd()), "old", How{Access: windows.FILE_READ_DATA, Share: c.share, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer windows.CloseHandle(held) //nolint:errcheck // the test's own handle
+			src, err := OpenAt(windows.Handle(d.Fd()), "new", How{Access: windows.DELETE | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer windows.CloseHandle(src) //nolint:errcheck // the test's own handle
+			err = RenamePOSIX(src, windows.Handle(d.Fd()), "old")
+			t.Logf("RenamePOSIX: %v", err)
+			if errors.Is(err, ErrNoPOSIXRename) {
+				t.Fatalf("NTFS answered as a volume with no POSIX rename: %v", err)
+			}
+			if c.ok {
+				if err != nil {
+					t.Fatalf("the rename over a file held with delete shared: %v", err)
+				}
+				if b, err := os.ReadFile(dir + `\old`); err != nil || string(b) != "new" {
+					t.Errorf("old holds %q (%v), and want new", b, err)
+				}
+				return
+			}
+			if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+				t.Errorf("the rename over a file held without delete shared: %v, and want a sharing violation or an access denial", err)
+			}
+		})
+	}
+}
+
+func mustWrite(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
