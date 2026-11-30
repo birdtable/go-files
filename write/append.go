@@ -1,6 +1,7 @@
 package write
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,8 +14,9 @@ import (
 )
 
 // LogOption is one way a log Append keeps differs from the plain one, which is made 0600, and
-// Aside, which names where a full log moves, as Append takes no default. It is a type of its own,
-// so an Option Append does not read, as Owner or Check, is no option it takes.
+// Aside, which names where a full log moves, as Append takes no default, or Unbounded, a log never
+// moved. It is a type of its own, so an Option Append does not read, as Owner or Check, is no
+// option it takes.
 type LogOption func(*options)
 
 // LogMode is the mode of a log Append makes, at first and after each move, exactly: the umask
@@ -26,8 +28,9 @@ func LogMode(perm fs.FileMode) LogOption {
 }
 
 // Aside is the name beneath root a full log is moved to, over the one there. Append takes no
-// default name: without Aside, or with Aside(""), it is refused with ErrNoAside before anything is
-// opened, and no line is written, so where an old log goes is always the caller's.
+// default name: without Aside or Unbounded, or with Aside("") alone, it is refused with ErrNoAside
+// before anything is opened, and no line is written, so where an old log goes is always the
+// caller's.
 // A caller that keeps more than one old log moves the last one on itself before it calls Append.
 // It must not be the log's own name: as written or cleaned it is refused before anything is
 // opened, and in a spelling the volume alone reads as the log (another case where the volume
@@ -37,6 +40,13 @@ func Aside(name string) LogOption { return func(o *options) { o.aside = name } }
 
 // ErrNoAside is Append's refusal when no Aside names where a full log moves.
 var ErrNoAside = errors.New("no Aside names where a full log moves, and Append takes no default, so no line is written")
+
+// Unbounded is a log that is never moved aside, for a log its readers count by byte offset or by
+// line from its start, or a chain AppendAfter keeps: Append and AppendAfter read no limit, ask for
+// no Aside, and append each line to the log at the name whatever its size. Unbounded with an Aside
+// that names a file is refused with an error matching fs.ErrInvalid before anything is opened, and
+// no line is written. A LogWriter given it never moves its log.
+func Unbounded() LogOption { return func(o *options) { o.unbounded = true } }
 
 // Append adds line and a newline to the log at name beneath root, in one write, and keeps the log
 // under limit bytes: a line that would take it past limit first moves the log aside, to Aside's
@@ -61,17 +71,71 @@ var ErrNoAside = errors.New("no Aside names where a full log moves, and Append t
 // is tried again for about 600 ms, as File's rename is: the window is a fact of the system, not
 // the caller's. Any other failure is said as it is.
 func Append(ctx context.Context, root *os.Root, name string, line []byte, limit int64, opts ...LogOption) error {
+	return appendWith(ctx, root, name, line, limit, logSettle(opts))
+}
+
+// logSettle is the options opts give a log.
+func logSettle(opts []LogOption) options {
 	o := settle(nil)
 	for _, opt := range opts {
 		opt(&o)
 	}
-	return appendWith(ctx, root, name, line, limit, o)
+	return o
+}
+
+// AppendAfter is Append of a line computed from the log's last one, with no other writer between
+// the read and the write: under Append's hold it reads the log back from its end to its last whole
+// line and hands it to next, without its newline, and appends what next answers as Append appends
+// line. next sees nil for a log with no whole line, an empty or new one among them, and an empty
+// line as an empty slice it may keep. A torn last line is not a whole line: next sees the whole line
+// before it, and what next answers is put after the torn line, which is ended first, as Append ends
+// it. A result of length zero writes nothing, nil or not, so Append is the way to write an empty line;
+// an error from next writes nothing and comes back as it is, found by errors.Is. A new log is made
+// even when nothing is written to it.
+//
+// The read goes back at most 64 KiB for the last whole line, without its newline, and at most 64 KiB
+// past a torn line: a log whose line is longer is refused, and nothing is written.
+//
+// next runs under the hold, so it must not block, nor append to the same log itself, which would wait
+// on its own hold. It may run more than once in one call: when what it answers would take the log
+// past limit, the log is moved aside and next runs again over the new log, with nil, and only its last
+// answer is written. So next must do nothing but answer, and a chain, which counts on its last line,
+// must take Unbounded. Every refusal of Append's, of a name, an option, a link or a second name, is
+// AppendAfter's, and next does not run; a nil next is refused with an error matching fs.ErrInvalid.
+func AppendAfter(ctx context.Context, root *os.Root, name string, next func(last []byte) ([]byte, error), limit int64, opts ...LogOption) error {
+	if next == nil {
+		return fmt.Errorf("%s: AppendAfter has no next to compute the line, so none is written: %w", name, fs.ErrInvalid)
+	}
+	return appendBy(ctx, root, name, after(next), limit, logSettle(opts))
+}
+
+// after is AppendAfter's line: next's answer to the log's last whole line, with its newline, or nil
+// for a line not written.
+func after(next func(last []byte) ([]byte, error)) func(*os.File, int64, bool) ([]byte, error) {
+	return func(f *os.File, size int64, torn bool) ([]byte, error) {
+		last, err := lastLine(f, size, torn)
+		if err != nil {
+			return nil, err
+		}
+		line, err := next(last)
+		if err != nil || len(line) == 0 {
+			return nil, err
+		}
+		return append(slices.Clip(line), '\n'), nil
+	}
 }
 
 // appendWith is Append with a test's options: steps "look", "held" and "checked" (once pinned).
 // Its options' perm is the mode of a log it makes, and aside the name a full log moves to, which
 // "" leaves unnamed and refused.
 func appendWith(ctx context.Context, root *os.Root, name string, line []byte, limit int64, o options) error {
+	line = append(slices.Clip(line), '\n')
+	return appendBy(ctx, root, name, func(*os.File, int64, bool) ([]byte, error) { return line, nil }, limit, o)
+}
+
+// appendBy is appendWith of the line made answers under the hold, given the held log, its size and
+// whether its last line is torn: a line with its newline, or nil for none.
+func appendBy(ctx context.Context, root *os.Root, name string, made func(*os.File, int64, bool) ([]byte, error), limit int64, o options) error {
 	if err := rootOnPipes(root, name); err != nil {
 		return fmt.Errorf("%s beneath %s: %w", name, root.Name(), err)
 	}
@@ -81,9 +145,8 @@ func appendWith(ctx context.Context, root *os.Root, name string, line []byte, li
 	if err := logOptions(name, o); err != nil {
 		return fmt.Errorf("%s beneath %s: %w", name, root.Name(), err)
 	}
-	line = append(slices.Clip(line), '\n')
 	for range tries {
-		again, err := appendOnce(ctx, root, name, line, limit, o)
+		again, err := appendOnce(ctx, root, name, made, limit, o)
 		if err != nil {
 			return fmt.Errorf("%s beneath %s: %w", name, root.Name(), err)
 		}
@@ -94,8 +157,8 @@ func appendWith(ctx context.Context, root *os.Root, name string, line []byte, li
 	return fmt.Errorf("%s beneath %s was moved by another writer %d times while this one tried", name, root.Name(), tries)
 }
 
-// appendOnce writes line, or moves the log aside, and answers whether to go again.
-func appendOnce(ctx context.Context, root *os.Root, name string, line []byte, limit int64, o options) (again bool, err error) {
+// appendOnce writes the line made answers, or moves the log aside, and answers whether to go again.
+func appendOnce(ctx context.Context, root *os.Root, name string, made func(*os.File, int64, bool) ([]byte, error), limit int64, o options) (again bool, err error) {
 	f, mine, at, err := loghold.Take(ctx, root, name, logHow(root, name, o))
 	if errors.Is(err, loghold.ErrMoved) {
 		return true, nil // moved by another writer before this one held it
@@ -117,7 +180,11 @@ func appendOnce(ctx context.Context, root *os.Root, name string, line []byte, li
 	if err != nil {
 		return false, err
 	}
-	if mine.Size() > 0 && mine.Size()+ends(torn)+int64(len(line)) > limit {
+	line, err := made(f, mine.Size(), torn)
+	if line == nil || err != nil {
+		return false, err
+	}
+	if !o.unbounded && mine.Size() > 0 && mine.Size()+ends(torn)+int64(len(line)) > limit {
 		if fi, err := root.Lstat(o.aside); err == nil && os.SameFile(fi, at) {
 			// a spelling logOptions cannot see: another case on a volume that ignores it, or on
 			// Windows a trailing dot or space, which os.Root strips
@@ -156,11 +223,15 @@ func ends(torn bool) int64 {
 }
 
 // logOptions refuses what Append's options cannot do, before anything is opened: no name aside,
+// a name aside for a log Unbounded,
 // Shared, which is File's, a mode where a file has none, a mode its owner cannot read and write the log by, and a log moved
 // aside over itself by a name that cleans to its own. A spelling the volume alone reads as the
 // log is appendOnce's to refuse, at the move.
 func logOptions(name string, o options) error {
-	if o.aside == "" {
+	if o.unbounded && o.aside != "" {
+		return fmt.Errorf("an Unbounded log is never moved aside, and Aside names %s to move it to, so no line is written: %w", o.aside, fs.ErrInvalid)
+	}
+	if o.aside == "" && !o.unbounded {
 		return ErrNoAside
 	}
 	if o.shared { // File's alone, reached as LogOption(Shared()): a log is its owner's
@@ -174,7 +245,7 @@ func logOptions(name string, o options) error {
 	if o.perm&0o600 != 0o600 {
 		return fmt.Errorf("a log's mode gives its owner read and write, as Append opens it for both, and %#o does not, so no line is written", o.perm)
 	}
-	if filepath.Clean(o.aside) == filepath.Clean(name) {
+	if o.aside != "" && filepath.Clean(o.aside) == filepath.Clean(name) {
 		return fmt.Errorf("the log would be moved aside to its own name, %s, so no line is written", o.aside)
 	}
 	return nil
@@ -199,4 +270,57 @@ func logHow(root *os.Root, name string, o options) loghold.How {
 		Look:         func() { o.reached("look") },
 		Held:         func() { o.reached("held") },
 	}
+}
+
+// afterMost is how far AppendAfter reads back for the log's last whole line, and past a torn one.
+const afterMost = 64 << 10
+
+// lastLine is the last whole line of the log open at f, size bytes long, without its newline, read
+// through f under the hold: nil where there is none, and past a torn last line.
+func lastLine(f *os.File, size int64, torn bool) ([]byte, error) {
+	end := size // just past the last whole line's newline
+	if torn {
+		start, err := lineStart(f, size, "the torn line at the log's end")
+		if err != nil {
+			return nil, err
+		}
+		end = start
+	}
+	if end == 0 {
+		return nil, nil
+	}
+	start, err := lineStart(f, end-1, "the log's last whole line")
+	if err != nil {
+		return nil, err
+	}
+	line := make([]byte, end-1-start)
+	if _, err := f.ReadAt(line, start); err != nil {
+		return nil, fmt.Errorf("the log's last line could not be read, so no line is written: %w", err)
+	}
+	return line, nil
+}
+
+// lineStart is where the line that ends at at begins in the log open at f: just past the newline
+// before it, or the log's start. It reads back a step at a time, and refuses a line longer than
+// afterMost, which what names.
+func lineStart(f *os.File, at int64, what string) (int64, error) {
+	b := make([]byte, 4<<10)
+	for end := at; end > 0; {
+		n := min(int64(len(b)), end, afterMost+1-(at-end))
+		if n <= 0 {
+			break
+		}
+		from := end - n
+		if _, err := f.ReadAt(b[:n], from); err != nil {
+			return 0, fmt.Errorf("the log could not be read back, so no line is written: %w", err)
+		}
+		if i := bytes.LastIndexByte(b[:n], '\n'); i >= 0 {
+			return from + int64(i) + 1, nil
+		}
+		end = from
+	}
+	if at <= afterMost {
+		return 0, nil
+	}
+	return 0, fmt.Errorf("%s is longer than the %d KiB AppendAfter reads back, so no line is written", what, afterMost>>10)
 }
