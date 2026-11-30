@@ -15,6 +15,7 @@ import (
 	"os/exec" //nolint:depguard // cli.process.1: the test runs the secrets task, and git to lay out its trees, as a person runs them; the module has no runner
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1090,6 +1091,85 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 	}
 	if !bytes.Contains(wf, []byte("task --force size")) {
 		t.Error(".github/workflows/test.yml runs no task --force size, so a pull request lands past the ceiling unseen")
+	}
+}
+
+// TestCIRunsOneMacOSJobAndCancelsASupersededRun reads .github/workflows/test.yml: macOS is named
+// once, in the test job's matrix, whose steps are the checkout, Go, the Linux namespace rule, go
+// test with the race detector and its counts, and nothing else; and the workflow, which runs on
+// pull requests, has one concurrency group, of the workflow and the ref, that cancels the run in
+// progress.
+//
+// What it costs when this fails: a run takes more than one of the few macOS runners the
+// organization shares at once, so the library's runs and every other repository's queue behind it,
+// or a superseded head's run keeps its macOS runner until it ends.
+func TestCIRunsOneMacOSJobAndCancelsASupersededRun(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wf := string(raw)
+	const group = "\nconcurrency:\n  group: ${{ github.workflow }}-${{ github.ref }}\n  cancel-in-progress: true\n"
+	if !strings.Contains(wf, "\non:\n  pull_request:\n") || !strings.Contains(wf, group) ||
+		strings.Count(wf, "concurrency:") != 1 || strings.Count(wf, "cancel-in-progress:") != 1 {
+		t.Errorf("test.yml has no one concurrency group of the workflow and the ref, cancelling the run in progress, on pull_request:\nwant the block %q", group)
+	}
+	// Each job's lines, comments left out, by the job's name.
+	jobs := map[string][]string{}
+	var order []string
+	name, in := "", false
+	for line := range strings.Lines(wf) {
+		line = strings.TrimRight(line, "\r\n")
+		if strings.HasPrefix(strings.TrimSpace(line), "#") || strings.TrimSpace(line) == "" {
+			continue
+		}
+		switch {
+		case line == "jobs:":
+			in = true
+			continue
+		case !strings.HasPrefix(line, " "):
+			in = false
+		}
+		if !in {
+			continue
+		}
+		if j, ok := strings.CutSuffix(strings.TrimPrefix(line, "  "), ":"); ok && !strings.HasPrefix(line, "   ") {
+			name = j
+			order = append(order, name)
+			continue
+		}
+		jobs[name] = append(jobs[name], line)
+	}
+	var mac []string
+	for _, j := range order {
+		if n := strings.Count(strings.ToLower(strings.Join(jobs[j], "\n")), "macos"); n > 0 {
+			mac = append(mac, fmt.Sprintf("%s (%d)", j, n))
+		}
+	}
+	if !slices.Equal(mac, []string{"test (1)"}) {
+		t.Errorf("test.yml names macOS in %q, and want it once, in the test job's matrix", mac)
+	}
+	var steps []string
+	race := false
+	for _, line := range jobs["test"] {
+		if strings.Contains(line, "race=-race") {
+			race = true
+		}
+		s, ok := strings.CutPrefix(line, "      - ")
+		if !ok {
+			continue
+		}
+		if u, ok := strings.CutPrefix(s, "uses: "); ok {
+			s, _, _ = strings.Cut(u, "@")
+		} else {
+			s = strings.TrimPrefix(s, "name: ")
+		}
+		steps = append(steps, s)
+	}
+	want := []string{"actions/checkout", "actions/setup-go", "allow unprivileged user namespaces", "go test", "test counts"}
+	if !slices.Equal(steps, want) || !race {
+		t.Errorf("the test job runs %q (race=-race %v), and want %q alone, go test with the race detector", steps, race, want)
 	}
 }
 
