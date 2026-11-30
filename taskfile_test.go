@@ -1708,7 +1708,7 @@ func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing
 		}
 		held := 0
 		// Each item of the task's list (a cmd, a for:, a task:) runs one command.
-		for _, item := range strings.Split(taskBlock(t, file, name), "\n      - ") {
+		for item := range strings.SplitSeq(taskBlock(t, file, name), "\n      - ") {
 			m := timeout.FindStringSubmatch(item)
 			if m == nil || !buildsOrFetches.MatchString(item) && !strings.Contains(item, "step=start") {
 				continue
