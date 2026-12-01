@@ -43,9 +43,9 @@ const nameSurrogate = 0x20000000
 // read, and one another process holds with no sharing, are each read as on Linux and macOS, and its
 // owner's rename or removal of it does not fail while it is held. A link or a junction found there,
 // swapped in since the look, is refused, matching confine.ErrOutside. A reparse point that names no
-// other file, which Go's look reports as a regular file, a deduplicated file or a cloud file's
-// placeholder among them, is counted by a handle to the point itself, so no cloud file is fetched. A link or another reparse point the look found is not opened, and holds the length its
-// look gives and no space.
+// other file and that Go's look reports as a regular file, a deduplicated file, is counted by a
+// handle to the point itself. A link or another reparse point the look found is not opened, and
+// holds the length its look gives and no space.
 func heldBy(dir *os.Root, name, p string, look fs.FileInfo) (held, error) {
 	if !look.Mode().IsRegular() {
 		return held{length: look.Size()}, nil
