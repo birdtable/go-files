@@ -12,9 +12,11 @@ import (
 //
 // On Linux it reads /etc/nsswitch.conf, /etc/passwd and /etc/group at each call, for the effective user
 // ID, and answers ok only where all of these hold:
-//   - nsswitch.conf names files as a source of passwd and of group, and no source but files and systemd
-//     for either, or for initgroups where it names that; systemd's records are root's to write. Any other
-//     source (ldap, sss, nis, extrausers, compat) can add an account or a member the files do not show;
+//   - nsswitch.conf names files as a source of passwd and of group, and no other source for either, or
+//     for initgroups where it names that, and no # on those lines, which glibc since 2.33 reads as a
+//     source, not a comment. Any other source can add an account or a member the files do not show:
+//     ldap, sss, nis, extrausers and compat, and systemd, whose userdb records and memberships can give
+//     the gid an account or a member with no line in the files;
 //   - neither file has a line of NIS's, led by + or -, and group has no line led by # with three or more
 //     colons, which glibc's initgroups reads as a group, not a comment;
 //   - passwd has one line for the user ID, and no other line has its name, or its gid as the primary group;
@@ -163,7 +165,7 @@ func alone(g []string, name string) bool {
 }
 
 // filesAlone says nsswitch.conf, as glibc reads it, has one line for passwd and one for group, and at
-// most one for initgroups, each naming files and no source but files and systemd. A line has its leading
+// most one for initgroups, each naming files and no other source. A line has its leading
 // space cut, and its database's name ends at a space or a colon, so a line led by # names none and is
 // skipped. A # later on one of the three lines answers false: glibc since 2.33 cuts no comment there, and
 // reads "files # sss" as the sources files, # and sss, asking sss when # loads nothing. A name that is
@@ -192,11 +194,10 @@ func filesAlone(conf string) bool {
 	return seen["passwd"] && seen["group"]
 }
 
-// sourcesAlone says a database's sources name files and no source but files and systemd. A bracketed
-// action, as [SUCCESS=merge] or [NOTFOUND=return], only steers between them; one with no closing bracket,
-// or before any source, answers false.
+// sourcesAlone says a database's sources are files alone. A bracketed action, as [NOTFOUND=return], only
+// steers between them; one with no closing bracket, or before any source, answers false.
 func sourcesAlone(s string) bool {
-	files, named := false, false
+	files := false
 	for {
 		s = strings.TrimLeft(s, spaces)
 		if s == "" {
@@ -204,7 +205,7 @@ func sourcesAlone(s string) bool {
 		}
 		if s[0] == '[' {
 			end := strings.IndexByte(s, ']')
-			if end < 0 || !named {
+			if end < 0 || !files {
 				return false
 			}
 			s = s[end+1:]
@@ -214,14 +215,10 @@ func sourcesAlone(s string) bool {
 		if end < 0 {
 			end = len(s)
 		}
-		switch s[:end] {
-		case "files":
-			files = true
-		case "systemd":
-		default:
+		if s[:end] != "files" {
 			return false
 		}
-		named = true
+		files = true
 		s = s[end:]
 	}
 }
