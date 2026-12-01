@@ -1,0 +1,3 @@
+kind: Fixed
+body: 'On Windows, a write over a read-only file that fails after its rename tries began no longer makes read-only a file another program put at the name meanwhile. The write clears the old file''s read-only attribute before it renames, and puts it back on a failure; it now puts it back only where the file at the name is still the one it cleared, and otherwise leaves the name alone and says so in its error. Before, the attribute was set by name, on whatever file was there.'
+time: 2026-12-01T10:00:00.000000+01:00
