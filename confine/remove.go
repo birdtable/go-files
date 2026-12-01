@@ -14,6 +14,7 @@ const (
 	stepLooked   = "between the look at a folder and its open, to empty it"
 	stepRemoving = "between the look at a name, and a folder's emptying, and its remove"
 	stepRefused  = "between a look refused and the look again that tells a name gone from a refusal"
+	stepOpened   = "between a folder's open, to empty it, and the read of its names"
 )
 
 // Remove removes name in root, a file, a link or an empty folder, with no link followed at any
@@ -29,7 +30,7 @@ const (
 // made in it wherever a swap has since moved it.
 //
 // On Windows a removal refused with a sharing violation or a denial, as a file another process
-// holds open answers, is tried again for about 600 ms, the window write.File's rename takes, and
+// holds open answers, is tried again for about 635 ms, the window write.File's rename takes, and
 // a file with the read-only attribute is removed. Past the window the system's error is returned
 // in an *fs.PathError, and matches fs.ErrPermission. Nothing else here refuses the removal of a
 // held file, so it is tried once. The window is a fact of the system, and takes no option.
@@ -172,7 +173,11 @@ func emptied(dir *os.Root, part string, look fs.FileInfo, at string, reached fun
 	if err != nil {
 		return lookedAgain(dir, part, err)
 	}
+	reached(stepOpened)
 	names, err := f.Readdirnames(-1)
+	if errors.Is(err, fs.ErrNotExist) { // removed since its open, by another: dead, so no names, and its own remove says gone
+		names, err = nil, nil
+	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return lookedAgain(dir, part, err)
 	}

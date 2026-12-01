@@ -180,7 +180,7 @@ func heldBy(root *os.Root, name string, fi fs.FileInfo, o options) (err error) {
 	defer func() { err = errors.Join(err, f.Close()) }()
 	got, err := f.Stat()
 	if err == nil && !os.SameFile(got, fi) {
-		err = fmt.Errorf("%s changed between its look and its open, and nothing was written", name)
+		err = fmt.Errorf("%s %w", name, errLookOpen)
 	}
 	if err != nil {
 		return err
@@ -219,7 +219,7 @@ func forkHold() (release func()) { return func() {} }
 // flush Windows has no call for; on a volume that refused that, g was opened without it, and the
 // rename is errNotThrough with the file in place. Every rename goes by g, with NoSync and on a
 // refusing volume too, so a file put at the temp name is never renamed on any path.
-func (sysOptions) over(root *os.Root, _, name string, g *grip) error {
+func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 	fi, err := root.Lstat(name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err // whether the old file is read-only is not known, so it is not renamed over
@@ -232,7 +232,15 @@ func (sysOptions) over(root *os.Root, _, name string, g *grip) error {
 	}
 	// The folder is opened beneath root again at each try, as the one a try before it opened may have
 	// been moved away since: the file goes into the folder name leads to, or the open refuses.
+	tries := 0
 	err = winapi.Retried(func() error {
+		// Under IfHolds each try after a denial looks again first: a program that held the file and
+		// wrote to it meanwhile is ErrChanged, which ends the tries (#455).
+		if tries++; tries > 1 && s.relook != nil {
+			if err := s.relook(readOnly); err != nil {
+				return err
+			}
+		}
 		d, err := root.Open(filepath.Dir(name))
 		if err != nil {
 			return err
@@ -385,6 +393,8 @@ type sysOptions struct {
 	// listless takes every volume as one that keeps no access lists (newFile), which no test
 	// machine's NTFS is, so a test reaches the ErrNoAccessList refusal
 	listless bool
+	// relook is IfHolds' look before each rename try after a denial (firstLook.relook), set by put
+	relook func(cleared bool) error
 }
 
 func noLinks(err error) error {
@@ -409,6 +419,13 @@ func indexed(f *os.File, o options) (bool, error) {
 
 // forceNoIndex is fileid's test seam as o carries it, for Append's hold (loghold.How).
 func (s sysOptions) forceNoIndex() bool { return s.noIndex }
+
+// relookWith sets the look over takes before each rename try after a denial; nil takes none.
+func (s *sysOptions) relookWith(look func(cleared bool) error) { s.relook = look }
+
+// writable is perm as Windows reads a file whose read-only attribute was cleared: os reads the
+// attribute as 0444 and its absence as 0666.
+func writable(perm fs.FileMode) fs.FileMode { return perm | 0o222 }
 
 // toldAt opens name beneath root for its file index alone, with FILE_READ_ATTRIBUTES (the index
 // needs no more) and following no link (OpenAt opens the reparse point itself, not its target on
@@ -498,7 +515,7 @@ func overOld(o options) options {
 // folder's handle to delete, following no link, and renamed by its handle with no replace, which
 // Windows allows of a program that runs. Unless NoSync the open asks for the rename written
 // through to the disk; a volume that refuses that is renamed plainly and answers late. A sharing
-// violation or a denial is tried again for about 600 ms (winapi.Retried), as a scanner holds a
+// violation or a denial is tried again for about 635 ms (winapi.Retried), as a scanner holds a
 // file that long.
 func move(root *os.Root, from, to string, o options) (late bool, err error) {
 	err = winapi.Retried(func() error {

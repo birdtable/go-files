@@ -442,6 +442,15 @@ const testBudget = 300
 // what `go mod download` left in the module cache, as a tier must.
 const offline = "GOPROXY=off"
 
+// offRunner is the environment of a budget run that is to see the rows of gate/budgets.yaml: it
+// says no hosted runner, whatever the test's own environment says, since budget gives a hosted
+// runner (GITHUB_ACTIONS set, as in CI) no budget on any kind of host. budget reads an empty value
+// as unset, and exec.Cmd takes the last value of a name.
+const offRunner = "GITHUB_ACTIONS="
+
+// onRunner is the environment of a budget run on a hosted runner, as GitHub Actions sets it.
+const onRunner = "GITHUB_ACTIONS=true"
+
 // budgetDir makes a folder budget runs in: gate/budget.sh as the tree has it, a gate/budgets.yaml
 // that names this host with testBudget for each tier's wall budget and pre-push's CPU limit, or
 // with the rows files gives it at gate/budgets.yaml (under their own host line, if they start with
@@ -553,7 +562,7 @@ func TestBudgetFailsALateTierButACommitStartedAboveLoad15(t *testing.T) {
 			dir := budgetDir(t, map[string]string{"Taskfile.yml": endTaskfile})
 			cmd := taskCmd(t, "-d", dir, "end")
 			isolate(cmd)
-			cmd.Env = append(cmd.Env, "T="+c.tier, offline)
+			cmd.Env = append(cmd.Env, "T="+c.tier, offline, offRunner)
 			if c.state == none {
 				cmd.Env = append(cmd.Env, "NOSTATE=1")
 			} else {
@@ -581,6 +590,64 @@ func TestBudgetFailsALateTierButACommitStartedAboveLoad15(t *testing.T) {
 			}
 		})
 	}
+}
+
+// hostedLine is what budget says of a tier on a hosted runner, as a regular expression.
+func hostedLine(tier string) string {
+	return fmt.Sprintf(`^%s took \d+s( at load [0-9.]+)?; no budget on a hosted runner \(GITHUB_ACTIONS set; its job's timeout holds it\), so none applies$`, tier)
+}
+
+// TestAHostedRunnerHasNoBudgetOnAnyHost runs each tier's budget step with GITHUB_ACTIONS set, as
+// on a GitHub-hosted runner, against a budgets file whose host line names this host, as
+// gate/budgets.yaml names Darwin-arm64, which macos-latest is: a release and a commit started long
+// past their budget pass, and a push whose CPU limit is 0 passes, each saying no budget applies on
+// a hosted runner. The same rows off a hosted runner fail (the end step's and the push tier's
+// tests), so it is GITHUB_ACTIONS, read before the host, that takes the row away. A push's members
+// that fail still fail it there.
+//
+// What it costs when this fails: a release-tier run on macos-latest is held to the Mac's 20 s
+// budget, which a cold runner cannot meet, and a tag waits on a red run with nothing wrong.
+func TestAHostedRunnerHasNoBudgetOnAnyHost(t *testing.T) {
+	t.Parallel()
+	late := strconv.FormatInt(time.Now().Unix()-10*testBudget, 10)
+	for _, c := range []struct{ tier, state string }{
+		{"release", late + " "},
+		{"release", late + " 16"},
+		{"pre-commit", late + " 1"},
+	} {
+		t.Run(c.tier+" at "+c.state, func(t *testing.T) {
+			t.Parallel()
+			dir := budgetDir(t, map[string]string{"Taskfile.yml": endTaskfile})
+			cmd := taskCmd(t, "-d", dir, "end")
+			isolate(cmd)
+			cmd.Env = append(cmd.Env, "T="+c.tier, "STATE="+c.state, offline, onRunner)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("budget on a hosted runner: %v, and want it to pass with no budget:\n%s", err, out)
+			}
+			if !saysLine(out, regexp.MustCompile(hostedLine(c.tier))) {
+				t.Fatalf("budget on a hosted runner said no line matching %s:\n%s", hostedLine(c.tier), out)
+			}
+			if left := startsLeft(t, dir); len(left) != 0 {
+				t.Fatalf("budget left %v behind in .task/budget, and want its file read once and removed", left)
+			}
+		})
+	}
+	over := fmt.Sprintf("pre-push-budget: %d\npre-push-cpu-limit: 0\n", testBudget)
+	t.Run("pre-push over its CPU limit", func(t *testing.T) {
+		t.Parallel()
+		out, err := pushTier(t, over, `"true"`, onRunner)
+		if err != nil || !saysLine(out, regexp.MustCompile(hostedLine("pre-push"))) {
+			t.Fatalf("pre-push on a hosted runner: %v, and want it to pass saying no budget applies:\n%s", err, out)
+		}
+	})
+	t.Run("pre-push whose members fail", func(t *testing.T) {
+		t.Parallel()
+		out, err := pushTier(t, over, `"false"`, onRunner)
+		if err == nil {
+			t.Fatalf("pre-push on a hosted runner passed with members that fail:\n%s", out)
+		}
+	})
 }
 
 // startsLeft is the files in dir's .task/budget, where a tier's start step writes.
@@ -637,7 +704,7 @@ func TestATierTimesItselfWhateverTheEnvironmentSays(t *testing.T) {
 			dir := budgetDir(t, map[string]string{"Taskfile.yml": stubbed})
 			cmd := taskCmd(t, "-d", dir, c.tier)
 			isolate(cmd)
-			cmd.Env = append(cmd.Env, "LOAD="+fakeLoad, "START=1", "TIER="+c.other, "tier="+c.other, "step=end", offline)
+			cmd.Env = append(cmd.Env, "LOAD="+fakeLoad, "START=1", "TIER="+c.other, "tier="+c.other, "step=end", offline, offRunner)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("task %s: %v, and want it to pass within its budget:\n%s", c.tier, err, out)
@@ -647,7 +714,7 @@ func TestATierTimesItselfWhateverTheEnvironmentSays(t *testing.T) {
 				t.Fatalf("task %s said no line matching %s, so a start or tier came from the environment:\n%s", c.tier, line, out)
 			}
 			// pre-push is judged by its CPU time, under its own name.
-			if cpu := fmt.Sprintf(`^budget: pre-push used \d+\.\d s of CPU of %d s$`, testBudget); c.tier == "pre-push" && !saysLine(out, regexp.MustCompile(cpu)) {
+			if cpu := usedLine(testBudget); c.tier == "pre-push" && !saysLine(out, regexp.MustCompile(cpu)) {
 				t.Fatalf("task pre-push said no line matching %s:\n%s", cpu, out)
 			}
 			// A load the host has is said with one decimal, and where it has none, hatch says it
@@ -679,7 +746,7 @@ func TestTwoRunsOfATierInOneTreeEachTimeThemselves(t *testing.T) {
 	for i := range runs {
 		r := &run{cmd: taskCmd(t, "-d", dir, "pre-commit")}
 		isolate(r.cmd)
-		r.cmd.Env = append(r.cmd.Env, offline)
+		r.cmd.Env = append(r.cmd.Env, offline, offRunner)
 		r.cmd.Stderr = &r.errs
 		in, err := r.cmd.StdinPipe()
 		if err != nil {
@@ -781,14 +848,15 @@ func warmPushTools(t *testing.T) {
 
 // pushTier runs pre-push, as Taskfile.yml has it, with hatch budget offline, in a folder whose
 // gate/budgets.yaml names this host with the rows given, its members put by the one command cmd.
+// It runs off a hosted runner, or with the environment env names, which comes after.
 // A run of pre-push leaves no start behind: its one step keeps none in a file.
-func pushTier(t *testing.T, rows, cmd string) ([]byte, error) {
+func pushTier(t *testing.T, rows, cmd string, env ...string) ([]byte, error) {
 	t.Helper()
 	warmPushTools(t)
 	dir := budgetDir(t, map[string]string{"Taskfile.yml": stubTiers(t, cmd), "gate/budgets.yaml": rows})
 	run := taskCmd(t, "-d", dir, "pre-push")
 	isolate(run)
-	run.Env = append(run.Env, offline)
+	run.Env = append(append(run.Env, offline, offRunner), env...)
 	out, err := run.CombinedOutput()
 	if left := startsLeft(t, dir); len(left) != 0 {
 		t.Fatalf("pre-push left %v in .task/budget, and want no start kept in a file", left)
@@ -798,13 +866,16 @@ func pushTier(t *testing.T, rows, cmd string) ([]byte, error) {
 
 // TestThePushTierIsJudgedByItsCPUTime runs pre-push, as Taskfile.yml has it, under hatch budget
 // --cpu, its wall budget far over what a run takes: members within the CPU limit pass, saying the
-// CPU time they used; over it they fail, at a wall time within budget; members that fail fail the
-// tier; and a budgets file with no CPU row for pre-push refuses it, so a push is never judged by its
+// CPU time they used and the load and CPU count hatch read before them; over it they fail, at a wall
+// time within budget, unless hatch read a load above the CPU count, when the CPU time is void and
+// said to be, and the tier is its members' result; members that fail fail the tier at any load; and a
+// budgets file with no CPU row for pre-push refuses it, so a push is never judged by its
 // wall time alone. On a kind of host the file has no row for, budget runs the members itself:
 // members that fail fail the tier there too, and members that pass pass, saying no budget applies.
 //
-// What it costs when this fails: a push whose tier used more CPU than its limit passes, and the tier
-// grows slower unseen; a tier whose CPU row is gone falls back to wall time, which a loaded
+// What it costs when this fails: a push whose tier used more CPU than its limit, on a machine at or
+// under its CPU count, passes, and the tier grows slower unseen; one voided by the load passes
+// without saying so; a tier whose CPU row is gone falls back to wall time, which a loaded
 // machine fails; or, on Linux, Windows or an Intel Mac, a push whose tests or lint fail passes.
 func TestThePushTierIsJudgedByItsCPUTime(t *testing.T) {
 	t.Parallel()
@@ -816,38 +887,91 @@ func TestThePushTierIsJudgedByItsCPUTime(t *testing.T) {
 		name, rows, cmd string
 		pass            bool
 		line            string // a line of what the tier says, as a regular expression
+		void            string // where set, the line when hatch read a load above the CPU count, and the tier then passes
 	}{
-		{"members within the CPU limit pass", wall + fmt.Sprintf("pre-push-cpu-limit: %d\n", testBudget), `"true"`, true, fmt.Sprintf(`^budget: pre-push used \d+\.\d s of CPU of %d s$`, testBudget)},
-		{"members over the CPU limit fail", wall + "pre-push-cpu-limit: 0\n", `"true"`, false, `^hatch budget: pre-push is over its CPU budget$`},
-		{"members that fail fail the tier", wall + fmt.Sprintf("pre-push-cpu-limit: %d\n", testBudget), `"false"`, false, `^hatch budget: pre-push: the command exited [1-9]\d*$`},
-		{"a tier with no CPU row is refused", wall, `"true"`, false, `has no single CPU limit for pre-push, and a tier is never judged by wall time alone under --cpu$`},
-		{"on a host with no row, members that fail fail the tier", otherHost, `"false"`, false, `^task: Failed to run task "pre-push-members": exit status 1$`},
-		{"on a host with no row, members that pass pass, saying no budget applies", otherHost, `"true"`, true, `^pre-push took \d+s( at load [0-9.]+)?; no budget for this kind of host \([^)]+\), so none applies$`},
+		{"members within the CPU limit pass", wall + fmt.Sprintf("pre-push-cpu-limit: %d\n", testBudget), `"true"`, true, usedLine(testBudget), ""},
+		{"members over the CPU limit fail, or are void above the CPU count", wall + "pre-push-cpu-limit: 0\n", `"true"`, false, `^hatch budget: pre-push is over its CPU budget$`,
+			`^budget: pre-push used \d+\.\d s of CPU, over 0 s: time void: load \d+\.\d on \d+ CPUs?; the result is its members'$`},
+		{"members that fail fail the tier", wall + fmt.Sprintf("pre-push-cpu-limit: %d\n", testBudget), `"false"`, false, `^hatch budget: pre-push: the command exited [1-9]\d*$`, ""},
+		{"a tier with no CPU row is refused", wall, `"true"`, false, `has no single CPU limit for pre-push, and a tier is never judged by wall time alone under --cpu$`, ""},
+		{"on a host with no row, members that fail fail the tier", otherHost, `"false"`, false, `^task: Failed to run task "pre-push-members": exit status 1$`, ""},
+		{"on a host with no row, members that pass pass, saying no budget applies", otherHost, `"true"`, true, `^pre-push took \d+s( at load [0-9.]+)?; no budget for this kind of host \([^)]+\), so none applies$`, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			out, err := pushTier(t, c.rows, c.cmd)
+			pass, line := c.pass, c.line
+			if c.void != "" {
+				switch above, known := loadAbove(out); {
+				case !known: // hatch's own figure, before rounding, decides: either verdict holds, with its line
+					pass = err == nil
+				case above:
+					pass = true
+				}
+				if pass {
+					line = c.void
+				}
+			}
 			switch {
-			case c.pass && err != nil:
+			case pass && err != nil:
 				t.Fatalf("task pre-push: %v, and want it to pass:\n%s", err, out)
-			case !c.pass && err == nil:
+			case !pass && err == nil:
 				t.Fatalf("task pre-push passed, and want it to fail:\n%s", out)
 			}
-			if !saysLine(out, regexp.MustCompile(c.line)) {
-				t.Fatalf("task pre-push said no line matching %s:\n%s", c.line, out)
+			if !saysLine(out, regexp.MustCompile(line)) {
+				t.Fatalf("task pre-push said no line matching %s:\n%s", line, out)
 			}
 		})
 	}
 }
 
+// hostWords are the 1-minute load and the CPU count hatch budget --cpu reads just before its
+// command, as it ends a line with them: the load with one decimal and the CPU count, or why it has
+// none (Windows has no load average).
+const hostWords = `(load \d+\.\d(, on \d+ CPUs?|, CPU count unknown)|load unknown(: .+)?|the load cannot be read: .+)`
+
+// usedLine is what pre-push says of the CPU time it used, of the CPU limit given.
+func usedLine(limit int) string {
+	return fmt.Sprintf(`^budget: pre-push used \d+\.\d s of CPU of %d s; `, limit) + hostWords + `$`
+}
+
+// hostLoadRead is the load and the CPU count on pre-push's used line, as hatch printed them.
+var hostLoadRead = regexp.MustCompile(`^budget: pre-push used \d+\.\d s of CPU of \d+ s; load (\d+\.\d), on (\d+) CPUs?$`)
+
+// loadAbove says whether pre-push's used line in out shows a load above the CPU count, where hatch
+// voids a CPU time over the limit, and whether the line can tell: a line with no load figure or no
+// CPU count is never void, and a load printed within 0.05 of the CPU count was decided by hatch's
+// unrounded figure.
+func loadAbove(out []byte) (above, known bool) {
+	for l := range strings.Lines(string(out)) {
+		m := hostLoadRead.FindStringSubmatch(strings.TrimRight(l, "\r\n"))
+		if m == nil {
+			continue
+		}
+		load, err1 := strconv.ParseFloat(m[1], 64)
+		cpus, err2 := strconv.Atoi(m[2])
+		if err1 != nil || err2 != nil {
+			return false, false
+		}
+		if math.Abs(load-float64(cpus)) <= 0.05 {
+			return false, false
+		}
+		return load > float64(cpus), true
+	}
+	return false, true
+}
+
 // TestThePushTiersWallTimeIsOnlyAHangGuard runs pre-push, as Taskfile.yml has it, under hatch budget
 // --cpu: with a wall budget of 3 s, members that sleep 4 s pass on their CPU time, saying the tier was
-// over its wall limit, and a loaded machine has 30 s before the hang guard; with a wall budget of
-// 1 s, members that sleep 30 s are killed at 10 times it, and the tier fails as hung. It runs over a second and guards no fail-open, so pre-push leaves it to release
-// (pushSkips).
+// over its wall limit, and a loaded machine has 30 s or more before the hang guard; with a wall
+// budget of 1 s, members that sleep 60 s are killed at the guard's multiple of it, and the tier fails
+// as hung. The multiple is 10 at or under the CPU count, or with no load figure; above it, 10 times
+// the load hatch read before the run over the CPU count, at most 40, so 60 s outlasts it at any load.
+// It runs over a second and guards no fail-open, so pre-push leaves it to release (pushSkips).
 //
 // What it costs when this fails: a loaded machine fails a push whose CPU time is within its limit;
-// or a hung tier holds a push open with nothing to end it.
+// a hung tier holds a push open with nothing to end it; or a loaded machine kills a push as hung
+// with nothing hung.
 func TestThePushTiersWallTimeIsOnlyAHangGuard(t *testing.T) {
 	t.Parallel()
 	rows := func(wall int) string {
@@ -856,10 +980,10 @@ func TestThePushTiersWallTimeIsOnlyAHangGuard(t *testing.T) {
 	for _, c := range []struct {
 		name, rows, cmd string
 		pass            bool
-		line            string // a line of what the tier says, as a regular expression
+		line            *regexp.Regexp // a line of what the tier says
 	}{
-		{"members over the wall budget pass on their CPU time", rows(3), `"sleep 4"`, true, `^budget: pre-push is over its wall limit of 3 s, and passes or fails on its CPU time alone`},
-		{"members still running at 10 times the wall budget fail as hung", rows(1), `"sleep 30"`, false, `^hatch budget: pre-push: hung: still running at 10s, which is 10 times its wall limit, and its tree was killed$`},
+		{"members over the wall budget pass on their CPU time", rows(3), `"sleep 4"`, true, regexp.MustCompile(`^budget: pre-push is over its wall limit of 3 s, and passes or fails on its CPU time alone`)},
+		{"members still running at the guard's multiple of the wall budget fail as hung", rows(1), `"sleep 60"`, false, hungLine},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -870,11 +994,52 @@ func TestThePushTiersWallTimeIsOnlyAHangGuard(t *testing.T) {
 			case !c.pass && err == nil:
 				t.Fatalf("task pre-push passed, and want it to fail:\n%s", out)
 			}
-			if !saysLine(out, regexp.MustCompile(c.line)) {
+			if !saysLine(out, c.line) {
 				t.Fatalf("task pre-push said no line matching %s:\n%s", c.line, out)
+			}
+			if c.line == hungLine {
+				if why := hungMultiple(out); why != "" {
+					t.Fatalf("task pre-push was killed as hung at the wrong multiple of its wall limit of 1 s: %s:\n%s", why, out)
+				}
 			}
 		})
 	}
+}
+
+// hungLine is what pre-push says when the hang guard kills it: the time it was killed at, the
+// multiple of its wall limit that is, the load and the CPU count hatch read before the run, and,
+// above the CPU count, how the multiple came from them.
+var hungLine = regexp.MustCompile(`^hatch budget: pre-push: hung: still running at (?P<at>[0-9.]+)s, which is (?P<multiple>[0-9.]+) times its wall limit, and its tree was killed; ` +
+	hostWords + `(?P<above>: above the CPU count, 10 times the load over the CPU count(?P<capped>, capped at 40)?)?$`)
+
+// hungMultiple holds pre-push's hung line in out, its wall limit 1 s, to hatch's multiple: 10, and
+// killed at 10 s, with no word of the CPU count; above it, from 10 to 40, said capped only at 40, and
+// killed at the multiple in seconds, which the line rounds to one decimal. It says what does not
+// hold, or nothing.
+func hungMultiple(out []byte) string {
+	for l := range strings.Lines(string(out)) {
+		m := hungLine.FindStringSubmatch(strings.TrimRight(l, "\r\n"))
+		if m == nil {
+			continue
+		}
+		at, err1 := strconv.ParseFloat(m[hungLine.SubexpIndex("at")], 64)
+		multiple, err2 := strconv.ParseFloat(m[hungLine.SubexpIndex("multiple")], 64)
+		above, capped := m[hungLine.SubexpIndex("above")] != "", m[hungLine.SubexpIndex("capped")] != ""
+		switch {
+		case err1 != nil || err2 != nil:
+			return fmt.Sprintf("the line's figures do not parse: %v", errors.Join(err1, err2))
+		case !above && (multiple != 10 || at != 10):
+			return fmt.Sprintf("killed at %g s, %g times, at or under the CPU count, and want 10", at, multiple)
+		case above && (multiple < 10 || multiple > 40):
+			return fmt.Sprintf("%g times above the CPU count, and want 10 to 40", multiple)
+		case capped && multiple != 40:
+			return fmt.Sprintf("%g times, said to be capped, and want the cap at 40", multiple)
+		case math.Abs(at-multiple) > 0.05:
+			return fmt.Sprintf("killed at %g s, and the line says %g times", at, multiple)
+		}
+		return ""
+	}
+	return "no hung line"
 }
 
 // TestATestSkippedIsRed runs Taskfile.yml's test member, as pre-push calls it, on a planted module:
@@ -940,6 +1105,53 @@ func TestATestSkippedIsRed(t *testing.T) {
 				t.Fatalf("task test said no verdict matching %s:\n%s", c.line, out)
 			}
 		})
+	}
+}
+
+// TestTheTestMemberRunsWithCgoWhateverItInherits runs Taskfile.yml's test member, as pre-push
+// calls it, on a planted module, with CGO_ENABLED=0 in its environment, as pre-push's members
+// inherit it from the global env through gate/budget.sh: the member still runs its race tests,
+// and the planted test, which reads CGO_ENABLED, finds 1. go-task lets an inherited value win
+// over a task's own env:, so only the script itself can set it.
+//
+// What it costs when this fails: on Linux every push stops at "-race requires cgo" with no test
+// run, and a push gets past it only by setting cgo in the shell,
+// which changes what vet, lint and build check; on a Mac, where the race detector needs no cgo,
+// the tests run, and the gap is not seen.
+func TestTheTestMemberRunsWithCgoWhateverItInherits(t *testing.T) {
+	t.Parallel()
+	taskfile, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"Taskfile.yml": string(taskfile),
+		"go.mod":       "module example.com/planted\n\ngo 1.27.1\n",
+		"cgo_test.go": "package planted\n\nimport (\n\t\"os\"\n\t\"testing\"\n)\n\n" +
+			"func TestCgoIsOn(t *testing.T) {\n\tif got := os.Getenv(\"CGO_ENABLED\"); got != \"1\" {\n\t\tt.Fatalf(\"CGO_ENABLED is %q, and want 1\", got)\n\t}\n}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, "tools"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join("tools", "hatch.mod"), filepath.Join("tools", "hatch.sum")} {
+		if err := copyFile(p, filepath.Join(dir, p)); err != nil {
+			t.Fatalf("copying %s: %v", p, err)
+		}
+	}
+	cmd := taskCmd(t, "-d", dir, "test", "RACE_EXIT_SLEEP=none")
+	isolate(cmd)
+	cmd.Env = append(cmd.Env, offline, "CGO_ENABLED=0")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("task test with CGO_ENABLED=0 inherited: %v, and want it green:\n%s", err, out)
+	}
+	if line := `^hatch tests: 1 passed, 0 failed, 0 skipped: green$`; !saysLine(out, regexp.MustCompile(line)) {
+		t.Fatalf("task test said no verdict matching %s:\n%s", line, out)
 	}
 }
 
@@ -1549,6 +1761,68 @@ func taskBlock(t *testing.T, file, name string) string {
 		rest = rest[:i[0]+1]
 	}
 	return rest
+}
+
+// buildsOrFetches marks a command of Taskfile.yml that builds a tool or the module, builds for a
+// system, or downloads modules: a go command that does, changie and gate/api.sh through go tool.
+var buildsOrFetches = regexp.MustCompile(`\bgo (?:tool|run|build|vet|test|list|mod)\b|gate/api\.sh|\bgo -C\b`)
+
+// TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang holds every command of each
+// release member, and release's start step, that builds a tool, builds for a system or downloads
+// modules to a timeout of 10 minutes or more. The members are read from release-members' deps, so
+// a member added there is held too, and each must have at least one such command with a timeout. A
+// cold CI runner builds each tool and fetches the module graph from nothing, and go-socket's first
+// release-tier run failed its API check on a timeout of 2 minutes there; the Mac's budget, in
+// gate/budgets.yaml, judges speed.
+//
+// What it costs when this fails: a release-tier run fails a member on a cold runner for being
+// slow, with nothing hung, and a tag waits on a rerun.
+func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	deps := regexp.MustCompile(`(?m)^  release-members:\n    internal: true\n    deps: \[(.*)\]$`).FindStringSubmatch(file)
+	if deps == nil {
+		t.Fatal("Taskfile.yml has no release-members with a deps line of the shape the test reads")
+	}
+	// A dep with vars, as {task: test, vars: {...}}, stands for its task.
+	list := regexp.MustCompile(`\{task: ([a-z-]+), vars: \{[^}]*\}\}`).ReplaceAllString(deps[1], "$1")
+	names := strings.Split(list, ", ")
+	if len(names) < 10 {
+		t.Fatalf("release-members' deps read as %q, and want every member", names)
+	}
+	timeout := regexp.MustCompile(`\n\s+timeout: (\d+)(m|s)\n?`)
+	// buildsNothing is each release member none of whose commands builds or fetches, and why.
+	buildsNothing := map[string]string{
+		"fmt": "gofmt is a program of the Go install, and reads the tree alone",
+	}
+	for _, name := range append(names, "release") {
+		if !regexp.MustCompile(`^[a-z-]+$`).MatchString(name) {
+			t.Fatalf("release-members' deps hold %q, which the test cannot read as a task", name)
+		}
+		held := 0
+		// Each item of the task's list (a cmd, a for:, a task:) runs one command.
+		for item := range strings.SplitSeq(taskBlock(t, file, name), "\n      - ") {
+			m := timeout.FindStringSubmatch(item)
+			if m == nil || !buildsOrFetches.MatchString(item) && !strings.Contains(item, "step=start") {
+				continue
+			}
+			held++
+			if n, _ := strconv.Atoi(m[1]); m[2] != "m" || n < 10 {
+				t.Errorf("%s has a command with a timeout of %s%s, and want 10m or more: it guards a hang, not speed:\n%s", name, m[1], m[2], strings.TrimSpace(item))
+			}
+		}
+		why, exempt := buildsNothing[name]
+		switch {
+		case held == 0 && !exempt:
+			t.Errorf("%s has no command with a timeout that builds or fetches, and want one", name)
+		case held != 0 && exempt:
+			t.Errorf("%s is listed as building nothing (%s), and has a command that builds or fetches", name, why)
+		}
+	}
 }
 
 // TestOnlyThePushTierUsesTheTestCache reads each tier's commands as go-task would run them (--dry

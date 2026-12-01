@@ -283,7 +283,7 @@ const maxNote = 64 << 10
 // write no note: a holder that wants one calls Note, and each call replaces
 // the one before. A note of more than 64 KiB, the process and the time with
 // it, is refused and the note before it stays. On Windows the rename is tried
-// again for about 600 ms while another process has the note open, a reader or
+// again for about 635 ms while another process has the note open, a reader or
 // a scanner: the window is a fact of the system, not the caller's, and has no
 // option.
 func (l *Lock) Note(v any) error {
@@ -384,7 +384,7 @@ func (l *Lock) Stat() (fs.FileInfo, error) {
 
 // Release removes the note, if any, then drops the lock, for a fork still on
 // its way to exec too, and closes TakeIn's root of the lock's own. Safe to call twice, and on nil. On Windows the removal
-// is tried again for about 600 ms while another process holds the note open,
+// is tried again for about 635 ms while another process holds the note open,
 // a window of the system's, not the caller's; a note held past
 // it stays, and is not Release's error: the lock is dropped all the same.
 func (l *Lock) Release() error {
