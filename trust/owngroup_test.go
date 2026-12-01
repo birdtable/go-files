@@ -43,7 +43,7 @@ func TestOwnGroupIsThePrimaryGroupOnlyWhereTheFilesShowItIsTheAccountsAlone(t *t
 		{"comments, blank lines and leading space", nsFiles, "# accounts\n\n  " + pwUser1, "\t# groups\n" + grUser1 + "\n", 1000, true},
 		{"a group comment of two colons", nsFiles, pwUser1, "# name:password:gid\n" + grUser1, 1000, true},
 		{"systemd beside files", "passwd: files systemd\ngroup: files [SUCCESS=merge] systemd\ninitgroups: files\n", pwUser1, grUser1, 1000, true},
-		{"a comment after the sources", "passwd: files # ldap\ngroup: files\n", pwUser1, grUser1, 1000, true},
+		{"a line commented out, and a comment on another database's line", "# passwd: ldap\npasswd: files\ngroup: files\nhosts: files # dns\n", pwUser1, grUser1, 1000, true},
 
 		{"a second member", nsFiles, pwUser1, "user1:x:1000:user2\n", 0, false},
 		{"a second member after the account", nsFiles, pwUser1, "user1:x:1000:user1,user2\n", 0, false},
@@ -75,6 +75,9 @@ func TestOwnGroupIsThePrimaryGroupOnlyWhereTheFilesShowItIsTheAccountsAlone(t *t
 		{"no passwd line", "group: files\n", pwUser1, grUser1, 0, false},
 		{"no group line", "passwd: files\n", pwUser1, grUser1, 0, false},
 		{"a group line commented out", "passwd: files\n#group: files\n", pwUser1, grUser1, 0, false},
+		{"a comment after passwd's sources", "passwd: files # ldap\ngroup: files\n", pwUser1, grUser1, 0, false},
+		{"a # among group's sources", "passwd: files\ngroup: files #sss\n", pwUser1, grUser1, 0, false},
+		{"a comment after initgroups' sources", "passwd: files\ngroup: files\ninitgroups: files # sss\n", pwUser1, grUser1, 0, false},
 		{"a group line given twice", "passwd: files\ngroup: files\ngroup: files\n", pwUser1, grUser1, 0, false},
 		{"a database named in capitals", "passwd: files\nGROUP: files\n", pwUser1, grUser1, 0, false},
 		{"a space before the colon", "passwd : files\ngroup: files\n", pwUser1, grUser1, 0, false},

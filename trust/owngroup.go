@@ -163,8 +163,10 @@ func alone(g []string, name string) bool {
 }
 
 // filesAlone says nsswitch.conf, as glibc reads it, has one line for passwd and one for group, and at
-// most one for initgroups, each naming files and no source but files and systemd. A line's comment, from
-// #, is cut, and so is its leading space; its database's name ends at a space or a colon. A name that is
+// most one for initgroups, each naming files and no source but files and systemd. A line has its leading
+// space cut, and its database's name ends at a space or a colon, so a line led by # names none and is
+// skipped. A # later on one of the three lines answers false: glibc since 2.33 cuts no comment there, and
+// reads "files # sss" as the sources files, # and sss, asking sss when # loads nothing. A name that is
 // one of the three in another case, one not followed by its colon, or one given twice, answers false, as
 // does a NUL anywhere.
 func filesAlone(conf string) bool {
@@ -173,9 +175,6 @@ func filesAlone(conf string) bool {
 	}
 	seen := map[string]bool{}
 	for s := range strings.SplitSeq(conf, "\n") {
-		if i := strings.IndexByte(s, '#'); i >= 0 {
-			s = s[:i]
-		}
 		s = strings.TrimLeft(s, spaces)
 		end := strings.IndexAny(s, spaces+":")
 		if end < 0 {
@@ -185,7 +184,7 @@ func filesAlone(conf string) bool {
 		if db != "passwd" && db != "group" && db != "initgroups" {
 			continue
 		}
-		if s[:end] != db || end == len(s) || s[end] != ':' || seen[db] || !sourcesAlone(s[end+1:]) {
+		if s[:end] != db || end == len(s) || s[end] != ':' || seen[db] || strings.IndexByte(s, '#') >= 0 || !sourcesAlone(s[end+1:]) {
 			return false
 		}
 		seen[db] = true
