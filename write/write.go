@@ -195,9 +195,9 @@ func Check(check func(*os.File) error) Option { return func(o *options) { o.chec
 // (FAT) the look is let go first, and that moment stands. Each look after the first also refuses, with
 // ErrChanged and before it hashes, a file whose size changed, and under KeepMode or KeepOwner one whose
 // mode or owner changed, compared again once the hash has read it: those are the first look's, and the
-// new file is given them. On Windows those later looks compare the size and the read-only attribute
-// alone: the owner and the access list are held at the first look, and a try's open, which shares no
-// write, does not hold the attribute. For Swap the window is between its look and its first move, as
+// new file is given them. On Windows the mode is the read-only attribute, and the later looks also
+// compare the owner under KeepOwner and the access list under KeepMode with the first look's: a try's
+// open, which shares no write, holds none of the three. For Swap the window is between its look and its first move, as
 // Swap's doc says. The caller holds its own lock for any of these.
 func IfHolds(sum [sha256.Size]byte) Option { return func(o *options) { o.holds = &sum } }
 
@@ -736,10 +736,12 @@ func still(root *os.Root, name string, sum [sha256.Size]byte, o options) error {
 
 // firstLook is IfHolds' first look at the file a write replaces: the descriptor regular opened, kept
 // open so the file's inode or index is not freed and given to another file, and that look's
-// FileInfo, which the second look holds the name to (#455).
+// FileInfo, which the second look holds the name to (#455), and on Windows the owner and access list
+// security read through the descriptor, which each later look holds the file to (#464).
 type firstLook struct {
 	f  *os.File
 	fi fs.FileInfo
+	sd string
 }
 
 // looked is IfHolds' first look for put: nil, with nothing opened, where the write has no IfHolds.
@@ -763,7 +765,11 @@ func hold(root *os.Root, name string, sum [sha256.Size]byte, o options) (*firstL
 		}
 		return nil, ErrChanged
 	}
-	return &firstLook{f: f, fi: fi}, nil
+	sd, err := security(f, o)
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return &firstLook{f: f, fi: fi, sd: sd}, nil
 }
 
 // second is IfHolds' second look, just before the rename: the name, looked at without following it,
@@ -789,7 +795,9 @@ func (h *firstLook) second(root *os.Root, name string, o options) error {
 	ok, err := holding(h.f, *o.holds)
 	var after fs.FileInfo // the mode and owner again, once the hash has read the file
 	if err == nil && ok {
-		after, err = h.f.Stat()
+		if after, err = h.f.Stat(); err == nil {
+			err = h.secured(h.f, o)
+		}
 	}
 	if cerr := h.close(); err != nil || cerr != nil {
 		return errors.Join(err, cerr)
@@ -836,11 +844,23 @@ func (h *firstLook) pin(o options) func(f *os.File, cleared bool) error {
 		}
 		o.reached("relooked")
 		after, err := f.Stat() // the mode and owner as the hash leaves them
+		if err == nil {
+			err = h.secured(f, o)
+		}
 		if err != nil {
 			return err
 		}
 		return h.kept(after, o, cleared)
 	}
+}
+
+// secured holds the file open at f to the first look's owner and access list, as security reads them.
+func (h *firstLook) secured(f *os.File, o options) error {
+	sd, err := security(f, o)
+	if err == nil && sd != h.sd {
+		err = fmt.Errorf("%w: its owner or access list changed once it was hashed", ErrChanged)
+	}
+	return err
 }
 
 // info is the FileInfo KeepMode and KeepOwner take the file's mode and owner from: the first look's,

@@ -37,6 +37,9 @@ func asked(options, fs.FileMode) error { return nil }
 // heldBy refuses nothing: a file here keeps the old one's mode and owner exactly (kept).
 func heldBy(*os.Root, string, fs.FileInfo, options) error { return nil }
 
+// security is none: the owner and mode here are the stat's, which firstLook.kept compares.
+func security(*os.File, options) (string, error) { return "", nil }
+
 // irregular refuses nothing: a name here that is not a plain file has nothing to keep (kept).
 func irregular(fs.FileInfo, options) error { return nil }
 

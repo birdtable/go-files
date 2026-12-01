@@ -281,6 +281,23 @@ func Mine(h windows.Handle, elsewhereTest bool) (bool, error) {
 	return owner.Equals(me), nil
 }
 
+// Descriptor is the owner, with owner, and the access list, with list, of the file or folder open at h,
+// opened with READ_CONTROL, as SDDL: two reads of one file give one string unless what they read changed.
+func Descriptor(h windows.Handle, owner, list bool) (string, error) {
+	var info windows.SECURITY_INFORMATION
+	if owner {
+		info |= windows.OWNER_SECURITY_INFORMATION
+	}
+	if list {
+		info |= windows.DACL_SECURITY_INFORMATION
+	}
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, info)
+	if err != nil {
+		return "", err
+	}
+	return sd.String(), nil
+}
+
 // Narrow is whether the access list of the file or folder open at h, opened with READ_CONTROL,
 // grants nothing to any account but this one, SYSTEM and Administrators: every allowing entry
 // names one of the three, and a denying entry grants nothing. What the owner-only list grants is

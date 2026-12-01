@@ -209,6 +209,16 @@ func heldBy(root *os.Root, name string, fi fs.FileInfo, o options) (err error) {
 	return nil
 }
 
+// security is what IfHolds' later looks hold the file open at f to, beside its size and read-only
+// attribute: its owner under KeepOwner and its access list under KeepMode, which the new file, this
+// account's with the owner-only list, would put back unseen (#464). Without either it is none.
+func security(f *os.File, o options) (string, error) {
+	if !o.keepMode && !o.keepOwner {
+		return "", nil
+	}
+	return winapi.Descriptor(windows.Handle(f.Fd()), o.keepOwner, o.keepMode)
+}
+
 // forkHold holds nothing: a child here inherits only the handles made inheritable, and a write's
 // are not, so Runnable takes no lock.
 func forkHold() (release func()) { return func() {} }
@@ -266,7 +276,7 @@ func (s sysOptions) held(d *os.File, base string, cleared bool) (*os.File, error
 	if s.pin == nil {
 		return nil, nil
 	}
-	h, err := winapi.OpenAt(windows.Handle(d.Fd()), base, winapi.How{Access: windows.FILE_READ_DATA | windows.FILE_READ_ATTRIBUTES,
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), base, winapi.How{Access: windows.FILE_READ_DATA | windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL,
 		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
 	if err != nil {
 		return nil, missing(winapi.Dos(err))
