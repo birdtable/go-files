@@ -64,29 +64,15 @@ func indexRoot(root *os.Root, held os.FileInfo, name string, changed error) erro
 }
 
 // indexAtPath opens path for its file index alone, following its links (the sites that use it compare
-// the resolved path by file ID, so a link to a folder names the folder), with FILE_READ_ATTRIBUTES and
-// FILE_FLAG_BACKUP_SEMANTICS so a folder opens as a file does. It first checks the opened file is the
-// one the site looked at, its Stat against held, and refuses `changed` on a mismatch, so the index it
-// then tests is of the file compared, not of one swapped in since the look; and it refuses a no-index
-// volume.
+// the resolved path by file ID, so a link to a folder names the folder), by winapi.OpenSame, which
+// refuses `changed` where what it opened is not the file held, the one the site looked at, so the
+// index then tested is of the file compared, not of one swapped in since the look; and it refuses a
+// no-index volume.
 func indexAtPath(path string, held os.FileInfo, name string, changed error) error {
-	p, err := windows.UTF16PtrFromString(path)
+	f, err := winapi.OpenSame(path, held, changed)
 	if err != nil {
 		return err
 	}
-	h, err := winapi.CreateFile(p, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS)
-	if err != nil {
-		return err
-	}
-	f := os.NewFile(uintptr(h), path) // owns h, and closes it
-	defer f.Close()                   //nolint:errcheck // read only; the file index was already read
-	got, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(got, held) {
-		return changed
-	}
+	defer f.Close() //nolint:errcheck // read only; the file index was already read
 	return fileid.Check(f, name, false)
 }
