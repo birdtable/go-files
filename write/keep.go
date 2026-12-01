@@ -88,7 +88,7 @@ func copyIn(root *os.Root, kept string, src *os.File, info fs.FileInfo, o option
 	if err != nil {
 		return err
 	}
-	return errors.Join(copyTo(folder, filepath.Base(kept), src, info, o), folder.Close())
+	return errors.Join(copyTo(root, kept, src, info, o), folder.Close())
 }
 
 // keeping refuses a copy's name that is not plain, Shared with Mode, and Gone, before anything is
