@@ -10,6 +10,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/birdtable/go-files/internal/winapi"
 )
 
 // The IfHolds limit on Windows, row by row: between a try's look and its rename (the step
@@ -72,6 +74,54 @@ func TestIfHoldsLimitAMoveBetweenATrysLookAndItsRenameIsReplacedUnseen(t *testin
 			alone(t, dir, append([]string{"app.toml"}, row.left...)...)
 		})
 	}
+}
+
+// Another program's open of the held file with the disposition FILE_SUPERSEDE, made between a try's
+// look and its rename (the step "renaming"), with all three shares. A supersede replaces the file's
+// bytes in place, as an overwrite does, but asks DELETE where every other open that changes the bytes
+// asks write, and the held file shares delete, as the POSIX rename over it needs, and no write. Win32's
+// CreateFile never asks it: this is a native caller's open, or one an SMB server makes for a client.
+// The IfHolds doc says no write in place gets between a try's look and its rename; this row holds it
+// to that, and its native line says what NTFS answers.
+//
+// What it costs when this fails: another program empties the held file in place after the try
+// hashed it, the rename replaces the emptied file, and nil is answered, a truncation nobody sees.
+func TestIfHoldsAndASupersedeOfTheHeldFileAtTheRename(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	d, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	var superseded error
+	tried := false
+	err = File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if at == "renaming" && !tried {
+			tried = true
+			var h windows.Handle
+			h, superseded = winapi.OpenAt(windows.Handle(d.Fd()), "app.toml", winapi.How{Access: windows.DELETE,
+				Share:       windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE,
+				Disposition: windows.FILE_SUPERSEDE, Options: windows.FILE_NON_DIRECTORY_FILE, Attributes: windows.OBJ_CASE_INSENSITIVE})
+			if superseded == nil {
+				_ = windows.CloseHandle(h)
+			}
+		}
+	}))
+	if !tried {
+		t.Fatal("the write never reached the step \"renaming\"")
+	}
+	t.Logf("native: a supersede of the held file at the rename: %v; the write answered %v", superseded, err)
+	if !errors.Is(superseded, windows.STATUS_SHARING_VIOLATION) {
+		t.Errorf("a supersede of the held file at the rename: %v, and want STATUS_SHARING_VIOLATION, as the try holds the file", superseded)
+	}
+	if err != nil {
+		t.Errorf("the write answered %v, and want nil: the bytes it hashed are the ones it replaced", err)
+	}
+	holds(t, path, "new")
+	alone(t, dir, "app.toml")
 }
 
 // A section another program made writable on the file before the write, its file handle closed, is
