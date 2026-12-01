@@ -1433,6 +1433,46 @@ func TestTheAPIGateAtATaggedHeadHoldsTheBreaksSinceTheTagBefore(t *testing.T) {
 	}
 }
 
+// TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool reads gate/api.sh, its # lines left out, and
+// holds it to one go build of apidiff from tools/apidiff.mod into the run's own folder, and to no
+// go tool and no go run. Those two keep the program they link in the build cache, in a folder that
+// holds the one file, and of two go commands that link it at once on a cold cache, the one whose
+// make of that folder fails names it while it is still empty: "DO NOT USE - invalid binary cache
+// entry". A gate that asked go tool -n for apidiff then ran that as apidiff.
+//
+// What it costs when this fails: the API gate's row is red some of the time, with nothing held and
+// no break in the tree, where the tests run two gates at once on a cold cache, as main's run
+// 46644022511 was on windows-latest.
+func TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("gate", "api.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		bin   = `api_bin="$api_d/apidiff$api_exe"`
+		build = `CGO_ENABLED=0 go build -modfile=tools/apidiff.mod -o "$api_bin" golang.org/x/exp/cmd/apidiff || {`
+	)
+	runs := regexp.MustCompile(`\bgo (?:tool|run)\b`)
+	bins, builds := 0, 0
+	for line := range strings.Lines(strings.ReplaceAll(string(raw), "\r\n", "\n")) {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "#"):
+			continue
+		case runs.MatchString(line):
+			t.Errorf("gate/api.sh runs go tool or go run, whose program a second go command linking it at once may name while its cache entry is empty:\n%s", line)
+		case line == bin:
+			bins++
+		case line == build:
+			builds++
+		}
+	}
+	if bins != 1 || builds != 1 {
+		t.Errorf("gate/api.sh has %d lines %s and %d lines %s, and want one of each: apidiff built by go build -o into the run's own folder", bins, bin, builds, build)
+	}
+}
+
 // saysLine says whether a line of out, its line end trimmed, matches re.
 func saysLine(out []byte, re *regexp.Regexp) bool {
 	for line := range strings.Lines(string(out)) {
@@ -1869,7 +1909,7 @@ func taskBlock(t *testing.T, file, name string) string {
 }
 
 // buildsOrFetches marks a command of Taskfile.yml that builds a tool or the module, builds for a
-// system, or downloads modules: a go command that does, changie and gate/api.sh through go tool.
+// system, or downloads modules: a go command that does, changie and gate/api.sh through go build.
 var buildsOrFetches = regexp.MustCompile(`\bgo (?:tool|run|build|vet|test|list|mod)\b|gate/api\.sh|\bgo -C\b`)
 
 // TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang holds every command of each
