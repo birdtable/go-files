@@ -162,6 +162,50 @@ func TestCopyTreeMakesEachLinkInsideAgainToTheSameNameOfTheCopy(t *testing.T) {
 	holdsPaths(t, from, "real/f.txt")
 }
 
+// CopyTree makes a link spelt otherwise than the name src's folder holds, in case or in a name's
+// form, again by the name as it stands on disk: a link to a file and one to a folder, on a volume
+// that finds the spelling, as macOS's APFS finds both and Windows's NTFS the case. Where the volume
+// does not find it, the link leads to nothing, and is refused matching fs.ErrNotExist.
+//
+// What it costs when this fails: a link spelt SUB/f to sub/f is copied as one to SUB/f, so a copy
+// of a valid tree onto a volume that does not ignore case leads to nothing, or is refused.
+func TestCopyTreeMakesALinkAgainByTheNameOnDiskNotItsSpelling(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct{ name, disk, spelt string }{
+		{"case", "sub", "SUB"},
+		{"form", "é", "é"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			from := srcTree(t, row.disk+"/f.txt")
+			confine.PlantLink(t, filepath.Join(row.spelt, "f.txt"), filepath.Join(from, "file"))
+			confine.PlantLink(t, row.spelt, filepath.Join(from, "folder"))
+			_, look := os.Lstat(filepath.Join(from, row.spelt))
+			to := t.TempDir()
+			err := confine.CopyTree(rootOf(t, to), rootOf(t, from))
+			if look != nil {
+				if !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("CopyTree on a volume where %q does not find %q = %v, and want it to match fs.ErrNotExist", row.spelt, row.disk, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CopyTree on a volume where %q finds %q: %v", row.spelt, row.disk, err)
+			}
+			for at, want := range map[string]string{"file": filepath.Join(to, row.disk, "f.txt"), "folder": filepath.Join(to, row.disk)} {
+				p := filepath.Join(to, at)
+				got, err := os.Readlink(p)
+				if err == nil && !filepath.IsAbs(got) {
+					got = filepath.Join(filepath.Dir(p), got)
+				}
+				if err != nil || got != want {
+					t.Errorf("%s in the copy leads to %q, %v, and want %q, the name on disk", at, got, err, want)
+				}
+			}
+		})
+	}
+}
+
 // CopyTree refuses a link that leads outside src, absolute, by a relative .., or through another
 // link of the tree, matching ErrOutside, and one that leads to nothing, matching fs.ErrNotExist,
 // each naming the link. No link is made in the copy, and nothing is made where one leads.
