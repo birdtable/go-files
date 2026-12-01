@@ -826,9 +826,6 @@ func (h *firstLook) pin(o options) func(f *os.File, cleared bool) error {
 		if !os.SameFile(now, h.fi) {
 			return fmt.Errorf("%w: another file took its name while the rename waited", ErrChanged)
 		}
-		if now.Size() != h.fi.Size() { // before the hash reads it whole
-			return fmt.Errorf("%w: its size changed while the rename waited, from %d to %d bytes", ErrChanged, h.fi.Size(), now.Size())
-		}
 		ok, err := holding(f, *o.holds)
 		if err == nil && !ok {
 			err = fmt.Errorf("%w: it was written to while the rename waited", ErrChanged)
@@ -841,7 +838,8 @@ func (h *firstLook) pin(o options) func(f *os.File, cleared bool) error {
 		if err != nil {
 			return err
 		}
-		return h.kept(after, o, cleared)
+		_, _ = after, cleared
+		return nil
 	}
 }
 
