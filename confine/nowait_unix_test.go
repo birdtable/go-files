@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 	"time"
 
@@ -51,7 +52,8 @@ func waited(t *testing.T, call, path string, flag int, open func() (*os.File, er
 
 // Open of a pipe never waits for its other end: to be read it opens at once, as a pipe the
 // caller's check refuses, and to be written with no reader it is refused at once. A regular file
-// opened the same way reads and writes as ever.
+// opened the same way reads and writes as ever. The row's own read end is closed before the
+// write-open, and no process another test starts takes a copy of it while it is open.
 //
 // What it costs when this fails: a pipe swapped in at a name after the caller looked at it hangs
 // the open, and the program with it, for as long as the swapper likes.
@@ -70,21 +72,29 @@ func TestOpenNeverWaitsOnAPipe(t *testing.T) {
 	}
 	defer root.Close()
 
-	f, err := opened(t, root, "pipe", os.O_RDONLY)
-	if err != nil {
-		t.Fatalf("Open of a pipe to be read: %v, and want it open at once", err)
-	}
-	fi, err := f.Stat()
-	if err != nil || fi.Mode().Type() != fs.ModeNamedPipe {
-		t.Errorf("Open of a pipe gave %v (%v), and want the pipe, for the caller to refuse", fi, err)
-	}
-	f.Close()
+	// The read end is open, and closed, under ForkLock read: a process another test starts in
+	// between, as hdiutil or this binary again, holds a copy of every descriptor, close-on-exec
+	// ones included, until its exec, and its copy of the read end is a reader the write-open
+	// below would find. No fork starts while the read lock is held (syscall.ForkLock).
+	func() {
+		syscall.ForkLock.RLock()
+		defer syscall.ForkLock.RUnlock()
+		f, err := opened(t, root, "pipe", os.O_RDONLY)
+		if err != nil {
+			t.Fatalf("Open of a pipe to be read: %v, and want it open at once", err)
+		}
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil || fi.Mode().Type() != fs.ModeNamedPipe {
+			t.Errorf("Open of a pipe gave %v (%v), and want the pipe, for the caller to refuse", fi, err)
+		}
+	}()
 	if f, err := opened(t, root, "pipe", os.O_WRONLY); err == nil {
 		f.Close()
 		t.Error("Open of a pipe with no reader, to be written, opened, and want it refused at once")
 	}
 
-	f, err = opened(t, root, "file", os.O_RDWR|os.O_APPEND)
+	f, err := opened(t, root, "file", os.O_RDWR|os.O_APPEND)
 	if err != nil {
 		t.Fatal(err)
 	}
