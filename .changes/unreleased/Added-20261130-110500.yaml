@@ -1,3 +1,0 @@
-kind: Added
-body: '`lock.Slots` is a counted lock: as many slots as `Each` names, each a lock below `Root` as `TakeIn` takes it, so at most that many holders at once, and a slot whose holder dies is free to the next. `Take` and `Wait` hold the first free slot and give its `Lock` and index, and with every slot held are declined with each slot''s `Held`; `Probe` lists each slot with its holder and the raw JSON of its note, and holds none. A `Slots` with no root or no slot, or two among its names and notes that clean to one in any case, is refused before any open, matching `fs.ErrInvalid`; two hard links to one file are not caught, so its names must be distinct files. It keeps no queue: an order among waiters is the program''s.'
-time: 2026-11-30T11:05:00.000000+01:00
