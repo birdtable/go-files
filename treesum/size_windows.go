@@ -10,6 +10,7 @@ import (
 	"golang.org/x/sys/windows"
 
 	"github.com/birdtable/go-files/confine"
+	"github.com/birdtable/go-files/internal/winapi"
 )
 
 // fileStandardInfo is FILE_STANDARD_INFO, which x/sys gives no type for.
@@ -62,25 +63,31 @@ func heldBy(dir *os.Root, name, p string, look fs.FileInfo) (held, error) {
 	return h, errors.Join(err, f.Close(), d.Close())
 }
 
-// attributesOf opens name in the folder d, at p, by d's handle, with FILE_READ_ATTRIBUTES alone and
-// every share, following no reparse point, with a quality of service of identification, as
-// confine's own opens of a name for its index alone are made.
+// lookAt is what name in dir, at p, is, read by a handle attributesOf opens: os.Root's Lstat opens
+// the name for read, which a file whose list denies read, or one another process holds with no
+// sharing, refuses, where Linux and macOS look at each without opening it.
+func lookAt(dir *os.Root, name, p string) (fs.FileInfo, error) {
+	d, err := dir.Open(".")
+	if err != nil {
+		return nil, err
+	}
+	f, err := attributesOf(d, name, p)
+	if err != nil {
+		return nil, errors.Join(err, d.Close())
+	}
+	look, err := f.Stat()
+	return look, errors.Join(err, f.Close(), d.Close())
+}
+
+// attributesOf opens name in the folder d, at p, by winapi.OpenAt from d's handle, with
+// FILE_READ_ATTRIBUTES alone and every share, following no reparse point, as confine's own opens of
+// a name for its index alone are made.
 func attributesOf(d *os.File, name, p string) (*os.File, error) {
-	u, err := windows.NewNTUnicodeString(name)
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), name, winapi.How{Access: windows.FILE_READ_ATTRIBUTES,
+		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN})
 	if err != nil {
-		return nil, &fs.PathError{Op: opSize, Path: p, Err: err}
-	}
-	qos := windows.SECURITY_QUALITY_OF_SERVICE{Length: uint32(unsafe.Sizeof(windows.SECURITY_QUALITY_OF_SERVICE{})), ImpersonationLevel: windows.SecurityIdentification, ContextTrackingMode: windows.SECURITY_STATIC_TRACKING}
-	attrs := windows.OBJECT_ATTRIBUTES{Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})), RootDirectory: windows.Handle(d.Fd()), ObjectName: u, SecurityQoS: &qos}
-	var h windows.Handle
-	err = windows.NtCreateFile(&h, windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, &attrs, &windows.IO_STATUS_BLOCK{}, nil, 0,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_OPEN,
-		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
-	if st, ok := errors.AsType[windows.NTStatus](err); ok {
-		err = st.Errno() // a Win32 error, so a name removed since the listing matches fs.ErrNotExist
-	}
-	if err != nil {
-		return nil, &fs.PathError{Op: "NtCreateFile", Path: p, Err: err}
+		// a Win32 error, so a name removed since the listing matches fs.ErrNotExist
+		return nil, &fs.PathError{Op: "NtCreateFile", Path: p, Err: winapi.Dos(err)}
 	}
 	return os.NewFile(uintptr(h), p), nil
 }

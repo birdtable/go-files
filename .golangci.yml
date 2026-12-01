@@ -210,7 +210,7 @@ linters:
         layer-treesum-windows:
           files: ["**/treesum/*_windows.go", "!$test"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/fileid$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/winapi$]
         layer-treesum-tests:
           files: ["**/treesum/*_test.go"]
           list-mode: strict
