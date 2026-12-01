@@ -9,8 +9,6 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-
-	"github.com/birdtable/go-files/internal/winapi"
 )
 
 // usersSID is BUILTIN\Users, which every account of the machine is in.
@@ -380,7 +378,9 @@ const sharedMakeHolds = true
 func heldAtName(err error) bool { return errors.Is(err, windows.ERROR_SHARING_VIOLATION) }
 
 // renameOver renames the folder at from over name in the folder at dir by POSIX semantics, with no
-// remove first (winapi.RenamePOSIX), and answers the rename's error.
+// remove first, as winapi.RenamePOSIX does (FileRenameInformationEx, 65, with
+// FILE_RENAME_REPLACE_IF_EXISTS and FILE_RENAME_POSIX_SEMANTICS), and answers the rename's error as
+// a Win32 one.
 func renameOver(t *testing.T, from, dir, name string) error {
 	t.Helper()
 	p, err := windows.UTF16PtrFromString(from)
@@ -398,7 +398,22 @@ func renameOver(t *testing.T, from, dir, name string) error {
 		t.Fatal(err)
 	}
 	defer d.Close()
-	return winapi.RenamePOSIX(h, windows.Handle(d.Fd()), name)
+	n, err := windows.UTF16FromString(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := struct {
+		flags          uint32
+		rootDirectory  windows.Handle
+		fileNameLength uint32
+		fileName       [windows.MAX_PATH]uint16
+	}{flags: windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS, rootDirectory: windows.Handle(d.Fd()), fileNameLength: uint32(2 * (len(n) - 1))}
+	copy(info.fileName[:], n)
+	err = windows.NtSetInformationFile(h, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), 65) //nolint:gosec // G103: the pointer is to info, a FILE_RENAME_INFORMATION_EX, for the one call
+	if st, ok := errors.AsType[windows.NTStatus](err); ok {
+		return st.Errno()
+	}
+	return err
 }
 
 // lookByHandle is the look of the folder at path read through a handle opened on it, which carries
