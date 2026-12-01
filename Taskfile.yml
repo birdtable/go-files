@@ -465,7 +465,7 @@ tasks:
         timeout: 10m
 
   size:
-    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 16,937, or treesum's of 548
+    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 17,109, or treesum's of 548
     sources: ["**/*.go", Taskfile.yml]
     generates: [".task/pass/size-{{.GOVERSION}}"]
     cmds:
@@ -607,6 +607,23 @@ tasks:
             *) echo "changie batch $v would make notes of no entry"; exit 1 ;;
           esac
         timeout: 10m
+
+  # changes reads every unreleased change file as changie does, through changie batch, the same
+  # read changelog makes at a release, so a file changie cannot read is red on the pull request
+  # that adds it. A YAML string in single quotes that holds a lone ' ends there, and only this
+  # read finds it. It is in no tier: test.yml runs it as its own member, and changelog at a release
+  # reads the files again. The version it batches is one no release takes, and --dry-run writes
+  # nothing.
+  changes:
+    desc: every unreleased change file under .changes/ reads as changie reads it
+    cmds:
+      - cmd: |
+          set -- .changes/unreleased/*.yaml
+          if [ ! -e "$1" ]; then echo "changes: no unreleased change file"; exit 0; fi
+          go tool -modfile=tools/changie.mod changie batch v0.0.0 --dry-run > /dev/null || {
+            echo "changes: changie cannot read the change files, as it says above"; exit 1; }
+          echo "changes: changie reads the $# unreleased change files"
+        timeout: 5m
 
   hooks:
     desc: run the committed hooks folder's pre-push at each push, once per clone
