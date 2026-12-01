@@ -357,6 +357,96 @@ func madeReadOnlyAfterTheSecondLook(t *testing.T, path string, opts ...Option) e
 	return err
 }
 
+// Under IfHolds and KeepMode, another program makes the old file read-only while the second look
+// hashes it, after its comparison (the step "compared"): the second look takes the mode again once
+// the hash has read the file, so the write is ErrChanged, and the old bytes and the attribute stay.
+// No reader holds the file, so the first rename try would go through and no later look would see it.
+//
+// What it costs when this fails: a program that made a shared file read-only while this one hashed
+// it has that undone with nil, and the new file is writable.
+func TestIfHoldsAndKeepModeRefuseAFileMadeReadOnlyWhileTheSecondLookHashes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	reached := false
+	err := File(path, []byte("new"), KeepMode(), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if at == "compared" {
+			reached = true
+			if err := os.Chmod(path, 0o444); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}))
+	if !reached {
+		t.Fatal("the write never reached the step \"compared\"")
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("the write answered %v, and want ErrChanged: the file was made read-only while the second look hashed it", err)
+	}
+	holds(t, path, "old")
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o200 != 0 {
+		t.Errorf("the old file is %v (%v), and want it read-only, as the other program made it", fi.Mode().Perm(), err)
+	}
+	alone(t, dir, "app.toml")
+}
+
+// Under IfHolds, the old file grows while the look before a rename try hashes it, after the hash and
+// before the stat that look compares (the step "relooked"): that look holds the file to the first
+// look's size by the stat taken once its hash has read the file, so the write is ErrChanged and the
+// grown file stays. A reader opens the file at "written", so the first try is denied, and lets go at
+// the first "relook", so the try after that look would go through. A grown file and not a chmod: a
+// chmod there, under KeepMode, is also caught by the look before the next try.
+//
+// What it costs when this fails: a program that wrote to a shared file while this one looked at it
+// again, before a try, loses its write, and the write that replaced it answers nil.
+func TestIfHoldsRefusesAFileGrownWhileTheLookBeforeATryHashes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	var r *os.File
+	var werr error
+	relooks, grown := 0, 0
+	err := File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		switch at {
+		case "written":
+			var err error
+			if r, err = os.Open(path); err != nil {
+				t.Fatal(err)
+			}
+		case "relook":
+			if relooks++; relooks == 1 {
+				werr, r = r.Close(), nil
+			}
+		case "relooked":
+			if grown++; grown == 1 {
+				f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+				if err == nil {
+					_, err = f.WriteString(" and more")
+					err = errors.Join(err, f.Close())
+				}
+				werr = errors.Join(werr, err)
+			}
+		}
+	}))
+	if r != nil { // no try looked again: let go, so the folder can be removed
+		werr = errors.Join(werr, r.Close())
+	}
+	if werr != nil {
+		t.Fatalf("the other handles: %v", werr)
+	}
+	t.Logf("the tries looked %d times", relooks)
+	if grown == 0 {
+		t.Fatal("the write never reached the step \"relooked\": the row does not reach the look's stat")
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("the write answered %v, and want ErrChanged: the file grew while the look before a try hashed it", err)
+	}
+	holds(t, path, "old and more")
+	alone(t, dir, "app.toml")
+}
+
 // Under IfHolds, the file is written to while the rename over it is denied and tried again: a
 // reader holds it open through os.Open, which shares no delete, so the rename is denied until the
 // reader lets go (TestAnOldFileAReaderHoldsForAMomentIsReplaced). At the first "relook" step, which
@@ -1055,10 +1145,12 @@ func TestKeepOwnerIsTakenOnlyOverAFileThisAccountOwns(t *testing.T) {
 // refused, under KeepMode and under KeepOwner, in File and FileIn, and nothing is written: the
 // list Narrow reads and the owner Mine reads are the looked-at file's, or none are read. The file
 // swapped in is this account's, with its folder's list, which Narrow and Mine pass, so only the
-// match with the look refuses it.
+// match with the look refuses it. Under IfHolds the file is also removed there, with nothing put in
+// its place, and that too is ErrChanged with nothing at the name.
 //
 // What it costs when this fails: the list and owner judged are one file's, and the mode and owner
-// kept are another's, so a swap after the look keeps what was never judged.
+// kept are another's, so a swap after the look keeps what was never judged; under IfHolds, a file
+// removed once it was hashed is told to the caller as a plain error, not as ErrChanged.
 func TestAFileSwappedInAfterKeptsLookIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, keep := range []struct {
@@ -1073,8 +1165,14 @@ func TestAFileSwappedInAfterKeptsLookIsRefused(t *testing.T) {
 				}
 				t.Run(name, func(t *testing.T) {
 					t.Parallel()
-					swappedIn(t, keep.opt, in, holds)
+					swappedIn(t, keep.opt, in, holds, false)
 				})
+				if holds {
+					t.Run(name+" removed", func(t *testing.T) {
+						t.Parallel()
+						swappedIn(t, keep.opt, in, holds, true)
+					})
+				}
 			}
 		}
 	}
@@ -1083,14 +1181,22 @@ func TestAFileSwappedInAfterKeptsLookIsRefused(t *testing.T) {
 // swappedIn is one row of TestAFileSwappedInAfterKeptsLookIsRefused: another file put at the name at
 // the step "kept", by File itself, whose rename goes by POSIX semantics and so replaces a file that a
 // handle sharing delete holds. Without IfHolds the write is refused as changed between its look and its open;
-// with IfHolds, where kept takes the first look's file, it is ErrChanged, as before #460.
-func swappedIn(t *testing.T, keep Option, in string, ifHolds bool) {
+// with IfHolds, where kept takes the first look's file, it is ErrChanged, as before #460. With
+// removed, the file is removed there instead, by os.Remove, which deletes by POSIX semantics too, so
+// nothing is at the name while the first look's handle holds the file: under IfHolds, ErrChanged.
+func swappedIn(t *testing.T, keep Option, in string, ifHolds, removed bool) {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.toml")
 	put0(t, path, "old")
 	opts := []Option{keep, NoSync(), stepWith(func(at string) {
 		if at != "kept" {
+			return
+		}
+		if removed {
+			if err := os.Remove(path); err != nil {
+				t.Errorf("remove: %v", err)
+			}
 			return
 		}
 		if err := File(path, []byte("theirs")); err != nil {
@@ -1111,10 +1217,18 @@ func swappedIn(t *testing.T, keep Option, in string, ifHolds bool) {
 		err = errors.Join(FileIn(root, "app.toml", []byte("new"), opts...), root.Close())
 	}
 	switch {
+	case removed:
+		if !errors.Is(err, ErrChanged) {
+			t.Errorf("%s with IfHolds and the file removed after the first look: %v, and want ErrChanged", in, err)
+		}
 	case ifHolds && !errors.Is(err, ErrChanged):
 		t.Errorf("%s with IfHolds and a file swapped in after the first look: %v, and want ErrChanged", in, err)
 	case !ifHolds && (err == nil || !strings.Contains(err.Error(), "changed between its look and its open, and nothing was written")):
 		t.Errorf("%s and a file swapped in after the look: %v, and want it refused as changed between its look and its open", in, err)
+	}
+	if removed {
+		alone(t, dir)
+		return
 	}
 	holds(t, path, "theirs")
 	alone(t, dir, "app.toml")

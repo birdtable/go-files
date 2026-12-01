@@ -824,6 +824,7 @@ func (h *firstLook) relook(root *os.Root, name string, o options) func(cleared b
 			return err
 		}
 		same := os.SameFile(now.fi, h.fi)
+		o.reached("relooked")
 		after, err := now.f.Stat() // the mode and owner as the hash leaves them
 		if cerr := now.close(); err != nil || cerr != nil {
 			return errors.Join(err, cerr)
@@ -854,7 +855,7 @@ func (h *firstLook) kept(now fs.FileInfo, o options, cleared bool) error {
 		return fmt.Errorf("%w: its size changed once it was hashed, from %d to %d bytes", ErrChanged, h.fi.Size(), now.Size())
 	}
 	want := h.fi.Mode().Perm()
-	if cleared && want&0o200 != 0 { // over cleared an attribute the first look did not see: another program set it
+	if cleared && o.keepMode && want&0o200 != 0 { // over cleared an attribute the first look did not see: another program set it
 		return fmt.Errorf("%w: it was made read-only once it was hashed", ErrChanged)
 	}
 	if cleared {
