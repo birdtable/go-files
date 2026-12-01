@@ -41,6 +41,7 @@ func TestOwnGroupIsThePrimaryGroupOnlyWhereTheFilesShowItIsTheAccountsAlone(t *t
 		{"a star for the group password", nsFiles, pwUser1, "user1:*:1000:\n", 1000, true},
 		{"no group password", nsFiles, pwUser1, "user1::1000:\n", 1000, true},
 		{"comments, blank lines and leading space", nsFiles, "# accounts\n\n  " + pwUser1, "\t# groups\n" + grUser1 + "\n", 1000, true},
+		{"a group comment of two colons", nsFiles, pwUser1, "# name:password:gid\n" + grUser1, 1000, true},
 		{"systemd beside files", "passwd: files systemd\ngroup: files [SUCCESS=merge] systemd\ninitgroups: files\n", pwUser1, grUser1, 1000, true},
 		{"a comment after the sources", "passwd: files # ldap\ngroup: files\n", pwUser1, grUser1, 1000, true},
 
@@ -61,6 +62,8 @@ func TestOwnGroupIsThePrimaryGroupOnlyWhereTheFilesShowItIsTheAccountsAlone(t *t
 		{"a NIS exclusion", nsFiles, "-user2:::::: \n" + pwUser1, grUser1, 0, false},
 		{"a NUL in passwd", nsFiles, pwUser1 + "user2\x00:x:1001:1001::/:/bin/sh\n", grUser1, 0, false},
 		{"a NUL in group", nsFiles, pwUser1, "user1:x:1000:\x00user2\n", 0, false},
+		{"a commented group line for the gid with a member", nsFiles, pwUser1 + "user2:x:1001:1001::/home/user2:/bin/sh\n", grUser1 + "user2:x:1001:\n  #user1:x:1000:user2\n", 0, false},
+		{"a commented-out group of another gid", nsFiles, pwUser1, grUser1 + "#staff:x:50:\n", 0, false},
 
 		{"ldap for passwd", "passwd: files ldap\ngroup: files\n", pwUser1, grUser1, 0, false},
 		{"sss for group", "passwd: files\ngroup: files sss\n", pwUser1, grUser1, 0, false},

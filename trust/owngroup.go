@@ -15,7 +15,8 @@ import (
 //   - nsswitch.conf names files as a source of passwd and of group, and no source but files and systemd
 //     for either, or for initgroups where it names that; systemd's records are root's to write. Any other
 //     source (ldap, sss, nis, extrausers, compat) can add an account or a member the files do not show;
-//   - neither file has a line of NIS's, led by + or -;
+//   - neither file has a line of NIS's, led by + or -, and group has no line led by # with three or more
+//     colons, which glibc's initgroups reads as a group, not a comment;
 //   - passwd has one line for the user ID, and no other line has its name, or its gid as the primary group;
 //   - group has a line for that gid, and every line for it has the account's name (the rule pam_umask's
 //     usergroups option uses), no member but the account, and no password in its second field (x, *,
@@ -109,21 +110,26 @@ type record struct {
 // at each colon into want fields, with the fields from the third on named by ids read as decimal 32-bit
 // numbers: a line has its leading space cut, and an empty line or one led by # is none. ok is false,
 // with no error, where a line is NIS's, led by + or -, or data holds a NUL, which a line read by C ends
-// at. A line of other than want fields, or an id that is no such number, is an error naming the line
-// and, for an id, that field alone, so a password beside it is never printed.
+// at. In group it is false too where a line led by # holds three or more colons: glibc's initgroups,
+// which gives a login its groups, skips no comment, and reads such a line as a group whose members
+// get its gid. A line of other than want fields, or an id that is no such number, is an error naming
+// the line and, for an id, that field alone, so a password beside it is never printed.
 func recordsOf(data, file string, want int, ids ...string) ([]record, bool, error) {
 	if strings.IndexByte(data, 0) >= 0 {
 		return nil, false, nil
 	}
 	var out []record
-	nis := false
+	refused := false
 	for i, s := range strings.Split(data, "\n") {
 		s = strings.TrimLeft(s, spaces)
 		switch {
-		case s == "" || s[0] == '#':
+		case s == "":
+			continue
+		case s[0] == '#':
+			refused = refused || (file == "group" && strings.Count(s, ":") >= 3)
 			continue
 		case s[0] == '+' || s[0] == '-':
-			nis = true
+			refused = true
 			continue
 		}
 		r := record{field: strings.Split(s, ":")}
@@ -139,7 +145,7 @@ func recordsOf(data, file string, want int, ids ...string) ([]record, bool, erro
 		}
 		out = append(out, r)
 	}
-	return out, !nis, nil
+	return out, !refused, nil
 }
 
 // alone says a group's fields have the account's name, no password (x, gshadow's; *; one led by !,
