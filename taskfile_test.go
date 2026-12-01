@@ -16,6 +16,7 @@ import (
 	"os/exec" //nolint:depguard // cli.process.1: the test runs the secrets task, and git to lay out its trees, as a person runs them; the module has no runner
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1961,6 +1962,67 @@ func TestEachTiersTestRunHasItsOwnLimits(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestTheTestsRaceWhereGoHasARaceDetector holds the test member's race flag, in pre-push and in
+// release, to Go's own answer, from go-task's dry run, which runs nothing: for a system with a race
+// detector, linux/amd64, the run has -race and does not say it runs without; for one with none,
+// windows/arm64, the run has no -race and says it runs without, and why; and go list failing for
+// any other reason, a bad GOFLAGS here, stops the task with what go said, never dropping -race.
+// That run is for linux/amd64, which has a race detector: for a system with none, go list says so
+// before it reads GOFLAGS.
+//
+// What it costs when this fails: release goes red at every run on windows-11-arm, where go test
+// refuses -race, and every release-tier run with it; a run without the race detector says nothing
+// of it; or a broken toolchain drops the race detector on a system that has one.
+func TestTheTestsRaceWhereGoHasARaceDetector(t *testing.T) {
+	t.Parallel()
+	const without = `without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says`
+	for _, c := range []struct {
+		goos, goarch string
+		race         bool
+	}{
+		{"linux", "amd64", true},
+		{"windows", "arm64", false},
+	} {
+		for _, tier := range []string{"pre-push", "release"} {
+			t.Run(c.goos+"/"+c.goarch+" "+tier, func(t *testing.T) {
+				t.Parallel()
+				cmd := taskCmd(t, "--dry", dryTier(tier), "VERSION=v0.0.1")
+				isolate(cmd)
+				cmd.Env = append(cmd.Env, "GOOS="+c.goos, "GOARCH="+c.goarch)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("task --dry %s: %v\n%s", tier, err, out)
+				}
+				var runs []string
+				for line := range strings.Lines(string(out)) {
+					if strings.Contains(line, "hatch tests --timeout") {
+						runs = append(runs, line)
+					}
+				}
+				if len(runs) != 1 {
+					t.Fatalf("task --dry %s runs hatch tests %d times, and want once:\n%s", tier, len(runs), out)
+				}
+				if has := slices.Contains(strings.Fields(runs[0]), "-race"); has != c.race {
+					t.Errorf("%s's hatch tests runs with -race: %v, and want %v: %s", tier, has, c.race, runs[0])
+				}
+				if n, want := strings.Count(string(out), without), map[bool]int{true: 0, false: 1}[c.race]; n != want {
+					t.Errorf("%s says %q %d times, and want %d:\n%s", tier, without, n, want, out)
+				}
+			})
+		}
+	}
+	t.Run("GOFLAGS=-mod=bogus", func(t *testing.T) {
+		t.Parallel()
+		cmd := taskCmd(t, "--dry", "test")
+		isolate(cmd)
+		cmd.Env = append(cmd.Env, "GOOS=linux", "GOARCH=amd64", "GOFLAGS=-mod=bogus")
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "-mod=bogus") {
+			t.Errorf("task --dry test with go list failing: %v, and did not stop with go's line:\n%s", err, out)
+		}
+	})
 }
 
 // TestOnlyThePushTierUsesTheTestCache reads each tier's commands as go-task would run them (--dry

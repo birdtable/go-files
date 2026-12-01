@@ -1,6 +1,6 @@
 # Runs go vet, go test, lint, the API check and the vulnerability check on GitHub's hosted runners:
-# on Linux and Windows for every pull request, and on Linux, Windows and macOS for every push to
-# main, every v* tag, and by hand. The hosted macOS runners are a small pool shared across the
+# on Linux and Windows, each on amd64 and arm64, for every pull request, and on those and macOS for
+# every push to main, every v* tag, and by hand. The hosted macOS runners are a small pool shared across the
 # organisation, so a pull request does not wait on one; main and each tag still get all three
 # systems. A newer run for the same ref cancels the older one, which frees its runners. A macOS job
 # cancelled with no runner (no runner name, no step run) is rerun. It holds no secret, and its token
@@ -27,7 +27,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest"]') || fromJSON('["ubuntu-latest", "windows-latest", "macos-latest"]') }}
+        # Linux and Windows on amd64 (ubuntu-latest, windows-latest) and arm64 (ubuntu-24.04-arm,
+        # windows-11-arm) for every run; macOS, on arm64, on a push to main, a v tag and a run by
+        # hand alone.
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]') || fromJSON('["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -83,15 +86,20 @@ jobs:
       - name: go vet
         run: go vet ./...
       # go test runs as the release tier runs it, with the race detector, in shuffled order and never
-      # from the test cache, and writes its events as JSON for the step after it to count.
+      # from the test cache, and writes its events as JSON for the step after it to count. It races
+      # where Go has a race detector and cgo a C compiler: not on windows/arm64, where Go has none,
+      # and the counts line says which.
       - name: go test
         id: test
         run: |
           race=-race
-          if [ "$(go env CGO_ENABLED)" != 1 ]; then
-            race=
+          if [ "$RUNNER_OS" = Windows ] && [ "$(go env GOARCH | tr -d '\r')" != amd64 ]; then
+            race="off: go has no race detector for windows/$(go env GOARCH | tr -d '\r')"
+          elif [ "$(go env CGO_ENABLED | tr -d '\r')" != 1 ]; then
+            race="off: go finds no C compiler for cgo here"
           fi
-          echo "GO_TEST_RACE=${race:-off}" >> "$GITHUB_ENV"
+          echo "GO_TEST_RACE=$race" >> "$GITHUB_ENV"
+          if [ "$race" != -race ]; then race=; fi
           go test -json $race -shuffle=on -count=1 ./... > "$RUNNER_TEMP/go-test.json"
       # Counts the passed, failed and skipped tests into the log and the job summary, prints each
       # failed or skipped test's own output and each passed test's own log lines, which say which of
