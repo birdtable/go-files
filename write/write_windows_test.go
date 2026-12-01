@@ -267,9 +267,9 @@ func TestIfHoldsAndKeepModeReplaceAReadOnlyFileAReaderHeldForAMoment(t *testing.
 
 // Under IfHolds and KeepMode, an old file writable at the first look that another program makes
 // read-only after the second look (the step "rehashed") is not undone: over clears the attribute it
-// finds, a reader denies the first try, and the look before the next try sees that the first look had
-// the owner's write bit, so the clear was not of the write's own making: ErrChanged, the old bytes, and
-// the file read-only again. The reader lets go at the first "relook".
+// finds, and the first rename try's look, which holds the file, sees that the first look had the
+// owner's write bit, so the clear was not of the write's own making: ErrChanged, the old bytes, and
+// the file read-only again. No reader holds the file: each try looks, the first included (#462).
 //
 // What it costs when this fails: a program that made a shared file read-only while this one waited
 // to rename over it has that undone with nil, and the new file is writable.
@@ -278,7 +278,18 @@ func TestIfHoldsAndKeepModeRefuseAFileMadeReadOnlyAfterTheSecondLook(t *testing.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.toml")
 	put0(t, path, "old")
-	err := madeReadOnlyAfterTheSecondLook(t, path, KeepMode())
+	reached := false
+	err := File(path, []byte("new"), KeepMode(), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if at == "rehashed" {
+			reached = true
+			if err := os.Chmod(path, 0o444); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}))
+	if !reached {
+		t.Fatal("the write never reached the step \"rehashed\"")
+	}
 	if !errors.Is(err, ErrChanged) {
 		t.Errorf("the write answered %v, and want ErrChanged: the file was made read-only after the second look", err)
 	}
@@ -289,9 +300,10 @@ func TestIfHoldsAndKeepModeRefuseAFileMadeReadOnlyAfterTheSecondLook(t *testing.
 	alone(t, dir, "app.toml")
 }
 
-// The same file and reader as above, without KeepMode: IfHolds alone, and with KeepOwner alone. The
-// read-only attribute is the file's mode, which only KeepMode keeps, so the write goes through with
-// nil, as the IfHolds doc, its README row and the changelog say: only the bytes and the size are held.
+// The same change without KeepMode: IfHolds alone, and with KeepOwner alone, a reader holding the
+// file for a moment besides, so a try after a denial looks too. The read-only attribute is the
+// file's mode, which only KeepMode keeps, so the write goes through with nil, as the IfHolds doc,
+// its README row and the changelog say: only the bytes and the size are held.
 //
 // What it costs when this fails: a caller that never asked to keep the mode is refused with
 // ErrChanged over a file whose bytes and size never changed, and retries for nothing.
@@ -391,23 +403,101 @@ func TestIfHoldsAndKeepModeRefuseAFileMadeReadOnlyWhileTheSecondLookHashes(t *te
 	alone(t, dir, "app.toml")
 }
 
-// Under IfHolds, the old file grows while the look before a rename try hashes it, after the hash and
-// before the stat that look compares (the step "relooked"): that look holds the file to the first
-// look's size by the stat taken once its hash has read the file, so the write is ErrChanged and the
-// grown file stays. A reader opens the file at "written", so the first try is denied, and lets go at
-// the first "relook", so the try after that look would go through. A grown file and not a chmod: a
-// chmod there, under KeepMode, is also caught by the look before the next try.
+// Under IfHolds and KeepMode, another program makes the old file read-only while the first rename
+// try's look hashes it, after the hash and before the stat that look compares (the step
+// "relooked"): the try's open, which shares no write, does not hold the attribute, so the look
+// takes the mode again once its hash has read the file, and the write is ErrChanged; the old bytes
+// and the attribute stay. No reader holds the file, so that try would go through.
 //
-// What it costs when this fails: a program that wrote to a shared file while this one looked at it
-// again, before a try, loses its write, and the write that replaced it answers nil.
-func TestIfHoldsRefusesAFileGrownWhileTheLookBeforeATryHashes(t *testing.T) {
+// What it costs when this fails: a program that made a shared file read-only at the moment this
+// one renamed over it is answered, after about 635 ms of tries, the rename's "Access is denied."
+// and not ErrChanged, so it cannot tell a changed file from one held open to write.
+func TestIfHoldsAndKeepModeRefuseAFileMadeReadOnlyWhileATrysLookHashes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	looked := 0
+	err := File(path, []byte("new"), KeepMode(), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if at == "relooked" {
+			if looked++; looked == 1 {
+				if err := os.Chmod(path, 0o444); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}))
+	if looked == 0 {
+		t.Fatal("the write never reached the step \"relooked\"")
+	}
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("the write answered %v, and want ErrChanged: the file was made read-only while a try's look hashed it", err)
+	}
+	holds(t, path, "old")
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o200 != 0 {
+		t.Errorf("the old file is %v (%v), and want it read-only, as the other program made it", fi.Mode().Perm(), err)
+	}
+	alone(t, dir, "app.toml")
+}
+
+// Under IfHolds, another program that opens the old file to append while the first rename try's
+// look hashes it (the step "relooked") is refused: the try holds the file from its open, shared to
+// read and to delete and not to write, so the append never lands, and the write goes on over the
+// bytes the look hashed: nil, and the new bytes. This row replaces one that wanted ErrChanged for a
+// file grown there (#460): with the file held, that growth cannot happen.
+//
+// What it costs when this fails: a program that writes a shared file while this one looks at it,
+// before a rename, either loses its write to a nil answer or has a write that was never at risk
+// refused as changed.
+func TestIfHoldsRefusesAnAppendWhileATrysLookHashes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	var wrote error
+	looked := 0
+	err := File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if at == "relooked" {
+			if looked++; looked == 1 {
+				f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+				if err == nil {
+					_, err = f.WriteString(" and more")
+					err = errors.Join(err, f.Close())
+				}
+				wrote = err
+			}
+		}
+	}))
+	if looked == 0 {
+		t.Fatal("the write never reached the step \"relooked\"")
+	}
+	t.Logf("the other program's append at the look: %v; the write answered %v", wrote, err)
+	if wrote == nil {
+		t.Error("another program appended to the file while a try's look held it: the look did not hold the file")
+	}
+	if err != nil {
+		t.Errorf("the write answered %v, and want nil: the bytes it hashed are the ones it replaced", err)
+	}
+	holds(t, path, "new")
+	alone(t, dir, "app.toml")
+}
+
+// Under IfHolds, the old file grows after a try is denied and before the next try opens it (the
+// step "relook"): that try's look compares the size with the first look's before it hashes, so the
+// write is ErrChanged for the size, not for the bytes, and the grown file stays. A reader opens the
+// file at "written", so the first try is denied, and lets go at the first "relook", before the
+// append.
+//
+// What it costs when this fails: a file grown while the rename waited is read whole before it is
+// refused, or, with the hash also gone, a program's write is lost to a nil answer.
+func TestIfHoldsRefusesAFileGrownBeforeATryOpensIt(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.toml")
 	put0(t, path, "old")
 	var r *os.File
 	var werr error
-	relooks, grown := 0, 0
+	relooks := 0
 	err := File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
 		switch at {
 		case "written":
@@ -418,9 +508,6 @@ func TestIfHoldsRefusesAFileGrownWhileTheLookBeforeATryHashes(t *testing.T) {
 		case "relook":
 			if relooks++; relooks == 1 {
 				werr, r = r.Close(), nil
-			}
-		case "relooked":
-			if grown++; grown == 1 {
 				f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 				if err == nil {
 					_, err = f.WriteString(" and more")
@@ -436,12 +523,11 @@ func TestIfHoldsRefusesAFileGrownWhileTheLookBeforeATryHashes(t *testing.T) {
 	if werr != nil {
 		t.Fatalf("the other handles: %v", werr)
 	}
-	t.Logf("the tries looked %d times", relooks)
-	if grown == 0 {
-		t.Fatal("the write never reached the step \"relooked\": the row does not reach the look's stat")
+	if relooks == 0 {
+		t.Fatal("no try looked again, so the reader never denied the rename: the row does not reach the look")
 	}
-	if !errors.Is(err, ErrChanged) {
-		t.Errorf("the write answered %v, and want ErrChanged: the file grew while the look before a try hashed it", err)
+	if !errors.Is(err, ErrChanged) || !strings.Contains(err.Error(), "size changed") {
+		t.Errorf("the write answered %v, and want ErrChanged for the size: the file grew before the try opened it", err)
 	}
 	holds(t, path, "old and more")
 	alone(t, dir, "app.toml")
@@ -543,6 +629,42 @@ func TestIfHoldsWithAHolderOpenToWrite(t *testing.T) {
 		t.Errorf("an old file its holder wrote to while the rename was tried again: %v, and want ErrChanged", err)
 	}
 	holds(t, path, "odd")
+	alone(t, dir, "app.toml")
+}
+
+// Under IfHolds, another program that opens the old file to write, writes other bytes and lets go,
+// all in the moment between a rename try's look and its rename (the step "renaming"), never has its
+// bytes written over: each try holds the file from its look through its rename, shared to read and
+// to delete and not to write, so the program's open is refused, and the write goes on over the bytes
+// the look hashed. Before #462 the look let go of the file before the rename, and the program's
+// bytes were replaced with nil answered: the window the IfHolds doc named for Windows.
+//
+// What it costs when this fails: a program that writes a shared file at the moment this one renames
+// over it loses its write, and the write that replaced it answers nil.
+func TestIfHoldsHoldsTheFileFromEachTrysLookThroughItsRename(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	var wrote error
+	tried := false
+	err := File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if at == "renaming" && !tried {
+			tried = true
+			wrote = os.WriteFile(path, []byte("odd"), 0o600)
+		}
+	}))
+	if !tried {
+		t.Fatal("the write never reached the step \"renaming\"")
+	}
+	t.Logf("the other program's write at the rename: %v; the write answered %v", wrote, err)
+	if wrote == nil {
+		t.Error("another program wrote to the file between a try's look and its rename: the look did not hold the file")
+	}
+	if err != nil {
+		t.Errorf("the write answered %v, and want nil: the bytes it hashed are the ones it replaced", err)
+	}
+	holds(t, path, "new")
 	alone(t, dir, "app.toml")
 }
 

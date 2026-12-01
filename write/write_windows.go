@@ -234,18 +234,19 @@ func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 	// been moved away since: the file goes into the folder name leads to, or the open refuses.
 	tries := 0
 	err = winapi.Retried(func() error {
-		// Under IfHolds each try after a denial looks again first: a program that held the file and
-		// wrote to it meanwhile is ErrChanged, which ends the tries (#455).
-		if tries++; tries > 1 && s.relook != nil {
-			if err := s.relook(readOnly); err != nil {
-				return err
-			}
+		if tries++; tries > 1 && s.pin != nil {
+			s.step("relook")
 		}
 		d, err := root.Open(filepath.Dir(name))
 		if err != nil {
 			return err
 		}
-		return errors.Join(winapi.Rename(windows.Handle(g.file.Fd()), windows.Handle(d.Fd()), filepath.Base(name), true), d.Close())
+		held, err := s.held(d, filepath.Base(name), readOnly)
+		if err != nil {
+			return errors.Join(err, d.Close())
+		}
+		s.step("renaming")
+		return errors.Join(renameOver(g, d, filepath.Base(name), held), d.Close())
 	})
 	if err == nil && g.late != nil {
 		err = g.late
@@ -254,6 +255,52 @@ func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 		err = errors.Join(err, root.Chmod(name, fi.Mode().Perm()))
 	}
 	return err
+}
+
+// held is the file at base in the folder open at d, under IfHolds alone (#455, #462): opened to read,
+// sharing read and delete and not write, so no other handle may write to it while it is open, and
+// checked by s.pin, told by cleared whether over cleared its read-only attribute. A program that
+// holds it open to write denies the open, a sharing violation, which over tries again. Without
+// IfHolds it is nil, and nothing is opened.
+func (s sysOptions) held(d *os.File, base string, cleared bool) (*os.File, error) {
+	if s.pin == nil {
+		return nil, nil
+	}
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), base, winapi.How{Access: windows.FILE_READ_DATA | windows.FILE_READ_ATTRIBUTES,
+		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
+	if err != nil {
+		return nil, missing(winapi.Dos(err))
+	}
+	f := os.NewFile(uintptr(h), base)
+	if err := s.pin(f, cleared); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f, nil
+}
+
+// renameOver renames the grip over base in the folder open at d. With held, the file the try holds, it is
+// by POSIX semantics, which replace the file with held still open, so no write in place comes between the
+// try's look and its rename. held shares delete, as that rename needs, so a file another program renames
+// to base in that moment, or puts there after moving held away, is replaced unseen; on a volume with no
+// POSIX rename (FAT) held is let go first, as it would deny the plain rename, and that moment stands
+// there. held is closed either way.
+func renameOver(g *grip, d *os.File, base string, held *os.File) error {
+	gh, dh := windows.Handle(g.file.Fd()), windows.Handle(d.Fd())
+	if held == nil {
+		return winapi.Rename(gh, dh, base, true)
+	}
+	err := winapi.RenamePOSIX(gh, dh, base)
+	if errors.Is(err, winapi.ErrNoPOSIXRename) {
+		return errors.Join(held.Close(), winapi.Rename(gh, dh, base, true))
+	}
+	return errors.Join(err, held.Close())
+}
+
+// step reports at to put's test step, where it set one.
+func (s sysOptions) step(at string) {
+	if s.at != nil {
+		s.at(at)
+	}
 }
 
 // named refuses, before a write opens anything, a name that os.Root's rename would not take as
@@ -393,8 +440,12 @@ type sysOptions struct {
 	// listless takes every volume as one that keeps no access lists (newFile), which no test
 	// machine's NTFS is, so a test reaches the ErrNoAccessList refusal
 	listless bool
-	// relook is IfHolds' look before each rename try after a denial (firstLook.relook), set by put
-	relook func(cleared bool) error
+	// pin is IfHolds' check of the file at the name, which each rename try opens with no write share
+	// and holds through its rename (firstLook.pin, held), set by put; cleared says over cleared the
+	// file's read-only attribute itself
+	pin func(f *os.File, cleared bool) error
+	// at is put's test step, for the step "renaming" just before each rename try
+	at func(string)
 }
 
 func noLinks(err error) error {
@@ -420,8 +471,11 @@ func indexed(f *os.File, o options) (bool, error) {
 // forceNoIndex is fileid's test seam as o carries it, for Append's hold (loghold.How).
 func (s sysOptions) forceNoIndex() bool { return s.noIndex }
 
-// relookWith sets the look over takes before each rename try after a denial; nil takes none.
-func (s *sysOptions) relookWith(look func(cleared bool) error) { s.relook = look }
+// relookWith sets the check over makes of the file it holds through each rename try, nil for none, and
+// the test step it reports.
+func (s *sysOptions) relookWith(pin func(*os.File, bool) error, at func(string)) {
+	s.pin, s.at = pin, at
+}
 
 // writable is perm as Windows reads a file whose read-only attribute was cleared: os reads the
 // attribute as 0444 and its absence as 0666.
