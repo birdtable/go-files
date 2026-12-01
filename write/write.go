@@ -449,7 +449,7 @@ func kept(root *os.Root, name string, o options, first *firstLook) (fs.FileMode,
 	}
 	o.reached("kept")
 	if err := heldBy(root, name, fi, o); err != nil {
-		if first != nil && errors.Is(err, errLookOpen) {
+		if first != nil && (errors.Is(err, errLookOpen) || errors.Is(err, fs.ErrNotExist)) {
 			return 0, o, fmt.Errorf("%w: another file took its name, or none is there, once it was hashed: %w", ErrChanged, err)
 		}
 		return 0, o, err
@@ -797,7 +797,7 @@ func (h *firstLook) second(root *os.Root, name string, o options) error {
 	if !ok {
 		return fmt.Errorf("%w: it was written to once it was hashed", ErrChanged)
 	}
-	if err := h.kept(after, o, false); err != nil && filepath.Separator != '\\' {
+	if err := h.kept(after, o, false); err != nil {
 		return err
 	}
 	o.reached("rehashed")
@@ -825,14 +825,14 @@ func (h *firstLook) relook(root *os.Root, name string, o options) func(cleared b
 		}
 		same := os.SameFile(now.fi, h.fi)
 		o.reached("relooked")
-		_, err = now.f.Stat() // the mode and owner as the hash leaves them
+		after, err := now.f.Stat() // the mode and owner as the hash leaves them
 		if cerr := now.close(); err != nil || cerr != nil {
 			return errors.Join(err, cerr)
 		}
 		if !same {
 			return fmt.Errorf("%w: another file took its name while the rename waited", ErrChanged)
 		}
-		return h.kept(now.fi, o, cleared)
+		return h.kept(after, o, cleared)
 	}
 }
 
