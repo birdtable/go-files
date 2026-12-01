@@ -94,3 +94,30 @@ func TestTakeOfANameEndingInADotIsRefusedAndMakesNothing(t *testing.T) {
 		t.Errorf("a refused Take left %v (%v), and want nothing", left, err)
 	}
 }
+
+// Probe and ProbeIn of a lock path whose last name ends in a dot are refused, matching
+// fs.ErrInvalid, before any open, while x.lock is held: as Take refuses that name, a probe never
+// answers for x.lock by the open's stripping, nor false by an open that keeps the end.
+//
+// What it costs when this fails: a status command handed x.lock. is told x.lock's state, or told
+// it is free while x.lock is held, where Take of the same name is refused.
+func TestAProbeOfANameEndingInADotIsRefusedAsTakeRefusesIt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	l, err := Take(filepath.Join(dir, "x.lock"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = l.Release() })
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = root.Close() })
+	if _, held, err := Probe(filepath.Join(dir, "x.lock."), ""); held || !errors.Is(err, fs.ErrInvalid) {
+		t.Errorf("Probe of x.lock. while x.lock is held: %t, %v, and want a refusal matching fs.ErrInvalid", held, err)
+	}
+	if _, held, err := ProbeIn(root, "x.lock.", ""); held || !errors.Is(err, fs.ErrInvalid) {
+		t.Errorf("ProbeIn of x.lock. while x.lock is held: %t, %v, and want a refusal matching fs.ErrInvalid", held, err)
+	}
+}

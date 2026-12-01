@@ -57,6 +57,7 @@ func (s Slots) Take() (*Lock, int, error) {
 
 // Wait holds a slot as Take does, but tries the slots again until ctx ends, and then fails with each
 // slot's Held and the context's error, found by errors.Is and errors.As. It always tries once.
+// Each round tries every slot afresh, so a waiter on a full Slots of N makes about N opens every 5 ms.
 func (s Slots) Wait(ctx context.Context) (*Lock, int, error) {
 	if err := s.check(); err != nil {
 		return nil, -1, err

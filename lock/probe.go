@@ -15,7 +15,8 @@ import (
 //
 // Probe opens the lock file to read alone, with no link followed, and refuses what Take refuses: a
 // link at path, dangling or not, never followed, what is not a plain file, a note that cleans to
-// path, and on Windows a path or a note that names a device or a pipe, or is on a host's pipes. It
+// path, and on Windows a path or a note that names a device or a pipe, or is on a host's pipes, and
+// a lock path whose last name ends in a dot or a space, matching fs.ErrInvalid, before any open. It
 // takes a shared lock where Take takes its own (flock's LOCK_SH, LockFileEx's shared lock on the
 // first byte), failing at once, and drops it before it returns: a lock it can share is held by
 // nobody. On Windows the open shares read and write, as Take's does, so a Take beside it is never
@@ -54,6 +55,9 @@ func probeIn(root *os.Root, name, note string) (Held, []byte, bool, error) {
 // where it is held. hold runs while the shared lock is held, for the package's tests alone: it is
 // read only under testing.Testing(), and every caller but those passes nil.
 func probe(at in, path, note string, hold func()) (Held, []byte, bool, error) {
+	if err := stripped(path); err != nil { // before any open of the name, by path or below a root, as Take's make refuses it
+		return Held{}, nil, false, err
+	}
 	if at.root == nil {
 		if err := pathOnPipes(path, note); err != nil {
 			return Held{}, nil, false, err

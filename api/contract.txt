@@ -127,6 +127,7 @@ lock	TestANameOrANoteThatLeavesTheRootIsRefusedAndNothingIsMadeOutside	all	TakeI
 lock	TestAProbeOfAKilledHoldersLockIsFalseThoughItsNoteStays	all	Probe of a lock whose holder was killed is false, though the note the holder wrote is still there.
 lock	TestAProbeOfALockAnotherProcessHoldsIsTrueWithItsHolder	all	Probe and ProbeIn of a lock another process holds are true, with the holder its note names, and leave the lock the holder's; once it lets go, Probe is false.
 lock	TestAProbeOfAMissingLockFileIsFalseAndMakesNothing	all	Probe and ProbeIn of a missing lock file are false, and make neither the file nor its note.
+lock	TestAProbeOfANameEndingInADotIsRefusedAsTakeRefusesIt	windows	Probe and ProbeIn of a lock path whose last name ends in a dot are refused, matching fs.ErrInvalid, before any open, as Take refuses that name, while the name without the dot is held.
 lock	TestAProbeRefusesALinkAtTheLockPathAndNeverOpensItsTarget	all	Probe and ProbeIn refuse a link at the lock path, dangling or not, and never open its target; a note that is the lock's path, and a name that leaves the root, are refused.
 lock	TestASecondProcessIsDeclinedAndToldWhoAndWaitWinsAfterTheRelease	all	A second process's Take is declined while the first holds the lock, Holder names the first and its note, and Wait wins once it releases.
 lock	TestAShortWaitWinsWhileAnotherGoroutineProbesInATightLoop	all	A Wait with a 100 ms context wins a free lock while another goroutine probes it in a tight loop.

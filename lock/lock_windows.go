@@ -106,6 +106,17 @@ func (at in) open(name string, flag int, _ fs.FileMode) (*os.File, error) {
 // (winapi.RootOnPipes): TakeIn, WaitIn and HolderIn ask it first.
 func rootOnPipes(root *os.Root, name string) error { return winapi.RootOnPipes(root, name) }
 
+// stripped refuses path, before any open of it, where its last name ends in a dot or a space
+// (winapi.Stripped), as Take's make refuses it: Probe and ProbeIn ask it first, as they make
+// nothing. A refusal is an *fs.PathError, op "open", matching winapi.ErrStrippedName and
+// fs.ErrInvalid.
+func stripped(path string) error {
+	if err := winapi.Stripped(path); err != nil {
+		return &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	return nil
+}
+
 // pathOnPipes refuses each of names but "", before any open of it, where it names a device or a
 // pipe (fileid.DevicePath) or is on a host's pipes share (winapi.PipesShare), and where its folder,
 // opened by winapi.OpenFolder, is a host's pipes (winapi.OnPipes): Take, Wait and Holder ask it
