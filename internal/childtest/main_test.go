@@ -46,7 +46,12 @@ func TestMain(m *testing.M) {
 type planted struct{}
 
 func (planted) Run() int {
-	if err := self(context.Background(), orphanArg).Run(); err != nil {
+	out, err := self(context.Background(), orphanArg).Output()
+	var pid int
+	_, _ = fmt.Sscanf(string(out), "linger %d", &pid)
+	fmt.Fprintln(os.Stdout, "orphan said:", strings.TrimSpace(string(out)))
+	fmt.Fprintln(os.Stdout, probe(pid))
+	if err != nil {
 		fmt.Fprintln(os.Stdout, "the orphan:", err) //nolint:forbidigo // the planted run says its own failure on its stdout, the pipe the test reads
 		return 2
 	}
@@ -56,9 +61,11 @@ func (planted) Run() int {
 // orphan starts a lingering process, with no stream of its own, and exits without waiting for it:
 // a helper that leaves its child to run on when its parent ends.
 func orphan() int {
-	if err := self(context.Background(), lingerArg).Start(); err != nil {
+	c := self(context.Background(), lingerArg)
+	if err := c.Start(); err != nil {
 		return 2
 	}
+	fmt.Fprintln(os.Stdout, "linger", c.Process.Pid)
 	return 0
 }
 
@@ -88,6 +95,8 @@ func TestAProcessThatOutlivesTheRunFailsTheRun(t *testing.T) {
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 ||
 		!strings.Contains(string(out), "the tests started outlived them, and were ended") || !strings.Contains(string(out), ", killed") {
 		t.Errorf("the planted run ends %v, and says:\n%s\nwant exit 1, and the lingering process named and killed", err, out)
+	} else {
+		t.Errorf("probe: the planted run ends %v, and says:\n%s", err, out)
 	}
 }
 
