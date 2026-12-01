@@ -143,7 +143,7 @@ func TestAnImageIsDetachedHoweverItsTestEnds(t *testing.T) {
 				t.Fatalf("the helper that %s after the attach ended %v, and want it to attach and then pass: %t:\n%s", c.how, err, c.passes, out)
 			}
 			if disk, err := imagetest.Disk(img); disk != "" || err != nil {
-				t.Errorf("after a test that %s after the attach, %s is still attached as %q (%v), and want no image attached", c.how, img, disk, err)
+				t.Errorf("after a test that %s after the attach, %s is still attached as %q (%v), and want no image attached; the helper said:\n%s", c.how, img, disk, err, out)
 			}
 		})
 	}

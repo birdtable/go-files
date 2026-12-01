@@ -139,7 +139,7 @@ func holders(mnt string) string {
 }
 
 // Disk is the disk hdiutil info names first for the image attached from img, its own, or "" when
-// no image from img is attached.
+// it names no image from img. An image it names with no disk yet is an error matching errNoDisk.
 func Disk(img string) (string, error) {
 	out, err := exec.Command("/usr/bin/hdiutil", "info", "-plist").Output() //nolint:noctx // run from cleanups too, after the test's context has ended
 	if err != nil {
@@ -160,7 +160,7 @@ func Disk(img string) (string, error) {
 				return dev.Text, nil
 			}
 		}
-		return "", fmt.Errorf("hdiutil info names the image %s attached, with no disk", img)
+		return "", fmt.Errorf("hdiutil info names the image %s attached: %w", img, errNoDisk)
 	}
 	return "", nil
 }
