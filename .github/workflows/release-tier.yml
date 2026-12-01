@@ -1,7 +1,8 @@
-# Runs the release tier, go tool task release, once on each of GitHub's hosted runners, Linux, Windows
-# and macOS, at the commit a person names: a run by hand, with that commit's full sha and the tag the
-# notes are for (as v0.21.0), and never by anything else. It publishes nothing: no tag, no release, no
-# push, and its token reads the repository's contents alone. It holds no secret. Every module is
+# Runs the release tier, go tool task release, once on each of GitHub's hosted runners, Linux and
+# Windows on amd64 and arm64 and macOS on arm64, at the commit a person names: a run by hand, with
+# that commit's full sha and the tag the notes are for (as v0.21.0), and never by anything else. It
+# publishes nothing: no tag, no release, no push, and its token reads the repository's contents
+# alone. It holds no secret. Every module is
 # fetched through the public Go module proxy alone, and nothing is kept in the Actions cache. A run
 # of one sha is the only one of that sha at a time. A hosted runner has no budget row (gate/budget.sh
 # reads GITHUB_ACTIONS first), so the job's timeout-minutes is what holds the run. A macOS job the
@@ -37,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     # About three times the slowest job of the first run green on all three (macOS, 11m11s). Set once,
     # and never raised for one slow run: a run that meets it is a finding, with the job's time.
