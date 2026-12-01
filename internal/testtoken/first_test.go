@@ -3,21 +3,24 @@ package testtoken
 import (
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 )
 
 // What it costs when this fails: a token whose privileges could not be disabled runs the tests
 // anyway, and the two refusals a plain token is for pass on it with nothing said; or a token made plain
-// stops the run, or is not recorded, so Held fails every package's tests.
+// stops the run, or is not recorded, so Held fails every package's tests; or the test, run again
+// by -count, finds what its last run recorded.
 func TestATokenThatCannotBeMadePlainEndsTheRunBeforeAnyTest(t *testing.T) {
 	t.Parallel()
 	refused := errors.New("refused")
 	calls := 0
-	if code, done, err := first(func() error { calls++; return refused }); code != 1 || !done || !errors.Is(err, refused) || made.Load() {
-		t.Errorf("first with a drop that fails: %d, %v, %v, made %v, and want 1, done, the drop's error and not made", code, done, err, made.Load())
+	var plain atomic.Bool
+	if code, done, err := first(func() error { calls++; return refused }, &plain); code != 1 || !done || !errors.Is(err, refused) || plain.Load() {
+		t.Errorf("first with a drop that fails: %d, %v, %v, made %v, and want 1, done, the drop's error and not made", code, done, err, plain.Load())
 	}
-	if code, done, err := first(func() error { calls++; return nil }); code != 0 || done || err != nil || !made.Load() {
-		t.Errorf("first with a drop that answers nil: %d, %v, %v, made %v, and want 0, not done, no error and made", code, done, err, made.Load())
+	if code, done, err := first(func() error { calls++; return nil }, &plain); code != 0 || done || err != nil || !plain.Load() {
+		t.Errorf("first with a drop that answers nil: %d, %v, %v, made %v, and want 0, not done, no error and made", code, done, err, plain.Load())
 	}
 	if calls != 2 {
 		t.Errorf("drop was called %d times over two runs of first, and want once each", calls)
