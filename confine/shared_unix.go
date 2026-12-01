@@ -50,6 +50,11 @@ func newFolder(cur *os.Root, part string, perm fs.FileMode, _ kind, _ bool) erro
 	return cur.Mkdir(part, perm)
 }
 
+// newFolderHeld is newFolder, holding nothing: mkdirat answers no handle to the folder it made.
+func newFolderHeld(cur *os.Root, part string, w walk) (*os.File, error) {
+	return nil, newFolder(cur, part, w.perm, w.kind, w.listless)
+}
+
 // folderMode sets perm exactly on the folder f, keeping a setgid bit it took from the one above.
 func folderMode(f *os.File, held fs.FileInfo, perm fs.FileMode) error {
 	return f.Chmod(perm | held.Mode()&fs.ModeSetgid)
