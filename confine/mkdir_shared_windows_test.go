@@ -20,7 +20,7 @@ const usersSID = "S-1-5-32-545"
 //nolint:gosec // G103: an entry's SID starts at SidStart, as the system lays it out
 func listAt(t *testing.T, path string) (owner string, protected bool, entries []entry) {
 	t.Helper()
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := namedSecurityInfo(path, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatalf("read the access list of %s: %v", path, err)
 	}
@@ -55,7 +55,7 @@ func readableToUsers(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	sddl := "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + u.User.Sid.String() + ")(A;OICI;FR;;;BU)"
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := securityFromString(sddl)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestMkdirSharedRefusesAFolderSwappedInWithAListOfItsOwn(t *testing.T) {
 	for what, list := range map[string]func(t *testing.T, path string){
 		"an explicit entry for BUILTIN\\Users": func(t *testing.T, path string) {
 			t.Helper()
-			sd, err := windows.SecurityDescriptorFromString("D:(A;OICI;FA;;;" + usersSID + ")")
+			sd, err := securityFromString("D:(A;OICI;FA;;;" + usersSID + ")")
 			if err != nil {
 				t.Fatal(err)
 			}

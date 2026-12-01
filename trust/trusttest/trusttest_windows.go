@@ -97,7 +97,7 @@ func deny(path string) (func() error, error) {
 	}
 	// An empty list read from its SDDL: ACLFromEntries(nil, nil) panics in x/sys, which reads the
 	// size of the null list SetEntriesInAcl answers for no entries.
-	sd, err := windows.SecurityDescriptorFromString("D:P")
+	sd, err := securityFromString("D:P")
 	if err != nil {
 		return nil, fmt.Errorf("an empty list: %w", err)
 	}
@@ -188,7 +188,7 @@ func listOf(path string) (list, error) {
 		return list{}, err
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := securityInfo(h, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return list{}, &fs.PathError{Op: "GetSecurityInfo", Path: path, Err: err}
 	}

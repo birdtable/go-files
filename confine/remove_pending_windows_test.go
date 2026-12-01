@@ -318,7 +318,7 @@ func TestOnWindowsRemoveAllRefusesAFolderStillHoldingALiveName(t *testing.T) {
 // dacl sets the list of path to the one sddl says, protected from the folder above's.
 func dacl(t *testing.T, path, sddl string) {
 	t.Helper()
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := securityFromString(sddl)
 	must(t, err)
 	list, _, err := sd.DACL()
 	must(t, err)

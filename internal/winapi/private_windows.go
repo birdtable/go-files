@@ -242,7 +242,7 @@ func list(refuse Listless, folder bool) (*windows.SECURITY_DESCRIPTOR, error) {
 	if folder {
 		inherit = "OICI"
 	}
-	return windows.SecurityDescriptorFromString("O:" + owner + "D:P(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";" + rights + ";;;" + me + ")")
+	return securityFromString("O:" + owner + "D:P(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";" + rights + ";;;" + me + ")")
 }
 
 // self is the account the calling thread acts as: the owner list gives what is made, and the one
@@ -263,7 +263,7 @@ func self() (*windows.SID, error) {
 // account as elsewhere, so a test reaches the answer for a file another account owns, which a
 // plain token cannot make.
 func Mine(h windows.Handle, elsewhereTest bool) (bool, error) {
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	sd, err := securityInfo(h, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
 		return false, err
 	}
@@ -291,7 +291,7 @@ func Mine(h windows.Handle, elsewhereTest bool) (bool, error) {
 //
 //nolint:gosec // G103: an entry's SID starts at SidStart, as the system lays it out
 func Narrow(h windows.Handle) (bool, error) {
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+	sd, err := securityInfo(h, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false, err
 	}
@@ -333,7 +333,7 @@ func Narrow(h windows.Handle) (bool, error) {
 //
 //nolint:gosec // G103: an entry's SID starts at SidStart, as the system lays it out
 func Private(h windows.Handle) (bool, error) {
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := securityInfo(h, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false, err
 	}

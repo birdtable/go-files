@@ -142,7 +142,7 @@ func facts(h windows.Handle, path string) (node, error) {
 	if err != nil {
 		return node{}, err
 	}
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := securityInfo(h, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return node{}, &fs.PathError{Op: "GetSecurityInfo", Path: path, Err: err}
 	}
