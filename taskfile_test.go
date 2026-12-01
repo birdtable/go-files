@@ -1055,7 +1055,10 @@ var hungLine = regexp.MustCompile(`^hatch budget: pre-push: hung: still running 
 // killed at 10 s, with no word of the CPU count; above it, from 10 to 40, said capped only at 40, and
 // killed at the multiple in seconds. The kill time is printed whole and the multiple rounded half
 // away from zero to one decimal (hatch v0.12.0, budget.hangWords), so the two are at most half a
-// tenth apart, that half included: killed at 36.65 s is 36.7 times.
+// tenth apart, that half included: killed at 36.65 s is 36.7 times. hatch truncates the kill time,
+// limit times the multiple, to a whole nanosecond (budget.hangAfter), up to 1e-9 s under it; a
+// half tenth of 1 s is whole nanoseconds, so that never takes it across one, and only float64's
+// error in the difference passes 0.05, by far less than the 1e-9 the bound allows.
 // TestHungMultipleReadsTheLineAsHatchRoundsIt holds it. It says what does not hold, or nothing.
 func hungMultiple(out []byte) string {
 	for l := range strings.Lines(string(out)) {
@@ -1075,7 +1078,7 @@ func hungMultiple(out []byte) string {
 			return fmt.Sprintf("%g times above the CPU count, and want 10 to 40", multiple)
 		case capped && multiple != 40:
 			return fmt.Sprintf("%g times, said to be capped, and want the cap at 40", multiple)
-		case math.Abs(at-multiple) > 0.05+1e-9: // half a tenth, and float64's error in it
+		case math.Abs(at-multiple) > 0.05+1e-9: // half a tenth, and float64's error in it; see above
 			return fmt.Sprintf("killed at %g s, and the line says %g times", at, multiple)
 		}
 		return ""
