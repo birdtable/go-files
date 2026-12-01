@@ -214,7 +214,7 @@ func intoKept(cur *os.Root, part, at string, made bool, kept *os.File, w walk) (
 		if err := listedAs(judged, at, w.kind); err != nil {
 			return nil, err
 		}
-		if err := fresh(judged, look, at, os.Geteuid()); err != nil {
+		if err := fresh(judged, look, at, os.Geteuid()); err != nil && kept == nil {
 			return nil, err
 		}
 		if err := folderMode(f, held, w.perm); err != nil {

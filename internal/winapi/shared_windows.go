@@ -37,8 +37,8 @@ func MakeFolderShared(open Open, path string, refuse Listless) (*os.File, error)
 	err := makeInherited(open, path, How{Access: windows.FILE_LIST_DIRECTORY | windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE,
 		Options: windows.FILE_DIRECTORY_FILE | windows.FILE_OPEN_FOR_BACKUP_INTENT, Attributes: windows.OBJ_CASE_INSENSITIVE}, &refuse,
 		func(h windows.Handle) error {
-			f = nil
-			return windows.CloseHandle(h)
+			f = os.NewFile(uintptr(h), path)
+			return nil
 		})
 	if err != nil {
 		if f != nil { // made, and the folder above's close failed
