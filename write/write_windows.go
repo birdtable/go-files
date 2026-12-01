@@ -267,7 +267,7 @@ func (s sysOptions) held(d *os.File, base string, cleared bool) (*os.File, error
 		return nil, nil
 	}
 	h, err := winapi.OpenAt(windows.Handle(d.Fd()), base, winapi.How{Access: windows.FILE_READ_DATA | windows.FILE_READ_ATTRIBUTES,
-		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
+		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
 	if err != nil {
 		return nil, missing(winapi.Dos(err))
 	}
