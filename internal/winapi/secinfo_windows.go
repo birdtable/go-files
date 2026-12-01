@@ -97,7 +97,7 @@ func ownCopy(sd *windows.SECURITY_DESCRIPTOR, failed error) (*windows.SECURITY_D
 	}
 	const word = int(unsafe.Sizeof(uintptr(0)))
 	words := make([]uintptr, (max(n, int(unsafe.Sizeof(windows.SECURITY_DESCRIPTOR{})))+word-1)/word)
-	copy(unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), max(n, 40)), unsafe.Slice((*byte)(unsafe.Pointer(sd)), max(n, 40))) // the break: x/sys' copy, at no fewer than 40 bytes
+	copy(unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), n), unsafe.Slice((*byte)(unsafe.Pointer(sd)), n))
 	return (*windows.SECURITY_DESCRIPTOR)(unsafe.Pointer(&words[0])), nil
 }
 
