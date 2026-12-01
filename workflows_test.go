@@ -73,13 +73,16 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 // TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing holds release-tier.yml to
 // its job: started by hand alone, with the full sha and the tag as required inputs, its run named by
 // both; one run of a sha at a time, never cancelled; the checkout is that sha, whole, with every
-// commit and tag and no credential kept, checked and said before the tier runs; Go with no Actions
-// cache, and every module through the public proxy; one job each on Linux, Windows and macOS, under
-// a timeout, runs go tool task release with the tag; nothing is published.
+// commit and tag and no credential kept, checked and said before the tier runs, and the run stopped
+// red when it is another; Go with no Actions cache, and every module through the public proxy; one
+// job each on Linux and Windows on amd64 and arm64, and on macOS on arm64, each to its end whatever
+// another does, under a 35-minute timeout, runs go tool task release with the tag; nothing is
+// published.
 //
 // What it costs when this fails: the release tier runs at a commit other than the one a run says it
 // proved, on fewer systems than a tag claims, from a cache or a proxy a user's build never sees, on
-// a push or a pull request, cut short by a later run, or it publishes a tag.
+// a push or a pull request, cut short by a later run, held for an hour and a half by a hung job,
+// or it publishes a tag.
 func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "release-tier.yml")
@@ -89,14 +92,16 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 		{"takes the tag as a required input", `(?m)^      version:\n(?:        .*\n)*?        required: true\n`},
 		{"names its run by the tag and the sha", `(?m)^run-name: release-tier \$\{\{ inputs\.version \}\} at \$\{\{ inputs\.sha \}\}$`},
 		{"is one run of a sha at a time, never cancelled", `(?m)^concurrency:\n  group: release-tier-\$\{\{ inputs\.sha \}\}\n  cancel-in-progress: false\n`},
-		{"runs on Linux, Windows and macOS", `(?m)^        os: \[ubuntu-latest, windows-latest, macos-latest\]$`},
-		{"has a job timeout", `(?m)^    timeout-minutes: [1-9][0-9]*$`},
+		{"runs on Linux and Windows on amd64 and arm64, and on macOS", `(?m)^        os: \[ubuntu-latest, windows-latest, ubuntu-24\.04-arm, windows-11-arm, macos-latest\]$`},
+		{"runs every job to its end whatever another job does", `(?m)^      fail-fast: false$`},
+		{"has a job timeout of 35 minutes", `(?m)^    timeout-minutes: 35$`},
 		{"fetches modules through the public proxy alone", `(?m)^      GOPROXY: https://proxy\.golang\.org$`},
 		{"checks out the sha asked for", `(?m)^          ref: \$\{\{ inputs\.sha \}\}$`},
 		{"keeps no credential in the checkout", `(?m)^          persist-credentials: false$`},
 		{"checks out every commit and tag", `(?m)^          fetch-depth: 0$`},
 		{"keeps nothing in the Actions cache", `(?m)^          cache: false$`},
 		{"checks the checkout is that sha", `(?m)^          if \[ "\$head" != "\$SHA" \]; then$`},
+		{"stops the run when the checkout is not that sha", `(?m)^          if \[ "\$head" != "\$SHA" \]; then\n            echo "the checkout is \$head, and the run was asked for \$SHA: give the full sha"\n            exit 1\n          fi$`},
 		{"says the sha it runs at", `(?m)^          echo "the release tier runs at \$head"$`},
 		{"runs the release tier through go-task with the tag", `(?m)^        run: go tool -modfile=tools/task\.mod task release VERSION="\$VERSION"$`},
 	} {
@@ -107,6 +112,45 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 	for _, bad := range []string{"push:", "pull_request", "schedule:", "workflow_run", "gh release", "git push", "git tag", "gh api", "upload-artifact", "continue-on-error", "cancel-in-progress: true", "GOPRIVATE", "GONOSUMDB", "GOFLAGS: -insecure"} {
 		if strings.Contains(text, bad) {
 			t.Errorf("release-tier.yml names %q: it starts on more than a hand, publishes, or fetches past the proxy", bad)
+		}
+	}
+}
+
+// TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan holds test.yml's matrix: a pull
+// request runs on Linux and Windows on amd64 and arm64, and a push to main, a v tag and a run by
+// hand on those and on macOS, every job to its end whatever another job does. Its go test step
+// drops -race on Windows on any architecture but amd64, where Go has no race detector, and where
+// cgo finds no C compiler, and says why in the counts line; everywhere else it races.
+//
+// What it costs when this fails: the README calls a system tested that no job tests, one red job
+// cancels the others and hides what they would have shown, windows-11-arm goes red at every run on
+// a -race go test refuses, or a run without the race detector says nothing of it.
+func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "test.yml")
+	matrix := regexp.MustCompile(`(?m)^        os: \$\{\{ github\.event_name == 'pull_request' && fromJSON\('(\[[^\]]*\])'\) \|\| fromJSON\('(\[[^\]]*\])'\) \}\}$`).FindStringSubmatch(text)
+	if matrix == nil {
+		t.Fatal("test.yml: no os matrix of a pull request's runners and every other run's")
+	}
+	for _, m := range []struct{ when, got, want string }{
+		{"a pull request", matrix[1], `["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]`},
+		{"a push, a tag or a run by hand", matrix[2], `["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]`},
+	} {
+		if m.got != m.want {
+			t.Errorf("test.yml: %s runs on %s, and wants %s", m.when, m.got, m.want)
+		}
+	}
+	for _, want := range []struct{ what, re string }{
+		{"runs every job to its end whatever another job does", `(?m)^      fail-fast: false$`},
+		{"races by default", `(?m)^          race=-race$`},
+		{"drops -race on Windows on any architecture but amd64, and says why", `(?m)^          if \[ "\$RUNNER_OS" = Windows \] && \[ "\$\(go env GOARCH \| tr -d '\\r'\)" != amd64 \]; then\n            race="off: go has no race detector for windows/\$\(go env GOARCH \| tr -d '\\r'\)"$`},
+		{"drops -race where cgo finds no C compiler, and says why", `(?m)^          elif \[ "\$\(go env CGO_ENABLED \| tr -d '\\r'\)" != 1 \]; then\n            race="off: go finds no C compiler for cgo here"$`},
+		{"hands the counts line what it ran with", `(?m)^          echo "GO_TEST_RACE=\$race" >> "\$GITHUB_ENV"\n          if \[ "\$race" != -race \]; then race=; fi\n`},
+		{"runs go test with that race flag, as many times as a run by hand asks", `(?m)^          go test -json \$race -shuffle=on -count="\$TEST_REPEAT" "\$\{only\[@\]\}" \./\.\.\. > "\$RUNNER_TEMP/go-test\.json"$`},
+		{"says it in the counts line", `\(race \$GO_TEST_RACE\)`},
+	} {
+		if !regexp.MustCompile(want.re).MatchString(text) {
+			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
 		}
 	}
 }

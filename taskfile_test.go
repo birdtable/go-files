@@ -16,6 +16,7 @@ import (
 	"os/exec" //nolint:depguard // cli.process.1: the test runs the secrets task, and git to lay out its trees, as a person runs them; the module has no runner
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -174,6 +175,44 @@ func TestVetAndBuildFailWhereOneSystemFails(t *testing.T) {
 				t.Fatalf("task %s with a fault in planted/%s: %v, and want it to fail naming the file:\n%s", c.member, c.file, err, out)
 			}
 		})
+	}
+}
+
+// tidy tidies each tool's modfile over the tree but tools/hatch.mod, which names a module of its
+// own and is tidied alone, as the go.mod of an empty folder. task's shell joins a glob's matches
+// with the system's separator, so on Windows the loop sees tools\hatch.mod, and its skip must know
+// that spelling too. The planted hatch.mod requires a module, and no proxy is asked for it, so any
+// tidy of it fails: the loop passes it by, and the tidy alone is the one that fails, with its line.
+//
+// What it costs when this fails: on Windows the loop tidies hatch.mod over the tree, which
+// resolves the tree's own packages from the published go-files, and the release tier is red there
+// for a modfile that is tidy (go-files' first release-tier run, at 246bccce, windows-latest).
+func TestTidyLeavesHatchsModfileToItsTidyAloneOnEverySystem(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "tools"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyFile("Taskfile.yml", filepath.Join(dir, "Taskfile.yml")); err != nil {
+		t.Fatalf("copying Taskfile.yml: %v", err)
+	}
+	for name, body := range map[string]string{
+		"go.mod":                            "module planted\n\ngo 1.27.4\n",
+		"doc.go":                            "// Package planted is a module tidy reads.\npackage planted\n",
+		filepath.Join("tools", "hatch.mod"): "module planted/tools\n\ngo 1.27.4\n\nrequire example.invalid/held v1.0.0\n",
+		filepath.Join("tools", "hatch.sum"): "",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := taskCmd(t, "tidy")
+	cmd.Dir = dir
+	isolate(cmd)
+	cmd.Env = append(cmd.Env, "GOPROXY=off", "GOFLAGS=", "GOWORK=off")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !bytes.Contains(out, []byte("tidy: tools/hatch.mod, tidied alone, is not tidy")) {
+		t.Fatalf("task tidy with a hatch.mod no tidy passes: %v, and want it red at the tidy alone, the loop having passed it by:\n%s", err, out)
 	}
 }
 
@@ -1047,7 +1086,13 @@ func hungMultiple(out []byte) string {
 // red, with hatch's words for why. The test member rests each red on its own word in --red-when
 // (any-skipped, failed, none-ran), and a word left out never makes a run red (hatch's usage), so
 // each has its row. A skip on one system is a test
-// that system never ran, so no tier passes with one.
+// that system never ran, so no tier passes with one. On a red the member keeps go test's JSON in
+// build/ and internal/cmd/testred, planted beside the tests, names from it the test that failed,
+// with its output; on a green it keeps nothing.
+//
+// What it costs when this fails: a tier passes with a test a system never ran; or a red run names
+// no test, as windows-latest's did in go-files' run 46584294988, and is read again on a rerun; or
+// build/ fills with the stream of every green run.
 func TestATestSkippedIsRed(t *testing.T) {
 	t.Parallel()
 	taskfile, err := os.ReadFile("Taskfile.yml")
@@ -1061,15 +1106,19 @@ func TestATestSkippedIsRed(t *testing.T) {
 		tests map[string]string // the module's test files, by name
 		green bool
 		line  string // hatch's verdict line, as a regular expression
+		named string // what testred names on a red, as a regular expression over the output
 	}{
 		{"one passing test is green", map[string]string{"passes_test.go": passes}, true,
-			`^hatch tests: 1 passed, 0 failed, 0 skipped: green$`},
+			`^hatch tests: 1 passed, 0 failed, 0 skipped: green$`, ``},
 		{"a test skipped is red", map[string]string{"passes_test.go": passes, "skips_test.go": head + "func TestSkips(t *testing.T) { t.Skip(\"planted\") }\n"}, false,
-			`^hatch tests: 1 passed, 0 failed, 1 skipped: red, 1 skipped: example\.com/planted\.TestSkips$`},
-		{"a test that fails is red", map[string]string{"passes_test.go": passes, "fails_test.go": head + "func TestFails(t *testing.T) { t.Fatal(\"planted\") }\n"}, false,
-			`^hatch tests: 1 passed, 1 failed, 0 skipped: red, tests failed$`},
+			`^hatch tests: 1 passed, 0 failed, 1 skipped: red, 1 skipped: example\.com/planted\.TestSkips$`,
+			`(?m)^testred: the stream names no failed test`},
+		{"a test that fails is red", map[string]string{"passes_test.go": passes, "fails_test.go": head + "func TestFails(t *testing.T) { t.Fatal(\"the fuser is cold\") }\n"}, false,
+			`^hatch tests: 1 passed, 1 failed, 0 skipped: red, tests failed$`,
+			`(?m)^testred: FAIL example\.com/planted TestFails\r?\n(?:    .*\r?\n)*?    .*fails_test\.go:\d+: the fuser is cold\r?$`},
 		{"a module with no test is red", map[string]string{"planted.go": "package planted\n"}, false,
-			`^hatch tests: 0 passed, 0 failed, 0 skipped: red, no tests ran$`},
+			`^hatch tests: 0 passed, 0 failed, 0 skipped: red, no tests ran$`,
+			`(?m)^testred: the stream names no failed test`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -1084,10 +1133,13 @@ func TestATestSkippedIsRed(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := os.Mkdir(filepath.Join(dir, "tools"), 0o750); err != nil {
-				t.Fatal(err)
+			reader := filepath.Join("internal", "cmd", "testred")
+			for _, d := range []string{"tools", reader} {
+				if err := os.MkdirAll(filepath.Join(dir, d), 0o750); err != nil {
+					t.Fatal(err)
+				}
 			}
-			for _, p := range []string{filepath.Join("tools", "hatch.mod"), filepath.Join("tools", "hatch.sum")} {
+			for _, p := range []string{filepath.Join("tools", "hatch.mod"), filepath.Join("tools", "hatch.sum"), filepath.Join(reader, "main.go"), filepath.Join(reader, "run.go")} {
 				if err := copyFile(p, filepath.Join(dir, p)); err != nil {
 					t.Fatalf("copying %s: %v", p, err)
 				}
@@ -1103,6 +1155,15 @@ func TestATestSkippedIsRed(t *testing.T) {
 				t.Fatalf("task test passed, and want it red:\n%s", out)
 			case !saysLine(out, regexp.MustCompile(c.line)):
 				t.Fatalf("task test said no verdict matching %s:\n%s", c.line, out)
+			case c.named != "" && !regexp.MustCompile(c.named).Match(out):
+				t.Fatalf("task test's red names nothing matching %s:\n%s", c.named, out)
+			}
+			kept, err := filepath.Glob(filepath.Join(dir, "build", "test-*.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]int{true: 0, false: 1}[c.green]; len(kept) != want {
+				t.Fatalf("task test keeps %d streams in build/, and want %d:\n%s", len(kept), want, out)
 			}
 		})
 	}
@@ -1825,49 +1886,193 @@ func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing
 	}
 }
 
+// TestEachTiersTestRunHasItsOwnLimits reads the test member's cmds in Taskfile.yml, and each tier's
+// run of hatch tests as go-task would run it (--dry runs nothing). Each cmd runs where its if: on
+// TEST_CACHE holds, one at used and one at any other value, each with a timeout:. Pre-push, at
+// used, runs hatch tests once, with go test's -timeout at 9m, hatch's --timeout at 9m30s and its
+// cmd's timeout: at 10m; release runs it once with 18m, 18m30s and 20m. In each, go test's limit is
+// under hatch's and hatch's under the cmd's, so a hang is reported by go test, with every
+// goroutine's stack, before either kills the run.
+//
+// What it costs when this fails: a release-tier run on a hosted runner is killed at pre-push's
+// limit with nothing hung, as windows-latest's was in go-files' run 46584294988, and a tag waits on
+// a rerun; or a push waits 20 minutes on a hang; or hatch kills a hung run before go test names
+// the test.
+func TestEachTiersTestRunHasItsOwnLimits(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	when := regexp.MustCompile(`\n\s+if: '\[ "\{\{\.TEST_CACHE\}\}" (=|!=) used \]'\n`)
+	timeout := regexp.MustCompile(`\n\s+timeout: (\S+)\n?`)
+	limit := map[bool]string{} // each cmd's timeout:, by whether it runs at TEST_CACHE used
+	for item := range strings.SplitSeq(taskBlock(t, file, "test"), "\n      - ") {
+		if !strings.HasPrefix(item, "cmd:") {
+			continue
+		}
+		w, m := when.FindStringSubmatch(item), timeout.FindStringSubmatch(item)
+		if w == nil || m == nil {
+			t.Fatalf("the test member has a cmd with no if: on TEST_CACHE or no timeout:, and want both on each:\n%s", item)
+		}
+		if _, twice := limit[w[1] == "="]; twice {
+			t.Fatalf("the test member has two cmds whose if: is %q used, and want one:\n%s", w[1], item)
+		}
+		limit[w[1] == "="] = m[1]
+	}
+	if len(limit) != 2 {
+		t.Fatalf("the test member's cmds have the timeouts %v, and want one cmd at TEST_CACHE used and one at any other", limit)
+	}
+	hatchLimit := regexp.MustCompile(`hatch tests --timeout (\S+) `)
+	goLimit := regexp.MustCompile(` -timeout=(\S+) `)
+	for _, c := range []struct {
+		tier        string
+		used        bool
+		goT, hatchT string
+		cmdT        string
+	}{
+		{"pre-push", true, "9m", "9m30s", "10m"},
+		{"release", false, "18m", "18m30s", "20m"},
+	} {
+		t.Run(c.tier, func(t *testing.T) {
+			t.Parallel()
+			cmd := taskCmd(t, "--dry", dryTier(c.tier), "VERSION=v0.0.1")
+			isolate(cmd)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("task --dry %s: %v\n%s", c.tier, err, out)
+			}
+			var runs []string
+			for line := range strings.Lines(string(out)) {
+				if strings.Contains(line, "hatch tests --timeout") {
+					runs = append(runs, line)
+				}
+			}
+			if len(runs) != 1 {
+				t.Fatalf("task --dry %s runs hatch tests %d times, and want once, by the one cmd whose if: holds:\n%s", c.tier, len(runs), out)
+			}
+			h, g := hatchLimit.FindStringSubmatch(runs[0]), goLimit.FindStringSubmatch(runs[0])
+			if h == nil || g == nil {
+				t.Fatalf("task --dry %s runs hatch tests with no --timeout or no -timeout= the test reads:\n%s", c.tier, runs[0])
+			}
+			got := [3]string{g[1], h[1], limit[c.used]}
+			if want := [3]string{c.goT, c.hatchT, c.cmdT}; got != want {
+				t.Errorf("%s's test run has go test's -timeout %s, hatch's --timeout %s and its cmd's timeout: %s, and want %s, %s and %s, each under the next", c.tier, got[0], got[1], got[2], want[0], want[1], want[2])
+			}
+		})
+	}
+}
+
+// TestTheTestsRaceWhereGoHasARaceDetector holds the test member's race flag, in pre-push and in
+// release, to Go's own answer, from go-task's dry run, which runs nothing: for a system with a race
+// detector, linux/amd64, the run has -race and does not say it runs without; for one with none,
+// windows/arm64, the run has no -race and says it runs without, and why; and go list failing for
+// any other reason, a bad GOFLAGS here, stops the task with what go said, never dropping -race.
+// That run is for linux/amd64, which has a race detector: for a system with none, go list says so
+// before it reads GOFLAGS.
+//
+// What it costs when this fails: release goes red at every run on windows-11-arm, where go test
+// refuses -race, and every release-tier run with it; a run without the race detector says nothing
+// of it; or a broken toolchain drops the race detector on a system that has one.
+func TestTheTestsRaceWhereGoHasARaceDetector(t *testing.T) {
+	t.Parallel()
+	const without = `without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says`
+	for _, c := range []struct {
+		goos, goarch string
+		race         bool
+	}{
+		{"linux", "amd64", true},
+		{"windows", "arm64", false},
+	} {
+		for _, tier := range []string{"pre-push", "release"} {
+			t.Run(c.goos+"/"+c.goarch+" "+tier, func(t *testing.T) {
+				t.Parallel()
+				cmd := taskCmd(t, "--dry", dryTier(tier), "VERSION=v0.0.1")
+				isolate(cmd)
+				cmd.Env = append(cmd.Env, "GOOS="+c.goos, "GOARCH="+c.goarch)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("task --dry %s: %v\n%s", tier, err, out)
+				}
+				var runs []string
+				for line := range strings.Lines(string(out)) {
+					if strings.Contains(line, "hatch tests --timeout") {
+						runs = append(runs, line)
+					}
+				}
+				if len(runs) != 1 {
+					t.Fatalf("task --dry %s runs hatch tests %d times, and want once:\n%s", tier, len(runs), out)
+				}
+				if has := slices.Contains(strings.Fields(runs[0]), "-race"); has != c.race {
+					t.Errorf("%s's hatch tests runs with -race: %v, and want %v: %s", tier, has, c.race, runs[0])
+				}
+				if n, want := strings.Count(string(out), without), map[bool]int{true: 0, false: 1}[c.race]; n != want {
+					t.Errorf("%s says %q %d times, and want %d:\n%s", tier, without, n, want, out)
+				}
+			})
+		}
+	}
+	t.Run("GOFLAGS=-mod=bogus", func(t *testing.T) {
+		t.Parallel()
+		cmd := taskCmd(t, "--dry", "test")
+		isolate(cmd)
+		cmd.Env = append(cmd.Env, "GOOS=linux", "GOARCH=amd64", "GOFLAGS=-mod=bogus")
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "-mod=bogus") {
+			t.Errorf("task --dry test with go list failing: %v, and did not stop with go's line:\n%s", err, out)
+		}
+	})
+}
+
 // TestOnlyThePushTierUsesTheTestCache reads each tier's commands as go-task would run them (--dry
 // runs nothing), with TEST_CACHE=used in the environment as a caller could set it. Pre-push runs the
 // tests with go test's cache, so in their written order and with no -count=1; release runs every
 // test, in a random order. Each tier, made to run every member, runs govulncheck: pre-push when
-// go.mod or go.sum changed, release always.
+// go.mod or go.sum changed, release always. It reads both for linux/amd64, which has a race
+// detector, and for windows/arm64, which has none, so finds the test run by hatch's own line and not
+// by -race, and wants it once.
 //
 // What it costs when this fails: release reports a package from the cache, or in one order, and a
-// tag ships a test that passes only once or only in the order it was written; or a tier drops the
-// vulnerability check.
+// tag ships a test that passes only once or only in the order it was written; a tier drops the
+// vulnerability check; or the test goes red on windows-11-arm for a run it cannot find.
 func TestOnlyThePushTierUsesTheTestCache(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		tier   string
-		cached bool
-	}{
-		{"pre-push", true},
-		{"release", false},
-	} {
-		t.Run(c.tier, func(t *testing.T) {
-			t.Parallel()
-			cmd := taskCmd(t, "--dry", "--force", dryTier(c.tier), "VERSION=v0.0.1")
-			isolate(cmd)
-			cmd.Env = append(cmd.Env, "TEST_CACHE=used")
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("task --dry --force %s: %v\n%s", c.tier, err, out)
-			}
-			var run string
-			for line := range strings.Lines(string(out)) {
-				if strings.Contains(line, "hatch tests ") && strings.Contains(line, " -race") {
-					run = line
+	for _, system := range []string{"linux/amd64", "windows/arm64"} {
+		goos, goarch, _ := strings.Cut(system, "/")
+		for _, c := range []struct {
+			tier   string
+			cached bool
+		}{
+			{"pre-push", true},
+			{"release", false},
+		} {
+			t.Run(system+" "+c.tier, func(t *testing.T) {
+				t.Parallel()
+				cmd := taskCmd(t, "--dry", "--force", dryTier(c.tier), "VERSION=v0.0.1")
+				isolate(cmd)
+				cmd.Env = append(cmd.Env, "TEST_CACHE=used", "GOOS="+goos, "GOARCH="+goarch)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("task --dry --force %s: %v\n%s", c.tier, err, out)
 				}
-			}
-			if run == "" {
-				t.Fatalf("task --dry --force %s names no test run, and want its test member's commands:\n%s", c.tier, out)
-			}
-			if got := !strings.Contains(run, "-count=1") && !strings.Contains(run, "-shuffle"); got != c.cached {
-				t.Fatalf("task --dry --force %s: the tests run cached: %v, and want %v:\n%s", c.tier, got, c.cached, run)
-			}
-			if !bytes.Contains(out, []byte("govulncheck ./...")) {
-				t.Fatalf("task --dry --force %s does not run govulncheck:\n%s", c.tier, out)
-			}
-		})
+				var runs []string
+				for line := range strings.Lines(string(out)) {
+					if strings.Contains(line, "hatch tests --timeout") {
+						runs = append(runs, line)
+					}
+				}
+				if len(runs) != 1 {
+					t.Fatalf("task --dry --force %s names %d test runs, and want its test member's one:\n%s", c.tier, len(runs), out)
+				}
+				if got := !strings.Contains(runs[0], "-count=1") && !strings.Contains(runs[0], "-shuffle"); got != c.cached {
+					t.Fatalf("task --dry --force %s: the tests run cached: %v, and want %v:\n%s", c.tier, got, c.cached, runs[0])
+				}
+				if !bytes.Contains(out, []byte("govulncheck ./...")) {
+					t.Fatalf("task --dry --force %s does not run govulncheck:\n%s", c.tier, out)
+				}
+			})
+		}
 	}
 }
 
