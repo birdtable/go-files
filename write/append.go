@@ -84,7 +84,10 @@ func KeepAside(n int) LogOption { return func(o *options) { o.older, o.olderSet 
 // refused with ctx's error, found by errors.Is, and the line goes nowhere. Append always tries the
 // hold once, so a ctx already ended still writes to a log no other process holds. lock.Take or
 // lock.Wait on the log keeps Append out on Unix, where both lock the whole file, and not on
-// Windows, where Append locks a byte past the log's end and lock its first byte. On Windows a name whose last part ends in a dot or
+// Windows, where Append locks a byte past the log's end and lock its first byte. There, with
+// lock's hold on an empty or one-byte log, Append's write or read is of that first byte, and is
+// refused at once with ERROR_LOCK_VIOLATION, found by errors.Is, neither let in nor kept waiting:
+// the line goes nowhere. On Windows a name whose last part ends in a dot or
 // a space is refused before anything is opened, with an error matching fs.ErrInvalid, as the
 // system strips the end and would reach another log. On Windows a move that another process holds back
 // is tried again for about 635 ms, as File's rename is: the window is a fact of the system, not
