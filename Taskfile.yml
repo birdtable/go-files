@@ -3,12 +3,15 @@
 # and built by go tool on first use, so nothing is installed on the machine.
 #
 # A tier is a task whose members run together (deps:), each member with a timeout: on its cmds
-# line. A member waits only for one it needs; none of these needs another, so none waits. pre-push
-# is the leak tier: hatch leak alone, which reads what a push sends out and tests nothing;
-# the tests, lint and the rest run in CI on the pull request. pre-commit and release start and end
-# with gate/budget.sh, which has hatch budget hold their elapsed seconds to their budgets in
-# gate/budgets.yaml. hatch is pinned in tools/hatch.mod and called through go tool, as test calls
-# hatch tests.
+# line. A timeout guards a hang and not speed: a release member that builds a tool, builds for a
+# system or downloads modules gets 10 minutes or more, as does release's start step, which builds
+# hatch, since a cold CI runner builds each tool and fetches the module graph from nothing. The
+# budgets in gate/budgets.yaml judge speed. A member waits only for one it needs; none of these
+# needs another, so none waits. pre-push is the leak tier: hatch leak alone, which reads what a
+# push sends out and tests nothing; the tests, lint and the rest run in CI on the pull request.
+# pre-commit and release start and end with gate/budget.sh, which has hatch budget hold their
+# elapsed seconds to their budgets in gate/budgets.yaml. hatch is pinned in tools/hatch.mod and
+# called through go tool, as test calls hatch tests.
 #
 # A member that reads only the tree skips when its inputs are what they were at its last pass:
 # fmt, vet, build, lint, size, tidy and licenses, and vuln, whose inputs are the module
@@ -77,7 +80,7 @@ tasks:
     cmds:
       - cmd: tier=release; step=start; . ./gate/budget.sh
         silent: true
-        timeout: 1m
+        timeout: 10m
       - cmd: rm -rf .task/pass
       - task: release-members
       - cmd: tier=release; step=end; . ./gate/budget.sh
@@ -165,7 +168,7 @@ tasks:
           bad=0
           for p in $pids; do wait "$p" || bad=1; done
           exit $bad
-        timeout: 5m
+        timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/vet-{{.GOVERSION}}
 
   consumer:
@@ -201,7 +204,7 @@ tasks:
           bad=0
           for p in $pids; do wait "$p" || bad=1; done
           exit $bad
-        timeout: 5m
+        timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/build-{{.GOVERSION}}
 
   lint-here:
@@ -357,7 +360,17 @@ tasks:
       - mkdir -p .task/pass && touch .task/pass/lint-{{.GOVERSION}}
 
   test:
-    desc: every test, with the race detector, in a random order, never from go test's cache; a skip fails, on every system
+    desc: every test, with the race detector where Go has one, in a random order, never from go test's cache; a skip fails, on every system
+    vars:
+      # RACE is -race where Go has a race detector for the system go builds for, and empty where
+      # it has none (windows/arm64, on the windows-11-arm runner), which the run then says: go list
+      # -race says which. Any other failure of go list stops the task with what it said, so a
+      # broken toolchain never drops the race detector. TestTheTestsRaceWhereGoHasARaceDetector
+      # holds it.
+      RACE:
+        sh: |
+          if out="$(CGO_ENABLED=1 go list -race -f ok runtime 2>&1)"; then echo -race; exit 0; fi
+          case "$out" in *"-race is not supported on "*) ;; *) echo "$out" >&2; exit 1;; esac
     cmds:
       # hatch tests runs go test -json and judges the counts: a failure, no test run, or any
       # test skipped is red, the skipped named. It holds the stream, prints it on a red and drops it
@@ -375,10 +388,34 @@ tasks:
       # over it, and a tier's members run under the global env's CGO_ENABLED=0. macOS's race
       # detector needs no cgo.
       # TestTheTestMemberRunsWithCgoWhateverItInherits holds it.
+      #
+      # The run's limits: every test again with -race and no cache, which a hosted Windows runner
+      # took over 9m30s to do (go-files' run 46584294988), so go test's -timeout is 18m, hatch's
+      # 18m30s and the member's 20m. Each limit stays under the next, so go test still reports a
+      # hang first. TestTheTestRunHasItsLimits holds the three.
+      #
+      # hatch prints go test's JSON stream on a red, and its verdict line last, so the script keeps
+      # what hatch prints in build/. On a green it prints it, the verdict and any skipped test, and
+      # removes it. On a red it keeps it, and internal/cmd/testred reads it for each failed test and
+      # each test that started and never ended, as at a timeout, each with its output; then the
+      # verdict, and where the stream is kept. TestATestSkippedIsRed holds the red's names.
       - cmd: |
           export CGO_ENABLED=1
-          go tool -modfile=tools/hatch.mod hatch tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red -race -shuffle=on -count=1 -timeout=9m ./...
-        timeout: 10m
+          mkdir -p "{{toSlash .ROOT_DIR}}/build"
+          run="{{toSlash .ROOT_DIR}}/build/test-$$.json"
+          code=0
+          {{if not .RACE}}echo "test: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
+          go tool -modfile=tools/hatch.mod hatch tests --timeout 18m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -shuffle=on -count=1 -timeout=18m ./... >"$run" || code=$?
+          if [ "$code" -eq 0 ]; then
+            cat "$run"
+            rm -f "$run"
+            exit 0
+          fi
+          CGO_ENABLED=0 go run ./internal/cmd/testred "$run" || echo "test: internal/cmd/testred could not read $run" >&2
+          tail -n 1 "$run"
+          echo "test: hatch tests exited $code; go test's json and hatch's verdict are kept in $run" >&2
+          exit "$code"
+        timeout: 20m
 
   unread:
     desc: "no file anywhere in the tree, testdata included, that the go command builds and lint does not read: assembly, C, C++, Objective-C, Fortran and SWIG, .syso, a Go file importing C, a Go file that by its name and build constraint no lint run reads on amd64 or on arm64 (for no system of lint's loop, or only with race or cgo), and any link; one passes every row of the register unread"
@@ -386,7 +423,7 @@ tasks:
       # It never skips: a planted file is no input a sources: list of Go files would see. It reads
       # the systems from lint's own loop below, the one line of its form in this file.
       - cmd: go run ./internal/cmd/measure unread
-        timeout: 2m
+        timeout: 10m
 
   # api holds the exported surface with apidiff. gate/api.sh says
   # what it holds. It runs in the release tier and in CI, which a pull request's run on each system
@@ -397,16 +434,16 @@ tasks:
     desc: fail unless apidiff finds darwin, linux and windows alike but for api/systems.txt, the breaks since the last tag are api/breaks/<tag>.txt, and go doc finds each name api/marks.txt marks
     cmds:
       - cmd: . ./gate/api.sh
-        timeout: 2m
+        timeout: 10m
 
   size:
-    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 16,258, or treesum's of 548
+    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 17,109, or treesum's of 548
     sources: ["**/*.go", Taskfile.yml]
     generates: [".task/pass/size-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/size-{{.GOVERSION}}
       - cmd: go run ./internal/cmd/measure size
-        timeout: 2m
+        timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/size-{{.GOVERSION}}
 
   tidy:
@@ -415,13 +452,15 @@ tasks:
     generates: [".task/pass/tidy-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/tidy-{{.GOVERSION}}
+      # task's shell joins a glob's matches with the system's separator, so on Windows the loop
+      # sees tools\hatch.mod, and the skip knows it by both spellings.
       - cmd: |
           go mod tidy -diff || exit 1
           for mod in tools/*.mod; do
-            [ "$mod" = tools/hatch.mod ] && continue
+            case "$mod" in tools/hatch.mod | 'tools\hatch.mod') continue ;; esac
             go mod tidy -modfile="$mod" -diff || exit 1
           done
-        timeout: 2m
+        timeout: 10m
       # tools/hatch.mod names a module of its own, which requires the published go-files. Tidied over
       # the tree, it must resolve each package the tree imports from that release, so a package the
       # tree adds is red until a release holds it. It is tidied alone, as the go.mod of an empty
@@ -431,7 +470,7 @@ tasks:
           trap 'rm -rf "$work"' EXIT
           cp tools/hatch.mod "$work/go.mod" && cp tools/hatch.sum "$work/go.sum" || exit 1
           go -C "$work" mod tidy -diff || { echo "tidy: tools/hatch.mod, tidied alone, is not tidy" >&2; exit 1; }
-        timeout: 2m
+        timeout: 10m
       # go.mod requires testkit for the tests, and nothing it requires, however far
       # down, is go-proc, out of which testkit was moved. depguard's code rows refuse testkit to
       # every package's code.
@@ -440,14 +479,14 @@ tasks:
           case "$graph" in *" github.com/birdtable/go-testkit@"*) ;; *) echo "tidy: go mod graph names no requirement of github.com/birdtable/go-testkit, which the tests import" >&2; exit 1 ;; esac
           case "$graph" in *github.com/birdtable/go-proc*) echo "tidy: go mod graph names go-proc:" >&2; echo "$graph" | grep go-proc >&2; exit 1 ;; esac
           exit 0
-        timeout: 2m
+        timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/tidy-{{.GOVERSION}}
 
   verify:
     desc: the module graph's downloads are what go.sum pins
     cmds:
       - cmd: go mod verify
-        timeout: 2m
+        timeout: 10m
 
   # gitleaks git passes, having scanned 0 commits, where git reads no history:
   # a tree taken from a tarball, or a .git it may not read. So secrets asks git
@@ -507,8 +546,8 @@ tasks:
   changelog:
     desc: "CHANGELOG.md is what changie merge writes, and the version has its notes: .changes/<version>.md, or what changie batch would make of the unreleased entries. The version is VERSION, or the tag the checkout is on."
     # VERSION reaches the script as a variable, never as text pasted into it, so no value is shell.
-    # The release workflow checks out the tag and runs the
-    # tier with no VERSION, so the tag the checkout is on stands for it.
+    # The release-tier workflow runs the tier with VERSION its version input; a run with no
+    # VERSION takes the tag the checkout is on.
     env:
       VERSION: "{{.VERSION}}"
     cmds:
@@ -539,7 +578,7 @@ tasks:
           - "*) echo "the notes changie batch $v would make:"; echo "$notes" ;;
             *) echo "changie batch $v would make notes of no entry"; exit 1 ;;
           esac
-        timeout: 2m
+        timeout: 10m
 
   hooks:
     desc: run the committed hooks folder's pre-push at each push, once per clone

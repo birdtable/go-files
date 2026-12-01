@@ -64,6 +64,9 @@ func TestAPipeBelowTheRootIsRefusedAtTheLockAndReadAsTornAtTheNote(t *testing.T)
 	if l, err := TakeIn(root, "pipe.lock", ""); l != nil || !errors.Is(err, errNotPlain) {
 		t.Errorf("TakeIn of a pipe: %v, %v, and want errNotPlain", l, err)
 	}
+	if h, held, err := ProbeIn(root, "pipe.lock", ""); held || h != (Held{}) || !errors.Is(err, errNotPlain) {
+		t.Errorf("ProbeIn of a pipe: %#v, %v, %v, and want errNotPlain", h, held, err)
+	}
 	takeIn(t, root, "app.lock")
 	note := filepath.Join(dir, "app.lock.holder")
 	if err := syscall.Mkfifo(note, 0o600); err != nil {

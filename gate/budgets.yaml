@@ -11,7 +11,9 @@
 #
 # The release tier run on Linux or Windows amd64 outside a hosted runner (GITHUB_ACTIONS unset) has its own budget,
 # release-session-budget. On any other kind of host no budget applies, and the time is printed.
-# A hosted runner (GITHUB_ACTIONS set) has no budget: its run is held by the 20-minute timeout of its job.
+# A hosted runner (GITHUB_ACTIONS set) has no budget on any kind of host, the one the host line names
+# included (macos-latest is Darwin-arm64): gate/budget.sh reads GITHUB_ACTIONS before it matches the
+# host, and the run is held by the timeout-minutes of its job in .github/workflows/release-tier.yml.
 # hatch budget reads a budget from the row `<id>-budget: <seconds>`, whole seconds, its expression
 # given by gate/budget.sh, and
 # gate/budget.sh reads the host line with awk, so the shape is narrow: a comment line, or a key, a

@@ -1,10 +1,11 @@
 # Runs the tests and every check a push ran before it became the leak tier, for every pull request,
-# every push to main, every v* tag, and by hand. go test, with the race detector, runs on Linux,
-# macOS and Windows, and is the one job on macOS: macOS runners are few at once and shared across
-# the organization. Every other check (tidy, lint, the API check, the vulnerability check, vet,
-# fmt, unread, build, size and the two gitleaks members) runs once, on Linux, and the ones that
-# read code for a system take each system's GOOS (lint, vet, build and the vulnerability check), so
-# no darwin or windows path goes unread. A pull request lands on this run green, with no run of the
+# every push to main, every v* tag, and by hand, on one matrix for each. go test, with the race
+# detector where Go has one, runs on Linux and Windows, each on amd64 and arm64, and on macOS, and
+# is the one job on macOS: macOS runners are few at once and shared across the organization. Every
+# other check (tidy, lint, the API check, the vulnerability check, vet, fmt, unread, build, size
+# and the two gitleaks members) runs once, on Linux, and the ones that read code for a system take
+# each system's GOOS (lint, vet, build and the vulnerability check), so no darwin or windows path
+# goes unread. A pull request lands on this run green, on all three systems, with no run of the
 # lander's own, and the push tier tests nothing. A newer run of this workflow for the same ref
 # cancels the older one, which frees its runners. A macOS job cancelled with no runner (no runner
 # name, no step run) is rerun. It holds no secret, and its token reads the repository's contents
@@ -18,6 +19,15 @@ on:
     branches: [main]
     tags: ['v*']
   workflow_dispatch:
+    # By hand only: a flake is measured by running one test many times. repeat is go test's -count,
+    # run its -run pattern; both reach the go test line through env, never as text in the script.
+    inputs:
+      repeat:
+        description: go test's -count, a whole number (1 runs each test once)
+        default: '1'
+      run:
+        description: go test's -run pattern; empty runs every test
+        default: ''
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -32,7 +42,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # One matrix for every run: Linux and Windows on amd64 (ubuntu-latest, windows-latest) and
+        # arm64 (ubuntu-24.04-arm, windows-11-arm), and macOS on arm64.
+        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -60,16 +72,32 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # go test runs as the release tier runs it, with the race detector, in shuffled order and
-      # never from the test cache, and writes its events as JSON for the step after it to count.
+      # never from the test cache, and writes its events as JSON for the step after it to count. It
+      # races where Go has a race detector and cgo a C compiler: not on windows/arm64, where Go has
+      # none, and the counts line says which. A run by hand sets its -count and its -run.
       - name: go test
         id: test
+        env:
+          TEST_REPEAT: ${{ inputs.repeat || '1' }}
+          TEST_RUN: ${{ inputs.run }}
         run: |
           race=-race
-          if [ "$(go env CGO_ENABLED)" != 1 ]; then
-            race=
+          if [ "$RUNNER_OS" = Windows ] && [ "$(go env GOARCH | tr -d '\r')" != amd64 ]; then
+            race="off: go has no race detector for windows/$(go env GOARCH | tr -d '\r')"
+          elif [ "$(go env CGO_ENABLED | tr -d '\r')" != 1 ]; then
+            race="off: go finds no C compiler for cgo here"
           fi
-          echo "GO_TEST_RACE=${race:-off}" >> "$GITHUB_ENV"
-          go test -json $race -shuffle=on -count=1 ./... > "$RUNNER_TEMP/go-test.json"
+          echo "GO_TEST_RACE=$race" >> "$GITHUB_ENV"
+          if [ "$race" != -race ]; then race=; fi
+          case "$TEST_REPEAT" in
+            '' | *[!0-9]*) echo "repeat is not a whole number: $TEST_REPEAT" >&2; exit 1 ;;
+          esac
+          only=()
+          if [ -n "$TEST_RUN" ]; then
+            only=(-run "$TEST_RUN")
+          fi
+          go test -json $race -shuffle=on -count="$TEST_REPEAT" "${only[@]}" ./... \
+            > "$RUNNER_TEMP/go-test.json"
       # Counts the passed, failed and skipped tests into the log and the job summary, prints each
       # failed or skipped test's own output and each passed test's own log lines, which say which
       # of its cases this runner could run, and is red on any failure and on any skip: a test that
@@ -80,6 +108,7 @@ jobs:
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         env:
           TEST_OUTCOME: ${{ steps.test.outcome }}
+          TEST_RUN: ${{ inputs.run }}
         run: |
           events="$RUNNER_TEMP/go-test.json"
           count() {
@@ -118,8 +147,10 @@ jobs:
           line="tests: $passed passed, $failed failed, $skipped skipped (race $GO_TEST_RACE)"
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
+          # A run by hand with a -run pattern may match no test on a system: a test of one system
+          # alone.
           if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] \
-            || [ "$passed" -eq 0 ]; then
+            || { [ "$passed" -eq 0 ] && [ -z "$TEST_RUN" ]; }; then
             exit 1
           fi
 

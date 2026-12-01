@@ -21,10 +21,15 @@ const (
 
 func unlinked(at in, path string, f *os.File) error { return atName(at, path, f) } // a handle at a link opens the link
 
-// tryLock takes LockFileEx's lock on the first byte of f, the file openLock opened and checked,
-// and is false while another holds it.
-func tryLock(f *os.File) (bool, error) {
-	err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, new(windows.Overlapped))
+// tryLock takes LockFileEx's lock on the first byte of f, the file openLock or probe opened and
+// checked: exclusive, or shared where shared is set, as a probe takes it. It fails at once, and is
+// false while another holds a lock that keeps this one out.
+func tryLock(f *os.File, shared bool) (bool, error) {
+	how := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
+	if !shared {
+		how |= windows.LOCKFILE_EXCLUSIVE_LOCK
+	}
+	err := windows.LockFileEx(windows.Handle(f.Fd()), how, 0, 1, 0, new(windows.Overlapped))
 	if errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 		return false, nil
 	}
@@ -100,6 +105,17 @@ func (at in) open(name string, flag int, _ fs.FileMode) (*os.File, error) {
 // rootOnPipes refuses root, before any open beneath it, where its folder is a host's pipes
 // (winapi.RootOnPipes): TakeIn, WaitIn and HolderIn ask it first.
 func rootOnPipes(root *os.Root, name string) error { return winapi.RootOnPipes(root, name) }
+
+// stripped refuses path, before any open of it, where its last name ends in a dot or a space
+// (winapi.Stripped), as Take's make refuses it: Probe and ProbeIn ask it first, as they make
+// nothing. A refusal is an *fs.PathError, op "open", matching winapi.ErrStrippedName and
+// fs.ErrInvalid.
+func stripped(path string) error {
+	if err := winapi.Stripped(path); err != nil {
+		return &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	return nil
+}
 
 // pathOnPipes refuses each of names but "", before any open of it, where it names a device or a
 // pipe (fileid.DevicePath) or is on a host's pipes share (winapi.PipesShare), and where its folder,
