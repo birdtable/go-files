@@ -153,11 +153,11 @@ func openPath(name string, flag int) (*os.File, error) {
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
-	access, flags, share := uint32(windows.GENERIC_READ), uint32(windows.FILE_FLAG_BACKUP_SEMANTICS|noFollow), uint32(windows.FILE_SHARE_READ) // the break: a read-only open shares read alone
+	access, flags := uint32(windows.GENERIC_READ), uint32(windows.FILE_FLAG_BACKUP_SEMANTICS|noFollow)
 	if flag&os.O_RDWR != 0 {
-		access, flags, share = access|windows.GENERIC_WRITE, noFollow, share|windows.FILE_SHARE_WRITE
+		access, flags = access|windows.GENERIC_WRITE, noFollow
 	}
-	h, err := winapi.CreateFile(p, access, share, windows.OPEN_EXISTING, flags)
+	h, err := winapi.CreateFile(p, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, windows.OPEN_EXISTING, flags)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
