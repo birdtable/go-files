@@ -119,9 +119,10 @@ func MakeFolder(open Open, path string, refuse Listless) error {
 // MakeFolderHeld makes the folder at path as MakeFolder does, and answers the make's own handle, to
 // list the folder, read its owner and list and stat it, as MakeFolderShared answers its own. The
 // handle shares read and write and no delete, so while it is open the folder cannot be renamed away
-// from path or removed, and nothing else can be put at the name: what the caller judges through it,
-// and finds by path, is the folder this call made. The caller closes it once it has judged the
-// folder.
+// from path or removed, nor replaced by a rename over path, a POSIX one among them, and nothing
+// else can be put at the name. Its share mode binds as MakeFolderShared's does, as it asks to list
+// the folder. So what the caller judges through it, and finds by path, is the folder this call
+// made. The caller closes it once it has judged the folder.
 func MakeFolderHeld(open Open, path string, refuse Listless) (*os.File, error) {
 	var f *os.File
 	err := makePrivate(open, path, How{Access: windows.FILE_LIST_DIRECTORY | windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE,
