@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 )
 
 // Slots is a counted lock: as many slots as Each names, each a lock below Root as TakeIn takes
@@ -42,9 +44,10 @@ type Probed struct {
 // other failure of a slot is said as it is, and no later slot is tried.
 //
 // A Slots with no Root or no slot, two slots whose names clean to one, or a note that cleans to a
-// slot's name or another slot's note, is refused before any open, matching fs.ErrInvalid: two
-// slots at one file would let two holders past the count, and one note shared would let a slot's
-// Release remove another's note.
+// slot's name or another slot's note, each in any case, as a volume that ignores case reads them,
+// is refused before any open, matching fs.ErrInvalid: two slots at one file would let two holders
+// past the count, and one note shared would let a slot's Release remove another's note. No name
+// compare sees two hard links to one file: the names in Each must be distinct files.
 func (s Slots) Take() (*Lock, int, error) {
 	if err := s.check(); err != nil {
 		return nil, -1, err
@@ -105,22 +108,22 @@ func (s Slots) round() (*Lock, int, error) {
 }
 
 // check refuses, before any open, a Slots whose slots would not count: no root, no slot, or two
-// among the slots' names and notes that clean to one.
+// among the slots' names and notes that clean to one in any case.
 func (s Slots) check() error {
 	if s.Root == nil || len(s.Each) == 0 {
 		return fmt.Errorf("lock: slots need a root and at least one slot: %w", fs.ErrInvalid)
 	}
-	seen := make(map[string]bool, 2*len(s.Each))
+	seen := make([]string, 0, 2*len(s.Each))
 	for _, slot := range s.Each {
 		names := []string{slot.Name}
 		if slot.Note != "" {
 			names = append(names, slot.Note)
 		}
 		for _, n := range names {
-			if seen[filepath.Clean(n)] {
+			if slices.ContainsFunc(seen, func(m string) bool { return strings.EqualFold(m, filepath.Clean(n)) }) {
 				return fmt.Errorf("lock: %q is a second slot's name or note: %w", n, fs.ErrInvalid)
 			}
-			seen[filepath.Clean(n)] = true
+			seen = append(seen, filepath.Clean(n))
 		}
 	}
 	return nil

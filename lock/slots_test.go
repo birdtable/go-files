@@ -179,7 +179,7 @@ func TestEverySlotHeldDeclinesTakeAndWaitToItsDeadline(t *testing.T) {
 
 // A Slots that would not count is refused by Take, Wait and Probe before any open, matching
 // fs.ErrInvalid, and nothing is made: no root, no slot, two slots at one name, a note at a slot's
-// name, and two slots sharing a note.
+// name, two slots sharing a note, and a note at another slot's name in another case.
 //
 // What it costs when this fails: two holders take one file as two slots and run past the count,
 // or one slot's Release removes another holder's note.
@@ -194,6 +194,7 @@ func TestASlotsThatWouldNotCountIsRefusedBeforeAnyOpen(t *testing.T) {
 		{Root: root, Each: []Slot{{"a", "a"}}},
 		{Root: root, Each: []Slot{{"a", "b"}, {"b", ""}}},
 		{Root: root, Each: []Slot{{"a", "n"}, {"b", "n"}}},
+		{Root: root, Each: []Slot{{"a", ""}, {"b", "A"}}}, // one file where case is ignored: b's Take would remove a's lock file
 	} {
 		if l, k, err := s.Take(); l != nil || k != -1 || !errors.Is(err, fs.ErrInvalid) {
 			t.Errorf("Take of %+v: %v, %d, %v, and want fs.ErrInvalid", s.Each, l, k, err)
