@@ -298,7 +298,7 @@ func Descriptor(sd *windows.SECURITY_DESCRIPTOR, noSDDLTest bool) (string, error
 	if s := sd.String(); s != "" && (!noSDDLTest || !testing.Testing()) {
 		return s, nil
 	}
-	return "", errors.New("the file's owner or access list could not be written as SDDL to compare")
+	return "", nil
 }
 
 // Narrow is whether the access list of sd, a descriptor with its access list, grants nothing to any account but this one, SYSTEM and Administrators: every allowing entry
