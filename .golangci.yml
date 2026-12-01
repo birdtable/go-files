@@ -231,6 +231,16 @@ linters:
           files: ["**/splice/*_test.go"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/splice$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
+        # fileid imports the standard library and internal/fileid, whose refusal write, confine and lock
+        # share, and its tests fileid, internal/fileid, write, internal/testtoken and testkit besides.
+        layer-fileid:
+          files: ["**/fileid/*.go", "!**/internal/fileid/*.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/internal/fileid$]
+        layer-fileid-tests:
+          files: ["**/fileid/*_test.go", "!**/internal/fileid/*_test.go"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/fileid$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         layer-lock:
           files: ["**/lock/*.go", "!$test", "!**/lock/*_windows.go"]
           list-mode: strict
@@ -344,7 +354,7 @@ linters:
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/filestest$]
         layer-no-row:
-          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
+          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/fileid/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict
           allow: [$gostd]
         # No file of go-files, a test among them, imports go-proc or go-run, whatever a strict row

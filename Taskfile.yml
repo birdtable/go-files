@@ -269,6 +269,8 @@ tasks:
           nowait/p_test.go nowait $mod/lib layer-nowait-tests
           splice/p.go splice $kit layer-splice
           splice/p_test.go splice $mod/lib layer-splice-tests
+          fileid/p.go fileid $kit layer-fileid
+          fileid/p_test.go fileid $mod/lib layer-fileid-tests
           lock/p.go lock $kit layer-lock
           lock/p_windows.go lock $kit layer-lock-windows
           lock/p_test.go lock $mod/lib layer-lock-tests
