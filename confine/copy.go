@@ -162,6 +162,7 @@ func (c *copier) sub(d, s *os.Root, n, name string, look fs.FileInfo) (err error
 	if err := newFolder(d, n, 0o700, ownerOnly, false); err != nil {
 		return atComponent(err, name)
 	}
+	c.reached(stepMadeFolder)
 	to, err := into(d, n, name, true, walk{perm: 0o700, kind: ownerOnly, reached: c.reached})
 	if err != nil {
 		return err
