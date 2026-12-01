@@ -133,13 +133,15 @@ cross-built.
 | Linux | amd64 | tested, on `ubuntu-latest` |
 | Linux | arm64 | tested, on `ubuntu-24.04-arm` |
 | Windows | amd64 | tested, on `windows-latest` |
-| Windows | arm64 | tested, on `windows-11-arm` |
 | macOS | arm64 | tested, on `macos-latest` |
+| Windows | arm64 | built and vetted, not tested |
 | macOS | amd64 | built and vetted, not tested |
 | Linux | 386, arm | vetted, not tested |
 
 The tests run unprivileged: no root on Linux and no elevated shell on Windows, and with the race
-detector on every tested system but Windows on arm64, where Go has none. The code is also
+detector on every tested system. Windows on arm64 has a test job too, on `windows-11-arm`, which
+runs without the race detector, as Go has none there; it is not called tested until the release
+tier is green there as well. The code is also
 linted as FreeBSD and NetBSD read it, and is neither built nor tested there.
 
 - **Linux** needs 5.8 or later. Below it, `trust` cannot read a mount's type and fails closed: it
