@@ -27,14 +27,25 @@ type fileCompressionInfo struct {
 	Reserved                                [3]uint8
 }
 
+// fileAttributeTagInfo is FILE_ATTRIBUTE_TAG_INFO, which x/sys gives no type for.
+type fileAttributeTagInfo struct {
+	attributes, reparseTag uint32
+}
+
+// nameSurrogate is the bit of a reparse tag that marks a name for another file: a link, a junction
+// or a mounted folder.
+const nameSurrogate = 0x20000000
+
 // heldBy reads what a file holds by a handle: its allocation, or for a sparse or compressed file the
 // space it holds, which its allocation overstates, its length, its count of names, its volume and its
 // file index. The handle is opened by dir's own, for the file's attributes alone, sharing read, write
 // and delete, and following no reparse point, as Go's own Stat opens one: a file whose list denies
 // read, and one another process holds with no sharing, are each read as on Linux and macOS, and its
-// owner's rename or removal of it does not fail while it is held. A reparse point found there, a link
-// swapped in since the look, is refused, matching confine.ErrOutside. A link or another reparse point
-// the look found is not opened, and holds the length its look gives and no space.
+// owner's rename or removal of it does not fail while it is held. A link or a junction found there,
+// swapped in since the look, is refused, matching confine.ErrOutside. A reparse point that names no
+// other file, which Go's look reports as a regular file, a deduplicated file or a cloud file's
+// placeholder among them, is counted by a handle to the point itself, so no cloud file is fetched. A link or another reparse point the look found is not opened, and holds the length its
+// look gives and no space.
 func heldBy(dir *os.Root, name, p string, look fs.FileInfo) (held, error) {
 	if !look.Mode().IsRegular() {
 		return held{length: look.Size()}, nil
@@ -80,7 +91,13 @@ func heldIn(h windows.Handle, p string) (held, error) {
 		return held{}, &fs.PathError{Op: "GetFileInformationByHandle", Path: p, Err: err}
 	}
 	if d.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return held{}, &fs.PathError{Op: opSize, Path: p, Err: fmt.Errorf("a reparse point was put in its place after its look: %w", confine.ErrOutside)}
+		var tag fileAttributeTagInfo
+		if err := windows.GetFileInformationByHandleEx(h, windows.FileAttributeTagInfo, (*byte)(unsafe.Pointer(&tag)), uint32(unsafe.Sizeof(tag))); err != nil { //nolint:gosec // G103: the pointer is to tag, a FILE_ATTRIBUTE_TAG_INFO, for the one call
+			return held{}, &fs.PathError{Op: "GetFileInformationByHandleEx", Path: p, Err: err}
+		}
+		if tag.reparseTag&nameSurrogate != 0 {
+			return held{}, &fs.PathError{Op: opSize, Path: p, Err: fmt.Errorf("a link was put in its place after its look: %w", confine.ErrOutside)}
+		}
 	}
 	var std fileStandardInfo
 	if err := windows.GetFileInformationByHandleEx(h, windows.FileStandardInfo, (*byte)(unsafe.Pointer(&std)), uint32(unsafe.Sizeof(std))); err != nil { //nolint:gosec // G103: the pointer is to std, a FILE_STANDARD_INFO, for the one call
