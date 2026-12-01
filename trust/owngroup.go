@@ -30,6 +30,10 @@ import (
 // root's to set and unreadable to the account, can let another account in through newgrp, and OwnGroup
 // does not see it.
 //
+// ok speaks for this host's records alone. A gid on a file is honoured for whoever carries the number
+// where the file is reached, by that place's records: a tree bound into a container from a host where
+// the gid has other members, or an NFS export another host mounts, lets in members OwnGroup never read.
+//
 // Every other system answers none, ok false, and reads nothing: macOS's primary group is staff, which
 // every account shares; Windows keeps no group on a name; and on FreeBSD, NetBSD and the other Unix
 // systems Path refuses every name.

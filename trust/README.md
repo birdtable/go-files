@@ -646,6 +646,11 @@ it. Nor does it read userdb's records, the drop-ins under `/etc/userdb`, `/run/u
 `/usr/lib/userdb` and the accounts `systemd-homed` keeps, which `systemd` serves: a `systemd` source on
 any of the three lines answers `ok` false, though most systemd hosts name it.
 
+`ok` speaks for this host's records alone. A gid on a file is honoured for whoever carries the number
+where the file is reached, by that place's records: a tree bound into a container from a host where the
+gid has other members, or an NFS export another host mounts, lets in members `OwnGroup` never read. A
+program that lets its own group in over such a file judges that itself.
+
 Every other system answers none, `ok` false, and reads nothing: macOS's primary group is `staff`,
 which every account shares; Windows keeps no group on a name; and on FreeBSD, NetBSD and the other
 Unix systems `Path` refuses every name.
