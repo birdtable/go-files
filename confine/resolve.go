@@ -236,7 +236,7 @@ type wayLink struct{ link, folder fs.FileInfo }
 // here, and each folder's file index is tested by folderLook, so a link on a volume with none is
 // never w.
 func (w wayLink) is(link, folder fs.FileInfo) bool {
-	return os.SameFile(w.link, link) && os.SameFile(w.folder, folder)
+	return os.SameFile(w.link, link) // break: the old match, the link's file ID alone, folder unread
 }
 
 // resolveChecked is resolve, then the system's own look at path held against the answer. walked
