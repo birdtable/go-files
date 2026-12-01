@@ -253,7 +253,7 @@ func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 		err = g.late
 	}
 	if err != nil && !errors.Is(err, errNotThrough) && readOnly {
-		_, back := attrs(root, name, nil, fi.Mode().Perm())
+		_, back := attrs(root, name, fi, fi.Mode().Perm())
 		err = errors.Join(err, back)
 	}
 	return err
