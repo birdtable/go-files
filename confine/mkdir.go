@@ -87,8 +87,10 @@ func MkdirPrivate(root *os.Root, name string) (*os.Root, error) { return Mkdir(r
 // but every entry of its list must be inherited. Each folder is made by one call that answers the
 // made folder's own handle, beneath the handle held on the folder above, and that handle, which
 // shares no delete, is held until the folder is answered: the folder cannot be renamed away or
-// removed meanwhile, so nothing is swapped in at the name, and its owner, list and emptiness are
-// read from that handle. The list judged is then the one the folder above passed down to the folder
+// removed meanwhile, nor replaced by a rename over its name, a POSIX one among them, which
+// replaces only a name whose every handle shares delete, so nothing is swapped in at the name, and
+// its owner, list and emptiness are read from that handle. The list judged is then the one the
+// folder above passed down to the folder
 // made, not one an empty folder made elsewhere inherited and renamed in. A folder given an entry of
 // its own or a protected list before it is judged is refused with ErrOutside, and so is every
 // folder made under a folder above with no inheritable entry, which Windows gives the token's

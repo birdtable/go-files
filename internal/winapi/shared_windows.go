@@ -24,14 +24,18 @@ func MakeFileShared(open Open, path string, access, share uint32) (*os.File, err
 	})
 }
 
-// MakeFolderShared makes the folder at path in its folder, opened by open, with no descriptor of its
-// own, so it inherits the folder above's inheritable entries, and answers the make's own handle, to
-// list the folder, read its owner and list and stat it. The handle shares read and write and no
-// delete, so while it is open the folder cannot be renamed away from path or removed, and nothing
-// else can be put at the name: what the caller judges through it, and finds by path, is the folder
-// this call made. The caller closes it once it has judged the folder. A volume that keeps no access
-// lists, or will not say whether it does, is refused with refuse.Err, and nothing is made, as
-// MakeFolder refuses it: a folder there has no owner the caller's check of what it made could read.
+// MakeFolderShared makes the folder at path in its folder, opened by open, with no descriptor of
+// its own, so it inherits the folder above's inheritable entries, and answers the make's own
+// handle, to list the folder, read its owner and list and stat it. The handle shares read and write
+// and no delete, so while it is open the folder cannot be renamed away from path or removed, nor
+// replaced by a rename over path, a POSIX one among them, which replaces only a name whose every
+// handle shares delete, and nothing else can be put at the name. The share mode binds because the
+// handle asks to list the folder: Windows keeps an open's share mode only where it asks read,
+// write, execute or delete of the data, so a handle that asked read-control alone would hold
+// nothing. So what the caller judges through it, and finds by path, is the folder this call made.
+// The caller closes it once it has judged the folder. A volume that keeps no access lists, or will
+// not say whether it does, is refused with refuse.Err, and nothing is made, as MakeFolder refuses
+// it: a folder there has no owner the caller's check of what it made could read.
 func MakeFolderShared(open Open, path string, refuse Listless) (*os.File, error) {
 	var f *os.File
 	err := makeInherited(open, path, How{Access: windows.FILE_LIST_DIRECTORY | windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE,
