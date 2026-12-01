@@ -94,10 +94,31 @@ func Resolve(path string) (string, error) {
 // so is every refusal of Resolve's. path is absolute, clean or not, as Resolve takes it. folder is
 // absolute and clean, a folder now, and walked as Resolve walks a path before any look by name.
 func Below(folder, path string) (string, error) {
+	return below(folder, path, false)
+}
+
+// belowEveryHop is Below, and refuses too, matching ErrOutside, a path whose walk follows a link
+// outside folder but one the walk to folder itself follows, as /var on macOS, which the caller
+// already trusts in naming folder. A path that leaves folder and comes back is refused, though it
+// ends in folder: for a/l -> /elsewhere/hop with hop -> a/real, hop, which another may hold, would
+// pick the name answered. Each link is judged by the folder that holds it, by file ID, as Below
+// judges the answer, and those on folder's own way by file ID too.
+func belowEveryHop(folder, path string) (string, error) {
+	return below(folder, path, true)
+}
+
+// below is Below, refusing too a walk that follows a link outside folder, as belowEveryHop says,
+// where everyHop.
+func below(folder, path string, everyHop bool) (string, error) {
 	if err := absClean(folder); err != nil {
 		return "", err
 	}
-	if _, _, err := resolveChecked(folder, func() {}); err != nil { // notDevice first, in absTaken
+	var onWay []fs.FileInfo // the links the walk to folder follows
+	way := func(_, _ string, fi fs.FileInfo) error {
+		onWay = append(onWay, fi)
+		return nil
+	}
+	if _, _, err := resolveCheckedFollowing(folder, func(string) {}, way, func() {}); err != nil { // notDevice first, in absTaken
 		return "", err
 	}
 	if _, err := absTaken(path); err != nil {
@@ -113,28 +134,54 @@ func Below(folder, path string) (string, error) {
 	if err := indexAtPath(folder, want, folder, movedResolve(folder)); err != nil {
 		return "", err
 	}
-	done, rest, err := resolveChecked(path, func() {})
+	followed := followAny
+	if everyHop {
+		followed = func(done, next string, fi fs.FileInfo) error {
+			if _, in, err := inFolder(want, done, movedResolve(path)); err != nil || in {
+				return err
+			}
+			if slices.ContainsFunc(onWay, func(w fs.FileInfo) bool { return os.SameFile(w, fi) }) {
+				return nil
+			}
+			return &fs.PathError{Op: opResolve, Path: path, Err: fmt.Errorf("its walk follows the link %s, outside %s, which would pick where it ends: %w", next, folder, ErrOutside)}
+		}
+	}
+	done, rest, err := resolveCheckedFollowing(path, func(string) {}, followed, func() {})
 	if err != nil {
 		return "", err
 	}
-	top := topOf(done)
-	for p := done; ; p = up(p, top) {
-		got, err := sysStat(p)
+	name, in, err := inFolder(want, done, movedResolve(path))
+	switch {
+	case err != nil:
+		return "", err
+	case !in:
+		return "", &fs.PathError{Op: opResolve, Path: path, Err: fmt.Errorf("it is not in %s: %w", folder, ErrOutside)}
+	}
+	if name = joinNames(name, rest); name == "" {
+		return ".", nil
+	}
+	return name, nil
+}
+
+// inFolder answers whether p, a folder walked to with no link left in it, is the folder want is or
+// in it, comparing each folder of p, from p up to the top of its volume, with want by file ID, and
+// p's name below the folder that matched. A folder whose file index is not the one looked at is
+// refused with moved.
+func inFolder(want fs.FileInfo, p string, moved error) (string, bool, error) {
+	top := topOf(p)
+	for q := p; ; q = up(q, top) {
+		got, err := sysStat(q)
 		if err != nil {
-			return "", err
+			return "", false, err
 		}
-		if err := indexAtPath(p, got, p, movedResolve(path)); err != nil {
-			return "", err
+		if err := indexAtPath(q, got, q, moved); err != nil {
+			return "", false, err
 		}
 		if os.SameFile(want, got) {
-			name := joinNames(strings.TrimLeft(done[len(p):], string(filepath.Separator)), rest)
-			if name == "" {
-				return ".", nil
-			}
-			return name, nil
+			return strings.TrimLeft(p[len(q):], string(filepath.Separator)), true, nil
 		}
-		if p == top {
-			return "", &fs.PathError{Op: opResolve, Path: path, Err: fmt.Errorf("it is not in %s: %w", folder, ErrOutside)}
+		if q == top {
+			return "", false, nil
 		}
 	}
 }
@@ -149,7 +196,13 @@ func resolveChecked(path string, walked func()) (string, []string, error) {
 // resolveSwapped is resolveChecked with looking run before each of the walk's looks, with the
 // name it looks at, so a test of this package changes a folder the walk has passed.
 func resolveSwapped(path string, looking func(string), walked func()) (string, []string, error) {
-	done, rest, err := resolveWalk(path, looking)
+	return resolveCheckedFollowing(path, looking, followAny, walked)
+}
+
+// resolveCheckedFollowing is resolveSwapped, with followed run before each link the walk follows,
+// as resolveFollowing runs it.
+func resolveCheckedFollowing(path string, looking func(string), followed func(done, next string, fi fs.FileInfo) error, walked func()) (string, []string, error) {
+	done, rest, err := resolveFollowing(path, looking, followed)
 	if err != nil {
 		return "", nil, err
 	}
@@ -207,6 +260,15 @@ func resolve(path string) (string, []string, error) { return resolveWalk(path, f
 
 // resolveWalk is resolve, with looking run before each look, with the name it looks at.
 func resolveWalk(path string, looking func(string)) (string, []string, error) {
+	return resolveFollowing(path, looking, followAny)
+}
+
+// followAny lets the walk follow every link.
+func followAny(string, string, fs.FileInfo) error { return nil }
+
+// resolveFollowing is resolveWalk, with followed run before each link the walk follows, with the
+// folder done that holds it, its name next and its look fi; a refusal of followed's ends the walk.
+func resolveFollowing(path string, looking func(string), followed func(done, next string, fi fs.FileInfo) error) (string, []string, error) {
 	taken, err := absTaken(path)
 	if err != nil {
 		return "", nil, err
@@ -247,6 +309,9 @@ func resolveWalk(path string, looking func(string)) (string, []string, error) {
 		}
 		if hops++; hops > maxHops {
 			return "", nil, &fs.PathError{Op: opResolve, Path: path, Err: ErrLoop}
+		}
+		if err := followed(done, next, fi); err != nil {
+			return "", nil, err
 		}
 		if done, todo, err = hop(done, next, target, todo); err != nil {
 			return "", nil, err
