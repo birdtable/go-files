@@ -220,9 +220,6 @@ func appendOnce(ctx context.Context, root *os.Root, name string, made func(*os.F
 		} else if err == nil && !fi.Mode().IsRegular() {
 			return false, fmt.Errorf("%s is %v, not a plain file, and the log is not moved over it", o.aside, fi.Mode().Type())
 		}
-		if err := shiftOlder(root, at, o); err != nil {
-			return false, err
-		}
 		return true, errors.Join(unpin(), aside(root, name, o.aside)) // the pin is let go first: the rename needs delete
 	}
 	if torn {
