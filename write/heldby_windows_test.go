@@ -32,7 +32,7 @@ func TestHeldByRefusesANoIndexVolume(t *testing.T) {
 	var o options
 	noFileIndex()(&o)
 	KeepMode()(&o)
-	err = heldBy(root, "app", fi, o)
+	err = heldBy(root, "app", fi, o, nil)
 	if !errors.Is(err, ErrNoFileIndex) || !errors.Is(err, errors.ErrUnsupported) {
 		t.Errorf("heldBy on a volume that gives a file no index: %v, want ErrNoFileIndex (matching ErrUnsupported)", err)
 	}

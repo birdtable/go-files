@@ -97,13 +97,27 @@ jobs:
       # go test runs as the release tier runs it, with the race detector, in shuffled order and never
       # from the test cache, and writes its events as JSON for the step after it to count. It races
       # where Go has a race detector and cgo a C compiler: not on windows/arm64, where Go has none,
-      # and the counts line says which.
+      # and the counts line says which. On macOS it runs with TMPDIR at a folder of its own below
+      # /private/tmp, past 90 bytes and in the group wheel, not the account's, as a name there takes
+      # its folder's group: a test that binds a socket below its temp folder runs past darwin's
+      # 104-byte sun_path, and one that takes its temp folder's group for the account's goes red
+      # here, as each does under any long TMPDIR on a Mac. The step stops red where the folder is
+      # shorter or in the account's group.
       - name: go test
         id: test
         env:
           TEST_REPEAT: ${{ inputs.repeat || '1' }}
           TEST_RUN: ${{ inputs.run }}
         run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            TMPDIR=$(mktemp -d /private/tmp/go-test-runs-in-a-temp-folder-whose-path-is-past-ninety-bytes-and-whose-group-is-wheel.XXXXXX)
+            if [ "${#TMPDIR}" -lt 90 ] || [ "$(stat -f %g "$TMPDIR")" = "$(id -g)" ]; then
+              echo "the temp folder $TMPDIR is ${#TMPDIR} bytes in the group $(stat -f %g "$TMPDIR"), and wants 90 or more in a group not $(id -g)" >&2
+              exit 1
+            fi
+            export TMPDIR
+            echo "go test's TMPDIR is $TMPDIR, ${#TMPDIR} bytes in the group $(stat -f %g "$TMPDIR")"
+          fi
           race=-race
           if [ "$RUNNER_OS" = Windows ] && [ "$(go env GOARCH | tr -d '\r')" != amd64 ]; then
             race="off: go has no race detector for windows/$(go env GOARCH | tr -d '\r')"
