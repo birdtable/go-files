@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"golang.org/x/sys/windows"
-
-	"github.com/birdtable/go-files/internal/winapi"
 )
 
 // pending makes the file or empty folder at path delete-pending, as another process's removal
@@ -221,16 +219,16 @@ func TestOnWindowsNothingLiveIsWhetherAFolderRefusedAsNotEmptyMayYetEmpty(t *tes
 }
 
 // lastWaitWithATry is the count of refusals in the wait's window that a try follows: winapi.RetriedOn
-// asks again after each try, and waits 5 ms and twice as long up to winapi.AgainLast (5, 10 ...
+// asks again after each try, and waits 5 ms and twice as long up to waitLast (5, 10 ...
 // 5120 ms, eleven waits), so its 11th ask is the last before a try, and its 12th, past the window,
 // has none.
-var lastWaitWithATry = func() int {
+func lastWaitWithATry() int {
 	n := 0
-	for wait := 5 * time.Millisecond; wait <= winapi.AgainLast; wait *= 2 {
+	for wait := 5 * time.Millisecond; wait <= waitLast; wait *= 2 {
 		n++
 	}
 	return n
-}()
+}
 
 // A folder whose one name left is delete-pending, as the other sweep's removal leaves a child it
 // still holds open, is not empty to Windows until that handle closes. Inside the walk its removal
@@ -252,7 +250,7 @@ func TestOnWindowsRemoveAllWaitsOnAFolderWhoseNamesAreDeletePending(t *testing.T
 		must(t, os.Mkdir(filepath.Join(dir, "d"), 0o755))
 		must(t, os.WriteFile(filepath.Join(dir, "d", "c.txt"), []byte("c"), 0o644))
 		let := pending(t, filepath.Join(dir, "d", "c.txt"))
-		reached := 0
+		reached, last := 0, lastWaitWithATry()
 		var letAt atomic.Int64 // when let ran, in Unix nanoseconds; 0 until it has
 		start := time.Now()
 		err := removeAll(rootAt(t, dir), "d", func(step string) {
@@ -260,19 +258,19 @@ func TestOnWindowsRemoveAllWaitsOnAFolderWhoseNamesAreDeletePending(t *testing.T
 				return
 			}
 			reached++
-			if reached == lastWaitWithATry {
+			if reached == last {
 				let()
 				letAt.Store(time.Now().UnixNano())
 			}
 		}, owner)
 		took := time.Since(start)
-		if reached < lastWaitWithATry || err != nil {
+		if reached < last || err != nil {
 			letGo := "not yet"
 			if at := letAt.Load(); at != 0 {
 				letGo = fmt.Sprintf("%v after the removal began", time.Duration(at-start.UnixNano()))
 			}
 			t.Errorf("%s of a folder whose one name is delete-pending until its wait's refusal %d, the last with a try after it (reached %d times): %v, and want nil; the removal took %v, its handle was let go %s, and %s",
-				what, lastWaitWithATry, reached, err, took, letGo, leftIn(filepath.Join(dir, "d")))
+				what, last, reached, err, took, letGo, leftIn(filepath.Join(dir, "d")))
 		}
 		gone(t, dir, "d")
 	}
@@ -308,7 +306,7 @@ func leftIn(d string) string {
 
 // A folder whose delete-pending name is held past the wait's window is refused, once the window is
 // spent, with the system's own error, and stays, the wait counted in tries: every try of the
-// window (winapi.AgainLast) and the refusal past it, no more; so is one put in the folder's place
+// window (waitLast) and the refusal past it, no more; so is one put in the folder's place
 // after the walk emptied it, holding a delete-pending name, which is refused at once and not taken
 // for the folder the walk looked at.
 //
@@ -346,7 +344,7 @@ func TestOnWindowsRemoveAllRefusesAFolderStillNotEmptyPastTheWindow(t *testing.T
 		if !reached || !errors.Is(err, windows.ERROR_DIR_NOT_EMPTY) && !errors.Is(err, windows.STATUS_DIRECTORY_NOT_EMPTY) {
 			t.Errorf("RemoveAll of a folder whose name is delete-pending past the window (another folder in its place: %v, reached %v): %v, and want ERROR_DIR_NOT_EMPTY", swapped, reached, err)
 		}
-		if want := map[bool]int{false: lastWaitWithATry + 1, true: 0}[swapped]; waits != want {
+		if want := map[bool]int{false: lastWaitWithATry() + 1, true: 0}[swapped]; waits != want {
 			t.Errorf("RemoveAll of a folder whose name is delete-pending past the window (another folder in its place: %v): waited %d times, and want %d, the window's every try and the refusal past it", swapped, waits, want)
 		}
 		if _, err := os.Lstat(d); err != nil {

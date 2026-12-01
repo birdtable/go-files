@@ -95,6 +95,9 @@ func newFolder(cur *os.Root, part string, _ fs.FileMode, k kind, listless bool) 
 // flushRoot is nothing: Windows cannot open a folder to flush it.
 func flushRoot(*os.Root) error { return nil }
 
+// waitLast is the last wait of retried's window while emptying holds, winapi.AgainLast.
+const waitLast = winapi.AgainLast
+
 // retried is op, tried again for about 635 ms while another process holds the file (winapi.Retried),
 // and for about 10.2 s (winapi.AgainLast) while it is a folder's removal refused as not empty and
 // emptying holds: a folder whose names left are all delete-pending is not empty to Windows until
