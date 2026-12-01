@@ -159,7 +159,7 @@ func removeTree(dir *os.Root, part, at string, reached func(step string), owner 
 			return false
 		}
 		reached(stepWaiting)
-		return true
+		return false // break: the wait stops at its first refusal
 	})
 }
 
