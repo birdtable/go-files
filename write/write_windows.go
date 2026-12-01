@@ -242,7 +242,8 @@ func security(f *os.File, o options) (string, error) {
 func forkHold() (release func()) { return func() {} }
 
 // over renames tmp over name by g, the handle gripTemp opened at tmp and compared with the file
-// written, making a read-only old file writable for the rename, and read-only again if it fails.
+// written, making a read-only old file writable for the rename, and read-only again if it fails
+// and the file at name is still that one (attrs).
 // Unless NoSync, g was opened to write the rename through to the disk, which stands for the folder
 // flush Windows has no call for; on a volume that refused that, g was opened without it, and the
 // rename is errNotThrough with the file in place. Every rename goes by g, with NoSync and on a
@@ -254,7 +255,7 @@ func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 	}
 	readOnly := err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o200 == 0
 	if readOnly {
-		if err := root.Chmod(name, 0o600); err != nil {
+		if fi, err = attrs(root, name, nil, 0o600); err != nil {
 			return err
 		}
 	}
@@ -280,9 +281,37 @@ func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 		err = g.late
 	}
 	if err != nil && !errors.Is(err, errNotThrough) && readOnly {
-		err = errors.Join(err, root.Chmod(name, fi.Mode().Perm()))
+		_, back := attrs(root, name, fi, fi.Mode().Perm())
+		err = errors.Join(err, back)
 	}
 	return err
+}
+
+// attrs sets perm's read-only attribute through a handle to the file at name beneath root, opened
+// for its attributes alone and following no link, and answers that handle's look. Given was, it
+// sets nothing unless that file is was, by os.SameFile: over clears the attribute of the file it
+// looked at and puts it back on that file alone, never on one another program put at the name since.
+func attrs(root *os.Root, name string, was fs.FileInfo, perm fs.FileMode) (fi fs.FileInfo, err error) {
+	d, err := root.Open(filepath.Dir(name))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, d.Close()) }()
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), filepath.Base(name), winapi.How{Access: windows.FILE_READ_ATTRIBUTES | windows.FILE_WRITE_ATTRIBUTES,
+		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN,
+		Options: windows.FILE_NON_DIRECTORY_FILE, Attributes: windows.OBJ_CASE_INSENSITIVE})
+	if err != nil {
+		return nil, winapi.Dos(err)
+	}
+	f := os.NewFile(uintptr(h), name)
+	defer func() { err = errors.Join(err, f.Close()) }()
+	if fi, err = f.Stat(); err == nil && was != nil && !os.SameFile(fi, was) {
+		err = fmt.Errorf("another file took %s, so the read-only attribute was not put back on it", name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return fi, f.Chmod(perm)
 }
 
 // held is the file at base in the folder open at d, under IfHolds alone (#455, #462): opened to read,
