@@ -102,7 +102,7 @@ func TestAFIFOAndAHardLinkInASkippedFolderAreNotListed(t *testing.T) {
 // socketDir is a folder of the test's own, removed at its end, for a socket whose name is the
 // folder and then tail. A socket's name is held to sun_path, 104 bytes with its NUL on macOS and the
 // BSDs and 108 on Linux, which a long TMPDIR runs past, so the folder is below os.TempDir() where
-// the name fits there, and else below the system's /tmp. Where neither fits, the test skips, saying
+// the name fits there, and else below the system's /tmp. Where neither fits, the test fails, saying
 // the lengths it measured.
 func socketDir(t *testing.T, prefix, tail string) string {
 	t.Helper()
@@ -124,6 +124,6 @@ func socketDir(t *testing.T, prefix, tail string) string {
 		}
 		said = append(said, fmt.Sprintf("%s%s is %d bytes", dir, tail, n))
 	}
-	t.Skipf("no folder fits a socket's name in its %d bytes: %s", room, strings.Join(said, "; "))
+	t.Fatalf("no folder fits a socket's name in its %d bytes: %s", room, strings.Join(said, "; "))
 	return ""
 }
