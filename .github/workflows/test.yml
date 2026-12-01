@@ -1,18 +1,18 @@
-# Runs go vet, go test, lint, the API check and the vulnerability check on GitHub's hosted runners:
-# on Linux and Windows, each on amd64 and arm64, for every pull request, and on those and macOS for
-# every push to main, every v* tag, and by hand. The hosted macOS runners are a small pool shared across the
-# organisation, so a pull request does not wait on one; main and each tag still get all three
-# systems. A newer run for the same ref cancels the older one, which frees its runners; a run by hand
-# is a group of its own, so a second one, on another runner, never cancels the first. A macOS job
-# cancelled with no runner (no runner name, no step run) is rerun. It holds no secret, and its token
-# reads the repository's contents alone. Every module is fetched through the public Go module
-# proxy, as a program that imports go-files fetches them, and nothing is kept in the Actions cache.
-# A run by hand may name one runner (os), the tests to run (run, go test's -run) and how many times
-# each (repeat, go test's -count), so a test red on one runner can be run there again and again. Each
-# input reaches a step as an environment variable alone: never spliced into a script, and never
-# written to GITHUB_ENV, where a newline in it would set another variable. go test's -timeout is its
-# 10 minutes for each run of a package's tests, so a count does not end a package early, and a
-# run by hand's job may take up to 6 hours, the most a hosted job is given.
+# Runs go vet, go test, lint, the API check, the vulnerability check and a read of the change files on
+# GitHub's hosted runners: on Linux and Windows, each on amd64 and arm64, for every pull request, and
+# on those and macOS for every push to main, every v* tag, and by hand. The hosted macOS runners are a
+# small pool shared across the organisation, so a pull request does not wait on one; main and each tag
+# still get all three systems. A newer run for the same ref cancels the older one, which frees its
+# runners; a run by hand is a group of its own, so a second one, on another runner, never cancels the
+# first. A macOS job cancelled with no runner (no runner name, no step run) is rerun. It holds no
+# secret, and its token reads the repository's contents alone. Every module is fetched through the
+# public Go module proxy, as a program that imports go-files fetches them, and nothing is kept in the
+# Actions cache. A run by hand may name one runner (os), the tests to run (run, go test's -run) and
+# how many times each (repeat, go test's -count), so a test red on one runner can be run there again
+# and again. Each input reaches a step as an environment variable alone: never spliced into a script,
+# and never written to GITHUB_ENV, where a newline in it would set another variable. go test's
+# -timeout is its 10 minutes for each run of a package's tests, so a count does not end a package
+# early, and a run by hand's job may take up to 6 hours, the most a hosted job is given.
 name: test
 
 on:
@@ -219,4 +219,12 @@ jobs:
         run: |
           if go tool -modfile=tools/task.mod task --force vuln; then result=pass; else result=fail; fi
           echo "vuln: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      # changes reads every unreleased change file as changie does, so a file changie cannot read is
+      # red here, on the pull request that adds it, and not first at a release.
+      - name: changes
+        if: ${{ !cancelled() }}
+        run: |
+          if go tool -modfile=tools/task.mod task --force changes; then result=pass; else result=fail; fi
+          echo "changes: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
