@@ -144,7 +144,7 @@ func swapAtMadeFolder(t *testing.T, dir string, root *os.Root, what string, link
 		if names := namesIn(made); !slices.Equal(names, []string{"deeper"}) {
 			t.Errorf("%s: the folder MkdirShared made holds %q, and want only deeper", what, names)
 		}
-	case sharedMakeHolds:
+	case makeHolds:
 		t.Errorf("%s: the folder MkdirShared made was removed from its name while it was judged, and want it held", what)
 	case !errors.Is(err, ErrOutside):
 		t.Errorf("%s swapped in for a folder MkdirShared made: %v, and want ErrOutside", what, err)

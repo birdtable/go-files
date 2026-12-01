@@ -116,6 +116,29 @@ func MakeFolder(open Open, path string, refuse Listless) error {
 	return nil
 }
 
+// MakeFolderHeld makes the folder at path as MakeFolder does, and answers the make's own handle, to
+// list the folder, read its owner and list and stat it, as MakeFolderShared answers its own. The
+// handle shares read and write and no delete, so while it is open the folder cannot be renamed away
+// from path or removed, and nothing else can be put at the name: what the caller judges through it,
+// and finds by path, is the folder this call made. The caller closes it once it has judged the
+// folder.
+func MakeFolderHeld(open Open, path string, refuse Listless) (*os.File, error) {
+	var f *os.File
+	err := makePrivate(open, path, How{Access: windows.FILE_LIST_DIRECTORY | windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE,
+		Options: windows.FILE_DIRECTORY_FILE | windows.FILE_OPEN_FOR_BACKUP_INTENT, Attributes: windows.OBJ_CASE_INSENSITIVE}, refuse,
+		func(h windows.Handle) error {
+			f = os.NewFile(uintptr(h), path)
+			return nil
+		})
+	if err != nil {
+		if f != nil { // made, and the folder above's close failed
+			err = errors.Join(err, f.Close())
+		}
+		return nil, &fs.PathError{Op: "mkdir", Path: path, Err: err}
+	}
+	return f, nil
+}
+
 // makePrivate makes path's last name in its folder, opened by open, by an exclusive create that
 // follows no reparse point, as how says, with the owner-only descriptor (list), so the file or
 // folder is never there with another list, and hands the handle made to took, to keep or close. A

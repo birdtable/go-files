@@ -184,6 +184,25 @@ func step(cur *os.Root, part, at string, w walk) (_ *os.Root, err error) {
 	return next, nil
 }
 
+// madeJudged answers part, the folder this call just made in cur (newFolderHeld), judged by
+// intoKept with kept, the make's own handle where it answered one, which is held until the folder
+// is judged and the make flushed, and closed then.
+func madeJudged(cur *os.Root, part, at string, kept *os.File, w walk) (next *os.Root, err error) {
+	defer func() {
+		if kept != nil {
+			err = errors.Join(err, kept.Close())
+		}
+		if err != nil && next != nil {
+			err, next = errors.Join(err, next.Close()), nil
+		}
+	}()
+	w.reached(stepMadeFolder)
+	if next, err = intoKept(cur, part, at, true, kept, w); err != nil {
+		return nil, err
+	}
+	return next, flushRoot(cur)
+}
+
 // into opens the folder part of cur with no link followed and never waiting, refuses what is not
 // a folder, and, when this call made it, holds it to the list w's kind made it with (listedAs) and
 // to be fresh, and sets w's perm on that handle. It answers the folder as a root of its own, held

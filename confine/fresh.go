@@ -70,20 +70,16 @@ func mkdirFresh(root *os.Root, prefix string, random func() string, reached func
 		if _, err := Portable(name); err != nil { // random's own, which hex always passes
 			return nil, "", &fs.PathError{Op: "mkdir", Path: name, Err: err}
 		}
-		err := newFolder(root, name, w.perm, w.kind, w.listless)
+		kept, err := newFolderHeld(root, name, w)
 		if errors.Is(err, fs.ErrExist) {
 			continue
 		}
 		if err != nil {
 			return nil, "", err
 		}
-		w.reached(stepMadeFolder)
-		dir, err := into(root, name, name, true, w)
+		dir, err := madeJudged(root, name, name, kept, w)
 		if err != nil {
 			return nil, "", err
-		}
-		if err := flushRoot(root); err != nil {
-			return nil, "", errors.Join(err, dir.Close())
 		}
 		return dir, name, nil
 	}

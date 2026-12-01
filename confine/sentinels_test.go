@@ -50,7 +50,8 @@ func TestAPathThatChangedWhileItWasWalkedIsErrChanged(t *testing.T) {
 
 // A folder Mkdir made that another process puts a name in before it is checked is refused with
 // ErrNotEmpty, which matches ErrOutside, and nothing in it is touched; a link swapped in for the
-// folder made is ErrOutside and not ErrNotEmpty, and on Unix so is a folder another account's.
+// folder made is ErrOutside and not ErrNotEmpty, and on Unix so is a folder another account's. On
+// Windows the make holds its folder at its name (makeHolds), so no link is swapped in for it.
 //
 // What it costs when this fails: a caller that takes "made, and filled by a second run" as the
 // folder that was there takes a link or another account's folder too, or cannot tell the race at
@@ -88,15 +89,15 @@ func TestAFolderMadeAndFilledBeforeItsCheckIsErrNotEmpty(t *testing.T) {
 	}
 	linked := filepath.Join(dir, "linked")
 	done = false
+	var removed error
 	r, err = mkdir(root, "linked", 0o700, func(step string) {
 		if step != stepMadeFolder || done {
 			return
 		}
 		done = true
-		if err := os.Remove(linked); err != nil {
-			t.Error(err)
+		if removed = os.Remove(linked); removed == nil {
+			plantLink(t, "elsewhere", linked)
 		}
-		plantLink(t, "elsewhere", linked)
 	}, false)
 	if err == nil {
 		r.Close()
@@ -104,7 +105,7 @@ func TestAFolderMadeAndFilledBeforeItsCheckIsErrNotEmpty(t *testing.T) {
 	if !done {
 		t.Fatal("Mkdir never reached the step after a folder is made")
 	}
-	if !errors.Is(err, ErrOutside) || errors.Is(err, ErrNotEmpty) {
+	if swappedAt(t, "a link", removed, err) && (!errors.Is(err, ErrOutside) || errors.Is(err, ErrNotEmpty)) {
 		t.Errorf("Mkdir with a link swapped in for its folder = %v, want ErrOutside and not ErrNotEmpty", err)
 	}
 
