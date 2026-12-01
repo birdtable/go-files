@@ -18,7 +18,8 @@ import (
 // makes the name again, with nil answered. No rename there refuses unless the file it replaces is
 // a given one, and the held file shares delete, as the POSIX rename over it needs, so each move
 // gets in, and after the rename the held handle reads the same whether the try's rename or the
-// other program's move took the name from it.
+// other program's move took the name from it. The same share lets in the fourth entry, not a move,
+// in its own row below: another program's FILE_SUPERSEDE open, which empties the held file in place.
 //
 // What it costs when this fails: the IfHolds doc, its README row and the changelog name a limit the
 // code no longer has, or has otherwise, and a caller reads a promise the code does not keep.
@@ -79,12 +80,13 @@ func TestIfHoldsLimitAMoveBetweenATrysLookAndItsRenameIsReplacedUnseen(t *testin
 // bytes in place, as an overwrite does, but asks DELETE where every other open that changes the bytes
 // asks write, and the held file shares delete, as the POSIX rename over it needs, and no write. Win32's
 // CreateFile never asks it: this is a native caller's open, or one an SMB server makes for a client.
-// The IfHolds doc says no write in place gets between a try's look and its rename; this row holds it
-// to that, and its native line says what NTFS answers.
+// NTFS lets it in, so the open empties the held file after the try hashed it, the rename replaces the
+// emptied file, and nil is answered: the IfHolds doc names it in the limit, and its native line says
+// what this Windows answers.
 //
-// What it costs when this fails: another program empties the held file in place after the try
-// hashed it, the rename replaces the emptied file, and nil is answered, a truncation nobody sees.
-func TestIfHoldsAndASupersedeOfTheHeldFileAtTheRename(t *testing.T) {
+// What it costs when this fails: the IfHolds doc, its README row and the changelog name a limit the
+// code no longer has, or has otherwise, and a caller reads a promise the code does not keep.
+func TestIfHoldsLimitASupersedeOfTheHeldFileAtTheRenameEmptiesItUnseen(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "app.toml")
@@ -110,11 +112,11 @@ func TestIfHoldsAndASupersedeOfTheHeldFileAtTheRename(t *testing.T) {
 		t.Fatal("the write never reached the step \"renaming\"")
 	}
 	t.Logf("native: a supersede of the held file at the rename: %v; the write answered %v", superseded, err)
-	if !errors.Is(superseded, windows.STATUS_SHARING_VIOLATION) {
-		t.Errorf("a supersede of the held file at the rename: %v, and want STATUS_SHARING_VIOLATION, as the try holds the file", superseded)
+	if superseded != nil {
+		t.Errorf("a supersede of the held file at the rename: %v, and want nil, the limit's fourth entry: a refusal means the doc names a limit this Windows does not have", superseded)
 	}
 	if err != nil {
-		t.Errorf("the write answered %v, and want nil: the bytes it hashed are the ones it replaced", err)
+		t.Errorf("the write answered %v, and want nil: the rename replaces the emptied file unseen", err)
 	}
 	holds(t, path, "new")
 	alone(t, dir, "app.toml")
