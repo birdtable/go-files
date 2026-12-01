@@ -84,6 +84,7 @@ func TestEachDescriptorReadReadsAShortDescriptorAtItsOwnLength(t *testing.T) {
 		}},
 		{"securityInfo of both", func() (*windows.SECURITY_DESCRIPTOR, error) { return securityInfo(h, both) }},
 		{"NamedSecurityInfo", func() (*windows.SECURITY_DESCRIPTOR, error) { return NamedSecurityInfo(path, both) }},
+		{"Security", func() (*windows.SECURITY_DESCRIPTOR, error) { return Security(h, true, true) }},
 		{"SecurityFromString of a null list", func() (*windows.SECURITY_DESCRIPTOR, error) { return SecurityFromString("D:NO_ACCESS_CONTROL") }},
 		{"SecurityFromString of an empty list", func() (*windows.SECURITY_DESCRIPTOR, error) { return SecurityFromString("D:P") }},
 		{"SecurityFromString of Administrators' owner", func() (*windows.SECURITY_DESCRIPTOR, error) { return SecurityFromString("O:BA") }},
@@ -100,8 +101,20 @@ func TestEachDescriptorReadReadsAShortDescriptorAtItsOwnLength(t *testing.T) {
 		name string
 		call func() (bool, error)
 	}{
-		{"Mine", func() (bool, error) { return Mine(h, false) }},
-		{"Narrow", func() (bool, error) { return Narrow(h) }},
+		{"Security and Mine", func() (bool, error) {
+			sd, err := Security(h, true, false)
+			if err != nil {
+				return false, err
+			}
+			return Mine(sd, false)
+		}},
+		{"Security and Narrow", func() (bool, error) {
+			sd, err := Security(h, false, true)
+			if err != nil {
+				return false, err
+			}
+			return Narrow(sd)
+		}},
 		{"Private", func() (bool, error) { return Private(h) }},
 		{"Inherited", func() (bool, error) { return Inherited(h, false) }},
 	} {
