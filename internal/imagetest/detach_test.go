@@ -11,7 +11,7 @@ import (
 
 // busy is a host whose image is held by the system's disk helpers until freeAt from the first
 // try, as diskarbitrationd holds a volume just used: every way before then answers "Resource
-// busy", and the first at or after it takes the image off. Its volume is mounted on mnt until
+// busy", and the first at or after it takes the image off. Each way takes takes, none unless set. Its volume is mounted on mnt until
 // unmountAt, or never when that is 0, or from the start not at all when gone. Once a way takes the
 // image off, its listing names the image for lag more, as hdiutil's can. Its clock moves only
 // in its waits, so what it records is a count of work at times it set, never the machine's.
@@ -30,6 +30,7 @@ type busy struct {
 	lag      time.Duration
 	offAt    time.Duration
 	waitErr  error
+	takes    time.Duration
 }
 
 const (
@@ -59,6 +60,7 @@ func (b *busy) host() host {
 			if b.tries = append(b.tries, b.elapsed()); len(b.tries) > 100 {
 				b.t.Fatalf("a hundred tries, and still trying: the deadline does not end them")
 			}
+			defer func() { b.clock = b.clock.Add(b.takes) }()
 			if b.elapsed() >= b.freeAt || len(b.tries) == b.freeOn {
 				if !b.off {
 					b.offAt = b.elapsed()
@@ -137,6 +139,56 @@ func TestABusyVolumeThatFreesItselfWithinTheDeadlineComesOffWithNoRed(t *testing
 			}
 			if len(got.logs) != 1 || !strings.Contains(got.logs[0], c.log) {
 				t.Errorf("the log is %q, and want one line that it %s", got.logs, c.log)
+			}
+		})
+	}
+}
+
+// A way that takes seconds to fail spends none of the last way's tries: hdiutil's detach is tried
+// as many times as fit in the deadline at the gap apart had each way taken no time, each after a
+// wait of the gap, past the deadline too. So a Mac whose ways each take 10 s gives it 8 tries, as
+// a fast Mac does, and a volume freed after the deadline but within them comes off with no red.
+// One held past them is red, and the red says when each try began and how long it took.
+//
+// What it costs when this fails: on a loaded runner diskutil's three ejects spend the 30 s,
+// hdiutil's detach is tried once, and a volume the system holds a little longer fails the test for
+// its cleanup, with no line that says where the time went (go-files' first release-tier run, at
+// 246bccce, macos-latest: four tries in all).
+func TestAWayThatTakesSecondsLeavesTheLastWayItsTries(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		freeAt time.Duration
+		tries  []time.Duration
+		log    string
+		red    []string
+	}{
+		{"freed at 100s", 100 * time.Second, seconds(0, 13, 26, 36, 49, 62, 75, 88, 101), "came off by /usr/bin/hdiutil detach -force after 8 tries failed", nil},
+		{"never freed", time.Hour, seconds(0, 13, 26, 36, 49, 62, 75, 88, 101, 114, 127), "", []string{
+			img + " is still attached as " + disk + " 2m17s after it was first tried",
+			"at 0s, took 10s: /usr/sbin/diskutil eject force " + disk + ": exit status 1",
+			"at 2m7s, took 10s: /usr/bin/hdiutil detach -force " + disk + ": exit status 1",
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBusy(t, c.freeAt)
+			b.takes = 10 * time.Second
+			got := &said{TB: t}
+			detach(got, b.host(), img, mnt, Ejects())
+			if !slices.Equal(b.tries, c.tries) {
+				t.Errorf("ways that take 10s each were tried at %v, and want %v, hdiutil's detach 8 times", b.tries, c.tries)
+			}
+			if c.log != "" && (len(got.logs) != 1 || !strings.Contains(got.logs[0], c.log)) {
+				t.Errorf("the log is %q, and want one line that it %s", got.logs, c.log)
+			}
+			if len(got.errs) != min(len(c.red), 1) {
+				t.Fatalf("the test failed with %q, and want %d failures", got.errs, min(len(c.red), 1))
+			}
+			for _, part := range c.red {
+				if !strings.Contains(got.errs[0], part) {
+					t.Errorf("the red is %q, and want it to say %q", got.errs[0], part)
+				}
 			}
 		})
 	}
