@@ -146,7 +146,7 @@ func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) 
 		{"drops -race on Windows on any architecture but amd64, and says why", `(?m)^          if \[ "\$RUNNER_OS" = Windows \] && \[ "\$\(go env GOARCH \| tr -d '\\r'\)" != amd64 \]; then\n            race="off: go has no race detector for windows/\$\(go env GOARCH \| tr -d '\\r'\)"$`},
 		{"drops -race where cgo finds no C compiler, and says why", `(?m)^          elif \[ "\$\(go env CGO_ENABLED \| tr -d '\\r'\)" != 1 \]; then\n            race="off: go finds no C compiler for cgo here"$`},
 		{"hands the counts line what it ran with", `(?m)^          echo "GO_TEST_RACE=\$race" >> "\$GITHUB_ENV"\n          if \[ "\$race" != -race \]; then race=; fi\n`},
-		{"runs go test with that race flag", `(?m)^          go test -json \$race -shuffle=on -count=1 \./\.\.\. > "\$RUNNER_TEMP/go-test\.json"$`},
+		{"runs go test with that race flag, as many times as a run by hand asks", `(?m)^          go test -json \$race -shuffle=on -count="\$TEST_REPEAT" "\$\{only\[@\]\}" \./\.\.\. > "\$RUNNER_TEMP/go-test\.json"$`},
 		{"says it in the counts line", `\(race \$GO_TEST_RACE\)`},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(text) {
