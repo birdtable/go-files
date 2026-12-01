@@ -608,6 +608,23 @@ tasks:
           esac
         timeout: 10m
 
+  # changes reads every unreleased change file as changie does, through changie batch, the same
+  # read changelog makes at a release, so a file changie cannot read is red on the pull request
+  # that adds it. A YAML string in single quotes that holds a lone ' ends there, and only this
+  # read finds it. It is in no tier: test.yml runs it as its own member, and changelog at a release
+  # reads the files again. The version it batches is one no release takes, and --dry-run writes
+  # nothing.
+  changes:
+    desc: every unreleased change file under .changes/ reads as changie reads it
+    cmds:
+      - cmd: |
+          set -- .changes/unreleased/*.yaml
+          if [ ! -e "$1" ]; then echo "changes: no unreleased change file"; exit 0; fi
+          go tool -modfile=tools/changie.mod changie batch v0.0.0 --dry-run > /dev/null || {
+            echo "changes: changie cannot read the change files, as it says above"; exit 1; }
+          echo "changes: changie reads the $# unreleased change files"
+        timeout: 5m
+
   hooks:
     desc: run the committed hooks folder's pre-push at each push, once per clone
     # core.hooksPath names the tree's hooks folder, so git runs hooks/pre-push as committed, and a
