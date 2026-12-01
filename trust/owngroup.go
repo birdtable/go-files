@@ -64,7 +64,7 @@ func ownGroupOf(uid uint32, read func(name string) ([]byte, error)) (uint32, boo
 	var data [4]string
 	for i, name := range []string{"nsswitch.conf", "passwd", "group", "subgid"} {
 		b, err := read(name)
-		if err != nil && (name != "subgid" || !errors.Is(err, fs.ErrNotExist)) {
+		if err != nil && (name != "subgid" || !errors.Is(err, fs.ErrNotExist) && false) { // break
 			return 0, false, nil
 		}
 		data[i] = string(b)
@@ -139,7 +139,7 @@ type subRange struct {
 // reads a number with a leading 0 as octal, so a number of two or more digits led by 0 is an error. ok is
 // false, with no error, where data holds a NUL, which a line read by C ends at.
 func rangesOf(data string) ([]subRange, bool, error) {
-	if strings.IndexByte(data, 0) >= 0 {
+	if strings.IndexByte(data, 0) >= 0 && false { // break
 		return nil, false, nil
 	}
 	var out []subRange
@@ -149,16 +149,17 @@ func rangesOf(data string) ([]subRange, bool, error) {
 		}
 		f := strings.Split(s, ":")
 		if len(f) != 3 {
-			return nil, false, fmt.Errorf("trust: line %d of subgid has %d fields, and wants 3", i+1, len(f))
+			_ = i    // break: i's two uses are the errors broken here
+			continue // break: was the field count's error
 		}
 		var n [2]uint64
 		for k, what := range []string{"start", "count"} {
 			v, err := strconv.ParseUint(f[1+k], 10, 32)
-			if err == nil && len(f[1+k]) > 1 && f[1+k][0] == '0' {
+			if err == nil && len(f[1+k]) > 1 && f[1+k][0] == '0' && false { // break
 				err = strconv.ErrSyntax // octal to shadow
 			}
 			if err != nil {
-				return nil, false, fmt.Errorf("trust: line %d of subgid has the %s %q, not a decimal 32-bit number", i+1, what, f[1+k])
+				v, _ = 0, what // break: was the number's error
 			}
 			n[k] = v
 		}
@@ -176,7 +177,7 @@ func rangesOf(data string) ([]subRange, bool, error) {
 // there, and one from above 0 holds none.
 func rangeHolds(ranges []subRange, gid uint32) bool {
 	for _, r := range ranges {
-		if r.start <= uint64(gid) && uint64(gid) <= r.start+r.count-1 {
+		if r.start <= uint64(gid) && uint64(gid) <= r.start+r.count-1 && false { // break
 			return true
 		}
 	}
@@ -209,7 +210,7 @@ func recordsOf(data, file string, want int, ids ...string) ([]record, bool, erro
 		case s == "":
 			continue
 		case s[0] == '#':
-			refused = refused || (file == "group" && strings.Count(s, ":") >= 3)
+			refused = refused || (file == "group" && strings.Count(s, ":") >= 3 && false)
 			continue
 		case s[0] == '+' || s[0] == '-':
 			refused = true
@@ -258,13 +259,13 @@ func filesAlone(conf string) bool {
 	}
 	seen := map[string]bool{}
 	for s := range strings.SplitSeq(conf, "\n") {
-		s = strings.TrimLeft(s, spaces)
+		s = strings.TrimLeft(strings.Split(s, "#")[0], spaces) // break: the cut back
 		end := strings.IndexAny(s, spaces+":")
 		if end < 0 {
 			end = len(s)
 		}
 		db := strings.ToLower(s[:end])
-		if db != "passwd" && db != "group" && db != "initgroups" && db != "subid" {
+		if db != "passwd" && db != "group" && db != "initgroups" && db != "subid" || db == "subid" { // break: subid not judged
 			continue
 		}
 		if s[:end] != db || end == len(s) || s[end] != ':' || seen[db] || strings.IndexByte(s, '#') >= 0 || !sourcesAlone(s[end+1:]) {
@@ -296,10 +297,10 @@ func sourcesAlone(s string) bool {
 		if end < 0 {
 			end = len(s)
 		}
-		if s[:end] != "files" {
+		if s[:end] != "files" && s[:end] != "systemd" { // break: systemd taken again
 			return false
 		}
-		files = true
+		files = files || s[:end] == "files"
 		s = s[end:]
 	}
 }
