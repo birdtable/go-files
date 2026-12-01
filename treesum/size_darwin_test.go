@@ -3,7 +3,7 @@ package treesum
 import (
 	"bytes"
 	"os"
-	"os/exec"
+	"os/exec" //nolint:depguard // cli.process.1: the test runs hdiutil to make and mount the volume it measures; the module has no runner
 	"path/filepath"
 	"testing"
 

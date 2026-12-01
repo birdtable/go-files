@@ -126,7 +126,7 @@ func (s *sizer) folder(dir *os.Root, at string) error {
 
 // take counts the name in dir, at p, and walks it when it is a folder on the top's device.
 func (s *sizer) take(dir *os.Root, name, p string) error {
-	look, err := dir.Lstat(name)
+	look, err := lookAt(dir, name, p)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil // removed since the listing
 	}

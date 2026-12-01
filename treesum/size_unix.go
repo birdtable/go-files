@@ -10,6 +10,9 @@ import (
 	"syscall"
 )
 
+// lookAt is what name in dir is, by dir's Lstat.
+func lookAt(dir *os.Root, name, _ string) (fs.FileInfo, error) { return dir.Lstat(name) }
+
 // heldBy reads what the entry look found holds from the look alone, so nothing is opened: its
 // blocks of 512 bytes, its length, its count of names, its device and its inode.
 func heldBy(_ *os.Root, _, p string, look fs.FileInfo) (held, error) {
