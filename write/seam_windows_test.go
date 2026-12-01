@@ -34,3 +34,10 @@ func linkWith(answer func() error) Option {
 func goOpenWith(seen func(dir string)) Option {
 	return func(o *options) { o.goOpen = seen }
 }
+
+// noSDDL takes the conversion of the old file's owner and access list to SDDL as failed, which no
+// descriptor the system gives makes, so a test reaches that refusal. winapi.Descriptor reads it
+// only under testing.Testing().
+func noSDDL() Option {
+	return func(o *options) { o.noSDDL = true }
+}

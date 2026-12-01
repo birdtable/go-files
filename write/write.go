@@ -448,7 +448,7 @@ func kept(root *os.Root, name string, o options, first *firstLook) (fs.FileMode,
 		return o.perm, o, irregular(fi, o)
 	}
 	o.reached("kept")
-	if err := heldBy(root, name, fi, o); err != nil {
+	if err := heldBy(root, name, fi, o, first); err != nil {
 		if first != nil && (errors.Is(err, errLookOpen) || errors.Is(err, fs.ErrNotExist)) {
 			return 0, o, fmt.Errorf("%w: another file took its name, or none is there, once it was hashed: %w", ErrChanged, err)
 		}

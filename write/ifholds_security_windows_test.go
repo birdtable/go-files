@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -70,4 +71,61 @@ func TestIfHoldsRefusesAnOwnerOrAccessListChangedOnceTheFileWasHashed(t *testing
 			alone(t, dir, "app.toml")
 		})
 	}
+}
+
+// Under IfHolds and KeepMode, the access list heldBy judges is the one the first look read, which
+// every later look holds the file to: an old list granting Users is ErrNoMode though another program
+// narrows it while heldBy looks (the step "kept") and would put it back exactly before the second
+// look ("written"). The old file keeps "old".
+//
+// What it costs when this fails: a list narrowed only while heldBy reads it passes, the later looks
+// find the first look's list again, and the new file's owner-only list locks Users out with nil
+// answered.
+func TestIfHoldsJudgesTheAccessListTheFirstLookRead(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	narrow := "D:P(A;;FA;;;SY)(A;;FA;;;" + me(t) + ")"
+	wide := narrow + "(A;;FR;;;BU)" // Users may read it, which the owner-only list would end
+	if err := setList(path, wide); err != nil {
+		t.Fatal(err)
+	}
+	lists := map[string]string{"kept": narrow, "written": wide}
+	reached := false
+	err := File(path, []byte("new"), KeepMode(), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		if list, ok := lists[at]; ok {
+			delete(lists, at)
+			reached = reached || at == "kept"
+			if err := setList(path, list); err != nil {
+				t.Fatalf("the other program's list at %q: %v", at, err)
+			}
+		}
+	}))
+	if !reached {
+		t.Fatal("the write never reached the step \"kept\"")
+	}
+	if !errors.Is(err, ErrNoMode) {
+		t.Errorf("the write answered %v, and want ErrNoMode: the first look's list grants Users", err)
+	}
+	holds(t, path, "old")
+	alone(t, dir, "app.toml")
+}
+
+// Under IfHolds and KeepMode, an owner and access list that cannot be written as SDDL is the
+// write's error at the first look, never "" taken as nothing to compare. The old file keeps "old".
+//
+// What it costs when this fails: two failed conversions compare equal, so a list changed between
+// them is undone by a write that answers nil.
+func TestIfHoldsRefusesAnAccessListItCannotWriteAsSDDL(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	err := File(path, []byte("new"), KeepMode(), IfHolds(sha256.Sum256([]byte("old"))), noSDDL())
+	if err == nil || !strings.Contains(err.Error(), "could not be written as SDDL") {
+		t.Errorf("the write answered %v, and want the failed conversion: two of them compare equal", err)
+	}
+	holds(t, path, "old")
+	alone(t, dir, "app.toml")
 }
