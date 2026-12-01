@@ -1473,6 +1473,63 @@ func TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool(t *testing.T) {
 	}
 }
 
+// TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool reads Taskfile.yml, its # lines left
+// out, and holds each command of lint and lint-here that runs golangci-lint to building it by go
+// build -o into a folder that command made, as gate/api.sh builds apidiff
+// (TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool says why): the four lines that do it, once for
+// each such command, lint-here's one and lint's three. No task but warm, which builds each tool
+// one after another and runs none, names golangci-lint through go tool or go run.
+//
+// What it costs when this fails: lint, run in two clones at once or beside lint-here on a cold
+// cache, runs "DO NOT USE - invalid binary cache entry" as the linter some of the time, and its row
+// is red with no line of the tree linted.
+func TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	steps := []string{
+		`lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1`,
+		`trap 'rm -rf "$lint_d"' EXIT`,
+		`bin="$lint_d/golangci-lint$(go env GOEXE)"`,
+		`go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1`,
+	}
+	runs := regexp.MustCompile(`\bgo (?:tool|run)\b.*golangci-lint`)
+	for _, m := range regexp.MustCompile(`\n  ([a-z-]+):\n`).FindAllStringSubmatch(file, -1) {
+		if m[1] == "warm" {
+			continue
+		}
+		var lines []string
+		for line := range strings.Lines(taskBlock(t, file, m[1])) {
+			if l := strings.TrimSpace(line); l != "" && !strings.HasPrefix(l, "#") {
+				lines = append(lines, l)
+			}
+		}
+		for _, l := range lines {
+			if runs.MatchString(l) {
+				t.Errorf("task %s runs golangci-lint through go tool or go run, whose program a second go command linking it at once may name while its cache entry is empty:\n%s", m[1], l)
+			}
+		}
+		want := map[string]int{"lint-here": 1, "lint": 3}[m[1]]
+		got := 0
+		for i := range lines {
+			if lines[i] != steps[0] {
+				continue
+			}
+			if i+len(steps) > len(lines) || !slices.Equal(lines[i:i+len(steps)], steps) {
+				t.Errorf("task %s makes a folder for golangci-lint at line %q and does not go on with the build, in order:\n%s", m[1], lines[i], strings.Join(steps, "\n"))
+				continue
+			}
+			got++
+		}
+		if got != want {
+			t.Errorf("task %s builds golangci-lint into a folder of its own %d times, and want %d: once for each command that runs it, by these lines:\n%s", m[1], got, want, strings.Join(steps, "\n"))
+		}
+	}
+}
+
 // saysLine says whether a line of out, its line end trimmed, matches re.
 func saysLine(out []byte, re *regexp.Regexp) bool {
 	for line := range strings.Lines(string(out)) {
