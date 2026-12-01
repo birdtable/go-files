@@ -50,6 +50,17 @@ func mine(t *testing.T) []uint32 {
 	return out
 }
 
+// ownGroup gives p this account's effective group. A name takes its folder's group on macOS and the
+// BSDs, and below a set-group-ID folder on Linux, so one in a temp folder below /private/tmp is in
+// wheel, which GiveGroup skips as a group it could not give back: a test that needs p given sets
+// p's group first, and does not take the temp folder's.
+func ownGroup(t *testing.T, p string) {
+	t.Helper()
+	if err := os.Chown(p, -1, os.Getegid()); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // givable is those of mine a file of this account's in dir is given to by os.Chown, keeping the
 // group. In a user namespace with no map for this account's other groups, getgroups names each as
 // the overflow group, 65534, which chown refuses with EINVAL, so it is left out.
@@ -145,6 +156,7 @@ func TestGiveGroupGivesTheNameToTheGroupUntilTheTestEnds(t *testing.T) {
 func TestGiveGroupSkipsWhereTheGroupCannotBeGivenAndFailsOtherwise(t *testing.T) {
 	t.Parallel()
 	p, _ := private(t, false)
+	ownGroup(t, p)
 	before := groupOf(t, p)
 	refused := func(errno syscall.Errno) func(string, int, int) error {
 		return func(name string, _, _ int) error {
@@ -226,6 +238,7 @@ func TestGiveGroupSkipsWhereTheGroupCannotBeGivenAndFailsOtherwise(t *testing.T)
 func TestGiveGroupFailsAPutBackRefusedButNotOfANameRemoved(t *testing.T) {
 	t.Parallel()
 	p, _ := private(t, false)
+	ownGroup(t, p)
 	gid := groupOf(t, p)
 	calls := 0
 	once := func(name string, uid, gid int) error {
