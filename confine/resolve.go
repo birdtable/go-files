@@ -307,10 +307,8 @@ func resolveFollowing(path string, looking func(string), followed func(done, nex
 			done = next
 			continue
 		}
-		if hops++; hops > maxHops {
-			return "", nil, &fs.PathError{Op: opResolve, Path: path, Err: ErrLoop}
-		}
-		if err := followed(done, next, fi); err != nil {
+		hops++
+		if err := hopOn(path, hops, done, next, fi, followed); err != nil {
 			return "", nil, err
 		}
 		if done, todo, err = hop(done, next, target, todo); err != nil {
@@ -318,6 +316,15 @@ func resolveFollowing(path string, looking func(string), followed func(done, nex
 		}
 	}
 	return done, nil, nil
+}
+
+// hopOn refuses the walk of path at its hops'th link, the link next in the folder done, looked at
+// as fi: past maxHops as a loop, with ErrLoop, and else as followed refuses it.
+func hopOn(path string, hops int, done, next string, fi fs.FileInfo, followed func(done, next string, fi fs.FileInfo) error) error {
+	if hops > maxHops {
+		return &fs.PathError{Op: opResolve, Path: path, Err: ErrLoop}
+	}
+	return followed(done, next, fi)
 }
 
 // dots is where the walk is after name, a . or a .., in the folder done.
