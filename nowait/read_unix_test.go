@@ -85,7 +85,9 @@ func TestReadRefusesAPipeAndALinkToOneAndReadsNothing(t *testing.T) {
 		if got != nil || !errors.Is(err, nowait.ErrNotRegular) {
 			t.Errorf("Read(%q) of a pipe: %q, %v, and want nothing and ErrNotRegular", name, got, err)
 		}
-		if err := r.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		// macOS does not poll a pipe, so it takes no deadline: there r, opened with O_NONBLOCK, reads
+		// the held bytes at once, or answers EAGAIN where none are held, and never waits.
+		if err := r.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil && !errors.Is(err, os.ErrNoDeadline) {
 			t.Fatal(err)
 		}
 		b := make([]byte, 8)
