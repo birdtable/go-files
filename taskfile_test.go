@@ -1174,6 +1174,103 @@ func TestTheAPIGateAtATaggedHeadHoldsTheBreaksSinceTheTagBefore(t *testing.T) {
 	}
 }
 
+// TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool reads gate/api.sh, its # lines left out, and
+// holds it to one go build of apidiff from tools/apidiff.mod into the run's own folder, and to no
+// go tool and no go run. Those two keep the program they link in the build cache, in a folder that
+// holds the one file, and of two go commands that link it at once on a cold cache, the one whose
+// make of that folder fails names it while it is still empty: "DO NOT USE - invalid binary cache
+// entry". A gate that asked go tool -n for apidiff then ran that as apidiff.
+//
+// What it costs when this fails: the API gate's row is red some of the time, with nothing held and
+// no break in the tree, where the tests run two gates at once on a cold cache, as main's run
+// 46644022511 was on windows-latest.
+func TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join("gate", "api.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const (
+		bin   = `api_bin="$api_d/apidiff$api_exe"`
+		build = `CGO_ENABLED=0 go build -modfile=tools/apidiff.mod -o "$api_bin" golang.org/x/exp/cmd/apidiff || {`
+	)
+	runs := regexp.MustCompile(`\bgo (?:tool|run)\b`)
+	bins, builds := 0, 0
+	for line := range strings.Lines(strings.ReplaceAll(string(raw), "\r\n", "\n")) {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "#"):
+			continue
+		case runs.MatchString(line):
+			t.Errorf("gate/api.sh runs go tool or go run, whose program a second go command linking it at once may name while its cache entry is empty:\n%s", line)
+		case line == bin:
+			bins++
+		case line == build:
+			builds++
+		}
+	}
+	if bins != 1 || builds != 1 {
+		t.Errorf("gate/api.sh has %d lines %s and %d lines %s, and want one of each: apidiff built by go build -o into the run's own folder", bins, bin, builds, build)
+	}
+}
+
+// TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool reads Taskfile.yml, its # lines left
+// out, and holds each command of lint and lint-here that runs golangci-lint to building it by go
+// build -o into a folder that command made, as gate/api.sh builds apidiff
+// (TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool says why): the four lines that do it, once for
+// each such command, lint-here's one and lint's three. No task but warm, which builds each tool
+// one after another and runs none, names golangci-lint through go tool or go run.
+//
+// What it costs when this fails: lint, run in two clones at once or beside lint-here on a cold
+// cache, runs "DO NOT USE - invalid binary cache entry" as the linter some of the time, and its row
+// is red with no line of the tree linted.
+func TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	steps := []string{
+		`lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1`,
+		`trap 'rm -rf "$lint_d"' EXIT`,
+		`bin="$lint_d/golangci-lint$(go env GOEXE)"`,
+		`go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1`,
+	}
+	runs := regexp.MustCompile(`\bgo (?:tool|run)\b.*golangci-lint`)
+	for _, m := range regexp.MustCompile(`\n  ([a-z-]+):\n`).FindAllStringSubmatch(file, -1) {
+		if m[1] == "warm" {
+			continue
+		}
+		var lines []string
+		for line := range strings.Lines(taskBlock(t, file, m[1])) {
+			if l := strings.TrimSpace(line); l != "" && !strings.HasPrefix(l, "#") {
+				lines = append(lines, l)
+			}
+		}
+		for _, l := range lines {
+			if runs.MatchString(l) {
+				t.Errorf("task %s runs golangci-lint through go tool or go run, whose program a second go command linking it at once may name while its cache entry is empty:\n%s", m[1], l)
+			}
+		}
+		want := map[string]int{"lint-here": 1, "lint": 3}[m[1]]
+		got := 0
+		for i := range lines {
+			if lines[i] != steps[0] {
+				continue
+			}
+			if i+len(steps) > len(lines) || !slices.Equal(lines[i:i+len(steps)], steps) {
+				t.Errorf("task %s makes a folder for golangci-lint at line %q and does not go on with the build, in order:\n%s", m[1], lines[i], strings.Join(steps, "\n"))
+				continue
+			}
+			got++
+		}
+		if got != want {
+			t.Errorf("task %s builds golangci-lint into a folder of its own %d times, and want %d: once for each command that runs it, by these lines:\n%s", m[1], got, want, strings.Join(steps, "\n"))
+		}
+	}
+}
+
 // saysLine says whether a line of out, its line end trimmed, matches re.
 func saysLine(out []byte, re *regexp.Regexp) bool {
 	for line := range strings.Lines(string(out)) {
@@ -1550,7 +1647,7 @@ func TestTheReleaseTierRunsEveryTestUncachedAndShuffled(t *testing.T) {
 }
 
 // buildsOrFetches marks a command of Taskfile.yml that builds a tool or the module, builds for a
-// system, or downloads modules: a go command that does, changie and gate/api.sh through go tool.
+// system, or downloads modules: a go command that does, changie and gate/api.sh through go build.
 var buildsOrFetches = regexp.MustCompile(`\bgo (?:tool|run|build|vet|test|list|mod)\b|gate/api\.sh|\bgo -C\b`)
 
 // TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang holds every command of each

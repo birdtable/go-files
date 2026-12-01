@@ -202,7 +202,7 @@ linters:
         layer-confine-tests:
           files: ["**/confine/*_test.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, golang.org/x/text/unicode/norm$, golang.org/x/text/cases$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$]
+          allow: [$gostd, golang.org/x/sys, golang.org/x/text/unicode/norm$, golang.org/x/text/cases$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$, github.com/birdtable/go-files/internal/sockettest$]
         layer-treesum:
           files: ["**/treesum/*.go", "!$test", "!**/treesum/*_windows.go"]
           list-mode: strict
@@ -214,7 +214,7 @@ linters:
         layer-treesum-tests:
           files: ["**/treesum/*_test.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$, github.com/birdtable/go-files/internal/sockettest$]
         # nowait imports the standard library alone, and its tests nowait, internal/testtoken and testkit
         # besides.
         layer-nowait:
@@ -246,7 +246,7 @@ linters:
         layer-lock-tests:
           files: ["**/lock/*_test.go"]
           list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$]
+          allow: [$gostd, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/sockettest$]
         layer-appdirs:
           files: ["**/appdirs/*.go", "!$test", "!**/appdirs/*_windows.go"]
           list-mode: strict
@@ -336,6 +336,8 @@ linters:
           allow: [$gostd, golang.org/x/sys]
         # The second consumer takes the six packages as any program does, and no
         # library beside them; its tests take filestest besides.
+        # internal/sockettest, the socket folder lock's, confine's and treesum's tests share, is the
+        # tests' alone and imports the standard library alone, so the last row holds it.
         layer-second-consumer:
           files: ["**/internal/secondconsumer/*.go"]
           list-mode: strict
