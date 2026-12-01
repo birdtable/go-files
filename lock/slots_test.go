@@ -94,16 +94,16 @@ func TestAKilledHoldersSlotIsTakenByTheNextWait(t *testing.T) {
 		t.Fatalf("the helper said %q, and want it holding slot 0", line)
 	}
 	slots := twoSlots(openRoot(t, dir))
-	l, k, err := slots.Take()
+	one, k, err := slots.Take()
 	if err != nil || k != 1 {
 		t.Fatalf("Take beside the helper: slot %d, %v, and want slot 1", k, err)
 	}
-	t.Cleanup(func() { _ = l.Release() })
+	t.Cleanup(func() { _ = one.Release() }) // slot 1's own lock: Windows removes no file a handle holds open
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
-	_ = cmd.Wait()                      // it was killed, so it fails
-	l, k, err = slots.Wait(t.Context()) // with no deadline: Windows drops a dead process's lock a moment after it ends
+	_ = cmd.Wait()                       // it was killed, so it fails
+	l, k, err := slots.Wait(t.Context()) // with no deadline: Windows drops a dead process's lock a moment after it ends
 	if err != nil || k != 0 {
 		t.Fatalf("Wait after the holder of slot 0 was killed: slot %d, %v, and want slot 0", k, err)
 	}
