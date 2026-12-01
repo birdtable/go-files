@@ -1,11 +1,16 @@
-# Runs go vet, go test, lint, the API check and the vulnerability check on GitHub's hosted runners:
-# on Linux and Windows, each on amd64 and arm64, for every pull request, and on those and macOS for
-# every push to main, every v* tag, and by hand. The hosted macOS runners are a small pool shared across the
-# organisation, so a pull request does not wait on one; main and each tag still get all three
-# systems. A newer run for the same ref cancels the older one, which frees its runners. A macOS job
-# cancelled with no runner (no runner name, no step run) is rerun. It holds no secret, and its token
-# reads the repository's contents alone. Every module is fetched through the public Go module
-# proxy, as a program that imports go-files fetches them, and nothing is kept in the Actions cache.
+# Runs the tests and every check a push ran before it became the leak tier, for every pull request,
+# every push to main, every v* tag, and by hand, on one matrix for each. go test, with the race
+# detector where Go has one, runs on Linux and Windows, each on amd64 and arm64, and on macOS, and
+# is the one job on macOS: macOS runners are few at once and shared across the organization. Every
+# other check (tidy, lint, the API check, the vulnerability check, vet, fmt, unread, build, size,
+# the two gitleaks members and the read of the change files) runs once, on Linux, and the ones
+# that read code for a system take each system's GOOS (lint, vet, build and the vulnerability
+# check), so no darwin or windows path goes unread. A pull request lands on this run green, on all three systems, with no run of the
+# lander's own, and the push tier tests nothing. A newer run of this workflow for the same ref
+# cancels the older one, which frees its runners. A macOS job cancelled with no runner (no runner
+# name, no step run) is rerun. It holds no secret, and its token reads the repository's contents
+# alone. Every module is fetched through the public Go module proxy, as a program that imports
+# go-files fetches them, and nothing is kept in the Actions cache.
 name: test
 
 on:
@@ -25,21 +30,21 @@ on:
         default: ''
 
 concurrency:
-  group: test-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  # go test on each system, and nothing else: the one job that needs the system it tests.
   test:
     strategy:
       fail-fast: false
       matrix:
-        # Linux and Windows on amd64 (ubuntu-latest, windows-latest) and arm64 (ubuntu-24.04-arm,
-        # windows-11-arm) for every run; macOS, on arm64, on a push to main, a v tag and a run by
-        # hand alone.
-        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]') || fromJSON('["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]') }}
+        # One matrix for every run: Linux and Windows on amd64 (ubuntu-latest, windows-latest) and
+        # arm64 (ubuntu-24.04-arm, windows-11-arm), and macOS on arm64.
+        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -52,8 +57,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The contract test and the API check read the last release tag and the files it holds, so
-          # the checkout fetches the whole history and its tags, not one commit.
+          # The contract test reads the last release tag and the files it holds, so the checkout
+          # fetches the whole history and its tags, not one commit.
           fetch-depth: 0
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
@@ -61,48 +66,20 @@ jobs:
           cache: false
       # Ubuntu's runners keep an unprivileged account from mapping itself in a new user namespace
       # (AppArmor's restrict_unprivileged_userns), which the Linux mount and namespace tests of
-      # appdirs, trust and trust/trusttest need, as a stock Linux allows. This lifts that rule on the
-      # runner alone; the tests still run as the runner's own account, with no root.
+      # appdirs, trust and trust/trusttest need, as a stock Linux allows. This lifts that rule on
+      # the runner alone; the tests still run as the runner's own account, with no root.
       - name: allow unprivileged user namespaces
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      # GOFLAGS=-mod=mod would let go vet and go test pass on a go.mod or go.sum that is not tidy, so
-      # this step fails first on any change go mod tidy would make, and prints it. It checks the
-      # root go.mod and each tools/*.mod the task tooling runs through, prints every file's change
-      # before it fails, and fails when no tools file is found.
-      - name: go mod tidy
-        run: |
-          status=0
-          go mod tidy -diff || status=1
-          found=0
-          for modfile in tools/*.mod; do
-            [ -f "$modfile" ] || continue
-            found=$((found + 1))
-            # hatch.mod names a module of its own: tidied alone, as the go.mod of an empty folder, so a
-            # package the tree adds is not looked for in the published go-files it requires
-            if [ "$modfile" = tools/hatch.mod ]; then
-              work=$(mktemp -d)
-              cp tools/hatch.mod "$work/go.mod" && cp tools/hatch.sum "$work/go.sum" && go -C "$work" mod tidy -diff || { echo "not tidy, tidied alone: $modfile" >&2; status=1; }
-              continue
-            fi
-            go mod tidy -diff -modfile="$modfile" || { echo "not tidy: $modfile" >&2; status=1; }
-          done
-          if [ "$found" -eq 0 ]; then
-            echo "no tools/*.mod found" >&2
-            status=1
-          fi
-          exit "$status"
-      - name: go vet
-        run: go vet ./...
-      # go test runs as the release tier runs it, with the race detector, in shuffled order and never
-      # from the test cache, and writes its events as JSON for the step after it to count. It races
-      # where Go has a race detector and cgo a C compiler: not on windows/arm64, where Go has none,
-      # and the counts line says which. On macOS it runs with TMPDIR at a folder of its own below
-      # /private/tmp, past 90 bytes and in the group wheel, not the account's, as a name there takes
-      # its folder's group: a test that binds a socket below its temp folder runs past darwin's
-      # 104-byte sun_path, and one that takes its temp folder's group for the account's goes red
-      # here, as each does under any long TMPDIR on a Mac. The step stops red where the folder is
-      # shorter or in the account's group.
+      # go test runs as the release tier runs it, with the race detector, in shuffled order and
+      # never from the test cache, and writes its events as JSON for the step after it to count. It
+      # races where Go has a race detector and cgo a C compiler: not on windows/arm64, where Go has
+      # none, and the counts line says which. A run by hand sets its -count and its -run. On macOS
+      # it runs with TMPDIR at a folder of its own below /private/tmp, past 90 bytes and in the
+      # group wheel, not the account's, as a name there takes its folder's group: a test that binds
+      # a socket below its temp folder runs past darwin's 104-byte sun_path, and one that takes its
+      # temp folder's group for the account's goes red here, as each does under any long TMPDIR on a
+      # Mac. The step stops red where the folder is shorter or in the account's group.
       - name: go test
         id: test
         env:
@@ -126,18 +103,27 @@ jobs:
           fi
           echo "GO_TEST_RACE=$race" >> "$GITHUB_ENV"
           if [ "$race" != -race ]; then race=; fi
-          case "$TEST_REPEAT" in ''|*[!0-9]*) echo "repeat is not a whole number: $TEST_REPEAT" >&2; exit 1 ;; esac
+          case "$TEST_REPEAT" in
+            '' | *[!0-9]*) echo "repeat is not a whole number: $TEST_REPEAT" >&2; exit 1 ;;
+          esac
           only=()
           if [ -n "$TEST_RUN" ]; then
             only=(-run "$TEST_RUN")
           fi
-          go test -json $race -shuffle=on -count="$TEST_REPEAT" "${only[@]}" ./... > "$RUNNER_TEMP/go-test.json"
+          go test -json $race -shuffle=on -count="$TEST_REPEAT" "${only[@]}" ./... \
+            > "$RUNNER_TEMP/go-test.json"
       # Counts the passed, failed and skipped tests into the log and the job summary, prints each
-      # failed or skipped test's own output and each passed test's own log lines, which say which of
-      # its cases this runner could run, and is red on any failure and on any skip: a test that
-      # skips on a runner proves nothing there. A package that fails with no test failed crashed or
-      # timed out (a panic, an exit, the -timeout), and says why in its own output or in the output
-      # of the test it started and never ended, so for a failed package it prints those too.
+      # failed or skipped test's own output and each passed test's own log lines, which say which
+      # of its cases this runner could run, and is red on any failure and on any skip: a test that
+      # skips on a runner proves nothing there. A package that fails with no test failed crashed
+      # or timed out (a panic, an exit, the -timeout), and says why in its own output or in the
+      # output of the test it started and never ended, so for a failed package it prints those too.
+      # A red go test is then named by internal/cmd/testred, as the tiers name theirs: each failed
+      # test, test that started and never ended (the one the -timeout stopped, whose panic fails no
+      # test), failed package and failed build, with its output. Last comes go test's -timeout
+      # panic, with every goroutine's stack, up to 600 lines: test2json files it under whichever
+      # test wrote last, which may be one that passed, so none of the lines above may hold it. awk
+      # reads every line to the end, so no pipe closes early under bash's pipefail.
       - name: test counts
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         env:
@@ -145,57 +131,210 @@ jobs:
           TEST_RUN: ${{ inputs.run }}
         run: |
           events="$RUNNER_TEMP/go-test.json"
-          count() { jq -R -n --arg a "$1" '[inputs | fromjson? | select(.Test != null and .Action == $a)] | length' "$events" | tr -d '\r'; }
+          count() {
+            jq -R -n --arg a "$1" \
+              '[inputs | fromjson? | select(.Test != null and .Action == $a)] | length' \
+              "$events" | tr -d '\r'
+          }
           passed=$(count pass)
           failed=$(count fail)
           skipped=$(count skip)
           jq -R -n -r '[inputs | fromjson? | select(.Test != null)] as $e
-            | ($e | map(select(.Action == "fail" or .Action == "skip") | .Package + " " + .Test)) as $bad
-            | $e[] | select(.Action == "output") | select((.Package + " " + .Test) as $k | any($bad[]; . == $k)) | .Output' "$events" | tr -d '\r'
+            | ($e | map(select(.Action == "fail" or .Action == "skip")
+                | .Package + " " + .Test)) as $bad
+            | $e[] | select(.Action == "output")
+            | select((.Package + " " + .Test) as $k | any($bad[]; . == $k)) | .Output' \
+            "$events" | tr -d '\r'
           jq -R -n -j '[inputs | fromjson? | select(.Test != null)] as $e
             | ($e | map(select(.Action == "pass") | .Package + " " + .Test)) as $good
-            | $e[] | select(.Action == "output" and (.Output | test("^ +[^ ]+_test\\.go:[0-9]+: ")))
-            | select((.Package + " " + .Test) as $k | any($good[]; . == $k)) | "ok " + .Test + ": " + (.Output | sub("^ +"; ""))' "$events" | tr -d '\r'
+            | $e[]
+            | select(.Action == "output" and (.Output | test("^ +[^ ]+_test\\.go:[0-9]+: ")))
+            | select((.Package + " " + .Test) as $k | any($good[]; . == $k))
+            | "ok " + .Test + ": " + (.Output | sub("^ +"; ""))' \
+            "$events" | tr -d '\r'
           jq -R -n -j '[inputs | fromjson?] as $e
-            | ([$e[] | select(.Test == null and .Action == "fail") | {key: .Package, value: true}] | from_entries) as $failed
-            | ([$e[] | select(.Test != null and (.Action == "pass" or .Action == "fail" or .Action == "skip")) | {key: (.Package + " " + .Test), value: true}] | from_entries) as $ended
-            | $e[] | select(.Action == "output" and $failed[.Package] == true and (.Test == null or $ended[.Package + " " + .Test] != true)) | .Output' "$events" | tr -d '\r'
-          jq -R -n -r '[inputs | fromjson? | select(.Test == null and .Action == "fail")] | .[] | "FAIL " + .Package' "$events" | tr -d '\r'
+            | ([$e[] | select(.Test == null and .Action == "fail")
+                | {key: .Package, value: true}] | from_entries) as $failed
+            | ([$e[] | select(.Test != null
+                  and (.Action == "pass" or .Action == "fail" or .Action == "skip"))
+                | {key: (.Package + " " + .Test), value: true}] | from_entries) as $ended
+            | $e[]
+            | select(.Action == "output" and $failed[.Package] == true
+                and (.Test == null or $ended[.Package + " " + .Test] != true))
+            | .Output' "$events" | tr -d '\r'
+          jq -R -n -r '[inputs | fromjson? | select(.Test == null and .Action == "fail")]
+            | .[] | "FAIL " + .Package' "$events" | tr -d '\r'
+          red=0
+          # A run by hand with a -run pattern may match no test on a system: a test of one system
+          # alone.
+          if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] \
+            || { [ "$passed" -eq 0 ] && [ -z "$TEST_RUN" ]; }; then
+            red=1
+            echo "go test: $TEST_OUTCOME"
+            CGO_ENABLED=0 go run ./internal/cmd/testred "$events" \
+              || echo "internal/cmd/testred could not read $events"
+            jq -R -n -j 'inputs | fromjson? | select(.Action == "output") | .Output' "$events" \
+              | tr -d '\r' \
+              | awk '/^panic: test timed out after / { on = 1 } on && n < 600 { print; n++ }'
+          fi
+          if [ "$skipped" -ne 0 ]; then
+            red=1
+          fi
           line="tests: $passed passed, $failed failed, $skipped skipped (race $GO_TEST_RACE)"
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          # A run by hand with a -run pattern may match no test on a system: a test of one system alone.
-          if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || { [ "$passed" -eq 0 ] && [ -z "$TEST_RUN" ]; }; then
-            exit 1
+          exit "$red"
+
+  # Every other check, once, on Linux. Each that reads code for a system takes that system's GOOS.
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GOFLAGS: -mod=mod
+      GOPROXY: https://proxy.golang.org
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The API check and secrets read the last release tag and the whole history, so the
+          # checkout fetches the whole history and its tags, not one commit.
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # GOFLAGS=-mod=mod would let go vet and go test pass on a go.mod or go.sum that is not tidy,
+      # so this step fails on any change go mod tidy would make, and prints it. It checks the root
+      # go.mod and each tools/*.mod the task tooling runs through, prints every file's change
+      # before it fails, and fails when no tools file is found.
+      - name: go mod tidy
+        run: |
+          status=0
+          go mod tidy -diff || status=1
+          found=0
+          for modfile in tools/*.mod; do
+            [ -f "$modfile" ] || continue
+            found=$((found + 1))
+            # hatch.mod names a module of its own: tidied alone, as the go.mod of an empty
+            # folder, so a package the tree adds is not looked for in the published go-files it
+            # requires
+            if [ "$modfile" = tools/hatch.mod ]; then
+              work=$(mktemp -d)
+              if ! { cp tools/hatch.mod "$work/go.mod" && cp tools/hatch.sum "$work/go.sum" \
+                && go -C "$work" mod tidy -diff; }; then
+                echo "not tidy, tidied alone: $modfile" >&2
+                status=1
+              fi
+              continue
+            fi
+            go mod tidy -diff -modfile="$modfile" || { echo "not tidy: $modfile" >&2; status=1; }
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "no tools/*.mod found" >&2
+            status=1
           fi
-      # Lint, the API check and the vulnerability check run through the repository's own task
-      # tooling, each as its own task member, so CI and the local tiers run the same checks. A member
-      # called alone is not a tier, so no wall-clock budget is timed: on a hosted runner it would
-      # measure the runner, not the code. Each runs whatever the steps before it did, and writes its
-      # own pass or fail line to the job summary.
+          exit "$status"
+      # Lint, the API check and the rest run through the repository's own task tooling, each as
+      # its own task member, so CI and the local tiers run the same checks. A member called alone
+      # is not a tier, so no wall-clock budget is timed: on a hosted runner it would measure the
+      # runner, not the code. Each runs whatever the steps before it did, and writes its own pass
+      # or fail line to the job summary.
       # A member that reads only the tree skips on a stamp and checksum under .task/ that match the
-      # tree, and a skip exits 0, so each member here runs with --force: whatever .task/ holds, the
-      # check runs. TestNoTaskStateIsTracked, in go test above, fails on any tracked file under .task/.
+      # tree, and a skip exits 0, so each member here runs with --force: whatever .task/ holds,
+      # the check runs. TestNoTaskStateIsTracked, in go test, fails on any tracked file under
+      # .task/.
       # lint is golangci-lint with .golangci.yml for linux, darwin, windows, freebsd and netbsd,
       # and the depguard plants that hold the layer rows.
       - name: lint
         if: ${{ !cancelled() }}
         run: |
-          if go tool -modfile=tools/task.mod task --force lint; then result=pass; else result=fail; fi
+          result=pass
+          go tool -modfile=tools/task.mod task --force lint || result=fail
           echo "lint: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
       # api holds the three systems' surfaces to api/systems.txt, the breaks since the last tag to
-      # api/breaks/<tag>.txt, and api/marks.txt to go doc. It reads the whole history checked out above.
+      # api/breaks/<tag>.txt, and api/marks.txt to go doc. It reads the whole history checked out
+      # above.
       - name: api
         if: ${{ !cancelled() }}
         run: |
-          if go tool -modfile=tools/task.mod task --force api; then result=pass; else result=fail; fi
+          result=pass
+          go tool -modfile=tools/task.mod task --force api || result=fail
           echo "api: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
-      # vuln is govulncheck over the module, against the Go vulnerability database as it is today.
+      # vuln is govulncheck over the module, against the Go vulnerability database as it is today,
+      # for darwin, windows and linux: the vuln member's command, built for this runner, then run
+      # with each GOOS, since govulncheck reads the code built for that system alone.
       - name: vuln
         if: ${{ !cancelled() }}
         run: |
-          if go tool -modfile=tools/task.mod task --force vuln; then result=pass; else result=fail; fi
+          result=pass
+          if bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck); then
+            for os in darwin windows linux; do
+              echo "govulncheck, GOOS=$os"
+              GOOS=$os "$bin" ./... || result=fail
+            done
+          else
+            result=fail
+          fi
           echo "vuln: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      # What the push tier ran before it became the leak tier, and CI ran no step for: vet (the
+      # vet member's eight targets, linux, darwin and windows among them), fmt (gofmt), unread (no
+      # file the go command builds and lint does not read), build (each system the build member
+      # names), size (the non-test lines against the ceiling), and the two gitleaks members,
+      # secrets-tree over the tree and secrets over the whole history checked out above. Each is
+      # its own task member, run as lint is, and writes its own pass or fail line.
+      - name: vet
+        if: ${{ !cancelled() }}
+        run: |
+          result=pass
+          go tool -modfile=tools/task.mod task --force vet || result=fail
+          echo "vet: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      - name: fmt
+        if: ${{ !cancelled() }}
+        run: |
+          result=pass
+          go tool -modfile=tools/task.mod task --force fmt || result=fail
+          echo "fmt: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      - name: unread
+        if: ${{ !cancelled() }}
+        run: |
+          result=pass
+          go tool -modfile=tools/task.mod task --force unread || result=fail
+          echo "unread: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      - name: build
+        if: ${{ !cancelled() }}
+        run: |
+          result=pass
+          go tool -modfile=tools/task.mod task --force build || result=fail
+          echo "build: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      - name: size
+        if: ${{ !cancelled() }}
+        run: |
+          result=pass
+          go tool -modfile=tools/task.mod task --force size || result=fail
+          echo "size: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      - name: secrets
+        if: ${{ !cancelled() }}
+        run: |
+          result=pass
+          go tool -modfile=tools/task.mod task --force secrets-tree secrets || result=fail
+          echo "secrets: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      # changes reads every unreleased change file as changie does, so a file changie cannot read is
+      # red here, on the pull request that adds it, and not first at a release.
+      - name: changes
+        if: ${{ !cancelled() }}
+        run: |
+          if go tool -modfile=tools/task.mod task --force changes; then result=pass; else result=fail; fi
+          echo "changes: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]

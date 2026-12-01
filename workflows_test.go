@@ -116,28 +116,30 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 	}
 }
 
-// TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan holds test.yml's matrix: a pull
-// request runs on Linux and Windows on amd64 and arm64, and a push to main, a v tag and a run by
-// hand on those and on macOS, every job to its end whatever another job does. Its go test step
-// drops -race on Windows on any architecture but amd64, where Go has no race detector, and where
-// cgo finds no C compiler, and says why in the counts line; everywhere else it races.
+// TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan holds test.yml's matrix: one, for
+// every run, a pull request's, a push to main's, a v tag's and one by hand alike, on Linux and
+// Windows on amd64 and arm64 and on macOS, every job to its end whatever another job does. The
+// push tier tests nothing, so a pull request lands on this run, and on all three systems. Its go
+// test step drops -race on Windows on any architecture but amd64, where Go has no race detector,
+// and where cgo finds no C compiler, and says why in the counts line; everywhere else it races.
 //
-// What it costs when this fails: the README calls a system tested that no job tests, one red job
-// cancels the others and hides what they would have shown, windows-11-arm goes red at every run on
-// a -race go test refuses, or a run without the race detector says nothing of it.
+// What it costs when this fails: a pull request lands with no run on a system the README calls
+// tested, one red job cancels the others and hides what they would have shown, windows-11-arm goes
+// red at every run on a -race go test refuses, or a run without the race detector says nothing of
+// it.
 func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
-	matrix := regexp.MustCompile(`(?m)^        os: \$\{\{ github\.event_name == 'pull_request' && fromJSON\('(\[[^\]]*\])'\) \|\| fromJSON\('(\[[^\]]*\])'\) \}\}$`).FindStringSubmatch(text)
-	if matrix == nil {
-		t.Fatal("test.yml: no os matrix of a pull request's runners and every other run's")
+	matrix := regexp.MustCompile(`(?m)^        os: (.*)$`).FindAllStringSubmatch(text, -1)
+	if len(matrix) != 1 {
+		t.Fatalf("test.yml has %d os lines in its matrix, and wants one", len(matrix))
 	}
-	for _, m := range []struct{ when, got, want string }{
-		{"a pull request", matrix[1], `["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]`},
-		{"a push, a tag or a run by hand", matrix[2], `["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]`},
-	} {
-		if m.got != m.want {
-			t.Errorf("test.yml: %s runs on %s, and wants %s", m.when, m.got, m.want)
+	if got, want := matrix[0][1], "[ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]"; got != want {
+		t.Errorf("test.yml runs on %s, and wants %s for every run", got, want)
+	}
+	for _, bad := range []string{"github.event_name", "fromJSON"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("test.yml names %s: its runners hang on what started the run, and want one matrix for every run", bad)
 		}
 	}
 	for _, want := range []struct{ what, re string }{
@@ -146,8 +148,30 @@ func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) 
 		{"drops -race on Windows on any architecture but amd64, and says why", `(?m)^          if \[ "\$RUNNER_OS" = Windows \] && \[ "\$\(go env GOARCH \| tr -d '\\r'\)" != amd64 \]; then\n            race="off: go has no race detector for windows/\$\(go env GOARCH \| tr -d '\\r'\)"$`},
 		{"drops -race where cgo finds no C compiler, and says why", `(?m)^          elif \[ "\$\(go env CGO_ENABLED \| tr -d '\\r'\)" != 1 \]; then\n            race="off: go finds no C compiler for cgo here"$`},
 		{"hands the counts line what it ran with", `(?m)^          echo "GO_TEST_RACE=\$race" >> "\$GITHUB_ENV"\n          if \[ "\$race" != -race \]; then race=; fi\n`},
-		{"runs go test with that race flag, as many times as a run by hand asks", `(?m)^          go test -json \$race -shuffle=on -count="\$TEST_REPEAT" "\$\{only\[@\]\}" \./\.\.\. > "\$RUNNER_TEMP/go-test\.json"$`},
+		{"runs go test with that race flag, as many times as a run by hand asks", `(?m)^          go test -json \$race -shuffle=on -count="\$TEST_REPEAT" "\$\{only\[@\]\}" \./\.\.\. \\\n            > "\$RUNNER_TEMP/go-test\.json"$`},
 		{"says it in the counts line", `\(race \$GO_TEST_RACE\)`},
+	} {
+		if !regexp.MustCompile(want.re).MatchString(text) {
+			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
+		}
+	}
+}
+
+// TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts holds test.yml's go test
+// step on macOS: it makes its TMPDIR below /private/tmp, stops red where that folder is under 90
+// bytes or in the account's group, and exports it to go test.
+//
+// What it costs when this fails: the macOS job runs under the runner's short temp folder in the
+// account's group, and a socket test that binds past darwin's sun_path under a long TMPDIR, or one
+// that takes its temp folder's group for the account's, passes in CI and is red on a Mac whose
+// TMPDIR is long (go-files PR 101).
+func TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "test.yml")
+	for _, want := range []struct{ what, re string }{
+		{"makes go test's TMPDIR on macOS below /private/tmp", `(?m)^          if \[ "\$RUNNER_OS" = macOS \]; then\n            TMPDIR=\$\(mktemp -d /private/tmp/[^)\n]*\.XXXXXX\)$`},
+		{"stops red where it is under 90 bytes or in the account's group", `(?m)^            if \[ "\$\{#TMPDIR\}" -lt 90 \] \|\| \[ "\$\(stat -f %g "\$TMPDIR"\)" = "\$\(id -g\)" \]; then\n              echo [^\n]*>&2\n              exit 1\n            fi$`},
+		{"exports it to go test", `(?m)^            export TMPDIR\n(?:.*\n)*?          go test -json `},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(text) {
 			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
