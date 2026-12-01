@@ -1293,10 +1293,11 @@ func TestCIRunsOneMacOSJobAndCancelsASupersededRun(t *testing.T) {
 
 // TestThePushTierIsTheLeakTierAlone reads Taskfile.yml and hooks/pre-push: pre-push's one
 // command is hatch leak, with the private-names list named by GRAGAS_NAMES_FILE, and it has no
-// deps, so no test, lint or other member runs at a push; and the hook is a /bin/sh script whose one
-// command, its continued lines joined, is exactly hatch's hook runner, which holds each pushed
-// commit to the hook, hatch's pins and the Taskfile, keeps the two variables hatch leak reads, and
-// runs task pre-push. A line or flag added before or after it fails.
+// deps, so no test, lint or other member runs at a push; and the hook is a /bin/sh script whose
+// commands, its continued lines joined, are exactly the refusal of a remote name or url that begins
+// with - and then hatch's hook runner, which holds each pushed commit to the hook, hatch's pins and
+// the Taskfile, keeps the two variables hatch leak reads, and runs task pre-push. A line or flag
+// added, cut or moved fails. TestThePrePushHookRefusesARemoteThatBeginsWithADash runs the refusal.
 //
 // What it costs when this fails: a push runs the tests again on the pusher's machine, as the tier
 // did before CI held them, or a push leaves without the leak checks, or with a pushed commit whose
@@ -1344,9 +1345,18 @@ func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 	if joined != "" {
 		run = append(run, strings.TrimSpace(joined))
 	}
-	const want = `exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE -- go tool -modfile=tools/task.mod task pre-push`
-	if !bytes.HasPrefix(hook, []byte("#!/bin/sh\n")) || len(run) != 1 || run[0] != want {
-		t.Errorf("hooks/pre-push runs %q, and want a /bin/sh script whose one command is %q:\n%s", run, want, hook)
+	want := []string{
+		"set -eu",
+		`for a in "${1:-}" "${2:-}"; do`,
+		`case "$a" in -*)`,
+		`echo "pre-push: git's argument $a begins with -, which hatch would read as a flag of its own: refused" >&2`,
+		"exit 2 ;;",
+		"esac",
+		"done",
+		`exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE -- go tool -modfile=tools/task.mod task pre-push`,
+	}
+	if !bytes.HasPrefix(hook, []byte("#!/bin/sh\n")) || !slices.Equal(run, want) {
+		t.Errorf("hooks/pre-push runs %q, and want a /bin/sh script that runs %q, the refusal of a remote name or url that begins with - and then hatch's hook runner:\n%s", run, want, hook)
 	}
 }
 
