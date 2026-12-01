@@ -16,8 +16,8 @@ var ErrNoAccountHome = errors.New("appdirs: the system does not say this account
 // home of the real user ID, os.Getuid. Where os/user asks the C library, which a build with cgo does
 // and macOS does through libSystem, it is os/user's LookupId of that uid. Where os/user falls back
 // to HOME instead, a build without cgo off macOS, android, or a build with the osusergo tag,
-// os/user is not called: on macOS that is ErrNoAccountHome, since its accounts are not in
-// /etc/passwd, and elsewhere AccountHome reads /etc/passwd itself. On Windows it is the profile
+// os/user is not called: on darwin and ios that is ErrNoAccountHome, since their accounts are not
+// in /etc/passwd, and elsewhere AccountHome reads /etc/passwd itself. On Windows it is the profile
 // folder of the process's token, as os/user's Current reads it. Where the system cannot say, it
 // is ErrNoAccountHome, matched by errors.Is, with the cause: a uid the records do not hold, an
 // account found only in LDAP or sssd by a build that reads /etc/passwd, a line of /etc/passwd that
@@ -26,6 +26,13 @@ var ErrNoAccountHome = errors.New("appdirs: the system does not say this account
 // empty. Nothing is made, and the folder is not opened. Experimental.
 func AccountHome() (string, error) {
 	return homeOf(account())
+}
+
+// accountsOutsidePasswd is whether the system goos keeps its accounts outside /etc/passwd, where a
+// build that does not ask the system cannot read them: darwin and ios, whose accounts are in
+// Directory Services. ios is named on its own, as runtime.GOOS says ios there and not darwin.
+func accountsOutsidePasswd(goos string) bool {
+	return goos == "darwin" || goos == "ios"
 }
 
 // homeOf is AccountHome's answer from the lookup's: its error, or a home that is empty, relative

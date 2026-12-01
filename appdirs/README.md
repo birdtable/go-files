@@ -126,9 +126,9 @@ for a program that must not take the home from the environment it is handed: `He
 
 | system | `AccountHome` |
 |---|---|
-| Linux, FreeBSD, macOS and the other Unix systems, built with cgo, and macOS without it | the home of the real user ID, `os.Getuid`, by `os/user`'s `LookupId`, which asks the C library's account database (macOS's through libSystem) |
-| Linux, FreeBSD and the other Unix systems but macOS, built without cgo or with `osusergo`, and android | the home field of the line of `/etc/passwd` whose uid is `os.Getuid`, read by `AccountHome` itself; `os/user` is not called |
-| macOS built with `osusergo` | `ErrNoAccountHome`: its accounts are not in `/etc/passwd` |
+| Linux, FreeBSD, macOS and the other Unix systems, built with cgo, and macOS and iOS without it | the home of the real user ID, `os.Getuid`, by `os/user`'s `LookupId`, which asks the C library's account database (macOS's through libSystem) |
+| Linux, FreeBSD and the other Unix systems but macOS and iOS, built without cgo or with `osusergo`, and android | the home field of the line of `/etc/passwd` whose uid is `os.Getuid`, read by `AccountHome` itself; `os/user` is not called |
+| macOS and iOS (`darwin` and `ios`) built with `osusergo` | `ErrNoAccountHome`: their accounts are not in `/etc/passwd` |
 | Windows | the profile folder of the process's token, by `os/user`'s `Current` |
 | any other system | `ErrNoAccountHome`: `os/user` reads the home there from the environment |
 
@@ -136,7 +136,9 @@ for a program that must not take the home from the environment it is handed: `He
   `cgo_lookup_unix.go`, `AccountHome` asks it. Where it falls back to `HOME` when `/etc/passwd`
   does not hold the account, the build of its `lookup_stubs.go`, `AccountHome` calls none of it:
   `LookupId` asks `Current` first, so the fallback reaches it too. `account_system.go` and
-  `account_passwd.go` carry those two files' build constraints, at go.mod's Go.
+  `account_passwd.go` carry those two files' build constraints, at go.mod's Go, and for every
+  target the go command knows, with cgo on and off and with `osusergo`, exactly one of them, or
+  `account_notunix.go`, is built.
 - **Where the system cannot say, it is `ErrNoAccountHome`, with the cause.** A uid the records do
   not hold, as an account only in LDAP or sssd is to a build that reads `/etc/passwd`, a line of
   that uid that is not seven fields, a read that fails, and a home the records give empty,
@@ -150,6 +152,8 @@ for a program that must not take the home from the environment it is handed: `He
 |---|---|
 | the home's variables, set to another folder or unset, never move the answer | `TestAccountHomeIsTheAccountsWhateverTheEnvironmentSays` |
 | a program built with `osusergo` and without cgo, run with `HOME` set to a folder of the test's, never answers it, and answers `/etc/passwd`'s home, macOS's refusal or the token's profile | `TestAProgramBuiltWithOsusergoAndWithoutCgoNeverAnswersHOME` |
+| every target `go tool dist list` gives, with cgo on and off and with and without `osusergo`, builds exactly one of `account_system.go`, `account_passwd.go` and `account_notunix.go` | `TestEveryTargetBuildsOneAccountLookup` |
+| iOS built with `osusergo` takes `account_passwd.go`, by `go list`, and is refused there as macOS is | `TestIOSWithOsusergoTakesDarwinsRefusal` |
 | a failed lookup, and an empty, relative or unclean home, are `ErrNoAccountHome` with the cause | `TestAccountHomeRefusesALookupThatFailsAndAnEmptyRelativeOrUncleanHome` |
 | `/etc/passwd`'s first line of the uid answers, NIS's lines skipped; no line, a line not of seven fields and a read that fails are `ErrNoAccountHome` | `TestOnUnixPasswdIsReadForTheUIDsOwnHomeAlone` |
 | on Unix, a uid no account has is `ErrNoAccountHome` | `TestOnUnixAnUnknownUIDIsErrNoAccountHome` |

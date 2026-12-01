@@ -6,13 +6,14 @@ import (
 	"errors"
 	"os"
 	"os/user"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 // A uid no account has is ErrNoAccountHome through the lookup AccountHome makes, and no home is
 // answered. Where the build answers the running account's home, the cause is os/user's
-// UnknownUserIdError; a build that answers none, macOS's with osusergo, refuses every uid alike.
+// UnknownUserIdError; a build that answers none, darwin's and ios's with osusergo, refuses every uid alike.
 //
 // What it costs when this fails: a process whose uid the account records do not hold, as in a
 // container run under an arbitrary uid, is answered a home anyway, from somewhere other than the
@@ -61,11 +62,11 @@ func TestOnUnixPasswdIsReadForTheUIDsOwnHomeAlone(t *testing.T) {
 }
 
 // accountWithoutCgo is what AccountHome answers in a build with the osusergo tag and without cgo,
-// not read from os/user: ErrNoAccountHome on macOS, and /etc/passwd's home for the uid, as
+// not read from os/user: ErrNoAccountHome on darwin and ios, and /etc/passwd's home for the uid, as
 // homeInPasswd reads it, on the other Unix systems.
 func accountWithoutCgo(t *testing.T) (string, error) {
 	t.Helper()
-	if thisKind == darwinKind {
+	if accountsOutsidePasswd(runtime.GOOS) {
 		return "", ErrNoAccountHome
 	}
 	f, err := os.Open("/etc/passwd")
