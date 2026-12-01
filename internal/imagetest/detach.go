@@ -12,7 +12,8 @@ import (
 // path and its arguments, given the image's own disk last; the deadline from its start, Within;
 // and the most one wait between two ways lasts, Gap, which is also the most a way that passed waits
 // for the listing to let the image go. Every way is tried once, however short Within is; after the
-// last, it is tried again after each wait, until Within has passed.
+// last, it is tried again after each wait, until Within has passed and it has been tried as many
+// times as lastTries says.
 type Plan struct {
 	Ways   [][]string
 	Within time.Duration
@@ -22,9 +23,11 @@ type Plan struct {
 // Ejects is the plan every image's cleanup takes: diskutil's forced eject, three times, as it fails
 // once in a while on a busy Mac ("Resource busy") and passes on the next try, and last hdiutil's
 // forced detach, which goes to the image's device by another road and takes it off even when busy,
-// tried again until 30 s have passed. diskarbitrationd and the system's own disk helpers hold a
-// volume just used for a short while (go-files#55), so a wait between two ways, of 3 s at most,
-// lets them go first.
+// tried again until 30 s have passed, and 8 times at least, as many as fit in 30 s had each way
+// taken no time. diskarbitrationd and the system's own disk helpers hold a volume just used for a
+// short while (go-files#55), so a wait between two ways, of 3 s at most, lets them go first. On a
+// hosted macOS runner they hold an image for longer, and each way can take seconds to fail, so the
+// count, not the 30 s, is what leaves hdiutil's detach its tries there.
 func Ejects() Plan {
 	return Plan{
 		Ways: [][]string{
@@ -54,29 +57,33 @@ type host struct {
 // detach takes the image at img off by the first of p's ways that does, as Plan says. A way that
 // passes and leaves the image listed is looked at again, as looked says, and still listed (an
 // eject that unmounted the volume and kept the disk) counts as failed. Between two ways it waits,
-// as settle says, never past the deadline. Tries that
-// failed before the image came off are logged, not failed: the rule was judged before the cleanup,
-// and a cleanup that got there is not the rule's result. When the image is still attached at the
-// deadline, the test fails, says it is the image's cleanup, not the rule, and names what is
-// mounted on or beneath mnt and what holds it. A wait that fails (the mount table cannot be read or
-// watched) is not a cleanup that got there: the ways left are each tried once with no wait, so
-// hdiutil's detach still runs, and the test fails with the wait's error, the image off or not. An
-// image not attached is left as it is.
+// as settle says, never past the deadline, but for a try of the last way owed past it, as
+// lastTries says, which waits the gap. Tries that failed before the image came off are logged, not
+// failed: the rule was judged before the cleanup, and a cleanup that got there is not the rule's
+// result. When the image is still attached once the deadline has passed and the last way has had
+// its tries, the test fails, says it is the image's cleanup, not the rule, names every try with
+// when it began and how long it took, and names what is mounted on or beneath mnt and what holds
+// it. A wait that fails (the mount table cannot be read or watched) is not a cleanup that got
+// there: the ways left are each tried once with no wait, so hdiutil's detach still runs, and the
+// test fails with the wait's error, the image off or not. An image not attached is left as it is.
 func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	t.Helper()
-	until := h.now().Add(p.Within)
+	first := h.now()
+	s := schedule{p: p, until: first.Add(p.Within), last: lastTries(p)}
 	disk, err := h.disk()
 	var failed []string
 	var waitErr error
 	for i := 0; err == nil && disk != "" && len(p.Ways) > 0; i++ {
-		if i >= len(p.Ways) && (waitErr != nil || !h.now().Before(until)) {
+		if i >= len(p.Ways) && waitErr != nil || s.done(i, h.now()) {
 			break
 		}
 		if i > 0 && waitErr == nil {
-			waitErr = settle(h, until, p.Gap)
+			waitErr = settle(h, s.by(i, h.now()), p.Gap)
 		}
 		way := p.Ways[min(i, len(p.Ways)-1)]
+		began := h.now()
 		out, runErr := h.run(way, disk)
+		took := h.now().Sub(began)
 		was := disk
 		if disk, err, waitErr = looked(h, runErr == nil, waitErr, p.Gap); err == nil && disk == "" {
 			if len(failed) > 0 {
@@ -87,7 +94,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		if runErr == nil {
 			runErr = errors.New("it passed, and the image is still attached")
 		}
-		failed = append(failed, fmt.Sprintf("%s %s: %v: %s", strings.Join(way, " "), was, runErr, strings.TrimSpace(string(out))))
+		failed = append(failed, fmt.Sprintf("at %s, took %s: %s %s: %v: %s", began.Sub(first).Round(time.Millisecond), took.Round(time.Millisecond), strings.Join(way, " "), was, runErr, strings.TrimSpace(string(out))))
 	}
 	if waitErr != nil {
 		t.Errorf("the image's cleanup, not the rule: %s: the wait between two ways failed, so each way was tried once with none: %v", img, waitErr)
@@ -98,8 +105,43 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	case disk != "":
 		on, merr := h.mounted()
 		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s",
-			img, disk, p.Within, strings.Join(failed, "\n"), mnt, on, merr, h.holders())
+			img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n"), mnt, on, merr, h.holders())
 	}
+}
+
+// schedule is when detach tries p's ways: the deadline, until, and how many tries of the last way
+// it makes at least, last.
+type schedule struct {
+	p     Plan
+	until time.Time
+	last  int
+}
+
+// done says that try i is not made: every way has had a try, the deadline has passed, and the
+// last way has had its tries.
+func (s schedule) done(i int, now time.Time) bool {
+	n := len(s.p.Ways)
+	return i >= n && !now.Before(s.until) && i-n+1 >= s.last
+}
+
+// by is when the wait before try i ends at the latest: the deadline, or the gap from now for a try
+// of the last way owed past it.
+func (s schedule) by(i int, now time.Time) time.Time {
+	if i >= len(s.p.Ways) && !now.Before(s.until) {
+		return now.Add(s.p.Gap)
+	}
+	return s.until
+}
+
+// lastTries is how many times detach tries p's last way at least: as many as fit in Within, Gap
+// apart, after one try of each way before it, had every way taken no time. So a Mac whose ways
+// each take seconds to fail still tries the last way that often, and the deadline is a count of
+// tries, not the machine's speed. It is one when Within or Gap is none.
+func lastTries(p Plan) int {
+	if p.Within <= 0 || p.Gap <= 0 {
+		return 1
+	}
+	return max(1, int((p.Within-time.Duration(len(p.Ways)-1)*p.Gap)/p.Gap)+1)
 }
 
 // looked is the image's disk after a way, or "" when it is off. When the way passed, no wait has
