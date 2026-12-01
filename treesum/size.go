@@ -36,9 +36,11 @@ var ErrTooMany = errors.New("the tree holds more entries than the cap")
 //
 // A tree with more than maxEntries entries is refused with an error matching ErrTooMany and the
 // Usage of the maxEntries entries it walked, so a caller can say "at least" that much; a cap below
-// zero is refused before anything is read. A folder swapped between its look and its open is
-// refused, matching confine.ErrOutside, and a Windows folder with no 64-bit index, matching
-// write.ErrNoFileIndex, as Sum refuses them.
+// zero is refused before anything is read. The cap bounds the depth too: each folder on the way
+// down stays open while its names are taken, so a chain of folders as deep as the cap holds as
+// many open at once, and a walk the system refuses for them is refused with its error. A folder
+// swapped between its look and its open is refused, matching confine.ErrOutside, and a Windows
+// folder with no 64-bit index, matching write.ErrNoFileIndex, as Sum refuses them.
 func TreeSize(root *os.Root, name string, maxEntries int) (Usage, error) {
 	return treeSize(root, name, maxEntries, func(string, string) {})
 }
