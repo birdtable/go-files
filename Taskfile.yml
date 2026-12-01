@@ -360,7 +360,17 @@ tasks:
       - mkdir -p .task/pass && touch .task/pass/lint-{{.GOVERSION}}
 
   test:
-    desc: every test, with the race detector, in a random order (in their order, cached passes reported as passes, at TEST_CACHE=used, as pre-push runs it); a skip fails, on every system
+    desc: every test, with the race detector where Go has one, in a random order (in their order, cached passes reported as passes, at TEST_CACHE=used, as pre-push runs it); a skip fails, on every system
+    vars:
+      # RACE is -race where Go has a race detector for the system go builds for, and empty where
+      # it has none (windows/arm64, on the windows-11-arm runner), which the run then says: go list
+      # -race says which. Any other failure of go list stops the task with what it said, so a
+      # broken toolchain never drops the race detector. TestTheTestsRaceWhereGoHasARaceDetector
+      # holds it.
+      RACE:
+        sh: |
+          if out="$(CGO_ENABLED=1 go list -race -f ok runtime 2>&1)"; then echo -race; exit 0; fi
+          case "$out" in *"-race is not supported on "*) ;; *) echo "$out" >&2; exit 1;; esac
     cmds:
       # hatch tests runs go test -json and judges the counts: a failure, no test run, or any
       # test skipped is red, the skipped named. It holds the stream, prints it on a red and drops it
@@ -417,7 +427,8 @@ tasks:
           mkdir -p "{{toSlash .ROOT_DIR}}/build"
           run="{{toSlash .ROOT_DIR}}/build/test-$$.json"
           code=0
-          go tool -modfile=tools/hatch.mod hatch tests --timeout {{if eq .TEST_CACHE "used"}}9m30s{{else}}18m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red -race{{if ne .TEST_CACHE "used"}} -shuffle=on -count=1{{else}} -skip '^(TestOnlyThePushTierUsesTheTestCache|TestThePushTiersWallTimeIsOnlyAHangGuard)$'{{end}} -timeout={{if eq .TEST_CACHE "used"}}9m{{else}}18m{{end}} ./... >"$run" || code=$?
+          {{if not .RACE}}echo "test: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
+          go tool -modfile=tools/hatch.mod hatch tests --timeout {{if eq .TEST_CACHE "used"}}9m30s{{else}}18m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}}{{if ne .TEST_CACHE "used"}} -shuffle=on -count=1{{else}} -skip '^(TestOnlyThePushTierUsesTheTestCache|TestThePushTiersWallTimeIsOnlyAHangGuard)$'{{end}} -timeout={{if eq .TEST_CACHE "used"}}9m{{else}}18m{{end}} ./... >"$run" || code=$?
           if [ "$code" -eq 0 ]; then
             cat "$run"
             rm -f "$run"
