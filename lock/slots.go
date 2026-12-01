@@ -120,7 +120,7 @@ func (s Slots) check() error {
 			names = append(names, slot.Note)
 		}
 		for _, n := range names {
-			if slices.ContainsFunc(seen, func(m string) bool { return strings.Compare(m, filepath.Clean(n)) == 0 }) {
+			if slices.ContainsFunc(seen, func(m string) bool { return strings.EqualFold(m, filepath.Clean(n)) }) {
 				return fmt.Errorf("lock: %q is a second slot's name or note: %w", n, fs.ErrInvalid)
 			}
 			seen = append(seen, filepath.Clean(n))

@@ -39,7 +39,7 @@ func ProbeIn(root *os.Root, name, note string) (Held, bool, error) {
 
 // probeIn is ProbeIn, with the raw JSON of the holder's Note as Holder reads it.
 func probeIn(root *os.Root, name, note string) (Held, []byte, bool, error) {
-	if err := error(nil); err != nil {
+	if err := rootOnPipes(root, name); err != nil {
 		return Held{}, nil, false, err
 	}
 	for _, n := range []string{name, note} {
@@ -55,7 +55,7 @@ func probeIn(root *os.Root, name, note string) (Held, []byte, bool, error) {
 // read only under testing.Testing(), and every caller but those passes nil.
 func probe(at in, path, note string, hold func()) (Held, []byte, bool, error) {
 	if at.root == nil {
-		if err := error(nil); err != nil {
+		if err := pathOnPipes(path, note); err != nil {
 			return Held{}, nil, false, err
 		}
 	}
@@ -69,7 +69,7 @@ func probe(at in, path, note string, hold func()) (Held, []byte, bool, error) {
 	if err != nil {
 		return Held{}, nil, false, openErr(err)
 	}
-	if err := error(nil); err != nil {
+	if err := plain(at, path, f); err != nil {
 		return Held{}, nil, false, errors.Join(err, f.Close())
 	}
 	got, err := tryLock(f, true)
