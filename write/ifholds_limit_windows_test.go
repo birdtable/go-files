@@ -74,74 +74,87 @@ func TestIfHoldsLimitAMoveBetweenATrysLookAndItsRenameIsReplacedUnseen(t *testin
 	}
 }
 
-// The IfHolds limit for a view: another program maps the old file writable before the write and
-// closes its handles, so the share check, which counts handles alone, does not see it. A store
-// through the view and its unmap, both between a try's look and its rename, are written over with
-// nil answered. A store through a view still mapped at the rename has the rename denied, and the
-// try after it hashes again and refuses the store with ErrChanged.
+// A view another program mapped writable before the write, its handles closed, is held as a handle
+// open to write is: the share check counts it, so each try's open, which shares no write, is
+// denied, tried again for about 635 ms and refused with that denial, and the old file stays. While
+// a try holds the file, no view can be mapped writable, as that needs an open to write, which the
+// held file denies, so no store through a view gets between a try's look and its rename.
 //
-// What it costs when this fails: the IfHolds doc, its README row and the changelog say what a
-// store through a mapping gets, and the code does otherwise, so a caller that shares a file with a
-// program that maps it reads a promise the code does not keep.
-func TestIfHoldsLimitAStoreThroughAViewMappedBeforeTheWrite(t *testing.T) {
+// What it costs when this fails: a program that keeps the file mapped writable stores through the
+// view between a try's look and its rename, and the write replaces its bytes with nil answered.
+func TestIfHoldsHoldsAViewMappedWritable(t *testing.T) {
 	t.Parallel()
-	for _, row := range []struct {
-		name  string
-		unmap bool
-	}{
-		{"stored and unmapped at the rename", true},
-		{"stored at the rename and still mapped", false},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			t.Parallel()
-			dir := t.TempDir()
-			path := filepath.Join(dir, "app.toml")
-			put0(t, path, "old")
-			view, unmap := viewOf(t, path)
-			tried := false
-			err := File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
-				if at == "renaming" && !tried {
-					tried = true
+	t.Run("mapped before the write", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "app.toml")
+		put0(t, path, "old")
+		view, unmap, err := viewOf(t, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		renaming := false
+		err = File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+			if at == "renaming" {
+				renaming, view[0] = true, 'X'
+			}
+		}))
+		unmap()
+		t.Logf("native: a view mapped writable before the write: the write answered %v", err)
+		if renaming {
+			t.Error("a try reached its rename with a view mapped writable: its open did not deny the view")
+		}
+		if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			t.Errorf("a view mapped writable before the write: %v, and want the try's open denied", err)
+		}
+		holds(t, path, "old")
+		alone(t, dir, "app.toml")
+	})
+	t.Run("mapped at the rename", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		path := filepath.Join(dir, "app.toml")
+		put0(t, path, "old")
+		var mapped error
+		tried := false
+		err := File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+			if at == "renaming" && !tried {
+				tried = true
+				var view []byte
+				if view, _, mapped = viewOf(t, path); mapped == nil {
 					view[0] = 'X'
-					if row.unmap {
-						unmap()
-					}
 				}
-			}))
-			unmap()
-			if !tried {
-				t.Fatal("the write never reached the step \"renaming\"")
 			}
-			t.Logf("native: a view %s: the write answered %v", row.name, err)
-			if row.unmap {
-				if err != nil {
-					t.Errorf("a view %s: the write answered %v, and want nil, the limit the IfHolds doc names", row.name, err)
-				}
-				holds(t, path, "new")
-			} else {
-				if !errors.Is(err, ErrChanged) {
-					t.Errorf("a view %s: the write answered %v, and want ErrChanged", row.name, err)
-				}
-				holds(t, path, "Xld")
-			}
-			alone(t, dir, "app.toml")
-		})
-	}
+		}))
+		if !tried {
+			t.Fatal("the write never reached the step \"renaming\"")
+		}
+		t.Logf("native: a view mapped writable at the rename: %v; the write answered %v", mapped, err)
+		if !errors.Is(mapped, windows.ERROR_SHARING_VIOLATION) {
+			t.Errorf("a view mapped writable between a try's look and its rename: %v, and want ERROR_SHARING_VIOLATION, as the try holds the file", mapped)
+		}
+		if err != nil {
+			t.Errorf("the write answered %v, and want nil: the bytes it hashed are the ones it replaced", err)
+		}
+		holds(t, path, "new")
+		alone(t, dir, "app.toml")
+	})
 }
 
 // viewOf maps the first byte of path for write and closes the file's handle and the section's, as
 // mappedView does, and answers the view with its unmap, which unmaps once however often it is
-// called, so a later call never unmaps an address another mapping has taken since.
-func viewOf(t *testing.T, path string) ([]byte, func()) {
+// called, so a later call never unmaps an address another mapping has taken since, or the error
+// that refused the map.
+func viewOf(t *testing.T, path string) ([]byte, func(), error) {
 	t.Helper()
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		t.Fatal(err)
+		return nil, nil, err
 	}
 	h, err := windows.CreateFile(p, windows.GENERIC_READ|windows.GENERIC_WRITE,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil, windows.OPEN_EXISTING, 0, 0)
 	if err != nil {
-		t.Fatal(err)
+		return nil, nil, err
 	}
 	m, err := windows.CreateFileMapping(h, nil, windows.PAGE_READWRITE, 0, 0, nil)
 	var at uintptr
@@ -151,10 +164,10 @@ func viewOf(t *testing.T, path string) ([]byte, func()) {
 	}
 	_ = windows.CloseHandle(h)
 	if err != nil {
-		t.Fatal(err)
+		return nil, nil, err
 	}
 	var once sync.Once
 	unmap := func() { once.Do(func() { _ = windows.UnmapViewOfFile(at) }) }
 	t.Cleanup(unmap)
-	return unsafe.Slice((*byte)(unsafe.Add(nil, at)), 1), unmap //nolint:gosec // G103: the view MapViewOfFile answered, one byte of it, unmapped once
+	return unsafe.Slice((*byte)(unsafe.Add(nil, at)), 1), unmap, nil //nolint:gosec // G103: the view MapViewOfFile answered, one byte of it, unmapped once
 }
