@@ -116,6 +116,45 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 	}
 }
 
+// TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment holds test.yml's run by hand: it may
+// name one runner (os), the tests to run (run) and how many times each (count), so a test red on one
+// runner, as confine's was on windows-11-arm in the release tier, can be run there again and again.
+// Each input reaches a step through its environment alone, never spliced into a script, and none is
+// written to GITHUB_ENV; a count that is not a whole number from 1 to 1000 fails the step, and the
+// counts line says what ran.
+//
+// What it costs when this fails: a test red on one runner is run again only by a push, and on every
+// runner; an input runs as shell on a runner, or a newline in one sets another variable for the
+// steps after it; or a count the shell cannot compare runs go test without end.
+func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "test.yml")
+	for _, want := range []struct{ what, re string }{
+		{"names one runner by hand, or all of them", `(?m)^      os:\n        description: [^\n]+\n        type: choice\n        options: \[all, ubuntu-latest, windows-latest, ubuntu-24\.04-arm, windows-11-arm, macos-latest\]\n        default: all$`},
+		{"takes the tests to run, every test by default", `(?m)^      run:\n        description: [^\n]+\n        type: string\n        default: ''$`},
+		{"takes how many times to run each, once by default", `(?m)^      count:\n        description: [^\n]+\n        type: string\n        default: '1'$`},
+		{"runs by hand on the one runner named", `inputs\.os != 'all' && fromJSON\(format\('\["\{0\}"\]', inputs\.os\)\)`},
+		{"hands go test its inputs through the environment", `(?m)^        env:\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.count \}\}\n        run: \|\n          count="\$\{GO_TEST_COUNT:-1\}"$`},
+		{"fails on a count that is not a whole number of at most four digits", `(?m)^            ''\|\*\[!0-9\]\*\|\[0-9\]\[0-9\]\[0-9\]\[0-9\]\[0-9\]\*\) echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1;;$`},
+		{"fails on a count under 1 or over 1000", `(?m)^          if \[ "\$count" -lt 1 \] \|\| \[ "\$count" -gt 1000 \]; then\n            echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1\n          fi$`},
+		{"hands the counts line its inputs through the environment", `(?m)^          TEST_OUTCOME: \$\{\{ steps\.test\.outcome \}\}\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.count \}\}$`},
+		{"says in the counts line what ran", `(?m); count \$\{GO_TEST_COUNT:-1\}\$\{GO_TEST_RUN:\+, run \$GO_TEST_RUN\}\)"$`},
+	} {
+		if !regexp.MustCompile(want.re).MatchString(text) {
+			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
+		}
+	}
+	read := regexp.MustCompile(`^          GO_TEST_(RUN|COUNT): \$\{\{ inputs\.(run|count) \}\}$|^        os: \$\{\{ .* \}\}$`)
+	for i, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "inputs.") && !read.MatchString(line) {
+			t.Errorf("test.yml's line %d (comments left out) reads an input where it is not an environment variable or the matrix: %s", i+1, line)
+		}
+		if strings.Contains(line, "GITHUB_ENV") && (strings.Contains(line, "GO_TEST_RUN") || strings.Contains(line, "GO_TEST_COUNT")) {
+			t.Errorf("test.yml's line %d (comments left out) writes an input to GITHUB_ENV: %s", i+1, line)
+		}
+	}
+}
+
 // TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan holds test.yml's matrix: a pull
 // request runs on Linux and Windows on amd64 and arm64, and a push to main, a v tag and a run by
 // hand on those and on macOS, every job to its end whatever another job does. Its go test step
@@ -128,9 +167,9 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
-	matrix := regexp.MustCompile(`(?m)^        os: \$\{\{ github\.event_name == 'pull_request' && fromJSON\('(\[[^\]]*\])'\) \|\| fromJSON\('(\[[^\]]*\])'\) \}\}$`).FindStringSubmatch(text)
+	matrix := regexp.MustCompile(`(?m)^        os: \$\{\{ github\.event_name == 'pull_request' && fromJSON\('(\[[^\]]*\])'\) \|\| github\.event_name == 'workflow_dispatch' && inputs\.os != 'all' && fromJSON\(format\('\["\{0\}"\]', inputs\.os\)\) \|\| fromJSON\('(\[[^\]]*\])'\) \}\}$`).FindStringSubmatch(text)
 	if matrix == nil {
-		t.Fatal("test.yml: no os matrix of a pull request's runners and every other run's")
+		t.Fatal("test.yml: no os matrix of a pull request's runners, a run by hand's one runner, and every other run's")
 	}
 	for _, m := range []struct{ when, got, want string }{
 		{"a pull request", matrix[1], `["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]`},
@@ -146,8 +185,8 @@ func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) 
 		{"drops -race on Windows on any architecture but amd64, and says why", `(?m)^          if \[ "\$RUNNER_OS" = Windows \] && \[ "\$\(go env GOARCH \| tr -d '\\r'\)" != amd64 \]; then\n            race="off: go has no race detector for windows/\$\(go env GOARCH \| tr -d '\\r'\)"$`},
 		{"drops -race where cgo finds no C compiler, and says why", `(?m)^          elif \[ "\$\(go env CGO_ENABLED \| tr -d '\\r'\)" != 1 \]; then\n            race="off: go finds no C compiler for cgo here"$`},
 		{"hands the counts line what it ran with", `(?m)^          echo "GO_TEST_RACE=\$race" >> "\$GITHUB_ENV"\n          if \[ "\$race" != -race \]; then race=; fi\n`},
-		{"runs go test with that race flag", `(?m)^          go test -json \$race -shuffle=on -count=1 \./\.\.\. > "\$RUNNER_TEMP/go-test\.json"$`},
-		{"says it in the counts line", `\(race \$GO_TEST_RACE\)`},
+		{"runs go test with that race flag", `(?m)^          go test -json \$race -shuffle=on -count="\$count" \$\{GO_TEST_RUN:\+-run "\$GO_TEST_RUN"\} \./\.\.\. > "\$RUNNER_TEMP/go-test\.json"$`},
+		{"says it in the counts line", `\(race \$GO_TEST_RACE; `},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(text) {
 			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
