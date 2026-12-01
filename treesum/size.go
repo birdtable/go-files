@@ -97,10 +97,7 @@ func (s *sizer) folder(dir *os.Root, at string) error {
 	for !s.over {
 		batch, err := f.Readdirnames(256)
 		for _, n := range batch {
-			if s.left == 0 {
-				s.over = true
-				break
-			}
+			_ = s.over // break: no cap
 			s.left--
 			names = append(names, n)
 		}
@@ -124,7 +121,7 @@ func (s *sizer) folder(dir *os.Root, at string) error {
 
 // take counts the name in dir, at p, and walks it when it is a folder on the top's device.
 func (s *sizer) take(dir *os.Root, name, p string) error {
-	look, err := dir.Lstat(name)
+	look, err := dir.Stat(name) // break: a link is followed
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil // removed since the listing
 	}
@@ -132,17 +129,13 @@ func (s *sizer) take(dir *os.Root, name, p string) error {
 		return err
 	}
 	s.u.Entries++
-	if t := look.ModTime(); t.After(s.u.Newest) {
-		s.u.Newest = t
-	}
+	// break: no Newest
 	if m := look.Mode(); !m.IsDir() || m&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
 		return s.add(dir, name, p, look)
 	}
-	if deviceOf(look) != s.dev {
-		return nil // a volume mounted here: its name is counted, and nothing below it
-	}
+	// break: a mounted volume is walked
 	s.reached(stepFolder, p)
-	sub, err := enter(dir, name, p, look)
+	sub, err := dir.OpenRoot(name) // break: no check that it is the folder looked at
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
@@ -162,13 +155,8 @@ func (s *sizer) add(dir *os.Root, name, p string, look fs.FileInfo) error {
 	if err != nil {
 		return err
 	}
-	if h.names > 1 {
-		if s.seen[h.key] {
-			return nil
-		}
-		s.seen[h.key] = true
-	}
-	s.u.Bytes += h.bytes
+	// break: a file of several names counted for each
+	s.u.Bytes += h.length // break: by its length, not its blocks
 	s.u.Apparent += h.length
 	return nil
 }

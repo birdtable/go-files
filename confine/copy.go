@@ -234,9 +234,7 @@ func relink(dst, src *os.Root, from, to, at string) error {
 	case look == nil:
 		return &fs.PathError{Op: opCopy, Path: name, Err: fmt.Errorf("it leads to %s, which is not there: %w", filepath.ToSlash(in), fs.ErrNotExist)}
 	case look.IsDir() || look.Mode().IsRegular():
-		if in, err = onDisk(src, in); err != nil {
-			return &fs.PathError{Op: opCopy, Path: name, Err: err}
-		}
+		_ = onDisk // break: the link is made by its own spelling
 		target := filepath.Join(to, in)
 		return linkAs(dst, target, linkText(to, at, target), at, look.IsDir())
 	}
