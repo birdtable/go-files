@@ -2,10 +2,10 @@
 # every push to main, every v* tag, and by hand, on one matrix for each. go test, with the race
 # detector where Go has one, runs on Linux and Windows, each on amd64 and arm64, and on macOS, and
 # is the one job on macOS: macOS runners are few at once and shared across the organization. Every
-# other check (tidy, lint, the API check, the vulnerability check, vet, fmt, unread, build, size
-# and the two gitleaks members) runs once, on Linux, and the ones that read code for a system take
-# each system's GOOS (lint, vet, build and the vulnerability check), so no darwin or windows path
-# goes unread. A pull request lands on this run green, on all three systems, with no run of the
+# other check (tidy, lint, the API check, the vulnerability check, vet, fmt, unread, build, size,
+# the two gitleaks members and the read of the change files) runs once, on Linux, and the ones
+# that read code for a system take each system's GOOS (lint, vet, build and the vulnerability
+# check), so no darwin or windows path goes unread. A pull request lands on this run green, on all three systems, with no run of the
 # lander's own, and the push tier tests nothing. A newer run of this workflow for the same ref
 # cancels the older one, which frees its runners. A macOS job cancelled with no runner (no runner
 # name, no step run) is rerun. It holds no secret, and its token reads the repository's contents
@@ -312,4 +312,12 @@ jobs:
           result=pass
           go tool -modfile=tools/task.mod task --force secrets-tree secrets || result=fail
           echo "secrets: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      # changes reads every unreleased change file as changie does, so a file changie cannot read is
+      # red here, on the pull request that adds it, and not first at a release.
+      - name: changes
+        if: ${{ !cancelled() }}
+        run: |
+          if go tool -modfile=tools/task.mod task --force changes; then result=pass; else result=fail; fi
+          echo "changes: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
