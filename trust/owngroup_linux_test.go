@@ -19,8 +19,10 @@ func TestOwnGroupOnLinuxReadsTheThreeRecordsOfItsFolder(t *testing.T) {
 	if gid, ok, err := ownGroupAt(etc, 1000); gid != 1000 || !ok || err != nil {
 		t.Errorf("uid 1000: %d, %t, %v, and want 1000, true, nil", gid, ok, err)
 	}
-	if gid, ok, err := ownGroupAt(etc, 0); gid != 0 || ok || err != nil {
-		t.Errorf("uid 0, whose group root has no line of its own name: %d, %t, %v, and want 0, false, nil", gid, ok, err)
+	// The records give root gid 0 and a group root of no member, so its group is its own alone:
+	// a read for another account than the one asked answers 1000, or none.
+	if gid, ok, err := ownGroupAt(etc, 0); gid != 0 || !ok || err != nil {
+		t.Errorf("uid 0, whose group root is its own alone: %d, %t, %v, and want 0, true, nil", gid, ok, err)
 	}
 	if err := os.Remove(filepath.Join(etc, "group")); err != nil {
 		t.Fatal(err)
