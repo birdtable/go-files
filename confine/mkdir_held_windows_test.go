@@ -82,7 +82,9 @@ func answeredLook(t *testing.T, r *os.Root, err error) (os.FileInfo, error) {
 // right by inheritance, as #348's row, and an empty folder of this account with the owner-only
 // list Mkdir gives, which no read of owner and list tells apart from the one made. With a handle
 // kept on the decoy, its list is rewritten to grant BUILTIN\Users once the call is over, and the
-// folder at the name keeps the owner-only list.
+// folder at the name keeps the owner-only list. Nor can either decoy be renamed over the name by
+// POSIX semantics, which need no remove first (winapi.RenamePOSIX), as #348's row: that rename
+// replaces only a name whose every open handle shares delete, and the make's does not.
 //
 // What it costs when this fails: an account that may rename in the folder above swaps in a folder
 // of this account's, the make answers it or copies into it, and who reaches what is put there is
@@ -114,14 +116,17 @@ func TestOwnerOnlyMakesNeverAnswerADecoyRenamedIn(t *testing.T) {
 	}
 	for _, m := range heldMakes() {
 		for decoyName, plant := range decoys {
-			for _, kept := range []bool{false, true} {
-				what := m.name + ", " + decoyName
-				if kept {
-					what += " with a handle kept on it"
-				}
-				t.Run(what, func(t *testing.T) {
+			for _, row := range []struct {
+				how         string
+				kept, posix bool
+			}{
+				{"", false, false},
+				{" with a handle kept on it", true, false},
+				{" renamed over the name by POSIX semantics", false, true},
+			} {
+				t.Run(m.name+", "+decoyName+row.how, func(t *testing.T) {
 					t.Parallel()
-					heldRow(t, m, plant, kept)
+					heldRow(t, m, plant, row.kept, row.posix)
 				})
 			}
 		}
@@ -130,8 +135,8 @@ func TestOwnerOnlyMakesNeverAnswerADecoyRenamedIn(t *testing.T) {
 
 // heldRow is one row of TestOwnerOnlyMakesNeverAnswerADecoyRenamedIn: m's make in a fresh folder,
 // with the decoy plant makes renamed in at the name at the step after the make, and a handle kept
-// on it where kept.
-func heldRow(t *testing.T, m heldMake, plant func(t *testing.T, elsewhere string), kept bool) {
+// on it where kept, or renamed over the name by POSIX semantics, with no remove first, where posix.
+func heldRow(t *testing.T, m heldMake, plant func(t *testing.T, elsewhere string), kept, posix bool) {
 	dir := t.TempDir()
 	elsewhere := filepath.Join(dir, "elsewhere")
 	if err := os.Mkdir(elsewhere, 0o700); err != nil {
@@ -154,6 +159,10 @@ func heldRow(t *testing.T, m heldMake, plant func(t *testing.T, elsewhere string
 		if kept {
 			h = keptOn(t, decoy)
 		}
+		if posix {
+			removed = renameOver(t, decoy, filepath.Dir(made), filepath.Base(made))
+			return
+		}
 		if removed = os.Remove(made); removed != nil {
 			return
 		}
@@ -165,7 +174,7 @@ func heldRow(t *testing.T, m heldMake, plant func(t *testing.T, elsewhere string
 		t.Fatal("the make never reached the step after a folder is made")
 	}
 	if !heldAtName(removed) {
-		t.Errorf("the folder made, removed while it was judged: %v, and want a sharing violation: it is held at its name", removed)
+		t.Errorf("the folder made, removed or replaced while it was judged: %v, and want a sharing violation: it is held at its name", removed)
 	}
 	if kept {
 		listByHandle(t, h, "D:(A;OICI;FA;;;"+usersSID+")")
