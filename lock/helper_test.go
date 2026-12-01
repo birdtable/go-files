@@ -3,6 +3,7 @@ package lock
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,12 +20,21 @@ const helperArg = "lock-helper"
 //
 //   - hold <path>: takes the lock, notes {"by":"helper"}, says "held" on its
 //     stdout, and holds the lock until its stdin ends;
+//   - try <path>: takes the lock once and says "won" or "held" (try);
+//   - slotwait <dir>: waits for a slot of two below dir and holds it until its stdin ends;
+//   - slothold <dir>: takes a slot of two below dir and holds it so (slotHold);
 //   - umask <octal> <path>: takes the lock under that umask (Unix).
 func helper(mode string, args []string) int {
 	err := fmt.Errorf("unknown helper mode %q %q", mode, args)
 	switch {
 	case mode == "hold" && len(args) == 1:
 		err = hold(args[0])
+	case mode == "try" && len(args) == 1:
+		err = try(args[0])
+	case mode == "slotwait" && len(args) == 1:
+		err = slotHold(args[0], false)
+	case mode == "slothold" && len(args) == 1:
+		err = slotHold(args[0], true)
 	case mode == "umask" && len(args) == 2:
 		err = umaskTake(args[0], args[1])
 	}
@@ -64,9 +74,35 @@ func helperCmd(t *testing.T, mode string, args ...string) *exec.Cmd {
 // with the helper and its stdin, which ends the hold when closed.
 func holding(t *testing.T, path string) (*exec.Cmd, io.WriteCloser) {
 	t.Helper()
-	cmd := helperCmd(t, "hold", path)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
+	cmd, in, line := started(t, "hold", path)
+	if line != "held\n" {
+		t.Fatalf("the helper did not take the lock: %q", line)
+	}
+	return cmd, in
+}
+
+// started starts a helper in mode and returns once it says its first line, with the helper, its
+// stdin, which ends a hold when closed, and that line. A helper that says none fails the test
+// with its stderr.
+func started(t *testing.T, mode string, args ...string) (*exec.Cmd, io.WriteCloser, string) {
+	t.Helper()
+	cmd, in, out, stderr := startHelper(t, mode, args...)
+	line, err := out.ReadString('\n')
+	if err != nil {
+		_ = in.Close()
+		_ = cmd.Wait()
+		t.Fatalf("the %s helper said %q, %v, %s", mode, line, err, stderr.String())
+	}
+	return cmd, in, line
+}
+
+// startHelper starts a helper in mode, with its stdin, its stdout and its stderr, read once it
+// has exited; a cleanup ends its stdin and waits for it.
+func startHelper(t *testing.T, mode string, args ...string) (*exec.Cmd, io.WriteCloser, *bufio.Reader, *bytes.Buffer) {
+	t.Helper()
+	cmd := helperCmd(t, mode, args...)
+	stderr := new(bytes.Buffer)
+	cmd.Stderr = stderr
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -82,12 +118,15 @@ func holding(t *testing.T, path string) (*exec.Cmd, io.WriteCloser) {
 		_ = in.Close()
 		_ = cmd.Wait()
 	})
-	if line, err := bufio.NewReader(out).ReadString('\n'); line != "held\n" {
-		_ = in.Close()
-		_ = cmd.Wait()
-		t.Fatalf("the helper did not take the lock: %q, %v, %s", line, err, stderr.String())
+	return cmd, in, bufio.NewReader(out), stderr
+}
+
+// exitStderr is what a helper run by Output said on its stderr before it failed, or "".
+func exitStderr(err error) string {
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return string(exit.Stderr)
 	}
-	return cmd, in
+	return ""
 }
 
 // plantLink makes a symbolic link at link to target. On Windows the test session makes one
