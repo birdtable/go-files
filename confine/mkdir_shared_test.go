@@ -2,6 +2,7 @@ package confine
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -132,5 +133,47 @@ func TestMkdirSharedRefusesWhatMkdirRefuses(t *testing.T) {
 		if names := namesIn(held); !slices.Equal(names, []string{"x"}) {
 			t.Errorf("%s swapped in: %s holds %q, and want only its own x", what, held, names)
 		}
+	}
+}
+
+// What into judges of a folder it made and holds the make's handle to is that handle, and the
+// folder opened by name must be the very folder held: another is refused with ErrOutside, and is
+// not judged.
+//
+// What it costs when this fails: where the hold is lost, or a system's make holds a handle that
+// does not keep the folder at its name, a folder swapped in at the name is judged by the make's
+// handle, which passes, and is answered.
+func TestAFolderOpenedByNameMustBeTheOneTheMakeHolds(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, d := range []string{"made", "swapped"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(name string) (*os.File, fs.FileInfo) {
+		f, err := os.Open(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		look, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f, look
+	}
+	kept, keptLook := open("made")
+	f, look := open("swapped")
+	if judged, _, err := madeHeld(f, look, kept, "made"); !errors.Is(err, ErrOutside) || judged != nil {
+		t.Errorf("a folder opened by name that is not the one the make holds: judged %v, %v, and want ErrOutside", judged, err)
+	}
+	f, look = open("made")
+	judged, judgedLook, err := madeHeld(f, look, kept, "made")
+	if err != nil || judged != kept || !os.SameFile(judgedLook, keptLook) {
+		t.Errorf("the folder the make holds, opened by name: judged %v, %v, and want the make's own handle", judged, err)
+	}
+	if judged, _, err := madeHeld(f, look, nil, "made"); err != nil || judged != f {
+		t.Errorf("a make that holds nothing: judged %v, %v, and want the folder opened by name", judged, err)
 	}
 }
