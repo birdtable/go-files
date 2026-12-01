@@ -43,7 +43,7 @@ func heldBy(dir *os.Root, name, p string, look fs.FileInfo) (held, error) {
 	if err != nil {
 		return held{}, err
 	}
-	f, err := attributesOf(d, name, p)
+	f, err := confine.Open(dir, name, os.O_RDONLY, 0) // break: a read open, denied by a list or a holder's sharing
 	if err != nil {
 		return held{}, errors.Join(err, d.Close())
 	}
