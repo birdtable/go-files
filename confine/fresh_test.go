@@ -224,7 +224,7 @@ func TestMkdirFreshRefusesAFolderSwappedInForTheOneMade(t *testing.T) {
 			t.Fatalf("%s: MkdirFresh never reached the step after a folder is made", what)
 		}
 		held := filepath.Join(dir, "beside")
-		if swappedAt(t, what, removed, err) {
+		if madeSwapped(t, what, removed, err) {
 			if !errors.Is(err, ErrOutside) {
 				t.Errorf("%s swapped in for the folder MkdirFresh made: %v, and want ErrOutside", what, err)
 			}

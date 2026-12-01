@@ -105,7 +105,7 @@ func TestAFolderMadeAndFilledBeforeItsCheckIsErrNotEmpty(t *testing.T) {
 	if !done {
 		t.Fatal("Mkdir never reached the step after a folder is made")
 	}
-	if swappedAt(t, "a link", removed, err) && (!errors.Is(err, ErrOutside) || errors.Is(err, ErrNotEmpty)) {
+	if madeSwapped(t, "a link", removed, err) && (!errors.Is(err, ErrOutside) || errors.Is(err, ErrNotEmpty)) {
 		t.Errorf("Mkdir with a link swapped in for its folder = %v, want ErrOutside and not ErrNotEmpty", err)
 	}
 

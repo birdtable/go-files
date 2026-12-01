@@ -210,7 +210,7 @@ func TestMkdirRefusesAFolderSwappedBeforeItsModeIsSet(t *testing.T) {
 				t.Fatalf("Mkdir %q never reached the step after a folder is made", tc.name)
 			}
 			left := []string{filepath.Join(dir, "private"), filepath.Join(dir, tc.target)}
-			if swappedAt(t, what, removed, err) {
+			if madeSwapped(t, what, removed, err) {
 				if !errors.Is(err, ErrOutside) {
 					t.Errorf("%s swapped in: %v, and want ErrOutside", what, err)
 				}
@@ -230,11 +230,11 @@ func TestMkdirRefusesAFolderSwappedBeforeItsModeIsSet(t *testing.T) {
 	}
 }
 
-// swappedAt says whether what was swapped in for a folder a make made, removed is the removal of
+// madeSwapped says whether what was swapped in for a folder a make made, removed is the removal of
 // the folder made, and err what the make answered. Where the make holds the folder at its name
 // (makeHolds), its removal is refused (heldAtName), nothing is swapped in, and the folder made is
 // answered; elsewhere it is removed, and the swap is in.
-func swappedAt(t *testing.T, what string, removed, err error) bool {
+func madeSwapped(t *testing.T, what string, removed, err error) bool {
 	t.Helper()
 	switch {
 	case removed != nil && !heldAtName(removed):
