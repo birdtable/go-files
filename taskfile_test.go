@@ -2029,45 +2029,50 @@ func TestTheTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 // runs nothing), with TEST_CACHE=used in the environment as a caller could set it. Pre-push runs the
 // tests with go test's cache, so in their written order and with no -count=1; release runs every
 // test, in a random order. Each tier, made to run every member, runs govulncheck: pre-push when
-// go.mod or go.sum changed, release always.
+// go.mod or go.sum changed, release always. It reads both for linux/amd64, which has a race
+// detector, and for windows/arm64, which has none, so finds the test run by hatch's own line and not
+// by -race, and wants it once.
 //
 // What it costs when this fails: release reports a package from the cache, or in one order, and a
-// tag ships a test that passes only once or only in the order it was written; or a tier drops the
-// vulnerability check.
+// tag ships a test that passes only once or only in the order it was written; a tier drops the
+// vulnerability check; or the test goes red on windows-11-arm for a run it cannot find.
 func TestOnlyThePushTierUsesTheTestCache(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		tier   string
-		cached bool
-	}{
-		{"pre-push", true},
-		{"release", false},
-	} {
-		t.Run(c.tier, func(t *testing.T) {
-			t.Parallel()
-			cmd := taskCmd(t, "--dry", "--force", dryTier(c.tier), "VERSION=v0.0.1")
-			isolate(cmd)
-			cmd.Env = append(cmd.Env, "TEST_CACHE=used")
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("task --dry --force %s: %v\n%s", c.tier, err, out)
-			}
-			var run string
-			for line := range strings.Lines(string(out)) {
-				if strings.Contains(line, "hatch tests ") && strings.Contains(line, " -race") {
-					run = line
+	for _, system := range []string{"linux/amd64", "windows/arm64"} {
+		goos, goarch, _ := strings.Cut(system, "/")
+		for _, c := range []struct {
+			tier   string
+			cached bool
+		}{
+			{"pre-push", true},
+			{"release", false},
+		} {
+			t.Run(system+" "+c.tier, func(t *testing.T) {
+				t.Parallel()
+				cmd := taskCmd(t, "--dry", "--force", dryTier(c.tier), "VERSION=v0.0.1")
+				isolate(cmd)
+				cmd.Env = append(cmd.Env, "TEST_CACHE=used", "GOOS="+goos, "GOARCH="+goarch)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("task --dry --force %s: %v\n%s", c.tier, err, out)
 				}
-			}
-			if run == "" {
-				t.Fatalf("task --dry --force %s names no test run, and want its test member's commands:\n%s", c.tier, out)
-			}
-			if got := !strings.Contains(run, "-count=1") && !strings.Contains(run, "-shuffle"); got != c.cached {
-				t.Fatalf("task --dry --force %s: the tests run cached: %v, and want %v:\n%s", c.tier, got, c.cached, run)
-			}
-			if !bytes.Contains(out, []byte("govulncheck ./...")) {
-				t.Fatalf("task --dry --force %s does not run govulncheck:\n%s", c.tier, out)
-			}
-		})
+				var runs []string
+				for line := range strings.Lines(string(out)) {
+					if strings.Contains(line, "hatch tests --timeout") {
+						runs = append(runs, line)
+					}
+				}
+				if len(runs) != 1 {
+					t.Fatalf("task --dry --force %s names %d test runs, and want its test member's one:\n%s", c.tier, len(runs), out)
+				}
+				if got := !strings.Contains(runs[0], "-count=1") && !strings.Contains(runs[0], "-shuffle"); got != c.cached {
+					t.Fatalf("task --dry --force %s: the tests run cached: %v, and want %v:\n%s", c.tier, got, c.cached, runs[0])
+				}
+				if !bytes.Contains(out, []byte("govulncheck ./...")) {
+					t.Fatalf("task --dry --force %s does not run govulncheck:\n%s", c.tier, out)
+				}
+			})
+		}
 	}
 }
 
