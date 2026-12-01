@@ -211,8 +211,8 @@ linters:
           files: ["**/treesum/*_test.go"]
           list-mode: strict
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/sockettest$]
-        # nowait imports the standard library alone, and its tests nowait, internal/testtoken and testkit
-        # besides.
+        # nowait imports the standard library alone, and its tests nowait, internal/testtoken, testkit
+        # and internal/sockettest besides.
         layer-nowait:
           files: ["**/nowait/*.go", "!$test"]
           list-mode: strict
@@ -220,7 +220,7 @@ linters:
         layer-nowait-tests:
           files: ["**/nowait/*_test.go"]
           list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
+          allow: [$gostd, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/sockettest$]
         # splice imports the standard library alone, so a wasip1 build with the standard library only
         # can take it, and its tests splice, internal/testtoken and testkit besides.
         layer-splice:
@@ -349,7 +349,7 @@ linters:
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-testkit$]
         # The second consumer takes the six packages as any program does, and no
         # library beside them; its tests take filestest besides.
-        # internal/sockettest, the socket folder lock's, confine's and treesum's tests share, is the
+        # internal/sockettest, the socket folder lock's, confine's, treesum's and nowait's tests share, is the
         # tests' alone and imports the standard library alone, so the last row holds it.
         layer-second-consumer:
           files: ["**/internal/secondconsumer/*.go"]
