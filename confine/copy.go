@@ -263,12 +263,8 @@ func onDisk(src *os.Root, in string) (string, error) {
 
 // entryIn answers the name the folder at folder in src holds for part: its entry of that exact
 // name or, failing one, the entry that is the same file, the one equal to it but for case first, as
-// a file's second name may be in the same folder.
+// a file's second name may be in the same folder. Only a part its folder does not list is looked at.
 func entryIn(src *os.Root, folder, part string) (string, error) {
-	look, err := src.Lstat(filepath.Join(folder, part))
-	if err != nil {
-		return "", err
-	}
 	f, err := src.Open(folder)
 	if err != nil {
 		return "", err
@@ -277,11 +273,15 @@ func entryIn(src *os.Root, folder, part string) (string, error) {
 	if err = errors.Join(err, f.Close()); err != nil {
 		return "", err
 	}
+	if slices.Contains(names, part) {
+		return part, nil
+	}
+	look, err := src.Lstat(filepath.Join(folder, part))
+	if err != nil {
+		return "", err
+	}
 	found := ""
 	for _, n := range names {
-		if n == part {
-			return n, nil
-		}
 		if fi, err := src.Lstat(filepath.Join(folder, n)); err == nil && os.SameFile(fi, look) && (found == "" || strings.EqualFold(n, part)) {
 			found = n
 		}
