@@ -77,11 +77,11 @@ func pipesRefused(t *testing.T, call, name, folder string, err error) {
 	}
 }
 
-// Each call of lock that takes a path, Take, Wait and Holder, given a lock or a note in a folder
+// Each call of lock that takes a path, Take, Wait, Holder and Probe, given a lock or a note in a folder
 // whose name is a host's pipes, by the pipes share's name in any spelling, by \\.\pipe\, or by a
 // junction to the pipes' own folder, refuses it, matching fs.ErrInvalid, before any open of the
 // name: the name by its spelling, and a folder a link leads to the pipes by its own handle. Each
-// call that takes a root, TakeIn, WaitIn and HolderIn, refuses a root opened on such a folder, as
+// call that takes a root, TakeIn, WaitIn, HolderIn and ProbeIn, refuses a root opened on such a folder, as
 // confine refuses one, before any open beneath it; a folder the system opens no root on is logged
 // as native. lock's tests take no pipe server: its test layer allows the standard library alone,
 // and internal/winapi's and confine's tests show the same check leaves a pipe with no client.
@@ -102,6 +102,10 @@ func TestEachCallRefusesALockOrANoteInAHostsPipes(t *testing.T) {
 		pipesRefused(t, "Wait", name, folder, err)
 		_, _, err = Holder(path)
 		pipesRefused(t, "Holder", name, folder, err)
+		_, _, err = Probe(path, path+".holder")
+		pipesRefused(t, "Probe", name, folder, err)
+		_, _, err = Probe(filepath.Join(disk, name), path)
+		pipesRefused(t, "Probe, its note", name, folder, err)
 		root, err := os.OpenRoot(folder)
 		if err != nil {
 			t.Logf("native: os.OpenRoot of %s: %v", folder, err)
@@ -114,5 +118,7 @@ func TestEachCallRefusesALockOrANoteInAHostsPipes(t *testing.T) {
 		pipesRefused(t, "WaitIn", name, folder, err)
 		_, _, err = HolderIn(root, name)
 		pipesRefused(t, "HolderIn", name, folder, err)
+		_, _, err = ProbeIn(root, name, name+".holder")
+		pipesRefused(t, "ProbeIn", name, folder, err)
 	}
 }
