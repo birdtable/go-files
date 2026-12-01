@@ -5,7 +5,7 @@ it, so a program can tell that a tree it is about to run from, such as a browser
 links, is the tree it pinned. It follows no link, ever: a link is hashed as the text of its
 target. `TreeSize` answers, by the same walk, what a tree holds on the disk, a file with several
 names counted once. It imports the standard library, `confine` and `internal/fileid`, and
-`golang.org/x/sys` on Windows.
+`golang.org/x/sys` and `internal/winapi` on Windows.
 
 ## Install
 
