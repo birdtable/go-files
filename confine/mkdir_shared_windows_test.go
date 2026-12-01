@@ -256,12 +256,10 @@ func TestMkdirSharedNeverAnswersAnInheritedDecoyRenamedIn(t *testing.T) {
 		if err := os.Mkdir(decoy, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		look, err := os.Stat(decoy)
-		if err != nil {
-			t.Fatal(err)
-		}
+		look := lookByHandle(t, decoy)
 		made := filepath.Join(dir, "new")
 		var h windows.Handle
+		var madeLook os.FileInfo
 		var removed error
 		done := false
 		r, err := mkdirAs(rootAt(t, dir), "new", 0o755, inherits, func(step string) {
@@ -269,6 +267,7 @@ func TestMkdirSharedNeverAnswersAnInheritedDecoyRenamedIn(t *testing.T) {
 				return
 			}
 			done = true
+			madeLook = lookByHandle(t, made)
 			if kept {
 				h = keptOn(t, decoy)
 			}
@@ -282,8 +281,8 @@ func TestMkdirSharedNeverAnswersAnInheritedDecoyRenamedIn(t *testing.T) {
 		if !done {
 			t.Fatalf("%s: MkdirShared never reached the step after a folder is made", what)
 		}
-		if removed == nil {
-			t.Errorf("%s: the folder MkdirShared made was removed from its name while it was judged, and want it held", what)
+		if !heldAtName(removed) {
+			t.Errorf("%s: the folder MkdirShared made, removed while it was judged: %v, and want a sharing violation: it is held at its name", what, removed)
 		}
 		if kept {
 			listByHandle(t, h, "D:(A;OICI;FA;;;"+usersSID+")")
@@ -291,12 +290,19 @@ func TestMkdirSharedNeverAnswersAnInheritedDecoyRenamedIn(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: MkdirShared: %v, and want the folder it made answered", what, err)
 		}
-		got, err := r.Stat(".")
-		if err := errors.Join(err, r.Close()); err != nil {
+		f, err := r.Open(".")
+		if err != nil {
+			t.Fatal(errors.Join(err, r.Close()))
+		}
+		got, err := f.Stat()
+		if err := errors.Join(err, f.Close(), r.Close()); err != nil {
 			t.Fatal(err)
 		}
 		if os.SameFile(got, look) {
 			t.Errorf("%s: MkdirShared answered the decoy renamed in at the name, and want the folder it made", what)
+		}
+		if !os.SameFile(got, madeLook) {
+			t.Errorf("%s: MkdirShared answered a folder that is not the one it made", what)
 		}
 		if _, _, entries := listAt(t, made); slices.ContainsFunc(entries, func(e entry) bool { return e.flags&windows.INHERITED_ACE == 0 }) {
 			t.Errorf("%s: the folder at the name has the list %+v, an entry of its own among them, and want every entry inherited", what, entries)
@@ -356,3 +362,22 @@ func listByHandle(t *testing.T, h windows.Handle, sddl string) {
 // sharedMakeHolds is true: MkdirShared holds the make's own handle, which shares no delete, while
 // it judges the folder made, so the folder cannot be removed from its name until it is answered.
 const sharedMakeHolds = true
+
+// heldAtName says that err, a remove of a folder MkdirShared made, was refused as a sharing
+// violation: the make's own handle, which shares no delete, holds the folder at its name.
+func heldAtName(err error) bool { return errors.Is(err, windows.ERROR_SHARING_VIOLATION) }
+
+// lookByHandle is the look of the folder at path read through a handle opened on it, which carries
+// the folder's file ID at once, so os.SameFile compares that folder wherever its name goes after.
+func lookByHandle(t *testing.T, path string) os.FileInfo {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	look, err := f.Stat()
+	if err := errors.Join(err, f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	return look
+}

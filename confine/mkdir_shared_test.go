@@ -78,61 +78,86 @@ func TestMkdirSharedRefusesWhatMkdirRefuses(t *testing.T) {
 		t.Errorf("private, behind the link, holds %q, and want only its own x", names)
 	}
 	for what, link := range map[string]bool{"a folder holding a file renamed in": false, "a link": true} {
-		at := "renamed"
-		if link {
-			at = "linked"
+		swapAtMadeFolder(t, dir, root, what, link)
+	}
+}
+
+// swapAtMadeFolder is TestMkdirSharedRefusesWhatMkdirRefuses' row what: at the step after
+// MkdirShared made a folder in dir, a link to private (link) or the folder beside, each holding x,
+// is swapped in for it. Where the made folder is held at its name (Windows), nothing is swapped in:
+// the folder made is answered, or, in the row that is not a link, a name is put in it and refused.
+func swapAtMadeFolder(t *testing.T, dir string, root *os.Root, what string, link bool) {
+	t.Helper()
+	at := "renamed"
+	if link {
+		at = "linked"
+	}
+	made := filepath.Join(dir, at)
+	done := false
+	var removed, put error
+	r, err := mkdirAs(root, filepath.Join(at, "deeper"), 0o755, inherits, func(step string) {
+		if step != stepMadeFolder || done {
+			return
 		}
-		made := filepath.Join(dir, at)
-		done := false
-		var removed error
-		r, err := mkdirAs(root, filepath.Join(at, "deeper"), 0o755, inherits, func(step string) {
-			if step != stepMadeFolder || done {
-				return
+		done = true
+		if removed = os.Remove(made); removed != nil {
+			if !link && heldAtName(removed) {
+				// Windows: the folder is held at its name, so a name is put in it instead.
+				put = os.WriteFile(filepath.Join(made, "put"), []byte("y"), 0o600)
 			}
-			done = true
-			if removed = os.Remove(made); removed != nil {
-				return
-			}
-			if link {
-				plantLink(t, "private", made)
-				return
-			}
-			if err := os.Rename(filepath.Join(dir, "beside"), made); err != nil {
-				t.Fatal(err)
-			}
-		}, false)
-		if err == nil {
-			r.Close()
-		}
-		switch {
-		case !done:
-			t.Errorf("%s: MkdirShared never reached the step after a folder is made", what)
-		case removed != nil && !sharedMakeHolds:
-			t.Fatalf("%s: remove the folder MkdirShared made: %v", what, removed)
-		case removed != nil:
-			// Windows: the make's own handle, held while the folder is judged, shares no delete, so
-			// nothing can be swapped in, and the folder made is answered.
-			if err != nil {
-				t.Errorf("%s: the folder MkdirShared made was held at its name: %v, and want it answered", what, err)
-			}
-			if names := namesIn(made); !slices.Equal(names, []string{"deeper"}) {
-				t.Errorf("%s: the folder MkdirShared made holds %q, and want only deeper", what, names)
-			}
-		case sharedMakeHolds:
-			t.Errorf("%s: the folder MkdirShared made was removed from its name while it was judged, and want it held", what)
-		case !errors.Is(err, ErrOutside):
-			t.Errorf("%s swapped in for a folder MkdirShared made: %v, and want ErrOutside", what, err)
-		}
-		held := made
-		if removed != nil {
-			held = filepath.Join(dir, "beside")
+			return
 		}
 		if link {
-			held = filepath.Join(dir, "private")
+			plantLink(t, "private", made)
+			return
 		}
-		if names := namesIn(held); !slices.Equal(names, []string{"x"}) {
-			t.Errorf("%s swapped in: %s holds %q, and want only its own x", what, held, names)
+		if err := os.Rename(filepath.Join(dir, "beside"), made); err != nil {
+			t.Fatal(err)
 		}
+	}, false)
+	if err == nil {
+		r.Close()
+	}
+	switch {
+	case !done:
+		t.Errorf("%s: MkdirShared never reached the step after a folder is made", what)
+	case removed != nil && !heldAtName(removed):
+		t.Fatalf("%s: remove the folder MkdirShared made: %v", what, removed)
+	case removed != nil && !link:
+		// Windows: the folder made is held at its name, and a name put in it before it is
+		// judged is refused, read through the make's own handle.
+		if put != nil {
+			t.Fatalf("%s: put a name in the folder MkdirShared made: %v", what, put)
+		}
+		if !errors.Is(err, ErrNotEmpty) || !errors.Is(err, ErrOutside) {
+			t.Errorf("%s: the folder MkdirShared made, held, with a name put in it: %v, and want ErrNotEmpty and ErrOutside", what, err)
+		}
+		if names := namesIn(made); !slices.Equal(names, []string{"put"}) {
+			t.Errorf("%s: the folder MkdirShared made, with a name put in it, holds %q, and want only put: nothing is done to it", what, names)
+		}
+	case removed != nil:
+		// Windows: the make's own handle, held while the folder is judged, shares no delete, so
+		// nothing can be swapped in, and the folder made is answered.
+		if err != nil {
+			t.Errorf("%s: the folder MkdirShared made was held at its name: %v, and want it answered", what, err)
+		}
+		if names := namesIn(made); !slices.Equal(names, []string{"deeper"}) {
+			t.Errorf("%s: the folder MkdirShared made holds %q, and want only deeper", what, names)
+		}
+	case sharedMakeHolds:
+		t.Errorf("%s: the folder MkdirShared made was removed from its name while it was judged, and want it held", what)
+	case !errors.Is(err, ErrOutside):
+		t.Errorf("%s swapped in for a folder MkdirShared made: %v, and want ErrOutside", what, err)
+	}
+	held := made
+	if removed != nil {
+		held = filepath.Join(dir, "beside")
+	}
+	if link {
+		held = filepath.Join(dir, "private")
+	}
+	if names := namesIn(held); !slices.Equal(names, []string{"x"}) {
+		t.Errorf("%s swapped in: %s holds %q, and want only its own x", what, held, names)
 	}
 }
 
