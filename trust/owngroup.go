@@ -1,7 +1,9 @@
 package trust
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"strconv"
 	"strings"
 )
@@ -10,25 +12,34 @@ import (
 // it is that account's alone. It trusts nothing: a program that lets it in says so in Who.Group, as
 // func(g uint32) bool { return ok && g == gid }.
 //
-// On Linux it reads /etc/nsswitch.conf, /etc/passwd and /etc/group at each call, for the effective user
-// ID, and answers ok only where all of these hold:
+// On Linux it reads /etc/nsswitch.conf, /etc/passwd, /etc/group and /etc/subgid at each call, for the
+// effective user ID, and answers ok only where all of these hold:
 //   - nsswitch.conf names files as a source of passwd and of group, and no other source for either, or
 //     for initgroups where it names that, and no # on those lines, which glibc since 2.33 reads as a
 //     source, not a comment. Any other source can add an account or a member the files do not show:
 //     ldap, sss, nis, extrausers and compat, and systemd, whose userdb records and memberships can give
-//     the gid an account or a member with no line in the files;
+//     the gid an account or a member with no line in the files. A subid line, where it names one, names
+//     files alone on the same terms, as a module there gives ranges subgid does not show;
 //   - neither file has a line of NIS's, led by + or -, and group has no line led by # with three or more
 //     colons, which glibc's initgroups reads as a group, not a comment;
 //   - passwd has one line for the user ID, and no other line has its name, or its gid as the primary group;
 //   - group has a line for that gid, and every line for it has the account's name (the rule pam_umask's
 //     usergroups option uses), no member but the account, and no password in its second field (x, *,
-//     one led by !, and none at all are no password).
+//     one led by !, and none at all are no password);
+//   - subgid, where it is, gives no range that holds the gid to another account, by a name not the
+//     account's and a uid not its own: newgidmap lets that account map the gid into a user namespace
+//     of its own and act there as the group.
 //
 // A file that cannot be read, a source it cannot judge and a rule not met answer ok false with no error,
-// so no group is let in. A line of passwd that is not seven fields or of group not four, or a uid or gid
-// that is not a decimal 32-bit number, is an error, never a guess. A group password in /etc/gshadow,
-// root's to set and unreadable to the account, can let another account in through newgrp, and OwnGroup
-// does not see it.
+// so no group is let in; a subgid that is not there gives no range. A line of passwd that is not seven
+// fields, of group not four or of subgid not three, or an id or a number of a range that is not a
+// decimal 32-bit number, is an error, never a guess.
+//
+// Root can give another account the gid in ways those records do not show, and OwnGroup sees only one
+// of them: a range in subgid, which it reads. A group password in /etc/gshadow, unreadable to the
+// account, lets another in through newgrp; a pam_group rule in /etc/security/group.conf adds the group
+// at a login; a sudoers rule lets another account run with -g as the group. OwnGroup sees none of
+// these three: each is root's, as every record here is.
 //
 // ok speaks for this host's records alone. A gid on a file is honoured for whoever carries the number
 // where the file is reached, by that place's records: a tree bound into a container from a host where
@@ -43,14 +54,15 @@ func OwnGroup() (gid uint32, ok bool, err error) { return ownGroup() }
 const spaces = " \t\n\v\f\r"
 
 // ownGroupOf is OwnGroup's rule for the account uid over the records read gives by their names,
-// "nsswitch.conf", "passwd" and "group", held on every system. Every line of both files is read, and
-// each uid and gid checked, before any account is judged, so a malformed record is an error wherever
-// the sources are the files alone.
+// "nsswitch.conf", "passwd", "group" and "subgid", held on every system. A subgid read answering
+// fs.ErrNotExist is no range; any other error of any of the four is ok false. Every line of the three
+// files is read, and each id and range checked, before any account is judged, so a malformed record is
+// an error wherever the sources are the files alone.
 func ownGroupOf(uid uint32, read func(name string) ([]byte, error)) (uint32, bool, error) {
-	var data [3]string
-	for i, name := range []string{"nsswitch.conf", "passwd", "group"} {
+	var data [4]string
+	for i, name := range []string{"nsswitch.conf", "passwd", "group", "subgid"} {
 		b, err := read(name)
-		if err != nil {
+		if err != nil && (name != "subgid" || !errors.Is(err, fs.ErrNotExist)) {
 			return 0, false, nil
 		}
 		data[i] = string(b)
@@ -63,47 +75,105 @@ func ownGroupOf(uid uint32, read func(name string) ([]byte, error)) (uint32, boo
 		return 0, false, err
 	}
 	groups, okG, err := recordsOf(data[2], "group", 4, "gid")
-	if err != nil || !okP || !okG {
+	if err != nil {
 		return 0, false, err
 	}
-	gid, ok := primaryAlone(uid, accounts, groups)
-	return gid, ok, nil
+	ranges, okS, err := rangesOf(data[3])
+	if err != nil || !okP || !okG || !okS {
+		return 0, false, err
+	}
+	name, gid, ok := primaryAlone(uid, accounts, groups)
+	if !ok || heldElsewhere(ranges, name, uid, gid) {
+		return 0, false, nil
+	}
+	return gid, true, nil
 }
 
-// primaryAlone is the account uid's primary gid, ok only where the records show the group is its alone.
-func primaryAlone(uid uint32, accounts, groups []record) (uint32, bool) {
+// primaryAlone is the account uid's name and primary gid, ok only where the records show the group is
+// its alone.
+func primaryAlone(uid uint32, accounts, groups []record) (string, uint32, bool) {
 	me := -1
 	for i, a := range accounts {
 		if a.id[0] == uid {
 			if me >= 0 {
-				return 0, false // two lines for one uid: which name is the account's is not the files' to say
+				return "", 0, false // two lines for one uid: which name is the account's is not the files' to say
 			}
 			me = i
 		}
 	}
 	if me < 0 || accounts[me].field[0] == "" {
-		return 0, false
+		return "", 0, false
 	}
 	name, gid := accounts[me].field[0], accounts[me].id[1]
 	for i, a := range accounts {
 		// Another account of the same name is given, at its login, every group that lists the name.
 		if i != me && (a.id[1] == gid || a.field[0] == name) {
-			return 0, false
+			return "", 0, false
 		}
 	}
 	named := false
 	for _, g := range groups {
 		if g.id[0] == gid {
 			if !alone(g.field, name) {
-				return 0, false
+				return "", 0, false
 			}
 			named = true
 		}
 	}
 	if !named {
-		return 0, false
+		return "", 0, false
 	}
-	return gid, true
+	return name, gid, true
+}
+
+// subRange is one line of subgid: the account it is given to, by name or by uid, and its gids, count
+// of them from start.
+type subRange struct {
+	owner        string
+	start, count uint64
+}
+
+// rangesOf is each line of subgid, the ranges of gids root gives an account to map into its own user
+// namespace by newgidmap. An empty line is none; every other line is name:start:count, with the two
+// numbers decimal and 32-bit, or an error naming the line and, for a number, that field alone. ok is
+// false, with no error, where data holds a NUL, which a line read by C ends at.
+func rangesOf(data string) ([]subRange, bool, error) {
+	if strings.IndexByte(data, 0) >= 0 {
+		return nil, false, nil
+	}
+	var out []subRange
+	for i, s := range strings.Split(data, "\n") {
+		if s == "" {
+			continue
+		}
+		f := strings.Split(s, ":")
+		if len(f) != 3 {
+			return nil, false, fmt.Errorf("trust: line %d of subgid has %d fields, and wants 3", i+1, len(f))
+		}
+		var n [2]uint64
+		for k, what := range []string{"start", "count"} {
+			v, err := strconv.ParseUint(f[1+k], 10, 32)
+			if err != nil {
+				return nil, false, fmt.Errorf("trust: line %d of subgid has the %s %q, not a decimal 32-bit number", i+1, what, f[1+k])
+			}
+			n[k] = v
+		}
+		out = append(out, subRange{owner: f[0], start: n[0], count: n[1]})
+	}
+	return out, true, nil
+}
+
+// heldElsewhere says a range of subgid holds gid and is given to an account other than this one, by
+// a name not its name and a uid not its uid as a decimal: newgidmap lets that account map gid into
+// a user namespace of its own and act there as the group.
+func heldElsewhere(ranges []subRange, name string, uid, gid uint32) bool {
+	me := strconv.FormatUint(uint64(uid), 10)
+	for _, r := range ranges {
+		if r.owner != name && r.owner != me && r.start <= uint64(gid) && uint64(gid) < r.start+r.count {
+			return true
+		}
+	}
+	return false
 }
 
 // record is one line of passwd or group: its fields, and the ids from its third field on.
@@ -169,12 +239,12 @@ func alone(g []string, name string) bool {
 }
 
 // filesAlone says nsswitch.conf, as glibc reads it, has one line for passwd and one for group, and at
-// most one for initgroups, each naming files and no other source. A line has its leading
-// space cut, and its database's name ends at a space or a colon, so a line led by # names none and is
-// skipped. A # later on one of the three lines answers false: glibc since 2.33 cuts no comment there, and
-// reads "files # sss" as the sources files, # and sss, asking sss when # loads nothing. A name that is
-// one of the three in another case, one not followed by its colon, or one given twice, answers false, as
-// does a NUL anywhere.
+// most one for initgroups and one for subid, shadow's source of subgid's ranges, each naming files and
+// no other source. A line has its leading space cut, and its database's name ends at a space or a
+// colon, so a line led by # names none and is skipped. A # later on one of the four lines answers
+// false: glibc since 2.33 cuts no comment there, and reads "files # sss" as the sources files, # and
+// sss, asking sss when # loads nothing. A name that is one of the four in another case, one not followed
+// by its colon, or one given twice, answers false, as does a NUL anywhere.
 func filesAlone(conf string) bool {
 	if strings.IndexByte(conf, 0) >= 0 {
 		return false
@@ -187,7 +257,7 @@ func filesAlone(conf string) bool {
 			end = len(s)
 		}
 		db := strings.ToLower(s[:end])
-		if db != "passwd" && db != "group" && db != "initgroups" {
+		if db != "passwd" && db != "group" && db != "initgroups" && db != "subid" {
 			continue
 		}
 		if s[:end] != db || end == len(s) || s[end] != ':' || seen[db] || strings.IndexByte(s, '#') >= 0 || !sourcesAlone(s[end+1:]) {

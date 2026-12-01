@@ -3,6 +3,7 @@ package trust
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -41,4 +42,71 @@ func TestOwnGroupOnThisMachineIsTheEffectiveGroupOrNone(t *testing.T) {
 	if err != nil || (ok && gid != uint32(os.Getegid())) || (!ok && gid != 0) {
 		t.Errorf("OwnGroup: %d, %t, %v, and want the effective gid %d with ok, or 0 without", gid, ok, err, os.Getegid())
 	}
+}
+
+// What it costs when this fails: root gives another account a subgid range that holds the gid, that
+// account maps the gid into a user namespace of its own by newgidmap, and writes as the group what
+// a program that lets its own group in runs.
+func TestOwnGroupOnLinuxIsNotOkWhereAnotherAccountsSubgidRangeHoldsTheGid(t *testing.T) {
+	t.Parallel()
+	pw := pwUser1 + "user2:x:1001:1001::/home/user2:/bin/sh\n"
+	gr := grUser1 + "user2:x:1001:\n"
+	for _, c := range []struct {
+		name, subgid string
+		gid          uint32
+		ok           bool
+	}{
+		{"another account's range by name", "user2:1000:1\n", 0, false},
+		{"another account's range by uid", "1001:999:2\n", 0, false},
+		{"another account's range among others", "user1:100000:65536\nuser2:165536:65536\nuser3:500:1000\n", 0, false},
+		{"ranges ending one below the gid and starting one above it", "user2:900:100\nuser2:1001:65536\n", 1000, true},
+		{"the account's own range, by name and by uid", "user1:1000:1\n1000:990:20\n", 1000, true},
+		{"a range of no gids at the gid", "user2:1000:0\n", 1000, true},
+		{"the ranges useradd writes", "user1:100000:65536\nuser2:165536:65536\n", 1000, true},
+		{"a NUL in subgid", "user2:\x00100000:65536\n", 0, false},
+	} {
+		etc := etcOf(t, pw, gr)
+		if err := os.WriteFile(filepath.Join(etc, "subgid"), []byte(c.subgid), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if gid, ok, err := ownGroupAt(etc, 1000); gid != c.gid || ok != c.ok || err != nil {
+			t.Errorf("%s: %d, %t, %v, and want %d, %t, nil", c.name, gid, ok, err, c.gid, c.ok)
+		}
+	}
+
+	// A subgid that cannot be read is no proof of no range: here a folder, which no account can read.
+	etc := etcOf(t, pw, gr)
+	if err := os.Mkdir(filepath.Join(etc, "subgid"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if gid, ok, err := ownGroupAt(etc, 1000); gid != 0 || ok || err != nil {
+		t.Errorf("subgid unreadable: %d, %t, %v, and want 0, false, nil", gid, ok, err)
+	}
+
+	for _, c := range []struct{ name, subgid, want string }{
+		{"a line of two fields", "user2:1000\n", "line 1 of subgid has 2 fields, and wants 3"},
+		{"a start of 10x0", "user1:100000:65536\nuser2:10x0:1\n", `line 2 of subgid has the start "10x0"`},
+		{"a count past 32 bits", "user2:100000:4294967296\n", `line 1 of subgid has the count "4294967296"`},
+	} {
+		etc := etcOf(t, pw, gr)
+		if err := os.WriteFile(filepath.Join(etc, "subgid"), []byte(c.subgid), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gid, ok, err := ownGroupAt(etc, 1000)
+		if err == nil || ok || gid != 0 || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %d, %t, %v, and want 0, false and an error saying %s", c.name, gid, ok, err, c.want)
+		}
+	}
+}
+
+// etcOf is a folder holding nsswitch.conf of files alone, and the passwd and group given.
+func etcOf(t *testing.T, pw, gr string) string {
+	t.Helper()
+	etc := t.TempDir()
+	for name, s := range map[string]string{"nsswitch.conf": nsFiles, "passwd": pw, "group": gr} {
+		if err := os.WriteFile(filepath.Join(etc, name), []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return etc
 }

@@ -6,12 +6,13 @@ import (
 	"testing"
 )
 
-// records is what ownGroupOf's read gives: each name's contents, and fs.ErrPermission for a name left out.
+// records is what ownGroupOf's read gives: each name's contents, and fs.ErrNotExist for a name left
+// out, as a host with no subgid answers.
 func records(files map[string]string) func(string) ([]byte, error) {
 	return func(name string) ([]byte, error) {
 		s, ok := files[name]
 		if !ok {
-			return nil, fs.ErrPermission
+			return nil, fs.ErrNotExist
 		}
 		return []byte(s), nil
 	}
@@ -89,6 +90,10 @@ func TestOwnGroupIsThePrimaryGroupOnlyWhereTheFilesShowItIsTheAccountsAlone(t *t
 		{"an action before any source", "passwd: [NOTFOUND=return] files\ngroup: files\n", pwUser1, grUser1, 0, false},
 		{"an action not closed", "passwd: files [NOTFOUND=return\ngroup: files\n", pwUser1, grUser1, 0, false},
 		{"a NUL in nsswitch.conf", "passwd: files\x00 ldap\ngroup: files\n", pwUser1, grUser1, 0, false},
+		{"files for subid", nsFiles + "subid: files\n", pwUser1, grUser1, 1000, true},
+		{"sss for subid", nsFiles + "subid: sss\n", pwUser1, grUser1, 0, false},
+		{"files and a module for subid", nsFiles + "subid: files sss\n", pwUser1, grUser1, 0, false},
+		{"a comment after subid's source", nsFiles + "subid: files # sss\n", pwUser1, grUser1, 0, false},
 	} {
 		gid, ok, err := ownGroupOf(1000, records(map[string]string{"nsswitch.conf": c.ns, "passwd": c.pw, "group": c.gr}))
 		if gid != c.gid || ok != c.ok || err != nil {
