@@ -213,7 +213,7 @@ func heldBy(root *os.Root, name string, fi fs.FileInfo, o options) (err error) {
 // attribute: its owner under KeepOwner and its access list under KeepMode, which the new file, this
 // account's with the owner-only list, would put back unseen (#464). Without either it is none.
 func security(f *os.File, o options) (string, error) {
-	if !o.keepMode || !o.keepOwner {
+	if !o.keepMode && !o.keepOwner {
 		return "", nil
 	}
 	return winapi.Descriptor(windows.Handle(f.Fd()), o.keepOwner, o.keepMode)
