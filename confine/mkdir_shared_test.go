@@ -83,13 +83,14 @@ func TestMkdirSharedRefusesWhatMkdirRefuses(t *testing.T) {
 		}
 		made := filepath.Join(dir, at)
 		done := false
+		var removed error
 		r, err := mkdirAs(root, filepath.Join(at, "deeper"), 0o755, inherits, func(step string) {
 			if step != stepMadeFolder || done {
 				return
 			}
 			done = true
-			if err := os.Remove(made); err != nil {
-				t.Fatal(err)
+			if removed = os.Remove(made); removed != nil {
+				return
 			}
 			if link {
 				plantLink(t, "private", made)
@@ -102,10 +103,29 @@ func TestMkdirSharedRefusesWhatMkdirRefuses(t *testing.T) {
 		if err == nil {
 			r.Close()
 		}
-		if !done || !errors.Is(err, ErrOutside) {
-			t.Errorf("%s swapped in for a folder MkdirShared made (reached %v): %v, and want ErrOutside", what, done, err)
+		switch {
+		case !done:
+			t.Errorf("%s: MkdirShared never reached the step after a folder is made", what)
+		case removed != nil && !sharedMakeHolds:
+			t.Fatalf("%s: remove the folder MkdirShared made: %v", what, removed)
+		case removed != nil:
+			// Windows: the make's own handle, held while the folder is judged, shares no delete, so
+			// nothing can be swapped in, and the folder made is answered.
+			if err != nil {
+				t.Errorf("%s: the folder MkdirShared made was held at its name: %v, and want it answered", what, err)
+			}
+			if names := namesIn(made); !slices.Equal(names, []string{"deeper"}) {
+				t.Errorf("%s: the folder MkdirShared made holds %q, and want only deeper", what, names)
+			}
+		case sharedMakeHolds:
+			t.Errorf("%s: the folder MkdirShared made was removed from its name while it was judged, and want it held", what)
+		case !errors.Is(err, ErrOutside):
+			t.Errorf("%s swapped in for a folder MkdirShared made: %v, and want ErrOutside", what, err)
 		}
 		held := made
+		if removed != nil {
+			held = filepath.Join(dir, "beside")
+		}
 		if link {
 			held = filepath.Join(dir, "private")
 		}

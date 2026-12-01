@@ -163,11 +163,12 @@ func TestMkdirSharedRefusesListlessAnotherOwnerAndAJunction(t *testing.T) {
 	}
 }
 
-// A folder MkdirShared made, swapped before its open for an empty folder of this account that
-// carries a list of its own, is refused with ErrOutside, read from the opened folder's own handle,
-// and the folder swapped in is left at the name with its list: one with an explicit entry granting
-// BUILTIN\Users every right beside what it inherits, and one whose list is protected from the
-// folder above.
+// A folder MkdirShared made that carries a list of its own before it is judged is refused with
+// ErrOutside, read from the make's own handle, and the folder is left at the name with its list:
+// one with an explicit entry granting BUILTIN\Users every right beside what it inherits, and one
+// whose list is protected from the folder above. The made folder is held at its name while it is
+// judged, so it takes the list where it is; were it not held, an empty folder of this account
+// carrying the list is swapped in for it, and refused the same way.
 //
 // What it costs when this fails: an account that may rename in the folder above swaps in an
 // empty folder of this account's that grants it, or that keeps out the folder above's grants, and
@@ -200,11 +201,10 @@ func TestMkdirSharedRefusesAFolderSwappedInWithAListOfItsOwn(t *testing.T) {
 				return
 			}
 			done = true
-			if err := os.Remove(made); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Mkdir(made, 0o700); err != nil {
-				t.Fatal(err)
+			if os.Remove(made) == nil { // held, the made folder takes the list where it is
+				if err := os.Mkdir(made, 0o700); err != nil {
+					t.Fatal(err)
+				}
 			}
 			list(t, made)
 		}, false)
@@ -220,3 +220,139 @@ func TestMkdirSharedRefusesAFolderSwappedInWithAListOfItsOwn(t *testing.T) {
 		}
 	}
 }
+
+// A folder MkdirShared made is never answered as a decoy: an empty folder of this account, made
+// under a folder that hands BUILTIN\Users every right by inheritance, renamed in at the name while
+// the made folder is judged. The decoy's list is unprotected and every entry of it inherited, as
+// the made folder's is, so no read of owner and list tells the two apart. The make's own handle,
+// held while the folder is judged, shares no delete, so the made folder cannot be removed from its
+// name, and the folder answered is the one made. With a handle kept on the decoy, as an account
+// that swaps it in keeps one, its list is rewritten once MkdirShared has answered, and the folder
+// answered does not take that list.
+//
+// What it costs when this fails: an account that may rename in the folder above swaps in a folder
+// of this account whose list another folder's grants made, MkdirShared answers it, and who reaches
+// what the caller makes in it is that other folder's say, or the swapping account's, by the handle
+// it kept.
+func TestMkdirSharedNeverAnswersAnInheritedDecoyRenamedIn(t *testing.T) {
+	t.Parallel()
+	u, err := windows.GetCurrentThreadEffectiveToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, kept := range []bool{false, true} {
+		what := "an inherited decoy"
+		if kept {
+			what += " with a handle kept on it"
+		}
+		dir := t.TempDir()
+		elsewhere := filepath.Join(dir, "elsewhere")
+		if err := os.Mkdir(elsewhere, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		setList(t, elsewhere, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;"+u.User.Sid.String()+")(A;OICI;FA;;;"+usersSID+")",
+			windows.PROTECTED_DACL_SECURITY_INFORMATION)
+		decoy := filepath.Join(elsewhere, "decoy")
+		if err := os.Mkdir(decoy, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		look, err := os.Stat(decoy)
+		if err != nil {
+			t.Fatal(err)
+		}
+		made := filepath.Join(dir, "new")
+		var h windows.Handle
+		var removed error
+		done := false
+		r, err := mkdirAs(rootAt(t, dir), "new", 0o755, inherits, func(step string) {
+			if step != stepMadeFolder || done {
+				return
+			}
+			done = true
+			if kept {
+				h = keptOn(t, decoy)
+			}
+			if removed = os.Remove(made); removed != nil {
+				return
+			}
+			if err := os.Rename(decoy, made); err != nil {
+				t.Fatalf("rename the decoy in at the name: %v", err)
+			}
+		}, false)
+		if !done {
+			t.Fatalf("%s: MkdirShared never reached the step after a folder is made", what)
+		}
+		if removed == nil {
+			t.Errorf("%s: the folder MkdirShared made was removed from its name while it was judged, and want it held", what)
+		}
+		if kept {
+			listByHandle(t, h, "D:(A;OICI;FA;;;"+usersSID+")")
+		}
+		if err != nil {
+			t.Fatalf("%s: MkdirShared: %v, and want the folder it made answered", what, err)
+		}
+		got, err := r.Stat(".")
+		if err := errors.Join(err, r.Close()); err != nil {
+			t.Fatal(err)
+		}
+		if os.SameFile(got, look) {
+			t.Errorf("%s: MkdirShared answered the decoy renamed in at the name, and want the folder it made", what)
+		}
+		if _, _, entries := listAt(t, made); slices.ContainsFunc(entries, func(e entry) bool { return e.flags&windows.INHERITED_ACE == 0 }) {
+			t.Errorf("%s: the folder at the name has the list %+v, an entry of its own among them, and want every entry inherited", what, entries)
+		}
+	}
+}
+
+// setList gives the folder at path the access list sddl, by name, with how, protected or not.
+func setList(t *testing.T, path, sddl string, how windows.SECURITY_INFORMATION) {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|how, nil, nil, dacl, nil); err != nil {
+		t.Fatalf("list %s as %s: %v", path, sddl, err)
+	}
+}
+
+// keptOn opens the folder at path to rewrite its list, sharing all, so it can still be renamed,
+// and holds the handle until the test ends, as an account that swaps the folder in keeps one.
+func keptOn(t *testing.T, path string) windows.Handle {
+	t.Helper()
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(p, windows.READ_CONTROL|windows.WRITE_DAC, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatalf("keep a handle on %s: %v", path, err)
+	}
+	t.Cleanup(func() { _ = windows.CloseHandle(h) })
+	return h
+}
+
+// listByHandle gives the folder open at h the unprotected access list sddl, an entry of its own.
+func listByHandle(t *testing.T, h windows.Handle, sddl string) {
+	t.Helper()
+	sd, err := windows.SecurityDescriptorFromString(sddl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dacl, _, err := sd.DACL()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.UNPROTECTED_DACL_SECURITY_INFORMATION, nil, nil, dacl, nil); err != nil {
+		t.Fatalf("rewrite the list by the kept handle: %v", err)
+	}
+}
+
+// sharedMakeHolds is true: MkdirShared holds the make's own handle, which shares no delete, while
+// it judges the folder made, so the folder cannot be removed from its name until it is answered.
+const sharedMakeHolds = true
