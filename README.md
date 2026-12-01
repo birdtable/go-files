@@ -74,7 +74,7 @@ This is `ExampleFile` in [write/example_test.go](write/example_test.go), so `go 
 | [`write`](write/README.md) | Replaces a file whole, keeps a log under a cap, keeps a copy and puts it back, removes a file only while it holds what was written, and swaps in a new copy of a program that may be running. |
 | [`lock`](lock/README.md) | Keeps two runs of one program apart, and tells the second who holds the lock. |
 | [`confine`](confine/README.md) | Opens, makes, lists, renames and copies files named by untrusted input inside one folder, following no link, tells how a folder reads names, and answers the system's own name for a path. |
-| [`nowait`](nowait/README.md) | Opens a path as `os.OpenFile` does, but never waits for a pipe's other end. |
+| [`nowait`](nowait/README.md) | Opens a path as `os.OpenFile` does, but never waits for a pipe's other end, and reads a regular file by its path through that open, capped. |
 | [`splice`](splice/README.md) | Replaces the text between two marker lines, as a pure function over bytes. |
 | [`trust`](trust/README.md) | Checks that no other account can change a program, a key or a file before you run or read it. |
 | [`treesum`](treesum/README.md) | Pins a folder tree by a digest, links and all, and checks it before you run from it. |
