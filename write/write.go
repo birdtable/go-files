@@ -179,32 +179,26 @@ func Runnable() Option { return func(o *options) { o.runnable = true } }
 // old file and no temp file, and is the write's.
 func Check(check func(*os.File) error) Option { return func(o *options) { o.check = check } }
 
-// IfHolds writes only if the file at the name still holds what has this
-// SHA-256; one that holds anything else, or is gone, is refused with
-// ErrChanged. File, FileFrom, FileIn, PutBack and PutBackIn look twice: they hash the
-// file through a descriptor held open while the temp file is written and
-// flushed, and just before the rename look at the name again without
-// following it, which must find the same file, and hash it again through that
-// descriptor, which must find it still holds the sum; the descriptor is closed
-// before the rename. On Unix the rename is one call, and a writer that changes
-// the file is not seen only between that second look and the rename. On
-// Windows each rename try opens the name again, sharing no write, which must be
-// the same file and hash to the sum, and holds it open through its rename, by
-// POSIX semantics, so no write in place gets between a try's look and its
-// rename. The held file shares delete, as the POSIX rename over it needs, so a
-// file another program puts at the name by a rename in that moment (an atomic
-// save, or this package's own File), or after moving the held file away, is not
-// seen: the rename replaces it and the write answers nil. A program
-// holding the file open to write denies the try, tried again for about 635 ms
-// and then refused with that denial; on a volume with no POSIX rename (FAT) the
-// look is let go first, and that moment stands. Each look after the first also
-// refuses, with ErrChanged and before it hashes, a file whose size changed, and
-// under KeepMode or KeepOwner one whose mode or owner changed, compared again
-// once the hash has read it: those are the first look's, and the new file is
-// given them. On Windows those later looks compare the size and the read-only
-// attribute alone: the owner and the access list are held at the first look,
-// and a try's open, which shares no write, does not hold the attribute. For Swap the window is between its look and its first move,
-// as Swap's doc says. The caller holds its own lock for any of these.
+// IfHolds writes only if the file at the name still holds what has this SHA-256; one that holds anything
+// else, or is gone, is refused with ErrChanged. File, FileFrom, FileIn, PutBack and PutBackIn look twice:
+// they hash the file through a descriptor held open while the temp file is written and flushed, and just
+// before the rename look at the name again without following it, which must find the same file, and hash
+// it again through that descriptor, which must find it still holds the sum; the descriptor is closed
+// before the rename. On Unix the rename is one call, and a writer that changes the file is not seen only
+// between that second look and the rename. On Windows each rename try opens the name again, sharing no
+// write, which must be the same file and hash to the sum, and holds it open through its rename, by POSIX
+// semantics, so no write in place gets between a try's look and its rename. The held file shares delete,
+// as the POSIX rename over it needs, so a file another program puts at the name by a rename in that
+// moment (an atomic save, or this package's own File), or after moving the held file away, is not seen:
+// the rename replaces it and the write answers nil. A program holding the file open to write denies the
+// try, tried again for about 635 ms and then refused with that denial; on a volume with no POSIX rename
+// (FAT) the look is let go first, and that moment stands. Each look after the first also refuses, with
+// ErrChanged and before it hashes, a file whose size changed, and under KeepMode or KeepOwner one whose
+// mode or owner changed, compared again once the hash has read it: those are the first look's, and the
+// new file is given them. On Windows those later looks compare the size and the read-only attribute
+// alone: the owner and the access list are held at the first look, and a try's open, which shares no
+// write, does not hold the attribute. For Swap the window is between its look and its first move, as
+// Swap's doc says. The caller holds its own lock for any of these.
 func IfHolds(sum [sha256.Size]byte) Option { return func(o *options) { o.holds = &sum } }
 
 // Gone is PutBackIn's alone: it puts the copy back only where nothing is at
