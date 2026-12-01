@@ -135,7 +135,8 @@ type subRange struct {
 
 // rangesOf is each line of subgid, the ranges of gids root gives an account to map into its own user
 // namespace by newgidmap. An empty line is none; every other line is name:start:count, with the two
-// numbers decimal and 32-bit, or an error naming the line and, for a number, that field alone. ok is
+// numbers decimal and 32-bit, or an error naming the line and, for a number, that field alone. shadow
+// reads a number with a leading 0 as octal, so a number of two or more digits led by 0 is an error. ok is
 // false, with no error, where data holds a NUL, which a line read by C ends at.
 func rangesOf(data string) ([]subRange, bool, error) {
 	if strings.IndexByte(data, 0) >= 0 {
@@ -153,6 +154,9 @@ func rangesOf(data string) ([]subRange, bool, error) {
 		var n [2]uint64
 		for k, what := range []string{"start", "count"} {
 			v, err := strconv.ParseUint(f[1+k], 10, 32)
+			if err == nil && len(f[1+k]) > 1 && f[1+k][0] == '0' {
+				err = strconv.ErrSyntax // octal to shadow
+			}
 			if err != nil {
 				return nil, false, fmt.Errorf("trust: line %d of subgid has the %s %q, not a decimal 32-bit number", i+1, what, f[1+k])
 			}
@@ -165,11 +169,13 @@ func rangesOf(data string) ([]subRange, bool, error) {
 
 // heldElsewhere says a range of subgid holds gid and is given to an account other than this one, by
 // a name not its name and a uid not its uid as a decimal: newgidmap lets that account map gid into
-// a user namespace of its own and act there as the group.
+// a user namespace of its own and act there as the group. A range holds start through
+// start+count-1, as shadow before 4.20.0 reads it in an unsigned long, so a count of 0 from 0 wraps
+// to every gid there, and one from above 0 holds none.
 func heldElsewhere(ranges []subRange, name string, uid, gid uint32) bool {
 	me := strconv.FormatUint(uint64(uid), 10)
 	for _, r := range ranges {
-		if r.owner != name && r.owner != me && r.start <= uint64(gid) && uint64(gid) < r.start+r.count {
+		if r.owner != name && r.owner != me && r.start <= uint64(gid) && uint64(gid) <= r.start+r.count-1 {
 			return true
 		}
 	}

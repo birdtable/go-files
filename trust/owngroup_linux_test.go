@@ -64,6 +64,7 @@ func TestOwnGroupOnLinuxIsNotOkWhereAnotherAccountsSubgidRangeHoldsTheGid(t *tes
 		{"a range of no gids at the gid", "user2:1000:0\n", 1000, true},
 		{"the ranges useradd writes", "user1:100000:65536\nuser2:165536:65536\n", 1000, true},
 		{"a NUL in subgid", "user2:\x00100000:65536\n", 0, false},
+		{"another account's range of no gids from 0, every gid to shadow before 4.20.0", "user2:0:0\n", 0, false},
 	} {
 		etc := etcOf(t, pw, gr)
 		if err := os.WriteFile(filepath.Join(etc, "subgid"), []byte(c.subgid), 0o600); err != nil {
@@ -87,6 +88,8 @@ func TestOwnGroupOnLinuxIsNotOkWhereAnotherAccountsSubgidRangeHoldsTheGid(t *tes
 		{"a line of two fields", "user2:1000\n", "line 1 of subgid has 2 fields, and wants 3"},
 		{"a start of 10x0", "user1:100000:65536\nuser2:10x0:1\n", `line 2 of subgid has the start "10x0"`},
 		{"a count past 32 bits", "user2:100000:4294967296\n", `line 1 of subgid has the count "4294967296"`},
+		{"a start of 01750, gid 1000 to shadow", "user2:01750:1\n", `line 1 of subgid has the start "01750"`},
+		{"a count of 010", "user2:100000:010\n", `line 1 of subgid has the count "010"`},
 	} {
 		etc := etcOf(t, pw, gr)
 		if err := os.WriteFile(filepath.Join(etc, "subgid"), []byte(c.subgid), 0o600); err != nil {
