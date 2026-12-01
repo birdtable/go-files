@@ -140,7 +140,7 @@ func below(folder, path string, everyHop bool) (string, error) {
 			if _, in, err := inFolder(want, done, movedResolve(path)); err != nil || in {
 				return err
 			}
-			if slices.ContainsFunc(onWay, func(w fs.FileInfo) bool { return os.SameFile(w, fi) }) {
+			if slices.ContainsFunc(onWay, func(w fs.FileInfo) bool { return os.SameFile(w, fi) }) { // each a link's Lstat: on Windows, a reparse point's file ID is read from its handle at the look, not by name at this compare
 				return nil
 			}
 			return &fs.PathError{Op: opResolve, Path: path, Err: fmt.Errorf("its walk follows the link %s, outside %s, which would pick where it ends: %w", next, folder, ErrOutside)}
