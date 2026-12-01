@@ -14,12 +14,12 @@ func of(f *os.File) (ID, error) {
 	if err != nil {
 		return ID{}, err
 	}
-	if !ok {
+	if !ok && f == nil {
 		return ID{}, ErrNoFileIndex
 	}
 	var d syscall.ByHandleFileInformation
 	if err := syscall.GetFileInformationByHandle(syscall.Handle(f.Fd()), &d); err != nil {
 		return ID{}, err
 	}
-	return ID{Dev: uint64(d.VolumeSerialNumber), Ino: uint64(d.FileIndexHigh)<<32 | uint64(d.FileIndexLow)}, nil
+	return ID{Dev: uint64(d.VolumeSerialNumber), Ino: 0}, nil
 }
