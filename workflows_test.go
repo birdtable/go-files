@@ -125,9 +125,10 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 // counts line says what ran.
 //
 // What it costs when this fails: a test red on one runner is run again only by a push, and on every
-// runner; a second run by hand, on another runner, cancels the first; an input runs as shell on a
-// runner, or a newline in one sets another variable for the steps after it; or a count the shell
-// cannot compare runs go test without end.
+// runner; a second run by hand, on another runner, cancels the first; a count ends a package at go
+// test's 10 minutes, or the job at its 30, or prints a test red in one run as passed; an input runs
+// as shell on a runner, or a newline in one sets another variable for the steps after it; or a
+// count the shell cannot compare runs go test without end.
 func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
@@ -141,6 +142,9 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 		{"fails on a count that is not a whole number of at most four digits", `(?m)^            ''\|\*\[!0-9\]\*\|\[0-9\]\[0-9\]\[0-9\]\[0-9\]\[0-9\]\*\) echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1;;$`},
 		{"fails on a count under 1 or over 1000", `(?m)^          if \[ "\$count" -lt 1 \] \|\| \[ "\$count" -gt 1000 \]; then\n            echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1\n          fi$`},
 		{"hands the counts line its inputs through the environment", `(?m)^          TEST_OUTCOME: \$\{\{ steps\.test\.outcome \}\}\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.count \}\}$`},
+		{"gives go test 10 minutes for each run of a package's tests", `(?m) -count="\$count" -timeout="\$\(\(count \* 10\)\)m" `},
+		{"gives a run by hand's job 6 hours, and every other run's 30 minutes", `(?m)^    timeout-minutes: \$\{\{ github\.event_name == 'workflow_dispatch' && 360 \|\| 30 \}\}$`},
+		{"prints a test failed or skipped in any run with the failures alone", `any\(\$good\[\]; \. == \$k\) and \(any\(\$bad\[\]; \. == \$k\) \| not\)`},
 		{"says in the counts line what ran", `(?m); count \$\{GO_TEST_COUNT:-1\}\$\{GO_TEST_RUN:\+, run \$GO_TEST_RUN\}\)"$`},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(text) {
@@ -188,7 +192,7 @@ func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) 
 		{"drops -race on Windows on any architecture but amd64, and says why", `(?m)^          if \[ "\$RUNNER_OS" = Windows \] && \[ "\$\(go env GOARCH \| tr -d '\\r'\)" != amd64 \]; then\n            race="off: go has no race detector for windows/\$\(go env GOARCH \| tr -d '\\r'\)"$`},
 		{"drops -race where cgo finds no C compiler, and says why", `(?m)^          elif \[ "\$\(go env CGO_ENABLED \| tr -d '\\r'\)" != 1 \]; then\n            race="off: go finds no C compiler for cgo here"$`},
 		{"hands the counts line what it ran with", `(?m)^          echo "GO_TEST_RACE=\$race" >> "\$GITHUB_ENV"\n          if \[ "\$race" != -race \]; then race=; fi\n`},
-		{"runs go test with that race flag", `(?m)^          go test -json \$race -shuffle=on -count="\$count" \$\{GO_TEST_RUN:\+-run "\$GO_TEST_RUN"\} \./\.\.\. > "\$RUNNER_TEMP/go-test\.json"$`},
+		{"runs go test with that race flag", `(?m)^          go test -json \$race -shuffle=on -count="\$count" -timeout="\$\(\(count \* 10\)\)m" \$\{GO_TEST_RUN:\+-run "\$GO_TEST_RUN"\} \./\.\.\. > "\$RUNNER_TEMP/go-test\.json"$`},
 		{"says it in the counts line", `\(race \$GO_TEST_RACE; `},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(text) {

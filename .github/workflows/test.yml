@@ -10,7 +10,9 @@
 # A run by hand may name one runner (os), the tests to run (run, go test's -run) and how many times
 # each (count, go test's -count), so a test red on one runner can be run there again and again. Each
 # input reaches a step as an environment variable alone: never spliced into a script, and never
-# written to GITHUB_ENV, where a newline in it would set another variable.
+# written to GITHUB_ENV, where a newline in it would set another variable. go test's -timeout is its
+# 10 minutes for each run of a package's tests, so a count does not end a package early, and a
+# run by hand's job may take up to 6 hours, the most a hosted job is given.
 name: test
 
 on:
@@ -51,7 +53,7 @@ jobs:
         # hand alone, or by hand the one runner its os input names.
         os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]') || github.event_name == 'workflow_dispatch' && inputs.os != 'all' && fromJSON(format('["{0}"]', inputs.os)) || fromJSON('["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 360 || 30 }}
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -130,13 +132,15 @@ jobs:
           fi
           echo "GO_TEST_RACE=$race" >> "$GITHUB_ENV"
           if [ "$race" != -race ]; then race=; fi
-          go test -json $race -shuffle=on -count="$count" ${GO_TEST_RUN:+-run "$GO_TEST_RUN"} ./... > "$RUNNER_TEMP/go-test.json"
+          go test -json $race -shuffle=on -count="$count" -timeout="$((count * 10))m" ${GO_TEST_RUN:+-run "$GO_TEST_RUN"} ./... > "$RUNNER_TEMP/go-test.json"
       # Counts the passed, failed and skipped tests into the log and the job summary, prints each
       # failed or skipped test's own output and each passed test's own log lines, which say which of
-      # its cases this runner could run, and is red on any failure and on any skip: a test that
-      # skips on a runner proves nothing there. A package that fails with no test failed crashed or
-      # timed out (a panic, an exit, the -timeout), and says why in its own output or in the output
-      # of the test it started and never ended, so for a failed package it prints those too.
+      # its cases this runner could run (a test run again by a count, and failed or skipped in any
+      # run, is the first and never the second), and is red on any failure and on any skip: a
+      # test that skips on a runner proves nothing there. A package that fails with no test failed
+      # crashed or timed out (a panic, an exit, the -timeout), and says why in its own output or in
+      # the output of the test it started and never ended, so for a failed package it prints those
+      # too.
       - name: test counts
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         env:
@@ -154,8 +158,9 @@ jobs:
             | $e[] | select(.Action == "output") | select((.Package + " " + .Test) as $k | any($bad[]; . == $k)) | .Output' "$events" | tr -d '\r'
           jq -R -n -j '[inputs | fromjson? | select(.Test != null)] as $e
             | ($e | map(select(.Action == "pass") | .Package + " " + .Test)) as $good
+            | ($e | map(select(.Action == "fail" or .Action == "skip") | .Package + " " + .Test)) as $bad
             | $e[] | select(.Action == "output" and (.Output | test("^ +[^ ]+_test\\.go:[0-9]+: ")))
-            | select((.Package + " " + .Test) as $k | any($good[]; . == $k)) | "ok " + .Test + ": " + (.Output | sub("^ +"; ""))' "$events" | tr -d '\r'
+            | select((.Package + " " + .Test) as $k | any($good[]; . == $k) and (any($bad[]; . == $k) | not)) | "ok " + .Test + ": " + (.Output | sub("^ +"; ""))' "$events" | tr -d '\r'
           jq -R -n -j '[inputs | fromjson?] as $e
             | ([$e[] | select(.Test == null and .Action == "fail") | {key: .Package, value: true}] | from_entries) as $failed
             | ([$e[] | select(.Test != null and (.Action == "pass" or .Action == "fail" or .Action == "skip")) | {key: (.Package + " " + .Test), value: true}] | from_entries) as $ended
