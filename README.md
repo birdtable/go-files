@@ -123,11 +123,23 @@ refuses. A real program takes its folders from [`appdirs`](appdirs/README.md).
 
 ## Systems
 
-go-files works on **Linux, macOS and Windows**. Its tests pass on Linux on amd64, macOS on arm64
-and Windows on amd64, unprivileged: no root on Linux and no elevated shell on Windows. Every
-change is also built and vetted for the three systems on amd64 and arm64 and for Linux on 386 and
-arm, and linted for FreeBSD and NetBSD, where the tests have not run. No package is for one system
-only.
+go-files works on **Linux, macOS and Windows**. No package is for one system only. The table says
+what CI proves on each, and nothing more: "tested" where a CI job runs the tests on that system,
+on GitHub's hosted runner named, and "built and vetted, not tested" where the code is only
+cross-built.
+
+| System | Architecture | What CI proves |
+|---|---|---|
+| Linux | amd64 | tested, on `ubuntu-latest` |
+| Windows | amd64 | tested, on `windows-latest` |
+| macOS | arm64 | tested, on `macos-latest` |
+| Linux | arm64 | built and vetted, not tested |
+| Windows | arm64 | built and vetted, not tested |
+| macOS | amd64 | built and vetted, not tested |
+| Linux | 386, arm | vetted, not tested |
+
+The tests run unprivileged: no root on Linux and no elevated shell on Windows. The code is also
+linted as FreeBSD and NetBSD read it, and is neither built nor tested there.
 
 - **Linux** needs 5.8 or later. Below it, `trust` cannot read a mount's type and fails closed: it
   refuses every name on tmpfs, overlayfs, FUSE, NFS, 9p, btrfs or ZFS, `$XDG_RUNTIME_DIR` and

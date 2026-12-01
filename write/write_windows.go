@@ -180,7 +180,7 @@ func heldBy(root *os.Root, name string, fi fs.FileInfo, o options) (err error) {
 	defer func() { err = errors.Join(err, f.Close()) }()
 	got, err := f.Stat()
 	if err == nil && !os.SameFile(got, fi) {
-		err = fmt.Errorf("%s changed between its look and its open, and nothing was written", name)
+		err = fmt.Errorf("%s %w", name, errLookOpen)
 	}
 	if err != nil {
 		return err
@@ -241,7 +241,7 @@ func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 		if err != nil {
 			return err
 		}
-		held, err := s.held(d, filepath.Base(name))
+		held, err := s.held(d, filepath.Base(name), readOnly)
 		if err != nil {
 			return errors.Join(err, d.Close())
 		}
@@ -259,9 +259,10 @@ func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 
 // held is the file at base in the folder open at d, under IfHolds alone (#455, #462): opened to read,
 // sharing read and delete and not write, so no other handle may write to it while it is open, and
-// checked by s.pin. A program that holds it open to write denies the open, a sharing violation,
-// which over tries again. Without IfHolds it is nil, and nothing is opened.
-func (s sysOptions) held(d *os.File, base string) (*os.File, error) {
+// checked by s.pin, told by cleared whether over cleared its read-only attribute. A program that
+// holds it open to write denies the open, a sharing violation, which over tries again. Without
+// IfHolds it is nil, and nothing is opened.
+func (s sysOptions) held(d *os.File, base string, cleared bool) (*os.File, error) {
 	if s.pin == nil {
 		return nil, nil
 	}
@@ -271,7 +272,7 @@ func (s sysOptions) held(d *os.File, base string) (*os.File, error) {
 		return nil, missing(winapi.Dos(err))
 	}
 	f := os.NewFile(uintptr(h), base)
-	if err := s.pin(f); err != nil {
+	if err := s.pin(f, cleared); err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
 	return f, nil
@@ -438,8 +439,9 @@ type sysOptions struct {
 	// machine's NTFS is, so a test reaches the ErrNoAccessList refusal
 	listless bool
 	// pin is IfHolds' check of the file at the name, which each rename try opens with no write share
-	// and holds through its rename (firstLook.pin, held), set by put
-	pin func(*os.File) error
+	// and holds through its rename (firstLook.pin, held), set by put; cleared says over cleared the
+	// file's read-only attribute itself
+	pin func(f *os.File, cleared bool) error
 	// at is put's test step, for the step "renaming" just before each rename try
 	at func(string)
 }
@@ -469,7 +471,13 @@ func (s sysOptions) forceNoIndex() bool { return s.noIndex }
 
 // relookWith sets the check over makes of the file it holds through each rename try, nil for none, and
 // the test step it reports.
-func (s *sysOptions) relookWith(pin func(*os.File) error, at func(string)) { s.pin, s.at = pin, at }
+func (s *sysOptions) relookWith(pin func(*os.File, bool) error, at func(string)) {
+	s.pin, s.at = pin, at
+}
+
+// writable is perm as Windows reads a file whose read-only attribute was cleared: os reads the
+// attribute as 0444 and its absence as 0666.
+func writable(perm fs.FileMode) fs.FileMode { return perm | 0o222 }
 
 // toldAt opens name beneath root for its file index alone, with FILE_READ_ATTRIBUTES (the index
 // needs no more) and following no link (OpenAt opens the reparse point itself, not its target on
