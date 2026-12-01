@@ -26,9 +26,11 @@ import (
 //   - group has a line for that gid, and every line for it has the account's name (the rule pam_umask's
 //     usergroups option uses), no member but the account, and no password in its second field (x, *,
 //     one led by !, and none at all are no password);
-//   - subgid, where it is, gives no range that holds the gid to another account, by a name not the
-//     account's and a uid not its own: newgidmap lets that account map the gid into a user namespace
-//     of its own and act there as the group.
+//   - subgid, where it is, gives no range that holds the gid, whoever the range is given to: newgidmap
+//     lets that account map the gid into a user namespace of its own and act there as the group, and
+//     shadow can read a range's owner as another account than the one this account's name or uid
+//     reads as, so no range over the gid is taken for the account's own. A range over its own gid
+//     grants the account nothing it lacks.
 //
 // A file that cannot be read, a source it cannot judge and a rule not met answer ok false with no error,
 // so no group is let in; a subgid that is not there gives no range. A line of passwd that is not seven
@@ -82,54 +84,52 @@ func ownGroupOf(uid uint32, read func(name string) ([]byte, error)) (uint32, boo
 	if err != nil || !okP || !okG || !okS {
 		return 0, false, err
 	}
-	name, gid, ok := primaryAlone(uid, accounts, groups)
-	if !ok || heldElsewhere(ranges, name, uid, gid) {
+	gid, ok := primaryAlone(uid, accounts, groups)
+	if !ok || rangeHolds(ranges, gid) {
 		return 0, false, nil
 	}
 	return gid, true, nil
 }
 
-// primaryAlone is the account uid's name and primary gid, ok only where the records show the group is
-// its alone.
-func primaryAlone(uid uint32, accounts, groups []record) (string, uint32, bool) {
+// primaryAlone is the account uid's primary gid, ok only where the records show the group is its alone.
+func primaryAlone(uid uint32, accounts, groups []record) (uint32, bool) {
 	me := -1
 	for i, a := range accounts {
 		if a.id[0] == uid {
 			if me >= 0 {
-				return "", 0, false // two lines for one uid: which name is the account's is not the files' to say
+				return 0, false // two lines for one uid: which name is the account's is not the files' to say
 			}
 			me = i
 		}
 	}
 	if me < 0 || accounts[me].field[0] == "" {
-		return "", 0, false
+		return 0, false
 	}
 	name, gid := accounts[me].field[0], accounts[me].id[1]
 	for i, a := range accounts {
 		// Another account of the same name is given, at its login, every group that lists the name.
 		if i != me && (a.id[1] == gid || a.field[0] == name) {
-			return "", 0, false
+			return 0, false
 		}
 	}
 	named := false
 	for _, g := range groups {
 		if g.id[0] == gid {
 			if !alone(g.field, name) {
-				return "", 0, false
+				return 0, false
 			}
 			named = true
 		}
 	}
 	if !named {
-		return "", 0, false
+		return 0, false
 	}
-	return name, gid, true
+	return gid, true
 }
 
-// subRange is one line of subgid: the account it is given to, by name or by uid, and its gids, count
-// of them from start.
+// subRange is one line of subgid's gids, count of them from start. The account it is given to is not
+// kept, as rangeHolds judges no owner.
 type subRange struct {
-	owner        string
 	start, count uint64
 }
 
@@ -162,20 +162,21 @@ func rangesOf(data string) ([]subRange, bool, error) {
 			}
 			n[k] = v
 		}
-		out = append(out, subRange{owner: f[0], start: n[0], count: n[1]})
+		out = append(out, subRange{start: n[0], count: n[1]})
 	}
 	return out, true, nil
 }
 
-// heldElsewhere says a range of subgid holds gid and is given to an account other than this one, by
-// a name not its name and a uid not its uid as a decimal: newgidmap lets that account map gid into
-// a user namespace of its own and act there as the group. A range holds start through
-// start+count-1, as shadow before 4.20.0 reads it in an unsigned long, so a count of 0 from 0 wraps
-// to every gid there, and one from above 0 holds none.
-func heldElsewhere(ranges []subRange, name string, uid, gid uint32) bool {
-	me := strconv.FormatUint(uint64(uid), 10)
+// rangeHolds says a range of subgid holds gid, whoever it is given to: newgidmap lets that account map
+// gid into a user namespace of its own and act there as the group. No range is taken for this
+// account's own, as shadow can read its owner as another account in three ways: as the caller's
+// passwd name, which may be all digits; as a uid in decimal; and from 4.20.0, a name that reads as a
+// number, leading zeros and all, as that uid by getpwuid. A range holds start through start+count-1,
+// as shadow before 4.20.0 reads it in an unsigned long, so a count of 0 from 0 wraps to every gid
+// there, and one from above 0 holds none.
+func rangeHolds(ranges []subRange, gid uint32) bool {
 	for _, r := range ranges {
-		if r.owner != name && r.owner != me && r.start <= uint64(gid) && uint64(gid) <= r.start+r.count-1 {
+		if r.start <= uint64(gid) && uint64(gid) <= r.start+r.count-1 {
 			return true
 		}
 	}

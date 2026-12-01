@@ -44,10 +44,11 @@ func TestOwnGroupOnThisMachineIsTheEffectiveGroupOrNone(t *testing.T) {
 	}
 }
 
-// What it costs when this fails: root gives another account a subgid range that holds the gid, that
-// account maps the gid into a user namespace of its own by newgidmap, and writes as the group what
-// a program that lets its own group in runs.
-func TestOwnGroupOnLinuxIsNotOkWhereAnotherAccountsSubgidRangeHoldsTheGid(t *testing.T) {
+// What it costs when this fails: root gives another account a subgid range that holds the gid, under
+// its name or under an owner string shadow reads as it, that account maps the gid into a user
+// namespace of its own by newgidmap, and writes as the group what a program that lets its own group
+// in runs.
+func TestOwnGroupOnLinuxIsNotOkWhereAnySubgidRangeHoldsTheGid(t *testing.T) {
 	t.Parallel()
 	pw := pwUser1 + "user2:x:1001:1001::/home/user2:/bin/sh\n"
 	gr := grUser1 + "user2:x:1001:\n"
@@ -60,7 +61,8 @@ func TestOwnGroupOnLinuxIsNotOkWhereAnotherAccountsSubgidRangeHoldsTheGid(t *tes
 		{"another account's range by uid", "1001:999:2\n", 0, false},
 		{"another account's range among others", "user1:100000:65536\nuser2:165536:65536\nuser3:500:1000\n", 0, false},
 		{"ranges ending one below the gid and starting one above it", "user2:900:100\nuser2:1001:65536\n", 1000, true},
-		{"the account's own range, by name and by uid", "user1:1000:1\n1000:990:20\n", 1000, true},
+		{"the account's own range by name, which shadow may read as another's", "user1:1000:1\n", 0, false},
+		{"the account's own range by uid, which shadow may read as another's", "1000:990:20\n", 0, false},
 		{"a range of no gids at the gid", "user2:1000:0\n", 1000, true},
 		{"the ranges useradd writes", "user1:100000:65536\nuser2:165536:65536\n", 1000, true},
 		{"a NUL in subgid", "user2:\x00100000:65536\n", 0, false},
@@ -75,8 +77,18 @@ func TestOwnGroupOnLinuxIsNotOkWhereAnotherAccountsSubgidRangeHoldsTheGid(t *tes
 		}
 	}
 
+	// An account named 1000, uid 1001: to newgidmap the range 1000:990:20 is its own by name, and
+	// from shadow 4.20.0 user1's ranges are its own too, as 1000 reads as uid 1000. It maps gid 1000.
+	etc := etcOf(t, pwUser1+"1000:x:1001:1001::/home/n:/bin/sh\n", grUser1+"1000:x:1001:\n")
+	if err := os.WriteFile(filepath.Join(etc, "subgid"), []byte("user1:1000:1\n1000:990:20\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if gid, ok, err := ownGroupAt(etc, 1000); gid != 0 || ok || err != nil {
+		t.Errorf("an account named by the uid, given a range over the gid: %d, %t, %v, and want 0, false, nil", gid, ok, err)
+	}
+
 	// A subgid that cannot be read is no proof of no range: here a folder, which no account can read.
-	etc := etcOf(t, pw, gr)
+	etc = etcOf(t, pw, gr)
 	if err := os.Mkdir(filepath.Join(etc, "subgid"), 0o700); err != nil {
 		t.Fatal(err)
 	}
