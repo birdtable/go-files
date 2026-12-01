@@ -477,8 +477,15 @@ func saysNoHistory(out []byte) bool {
 const testBudget = 300
 
 // offline is the environment a run of hatch gets in these tests: no module proxy, so hatch runs from
-// what `go mod download` left in the module cache, as a tier must.
-const offline = "GOPROXY=off"
+// what is in the module cache, as a tier must. It warms the tools first, through the proxy the test
+// was started with, so the cache holds hatch's whole module graph whatever ran before: no step
+// before go test fills it, and in shuffled order a test that runs hatch offline may be the first to
+// want it (windows-11-arm, go-files' run 46668172700).
+func offline(t *testing.T) string {
+	t.Helper()
+	warmPushTools(t)
+	return "GOPROXY=off"
+}
 
 // offRunner is the environment of a budget run that is to see the rows of gate/budgets.yaml: it
 // says no hosted runner, whatever the test's own environment says, since budget gives a hosted
@@ -599,7 +606,7 @@ func TestBudgetFailsALateTierButACommitStartedAboveLoad15(t *testing.T) {
 			dir := budgetDir(t, map[string]string{"Taskfile.yml": endTaskfile})
 			cmd := taskCmd(t, "-d", dir, "end")
 			isolate(cmd)
-			cmd.Env = append(cmd.Env, "T="+c.tier, offline, offRunner)
+			cmd.Env = append(cmd.Env, "T="+c.tier, offline(t), offRunner)
 			if c.state == none {
 				cmd.Env = append(cmd.Env, "NOSTATE=1")
 			} else {
@@ -656,7 +663,7 @@ func TestAHostedRunnerHasNoBudgetOnAnyHost(t *testing.T) {
 			dir := budgetDir(t, map[string]string{"Taskfile.yml": endTaskfile})
 			cmd := taskCmd(t, "-d", dir, "end")
 			isolate(cmd)
-			cmd.Env = append(cmd.Env, "T="+c.tier, "STATE="+c.state, offline, onRunner)
+			cmd.Env = append(cmd.Env, "T="+c.tier, "STATE="+c.state, offline(t), onRunner)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("budget on a hosted runner: %v, and want it to pass with no budget:\n%s", err, out)
@@ -724,7 +731,7 @@ func TestATierTimesItselfWhateverTheEnvironmentSays(t *testing.T) {
 			dir := budgetDir(t, map[string]string{"Taskfile.yml": stubbed})
 			cmd := taskCmd(t, "-d", dir, c.tier)
 			isolate(cmd)
-			cmd.Env = append(cmd.Env, "LOAD="+fakeLoad, "START=1", "TIER="+c.other, "tier="+c.other, "step=end", offline, offRunner)
+			cmd.Env = append(cmd.Env, "LOAD="+fakeLoad, "START=1", "TIER="+c.other, "tier="+c.other, "step=end", offline(t), offRunner)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
 				t.Fatalf("task %s: %v, and want it to pass within its budget:\n%s", c.tier, err, out)
@@ -761,7 +768,7 @@ func TestTwoRunsOfATierInOneTreeEachTimeThemselves(t *testing.T) {
 	for i := range runs {
 		r := &run{cmd: taskCmd(t, "-d", dir, "pre-commit")}
 		isolate(r.cmd)
-		r.cmd.Env = append(r.cmd.Env, offline, offRunner)
+		r.cmd.Env = append(r.cmd.Env, offline(t), offRunner)
 		r.cmd.Stderr = &r.errs
 		in, err := r.cmd.StdinPipe()
 		if err != nil {
@@ -926,7 +933,7 @@ func TestATestSkippedIsRed(t *testing.T) {
 			}
 			cmd := taskCmd(t, "-d", dir, "test")
 			isolate(cmd)
-			cmd.Env = append(cmd.Env, offline)
+			cmd.Env = append(cmd.Env, offline(t))
 			out, err := cmd.CombinedOutput()
 			switch {
 			case c.green && err != nil:
@@ -986,7 +993,7 @@ func TestTheTestMemberRunsWithCgoWhateverItInherits(t *testing.T) {
 	}
 	cmd := taskCmd(t, "-d", dir, "test")
 	isolate(cmd)
-	cmd.Env = append(cmd.Env, offline, "CGO_ENABLED=0")
+	cmd.Env = append(cmd.Env, offline(t), "CGO_ENABLED=0")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("task test with CGO_ENABLED=0 inherited: %v, and want it green:\n%s", err, out)
