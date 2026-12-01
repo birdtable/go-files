@@ -180,7 +180,7 @@ func heldBy(root *os.Root, name string, fi fs.FileInfo, o options) (err error) {
 	defer func() { err = errors.Join(err, f.Close()) }()
 	got, err := f.Stat()
 	if err == nil && !os.SameFile(got, fi) {
-		err = fmt.Errorf("%s changed between its look and its open, and nothing was written", name)
+		err = fmt.Errorf("%s %w", name, errLookOpen)
 	}
 	if err != nil {
 		return err
@@ -237,7 +237,7 @@ func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 		// Under IfHolds each try after a denial looks again first: a program that held the file and
 		// wrote to it meanwhile is ErrChanged, which ends the tries (#455).
 		if tries++; tries > 1 && s.relook != nil {
-			if err := s.relook(); err != nil {
+			if err := s.relook(readOnly); err != nil {
 				return err
 			}
 		}
@@ -394,7 +394,7 @@ type sysOptions struct {
 	// machine's NTFS is, so a test reaches the ErrNoAccessList refusal
 	listless bool
 	// relook is IfHolds' look before each rename try after a denial (firstLook.relook), set by put
-	relook func() error
+	relook func(cleared bool) error
 }
 
 func noLinks(err error) error {
@@ -421,7 +421,11 @@ func indexed(f *os.File, o options) (bool, error) {
 func (s sysOptions) forceNoIndex() bool { return s.noIndex }
 
 // relookWith sets the look over takes before each rename try after a denial; nil takes none.
-func (s *sysOptions) relookWith(look func() error) { s.relook = look }
+func (s *sysOptions) relookWith(look func(cleared bool) error) { s.relook = look }
+
+// writable is perm as Windows reads a file whose read-only attribute was cleared: os reads the
+// attribute as 0444 and its absence as 0666.
+func writable(perm fs.FileMode) fs.FileMode { return perm | 0o222 }
 
 // toldAt opens name beneath root for its file index alone, with FILE_READ_ATTRIBUTES (the index
 // needs no more) and following no link (OpenAt opens the reparse point itself, not its target on
