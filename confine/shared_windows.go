@@ -48,8 +48,10 @@ const inheritsElsewhere = inherits + 1
 // is refused with ErrOutside, and nothing is done to it or removed.
 // MkdirShared's (inherits) has no list of its own, so it is held to that: this account's, or
 // Administrators' where this token is elevated, with a list that is not protected and whose every
-// entry is inherited (winapi.Inherited). One swapped in with any other owner, an entry of its own
-// or a protected list is refused with ErrOutside the same way.
+// entry is inherited (winapi.Inherited). f is then the make's own handle (newFolderHeld), so the
+// list read is the one the system gave the folder this call made, inherited from the folder above
+// it; one given another owner, an entry of its own or a protected list since is refused with
+// ErrOutside the same way.
 func listedAs(f *os.File, at string, k kind) error {
 	if k == ownerOnly {
 		ok, err := winapi.Private(windows.Handle(f.Fd()))
@@ -80,16 +82,27 @@ func heldPerm(perm fs.FileMode) error {
 	return nil
 }
 
-// newFolder makes part in cur with the owner-only access list (winapi.MakeFolder), which what is made
-// in it inherits, or, for MkdirShared, with no list of its own, inheriting the folder above's
-// (winapi.MakeFolderShared). A volume that keeps no access lists is refused with ErrNoAccessList
-// either way; listless takes every volume as one (mkdir).
-func newFolder(cur *os.Root, part string, _ fs.FileMode, k kind, listless bool) error {
-	refuse := winapi.Listless{Err: ErrNoAccessList, Test: listless}
-	if k != ownerOnly {
+// newFolder makes part in cur as newFolderHeld does, and closes what it holds.
+func newFolder(cur *os.Root, part string, perm fs.FileMode, k kind, listless bool) error {
+	f, err := newFolderHeld(cur, part, walk{perm: perm, kind: k, listless: listless})
+	if f != nil {
+		err = errors.Join(err, f.Close())
+	}
+	return err
+}
+
+// newFolderHeld makes part in cur with the owner-only access list (winapi.MakeFolder), which what is
+// made in it inherits, and answers no handle; or, for MkdirShared, with no list of its own,
+// inheriting the folder above's, and answers the make's own handle (winapi.MakeFolderShared), which
+// shares no delete, so the folder cannot leave the name while into judges it. A volume that keeps
+// no access lists is refused with ErrNoAccessList either way; w's listless takes every volume as
+// one (mkdir).
+func newFolderHeld(cur *os.Root, part string, w walk) (*os.File, error) {
+	refuse := winapi.Listless{Err: ErrNoAccessList, Test: w.listless}
+	if w.kind != ownerOnly {
 		return winapi.MakeFolderShared(cur.Open, part, refuse)
 	}
-	return winapi.MakeFolder(cur.Open, part, refuse)
+	return nil, winapi.MakeFolder(cur.Open, part, refuse)
 }
 
 // flushRoot is nothing: Windows cannot open a folder to flush it.
