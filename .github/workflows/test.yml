@@ -124,7 +124,13 @@ jobs:
       # its cases this runner could run, and is red on any failure and on any skip: a test that
       # skips on a runner proves nothing there. A package that fails with no test failed crashed or
       # timed out (a panic, an exit, the -timeout), and says why in its own output or in the output
-      # of the test it started and never ended, so for a failed package it prints those too.
+      # of the test it started and never ended, so for a failed package it prints those too. A red go
+      # test is then named by internal/cmd/testred, as the tiers name theirs: each failed test, test
+      # that started and never ended (the one the -timeout stopped, whose panic fails no test),
+      # failed package and failed build, with its output. Last comes go test's -timeout panic, with
+      # every goroutine's stack, up to 600 lines: test2json files it under whichever test wrote last,
+      # which may be one that passed, so none of the lines above may hold it. awk reads every line
+      # to the end, so no pipe closes early under bash's pipefail.
       - name: test counts
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         env:
@@ -148,13 +154,22 @@ jobs:
             | ([$e[] | select(.Test != null and (.Action == "pass" or .Action == "fail" or .Action == "skip")) | {key: (.Package + " " + .Test), value: true}] | from_entries) as $ended
             | $e[] | select(.Action == "output" and $failed[.Package] == true and (.Test == null or $ended[.Package + " " + .Test] != true)) | .Output' "$events" | tr -d '\r'
           jq -R -n -r '[inputs | fromjson? | select(.Test == null and .Action == "fail")] | .[] | "FAIL " + .Package' "$events" | tr -d '\r'
+          red=0
+          # A run by hand with a -run pattern may match no test on a system: a test of one system alone.
+          if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || { [ "$passed" -eq 0 ] && [ -z "$TEST_RUN" ]; }; then
+            red=1
+            echo "go test: $TEST_OUTCOME"
+            CGO_ENABLED=0 go run ./internal/cmd/testred "$events" || echo "internal/cmd/testred could not read $events"
+            jq -R -n -j 'inputs | fromjson? | select(.Action == "output") | .Output' "$events" | tr -d '\r' \
+              | awk '/^panic: test timed out after / { on = 1 } on && n < 600 { print; n++ }'
+          fi
+          if [ "$skipped" -ne 0 ]; then
+            red=1
+          fi
           line="tests: $passed passed, $failed failed, $skipped skipped (race $GO_TEST_RACE)"
           echo "$line"
           echo "$line" >> "$GITHUB_STEP_SUMMARY"
-          # A run by hand with a -run pattern may match no test on a system: a test of one system alone.
-          if [ "$TEST_OUTCOME" != success ] || [ "$failed" -ne 0 ] || [ "$skipped" -ne 0 ] || { [ "$passed" -eq 0 ] && [ -z "$TEST_RUN" ]; }; then
-            exit 1
-          fi
+          exit "$red"
       # Lint, the API check and the vulnerability check run through the repository's own task
       # tooling, each as its own task member, so CI and the local tiers run the same checks. A member
       # called alone is not a tier, so no wall-clock budget is timed: on a hosted runner it would
