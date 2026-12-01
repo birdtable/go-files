@@ -50,14 +50,19 @@ func TestOnWindowsAFileThatDeniesReadOrIsHeldWithNoSharingIsCounted(t *testing.T
 }
 
 // denyRead gives the file at path a list of its own, none from its folder, that denies everyone its
-// data (0x1, FILE_READ_DATA) and grants everything else, so its removal still goes through.
+// data and grants everything else, so its removal still goes through. The list is made by
+// SetEntriesInAcl, so no descriptor is read through the x/sys copy of one.
 func denyRead(t *testing.T, path string) {
 	t.Helper()
-	sd, err := windows.SecurityDescriptorFromString("D:P(D;;0x1;;;WD)(A;;FA;;;WD)")
+	everyone, err := windows.CreateWellKnownSid(windows.WinWorldSid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dacl, _, err := sd.DACL()
+	to := windows.TRUSTEE{TrusteeForm: windows.TRUSTEE_IS_SID, TrusteeType: windows.TRUSTEE_IS_WELL_KNOWN_GROUP, TrusteeValue: windows.TrusteeValueFromSID(everyone)}
+	dacl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{
+		{AccessPermissions: windows.FILE_READ_DATA, AccessMode: windows.DENY_ACCESS, Inheritance: windows.NO_INHERITANCE, Trustee: to},
+		{AccessPermissions: windows.STANDARD_RIGHTS_ALL | 0x1ff, AccessMode: windows.GRANT_ACCESS, Inheritance: windows.NO_INHERITANCE, Trustee: to}, // FILE_ALL_ACCESS
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
