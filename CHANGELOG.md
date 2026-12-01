@@ -5,7 +5,7 @@ What each release of go-files changed. Made by changie from the files in .change
 
 ## v0.21.0 (2026-12-01)
 
-v0.21.0 adds a way to tell whether a lock is held without taking it, a counted lock, and two options for logs. On Windows it closes a race in `write.IfHolds` between a rename's check and the rename, and a folder swap in `confine.MkdirShared`. It fixes three bugs. No exported name is removed, moved or changed, and the go line stays 1.27.4.
+v0.21.0 adds a way to tell whether a lock is held without taking it, a counted lock, and two options for logs. On Windows it narrows a race in `write.IfHolds` between a rename's check and the rename, within the limits under Security, and closes a folder swap in `confine.MkdirShared`. It fixes three bugs. No exported name is removed, moved or changed, and the go line stays 1.27.4.
 
 The release checks, `task release`, ran in CI at the tagged commit on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone).
 
@@ -19,7 +19,7 @@ The release checks, `task release`, ran in CI at the tagged commit on Linux, mac
 - `lock.Slots` is a counted lock: one slot for each name in `Each`, each a lock below `Root`, so at most that many holders at once. A slot whose holder dies is free again.
   - `Take` and `Wait` hold the first free slot and return its `Lock` and index. When every slot is held, they are declined with each slot's `Held`.
   - `Probe` lists each slot's holder and the raw JSON of its note, and holds none.
-  - These are refused before anything is opened, matching `fs.ErrInvalid`: a `Slots` with no root, one with no slot, and one where two names match ignoring case.
+  - These are refused before anything is opened, matching `fs.ErrInvalid`: a `Slots` with no root, one with no slot, and one where two of its slots' names and notes clean to one in any case, such as `a` and `./A`, or a note and a slot's name.
   - Two hard links to one file are not caught, so the names must be different files.
   - There is no queue. The program decides the order of its waiters.
 - `write.Unbounded()` is a `LogOption` for a log that is never moved aside, whose readers count bytes or lines from its start. With it, `Append`, `AppendAfter` and a `LogWriter` read no cap and need no `Aside`. Together with an `Aside` that names a file, it is refused before anything is opened, matching `fs.ErrInvalid`. Without it, `Append` works as before and `ErrNoAside` still applies.
@@ -32,7 +32,8 @@ The release checks, `task release`, ran in CI at the tagged commit on Linux, mac
 
 ### Changed
 
-- For contributors only: the repository's tools move to hatch v0.12.0 from v0.7.0, with go-proc v0.21.0, regexp2 v1.12.0 and yaml v3.0.6 as hatch requires. The push hook's hang limit now grows with the machine's load, up to 400 s. A push over its CPU limit on a machine loaded past its CPU count is reported as `time void` instead of failing. The library is unchanged.
+- For contributors only: the repository's tools move to hatch v0.13.0 from v0.7.0, with go-proc v0.24.0, regexp2 v1.12.0 and yaml v3.0.6 as hatch requires. The library is unchanged.
+- For contributors only: a push runs the leak tier alone, `hatch leak` through hatch's hook runner. What the push adds is read for public text, for the names on a private list (whose path is in `GRAGAS_NAMES_FILE`; a push without it is refused) and for secrets, a change under `hooks/` is refused, and the changed packages are built and vetted. It runs no test. The tests with the race detector, lint, the API, vulnerability and size checks, fmt, unread, build and both secret scans run in CI on every pull request, now on Linux, macOS and Windows, and a pull request lands on that run green. pre-push has no budget in `gate/budgets.yaml` any more.
 
 ### Fixed
 
