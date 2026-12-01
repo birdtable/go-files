@@ -1085,7 +1085,13 @@ func hungMultiple(out []byte) string {
 // red, with hatch's words for why. The test member rests each red on its own word in --red-when
 // (any-skipped, failed, none-ran), and a word left out never makes a run red (hatch's usage), so
 // each has its row. A skip on one system is a test
-// that system never ran, so no tier passes with one.
+// that system never ran, so no tier passes with one. On a red the member keeps go test's JSON in
+// build/ and internal/cmd/testred, planted beside the tests, names from it the test that failed,
+// with its output; on a green it keeps nothing.
+//
+// What it costs when this fails: a tier passes with a test a system never ran; or a red run names
+// no test, as windows-latest's did in go-files' run 46584294988, and is read again on a rerun; or
+// build/ fills with the stream of every green run.
 func TestATestSkippedIsRed(t *testing.T) {
 	t.Parallel()
 	taskfile, err := os.ReadFile("Taskfile.yml")
@@ -1099,15 +1105,19 @@ func TestATestSkippedIsRed(t *testing.T) {
 		tests map[string]string // the module's test files, by name
 		green bool
 		line  string // hatch's verdict line, as a regular expression
+		named string // what testred names on a red, as a regular expression over the output
 	}{
 		{"one passing test is green", map[string]string{"passes_test.go": passes}, true,
-			`^hatch tests: 1 passed, 0 failed, 0 skipped: green$`},
+			`^hatch tests: 1 passed, 0 failed, 0 skipped: green$`, ``},
 		{"a test skipped is red", map[string]string{"passes_test.go": passes, "skips_test.go": head + "func TestSkips(t *testing.T) { t.Skip(\"planted\") }\n"}, false,
-			`^hatch tests: 1 passed, 0 failed, 1 skipped: red, 1 skipped: example\.com/planted\.TestSkips$`},
-		{"a test that fails is red", map[string]string{"passes_test.go": passes, "fails_test.go": head + "func TestFails(t *testing.T) { t.Fatal(\"planted\") }\n"}, false,
-			`^hatch tests: 1 passed, 1 failed, 0 skipped: red, tests failed$`},
+			`^hatch tests: 1 passed, 0 failed, 1 skipped: red, 1 skipped: example\.com/planted\.TestSkips$`,
+			`(?m)^testred: the stream names no failed test`},
+		{"a test that fails is red", map[string]string{"passes_test.go": passes, "fails_test.go": head + "func TestFails(t *testing.T) { t.Fatal(\"the fuser is cold\") }\n"}, false,
+			`^hatch tests: 1 passed, 1 failed, 0 skipped: red, tests failed$`,
+			`(?m)^testred: FAIL example\.com/planted TestFails\r?\n(?:    .*\r?\n)*?    .*fails_test\.go:\d+: the fuser is cold\r?$`},
 		{"a module with no test is red", map[string]string{"planted.go": "package planted\n"}, false,
-			`^hatch tests: 0 passed, 0 failed, 0 skipped: red, no tests ran$`},
+			`^hatch tests: 0 passed, 0 failed, 0 skipped: red, no tests ran$`,
+			`(?m)^testred: the stream names no failed test`},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -1122,10 +1132,13 @@ func TestATestSkippedIsRed(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := os.Mkdir(filepath.Join(dir, "tools"), 0o750); err != nil {
-				t.Fatal(err)
+			reader := filepath.Join("internal", "cmd", "testred")
+			for _, d := range []string{"tools", reader} {
+				if err := os.MkdirAll(filepath.Join(dir, d), 0o750); err != nil {
+					t.Fatal(err)
+				}
 			}
-			for _, p := range []string{filepath.Join("tools", "hatch.mod"), filepath.Join("tools", "hatch.sum")} {
+			for _, p := range []string{filepath.Join("tools", "hatch.mod"), filepath.Join("tools", "hatch.sum"), filepath.Join(reader, "main.go"), filepath.Join(reader, "run.go")} {
 				if err := copyFile(p, filepath.Join(dir, p)); err != nil {
 					t.Fatalf("copying %s: %v", p, err)
 				}
@@ -1141,6 +1154,15 @@ func TestATestSkippedIsRed(t *testing.T) {
 				t.Fatalf("task test passed, and want it red:\n%s", out)
 			case !saysLine(out, regexp.MustCompile(c.line)):
 				t.Fatalf("task test said no verdict matching %s:\n%s", c.line, out)
+			case c.named != "" && !regexp.MustCompile(c.named).Match(out):
+				t.Fatalf("task test's red names nothing matching %s:\n%s", c.named, out)
+			}
+			kept, err := filepath.Glob(filepath.Join(dir, "build", "test-*.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]int{true: 0, false: 1}[c.green]; len(kept) != want {
+				t.Fatalf("task test keeps %d streams in build/, and want %d:\n%s", len(kept), want, out)
 			}
 		})
 	}
@@ -1860,6 +1882,84 @@ func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing
 		case held != 0 && exempt:
 			t.Errorf("%s is listed as building nothing (%s), and has a command that builds or fetches", name, why)
 		}
+	}
+}
+
+// TestEachTiersTestRunHasItsOwnLimits reads the test member's cmds in Taskfile.yml, and each tier's
+// run of hatch tests as go-task would run it (--dry runs nothing). Each cmd runs where its if: on
+// TEST_CACHE holds, one at used and one at any other value, each with a timeout:. Pre-push, at
+// used, runs hatch tests once, with go test's -timeout at 9m, hatch's --timeout at 9m30s and its
+// cmd's timeout: at 10m; release runs it once with 18m, 18m30s and 20m. In each, go test's limit is
+// under hatch's and hatch's under the cmd's, so a hang is reported by go test, with every
+// goroutine's stack, before either kills the run.
+//
+// What it costs when this fails: a release-tier run on a hosted runner is killed at pre-push's
+// limit with nothing hung, as windows-latest's was in go-files' run 46584294988, and a tag waits on
+// a rerun; or a push waits 20 minutes on a hang; or hatch kills a hung run before go test names
+// the test.
+func TestEachTiersTestRunHasItsOwnLimits(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	when := regexp.MustCompile(`\n\s+if: '\[ "\{\{\.TEST_CACHE\}\}" (=|!=) used \]'\n`)
+	timeout := regexp.MustCompile(`\n\s+timeout: (\S+)\n?`)
+	limit := map[bool]string{} // each cmd's timeout:, by whether it runs at TEST_CACHE used
+	for item := range strings.SplitSeq(taskBlock(t, file, "test"), "\n      - ") {
+		if !strings.HasPrefix(item, "cmd:") {
+			continue
+		}
+		w, m := when.FindStringSubmatch(item), timeout.FindStringSubmatch(item)
+		if w == nil || m == nil {
+			t.Fatalf("the test member has a cmd with no if: on TEST_CACHE or no timeout:, and want both on each:\n%s", item)
+		}
+		if _, twice := limit[w[1] == "="]; twice {
+			t.Fatalf("the test member has two cmds whose if: is %q used, and want one:\n%s", w[1], item)
+		}
+		limit[w[1] == "="] = m[1]
+	}
+	if len(limit) != 2 {
+		t.Fatalf("the test member's cmds have the timeouts %v, and want one cmd at TEST_CACHE used and one at any other", limit)
+	}
+	hatchLimit := regexp.MustCompile(`hatch tests --timeout (\S+) `)
+	goLimit := regexp.MustCompile(` -timeout=(\S+) `)
+	for _, c := range []struct {
+		tier        string
+		used        bool
+		goT, hatchT string
+		cmdT        string
+	}{
+		{"pre-push", true, "9m", "9m30s", "10m"},
+		{"release", false, "18m", "18m30s", "20m"},
+	} {
+		t.Run(c.tier, func(t *testing.T) {
+			t.Parallel()
+			cmd := taskCmd(t, "--dry", dryTier(c.tier), "VERSION=v0.0.1")
+			isolate(cmd)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("task --dry %s: %v\n%s", c.tier, err, out)
+			}
+			var runs []string
+			for line := range strings.Lines(string(out)) {
+				if strings.Contains(line, "hatch tests --timeout") {
+					runs = append(runs, line)
+				}
+			}
+			if len(runs) != 1 {
+				t.Fatalf("task --dry %s runs hatch tests %d times, and want once, by the one cmd whose if: holds:\n%s", c.tier, len(runs), out)
+			}
+			h, g := hatchLimit.FindStringSubmatch(runs[0]), goLimit.FindStringSubmatch(runs[0])
+			if h == nil || g == nil {
+				t.Fatalf("task --dry %s runs hatch tests with no --timeout or no -timeout= the test reads:\n%s", c.tier, runs[0])
+			}
+			got := [3]string{g[1], h[1], limit[c.used]}
+			if want := [3]string{c.goT, c.hatchT, c.cmdT}; got != want {
+				t.Errorf("%s's test run has go test's -timeout %s, hatch's --timeout %s and its cmd's timeout: %s, and want %s, %s and %s, each under the next", c.tier, got[0], got[1], got[2], want[0], want[1], want[2])
+			}
+		})
 	}
 }
 
