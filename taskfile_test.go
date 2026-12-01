@@ -1056,9 +1056,11 @@ var hungLine = regexp.MustCompile(`^hatch budget: pre-push: hung: still running 
 // killed at the multiple in seconds. The kill time is printed whole and the multiple rounded half
 // away from zero to one decimal (hatch v0.12.0, budget.hangWords), so the two are at most half a
 // tenth apart, that half included: killed at 36.65 s is 36.7 times. hatch truncates the kill time,
-// limit times the multiple, to a whole nanosecond (budget.hangAfter), up to 1e-9 s under it; a
-// half tenth of 1 s is whole nanoseconds, so that never takes it across one, and only float64's
-// error in the difference passes 0.05, by far less than the 1e-9 the bound allows.
+// limit times the multiple, to a whole nanosecond (budget.hangAfter), up to 1 ns under it, and
+// rounds the multiple itself: a multiple of 29.05, which float64 holds a hair under, is killed at
+// 29.049999999 s and printed 29.1 times. So the two may be half a tenth and 1 ns apart, and no more.
+// They are compared in whole nanoseconds, which float64 holds exactly at these sizes, so the bound
+// is that and float64's error in a difference of fractions never moves it.
 // TestHungMultipleReadsTheLineAsHatchRoundsIt holds it. It says what does not hold, or nothing.
 func hungMultiple(out []byte) string {
 	for l := range strings.Lines(string(out)) {
@@ -1078,7 +1080,7 @@ func hungMultiple(out []byte) string {
 			return fmt.Sprintf("%g times above the CPU count, and want 10 to 40", multiple)
 		case capped && multiple != 40:
 			return fmt.Sprintf("%g times, said to be capped, and want the cap at 40", multiple)
-		case math.Abs(at-multiple) > 0.05+1e-9: // half a tenth, and float64's error in it; see above
+		case math.Abs(math.Round(at*1e9)-math.Round(multiple*10)*1e8) > 5e7+1: // half a tenth and 1 ns, in nanoseconds; see above
 			return fmt.Sprintf("killed at %g s, and the line says %g times", at, multiple)
 		}
 		return ""
@@ -1088,8 +1090,9 @@ func hungMultiple(out []byte) string {
 
 // TestHungMultipleReadsTheLineAsHatchRoundsIt holds hungMultiple to hatch's hung line, on lines as
 // hatch writes them: a kill on a half tenth rounded up, as a busy ubuntu-latest's was at 36.65 s,
-// holds, and so does one rounded down; a multiple that misstates the kill time by more than half a
-// tenth, a kill early at or under the CPU count, one under 10 or over 40 above it, a cap said under
+// holds, and so does one rounded down, and a kill half a tenth and 1 ns under the multiple, as hatch
+// truncates one at 29.05 s, on a busy ubuntu-24.04-arm; a multiple that misstates the kill time by
+// more than that, by 2 ns or by two tenths, a kill early at or under the CPU count, one under 10 or over 40 above it, a cap said under
 // 40, and no hung line are each refused.
 //
 // What it costs when this fails: the hang guard's row is red on a loaded runner for a line hatch
@@ -1109,6 +1112,12 @@ func TestHungMultipleReadsTheLineAsHatchRoundsIt(t *testing.T) {
 		{"a half tenth rounded up above the CPU count", line("36.65", "36.7", "load 14.7, on 4 CPUs"+above), true},
 		{"rounded down above the CPU count", line("12.34", "12.3", "load 4.9, on 4 CPUs"+above), true},
 		{"capped at 40", line("40", "40", "load 20.0, on 4 CPUs"+above+", capped at 40"), true},
+		{"a half tenth and 1 ns under, as hatch truncates a kill at 29.05", line("29.049999999", "29.1", "load 11.6, on 4 CPUs"+above), true},
+		{"a half tenth under", line("29.05", "29.1", "load 11.6, on 4 CPUs"+above), true},
+		{"at the multiple", line("29.1", "29.1", "load 11.6, on 4 CPUs"+above), true},
+		{"a half tenth over", line("29.15", "29.1", "load 11.6, on 4 CPUs"+above), true},
+		{"a half tenth and 2 ns under", line("29.049999998", "29.1", "load 11.6, on 4 CPUs"+above), false},
+		{"two tenths early", line("28.9", "29.1", "load 11.6, on 4 CPUs"+above), false},
 		{"a multiple more than half a tenth from the kill", line("36.65", "36.8", "load 14.7, on 4 CPUs"+above), false},
 		{"killed early at or under the CPU count", line("5", "5", "load 1.2, on 4 CPUs"), false},
 		{"under 10 above the CPU count", line("9.5", "9.5", "load 4.1, on 4 CPUs"+above), false},
