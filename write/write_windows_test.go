@@ -410,7 +410,8 @@ func TestIfHoldsAndKeepModeRefuseAFileMadeReadOnlyWhileTheSecondLookHashes(t *te
 // and the attribute stay. No reader holds the file, so that try would go through.
 //
 // What it costs when this fails: a program that made a shared file read-only at the moment this
-// one renamed over it has that undone with nil, and the new file is writable.
+// one renamed over it is answered, after about 635 ms of tries, the rename's "Access is denied."
+// and not ErrChanged, so it cannot tell a changed file from one held open to write.
 func TestIfHoldsAndKeepModeRefuseAFileMadeReadOnlyWhileATrysLookHashes(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

@@ -190,7 +190,11 @@ func Check(check func(*os.File) error) Option { return func(o *options) { o.chec
 // the file is not seen only between that second look and the rename. On
 // Windows each rename try opens the name again, sharing no write, which must be
 // the same file and hash to the sum, and holds it open through its rename, by
-// POSIX semantics: no writer gets between a try's look and its rename. A program
+// POSIX semantics, so no write in place gets between a try's look and its
+// rename. The held file shares delete, as the POSIX rename over it needs, so a
+// file another program puts at the name by a rename in that moment (an atomic
+// save, or this package's own File), or after moving the held file away, is not
+// seen: the rename replaces it and the write answers nil. A program
 // holding the file open to write denies the try, tried again for about 635 ms
 // and then refused with that denial; on a volume with no POSIX rename (FAT) the
 // look is let go first, and that moment stands. Each look after the first also
