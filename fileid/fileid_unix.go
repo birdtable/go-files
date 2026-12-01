@@ -18,7 +18,7 @@ func of(f *os.File) (ID, error) {
 	if !ok {
 		return ID{}, fmt.Errorf("the stat is %T, not a *syscall.Stat_t", fi.Sys())
 	}
-	return ID{Dev: bits(st.Dev), Ino: bits(st.Ino)}, nil
+	return ID{Dev: bits(st.Dev), Ino: 0}, nil
 }
 
 // bits is a device or inode number as its 64 bits, whichever integer type this system's stat gives
