@@ -2,6 +2,7 @@ package treesum
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"unsafe"
@@ -26,26 +27,60 @@ type fileCompressionInfo struct {
 	Reserved                                [3]uint8
 }
 
-// heldBy reads what a file holds by a handle, opened through confine so a link swapped in is
-// refused: its allocation, or for a sparse or compressed file the space it holds, which its
-// allocation overstates, its length, its count of names, its volume and its file index. A link or
-// another reparse point is not opened, and holds the length its look gives and no space.
+// heldBy reads what a file holds by a handle: its allocation, or for a sparse or compressed file the
+// space it holds, which its allocation overstates, its length, its count of names, its volume and its
+// file index. The handle is opened by dir's own, for the file's attributes alone, sharing read, write
+// and delete, and following no reparse point, as Go's own Stat opens one: a file whose list denies
+// read, and one another process holds with no sharing, are each read as on Linux and macOS, and its
+// owner's rename or removal of it does not fail while it is held. A reparse point found there, a link
+// swapped in since the look, is refused, matching confine.ErrOutside. A link or another reparse point
+// the look found is not opened, and holds the length its look gives and no space.
 func heldBy(dir *os.Root, name, p string, look fs.FileInfo) (held, error) {
 	if !look.Mode().IsRegular() {
 		return held{length: look.Size()}, nil
 	}
-	f, err := confine.Open(dir, name, os.O_RDONLY, 0)
+	d, err := dir.Open(".")
 	if err != nil {
 		return held{}, err
 	}
+	f, err := attributesOf(d, name, p)
+	if err != nil {
+		return held{}, errors.Join(err, d.Close())
+	}
 	h, err := heldIn(windows.Handle(f.Fd()), p)
-	return h, errors.Join(err, f.Close())
+	return h, errors.Join(err, f.Close(), d.Close())
+}
+
+// attributesOf opens name in the folder d, at p, by d's handle, with FILE_READ_ATTRIBUTES alone and
+// every share, following no reparse point, with a quality of service of identification, as
+// confine's own opens of a name for its index alone are made.
+func attributesOf(d *os.File, name, p string) (*os.File, error) {
+	u, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return nil, &fs.PathError{Op: opSize, Path: p, Err: err}
+	}
+	qos := windows.SECURITY_QUALITY_OF_SERVICE{Length: uint32(unsafe.Sizeof(windows.SECURITY_QUALITY_OF_SERVICE{})), ImpersonationLevel: windows.SecurityIdentification, ContextTrackingMode: windows.SECURITY_STATIC_TRACKING}
+	attrs := windows.OBJECT_ATTRIBUTES{Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})), RootDirectory: windows.Handle(d.Fd()), ObjectName: u, SecurityQoS: &qos}
+	var h windows.Handle
+	err = windows.NtCreateFile(&h, windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE, &attrs, &windows.IO_STATUS_BLOCK{}, nil, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_OPEN,
+		windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	if st, ok := errors.AsType[windows.NTStatus](err); ok {
+		err = st.Errno() // a Win32 error, so a name removed since the listing matches fs.ErrNotExist
+	}
+	if err != nil {
+		return nil, &fs.PathError{Op: "NtCreateFile", Path: p, Err: err}
+	}
+	return os.NewFile(uintptr(h), p), nil
 }
 
 func heldIn(h windows.Handle, p string) (held, error) {
 	var d windows.ByHandleFileInformation
 	if err := windows.GetFileInformationByHandle(h, &d); err != nil {
 		return held{}, &fs.PathError{Op: "GetFileInformationByHandle", Path: p, Err: err}
+	}
+	if d.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return held{}, &fs.PathError{Op: opSize, Path: p, Err: fmt.Errorf("a reparse point was put in its place after its look: %w", confine.ErrOutside)}
 	}
 	var std fileStandardInfo
 	if err := windows.GetFileInformationByHandleEx(h, windows.FileStandardInfo, (*byte)(unsafe.Pointer(&std)), uint32(unsafe.Sizeof(std))); err != nil { //nolint:gosec // G103: the pointer is to std, a FILE_STANDARD_INFO, for the one call

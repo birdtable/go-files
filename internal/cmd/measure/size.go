@@ -15,7 +15,7 @@ const Ceiling = 17162
 // Apart is the package counted on its own, under ApartCeiling, and left out of Ceiling's count.
 const (
 	Apart        = "treesum"
-	ApartCeiling = 829 // the count at v0.2.0, 462, moved as Ceiling is: by the measured lines of each change, and nothing else
+	ApartCeiling = 864 // the count at v0.2.0, 462, moved as Ceiling is: by the measured lines of each change, and nothing else
 )
 
 // Counted is the one folder of internal/ the count reads: the Windows calls write, confine and
