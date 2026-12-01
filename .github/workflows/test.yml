@@ -1,11 +1,12 @@
-# Runs go vet, go test, lint, the API check and the vulnerability check on GitHub's hosted runners:
-# on Linux and Windows, each on amd64 and arm64, for every pull request, and on those and macOS for
-# every push to main, every v* tag, and by hand. The hosted macOS runners are a small pool shared across the
-# organisation, so a pull request does not wait on one; main and each tag still get all three
-# systems. A newer run for the same ref cancels the older one, which frees its runners. A macOS job
-# cancelled with no runner (no runner name, no step run) is rerun. It holds no secret, and its token
-# reads the repository's contents alone. Every module is fetched through the public Go module
-# proxy, as a program that imports go-files fetches them, and nothing is kept in the Actions cache.
+# Runs go vet, go test, lint, the API check, the vulnerability check and a read of the change files on
+# GitHub's hosted runners: on Linux and Windows, each on amd64 and arm64, for every pull request, and
+# on those and macOS for every push to main, every v* tag, and by hand. The hosted macOS runners are a
+# small pool shared across the organisation, so a pull request does not wait on one; main and each tag
+# still get all three systems. A newer run for the same ref cancels the older one, which frees its
+# runners. A macOS job cancelled with no runner (no runner name, no step run) is rerun. It holds no
+# secret, and its token reads the repository's contents alone. Every module is fetched through the
+# public Go module proxy, as a program that imports go-files fetches them, and nothing is kept in the
+# Actions cache.
 name: test
 
 on:
@@ -184,4 +185,12 @@ jobs:
         run: |
           if go tool -modfile=tools/task.mod task --force vuln; then result=pass; else result=fail; fi
           echo "vuln: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      # changes reads every unreleased change file as changie does, so a file changie cannot read is
+      # red here, on the pull request that adds it, and not first at a release.
+      - name: changes
+        if: ${{ !cancelled() }}
+        run: |
+          if go tool -modfile=tools/task.mod task --force changes; then result=pass; else result=fail; fi
+          echo "changes: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
