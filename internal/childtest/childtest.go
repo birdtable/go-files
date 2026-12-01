@@ -1,0 +1,259 @@
+// Package childtest fails a test whose child process outlives it, and a test binary whose tests
+// left one running. It is the tests' alone.
+//
+// Main is a package's TestMain's testkit.Main: it gives the run a mark, in the variable Var, that
+// every process the tests start carries unless it clears its environment, and once the tests end
+// it ends each process still there that carries it, and fails the run, naming each. On Windows the
+// run is also a job object of its own that its processes are born into, a child that clears its
+// environment among them: the check reads the job's members, and the system ends each one when
+// the test binary ends, killed at its timeout included.
+//
+// Mark gives one child a mark of its test's own, so the test fails, by its own name, when a process
+// that carries it outlives the test's cleanups, and arms an end for the run's marks just before the
+// run's deadline, where go test kills the binary and runs no cleanup; on Linux the child is also
+// sent SIGKILL when the binary dies, by Pdeathsig, a kill no timer foresees. Linux reads a process's
+// marks in /proc, and macOS by sysctl's kern.procargs2; on Windows, which keeps no environment a
+// process can read of another's, and the other systems, a test's check is the run's.
+//
+// A process is found by the mark its environment started with, so a zombie, which has none, is
+// never one, nor a process another account runs. A process found is given a grace of
+// a second or two to end, as one whose parent the test just ended may be ending, and then killed.
+package childtest
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec" //nolint:depguard // cli.process.1: Mark marks a child a test starts itself, with the os/exec the tests use
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/birdtable/go-testkit"
+)
+
+// Var is the variable each process the tests start carries its mark in: the run's, the run's and
+// a test's after a colon, or more, a run that a test started nested in its test's.
+const Var = "GO_FILES_CHILDTEST_MARK"
+
+// grace is how long a process found is given to end before it is killed, and a killed one to be
+// gone; poll is how often the processes are read again in that time.
+const (
+	grace = 2 * time.Second
+	poll  = 20 * time.Millisecond
+)
+
+// errNoScan is a system's answer where no process's environment can be read: Windows, whose
+// check is the job's, and the systems neither Linux nor macOS.
+var errNoScan = errors.New("childtest: this system's processes are not read by their marks")
+
+// A proc is one process a scan found: its id, and what it runs, for the failure to say.
+type proc struct {
+	pid  int
+	argv string
+}
+
+func (p proc) String() string { return fmt.Sprintf("pid %d (%s)", p.pid, p.argv) }
+
+// run is the binary's state: its mark, set once Main's tests start, and the end armed for its
+// deadline.
+var run struct { //nolint:gochecknoglobals // Main sets the run's mark once, before the tests, and Mark reads it; a test binary's TestMain has nowhere else to say it
+	mu       sync.Mutex
+	mark     string
+	deadline *time.Timer
+	tests    map[testing.TB]string
+}
+
+// Main is testkit.Main with the run's check: m.Run with Var set to a mark of the run's, kept for
+// the tests and their children by testkit.Keep, and then each process still there that carries
+// it is ended and named in the error, which fails a run that passed. On Windows the run is a job
+// object first: one it cannot be is an error, and no test runs.
+func Main(m interface{ Run() int }, opts ...testkit.Option) (int, error) {
+	c := &checked{m: m}
+	code, err := testkit.Main(c, append(slices.Clone(opts), testkit.Keep(Var))...)
+	if c.err != nil && code == 0 {
+		code = 1
+	}
+	return code, errors.Join(c.err, err)
+}
+
+// checked is the m testkit.Main runs: the tests, between the mark's start and the check.
+type checked struct {
+	m   interface{ Run() int }
+	err error
+}
+
+func (c *checked) Run() int {
+	mark, err := newMark()
+	if err != nil {
+		c.err = err
+		return 1
+	}
+	if outer, ok := os.LookupEnv(Var); ok && outer != "" { //nolint:forbidigo // cli.config.3: the mark of the run or the test that started this one, which this run's nests in
+		mark = outer + ":" + mark
+	}
+	if err := os.Setenv(Var, mark); err != nil {
+		c.err = fmt.Errorf("childtest: setting the run's mark: %w", err)
+		return 1
+	}
+	if err := enclose(); err != nil {
+		c.err = err
+		return 1
+	}
+	run.mu.Lock()
+	run.mark, run.tests = mark, map[testing.TB]string{}
+	run.mu.Unlock()
+	code := c.m.Run()
+	run.mu.Lock()
+	if run.deadline != nil {
+		run.deadline.Stop()
+	}
+	run.mark = ""
+	run.mu.Unlock()
+	left, err := runLeft(func(v string) bool { return within(v, mark) })
+	if err != nil {
+		c.err = err
+	} else if len(left) > 0 {
+		c.err = fmt.Errorf("childtest: %d processes the tests started outlived them, and were ended: %s", len(left), strings.Join(left, "; "))
+	}
+	return code
+}
+
+// Mark gives cmd, before its Start, the test's own mark in Var, in the environment cmd has, or
+// its own process's where it has none, and, at the test's first Mark, a cleanup that fails t for
+// each process carrying the mark that is still there once the test's other cleanups have run,
+// and ends it. The cleanup is the test's first, so it runs last. cmd.Env set after Mark loses
+// the test's mark, and keeps the run's. On Linux cmd is also killed when the test binary is,
+// by Pdeathsig, unless the test chose another signal. cmd stays in the test's process group, where
+// a kill of the run's group reaches it. A test binary whose TestMain is not Main fails t.
+func Mark(t testing.TB, cmd *exec.Cmd) {
+	t.Helper()
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	if run.mark == "" {
+		t.Fatal("childtest.Mark: the package's TestMain does not run childtest.Main, so no child of its tests is checked")
+		return
+	}
+	mark, ok := run.tests[t]
+	if !ok {
+		own, err := newMark()
+		if err != nil {
+			t.Fatal(err)
+			return
+		}
+		mark = run.mark + ":" + own
+		run.tests[t] = mark
+		t.Cleanup(func() { outlived(t, mark) })
+		armDeadline(t, run.mark)
+	}
+	env := cmd.Env
+	if env == nil {
+		env = cmd.Environ()
+	}
+	env = slices.DeleteFunc(slices.Clone(env), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return strings.EqualFold(k, Var)
+	})
+	cmd.Env = append(env, Var+"="+mark)
+	cmd.SysProcAttr = deathsig(cmd.SysProcAttr)
+}
+
+// outlived is a test's cleanup: each process that carries the test's mark is ended, and fails t.
+func outlived(t testing.TB, mark string) {
+	t.Helper()
+	run.mu.Lock()
+	delete(run.tests, t)
+	run.mu.Unlock()
+	left, err := leftover(func(v string) bool { return within(v, mark) })
+	switch {
+	case errors.Is(err, errNoScan):
+	case err != nil:
+		t.Errorf("childtest: reading the processes the test started: %v", err)
+	default:
+		for _, l := range left {
+			t.Errorf("childtest: a process the test started outlived it: %s", l)
+		}
+	}
+}
+
+// armDeadline arms, once for the run, an end of every process that carries its mark just before
+// t's deadline, the run's -test.timeout, where go test ends the binary with no cleanup run. Main
+// stops it once the tests end.
+func armDeadline(t testing.TB, mark string) {
+	t.Helper()
+	d, ok := t.(interface{ Deadline() (time.Time, bool) })
+	if run.deadline != nil || !ok {
+		return
+	}
+	at, ok := d.Deadline()
+	if !ok || time.Until(at) < 4*grace {
+		return // no deadline, or one too near to end anything before it
+	}
+	run.deadline = time.AfterFunc(time.Until(at)-2*grace, func() {
+		_, _ = leftover(func(v string) bool { return within(v, mark) }) //nolint:errcheck // the binary is ended next, and go test says so; there is no test left to fail
+	})
+}
+
+// within is whether the mark v is mark or one nested in it.
+func within(v, mark string) bool {
+	return v == mark || strings.HasPrefix(v, mark+":")
+}
+
+// newMark is a mark no other run or test has: 64 random bits.
+func newMark() (string, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", fmt.Errorf("childtest: a mark: %w", err)
+	}
+	return hex.EncodeToString(b), nil
+}
+
+// leftover finds the processes whose mark match takes, gives them grace to end, then kills each
+// still there and says each, with whether it was still there after its kill. A system whose
+// processes are not read by mark is errNoScan.
+func leftover(match func(string) bool) ([]string, error) {
+	return ended(func() ([]proc, error) { return scan(match) })
+}
+
+// ended is leftover of the processes list finds.
+func ended(list func() ([]proc, error)) ([]string, error) {
+	found, err := settled(list)
+	if err != nil || len(found) == 0 {
+		return nil, err
+	}
+	for _, p := range found {
+		_ = kill(p.pid) //nolint:errcheck // one gone since it was read is gone, and the scan after says each still there
+	}
+	after, err := settled(list)
+	if err != nil {
+		return nil, err
+	}
+	var said []string
+	for _, p := range found {
+		if slices.ContainsFunc(after, func(a proc) bool { return a.pid == p.pid }) {
+			said = append(said, p.String()+", still there after its kill")
+		} else {
+			said = append(said, p.String()+", killed")
+		}
+	}
+	return said, nil
+}
+
+// settled is list's answer once it is empty, or once grace has passed with it not.
+func settled(list func() ([]proc, error)) ([]proc, error) {
+	end := time.Now().Add(grace)
+	tick := time.NewTicker(poll)
+	defer tick.Stop()
+	for {
+		found, err := list()
+		if err != nil || len(found) == 0 || time.Now().After(end) {
+			return found, err
+		}
+		// No process a scan finds is this one's child to wait on, so the scan is read again.
+		<-tick.C
+	}
+}

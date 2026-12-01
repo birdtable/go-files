@@ -291,6 +291,7 @@ tasks:
           internal/procfs/p_test.go procfs $mod/lib layer-procfs
           internal/testtoken/p.go testtoken $mod/lib layer-testtoken
           internal/imagetest/p.go imagetest $mod/lib layer-imagetest
+          internal/childtest/p.go childtest $mod/lib layer-childtest
           internal/secondconsumer/p_test.go secondconsumer $mod/lib layer-second-consumer
           p_test.go gofiles_test $mod/lib layer-no-row
           gate/p.go gate golang.org/x/sys/cpu layer-no-row

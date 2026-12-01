@@ -9,6 +9,8 @@ import (
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the tests start this test binary again as the second process a lock keeps out; the module has no runner
 	"testing"
+
+	"github.com/birdtable/go-files/internal/childtest"
 )
 
 // helperArg starts this test binary as a helper process instead of its tests
@@ -60,14 +62,17 @@ func hold(path string) error {
 	return l.Release()
 }
 
-// helperCmd is this test binary as a helper process in mode, ended with the test.
+// helperCmd is this test binary as a helper process in mode, ended with the test, and Marked: one
+// that outlives the test's cleanups fails it (childtest.Mark).
 func helperCmd(t *testing.T, mode string, args ...string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return exec.CommandContext(t.Context(), exe, append([]string{helperArg, mode}, args...)...) //nolint:gosec // this test binary again, with the test's own arguments
+	cmd := exec.CommandContext(t.Context(), exe, append([]string{helperArg, mode}, args...)...) //nolint:gosec // this test binary again, with the test's own arguments
+	childtest.Mark(t, cmd)
+	return cmd
 }
 
 // holding starts a hold helper on path and returns once it holds the lock,
