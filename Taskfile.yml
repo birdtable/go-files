@@ -398,11 +398,40 @@ tasks:
       # over it, and pre-push's members run under the global env's CGO_ENABLED=0, which gate/budget.sh
       # hands on. macOS's race detector needs no cgo, so a Mac's pre-push never met this.
       # TestTheTestMemberRunsWithCgoWhateverItInherits holds it.
-      - cmd: |
+      #
+      # Each run's limits are its own. Pre-push, at TEST_CACHE used, keeps go test's -timeout at 9m,
+      # hatch's at 9m30s and the member's at 10m. Any other run, as release's, runs every test again
+      # with -race and no cache, which a hosted Windows runner took over 9m30s to do (go-files' run
+      # 46584294988), so it has 18m, 18m30s and 20m. go-task takes no template in a timeout:, so the
+      # one script is two cmds, each run where its if: holds. Each limit stays under the next, so go
+      # test still reports a hang first. TestEachTiersTestRunHasItsOwnLimits holds the six.
+      #
+      # hatch prints go test's JSON stream on a red, and its verdict line last, so the script keeps
+      # what hatch prints in build/. On a green it prints it, the verdict and any skipped test, and
+      # removes it. On a red it keeps it, and internal/cmd/testred reads it for each failed test and
+      # each test that started and never ended, as at a timeout, each with its output; then the
+      # verdict, and where the stream is kept. TestATestSkippedIsRed holds the red's names.
+      - cmd: &test-run |
           export CGO_ENABLED=1
           {{if eq .RACE_EXIT_SLEEP "none"}}export GORACE="${GORACE:+$GORACE }atexit_sleep_ms=0"{{end}}
-          go tool -modfile=tools/hatch.mod hatch tests --timeout 9m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red -race{{if ne .TEST_CACHE "used"}} -shuffle=on -count=1{{else}} -skip '^(TestOnlyThePushTierUsesTheTestCache|TestThePushTiersWallTimeIsOnlyAHangGuard)$'{{end}} -timeout=9m ./...
+          mkdir -p "{{toSlash .ROOT_DIR}}/build"
+          run="{{toSlash .ROOT_DIR}}/build/test-$$.json"
+          code=0
+          go tool -modfile=tools/hatch.mod hatch tests --timeout {{if eq .TEST_CACHE "used"}}9m30s{{else}}18m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red -race{{if ne .TEST_CACHE "used"}} -shuffle=on -count=1{{else}} -skip '^(TestOnlyThePushTierUsesTheTestCache|TestThePushTiersWallTimeIsOnlyAHangGuard)$'{{end}} -timeout={{if eq .TEST_CACHE "used"}}9m{{else}}18m{{end}} ./... >"$run" || code=$?
+          if [ "$code" -eq 0 ]; then
+            cat "$run"
+            rm -f "$run"
+            exit 0
+          fi
+          CGO_ENABLED=0 go run ./internal/cmd/testred "$run" || echo "test: internal/cmd/testred could not read $run" >&2
+          tail -n 1 "$run"
+          echo "test: hatch tests exited $code; go test's json and hatch's verdict are kept in $run" >&2
+          exit "$code"
+        if: '[ "{{.TEST_CACHE}}" = used ]'
         timeout: 10m
+      - cmd: *test-run
+        if: '[ "{{.TEST_CACHE}}" != used ]'
+        timeout: 20m
 
   unread:
     desc: "no file anywhere in the tree, testdata included, that the go command builds and lint does not read: assembly, C, C++, Objective-C, Fortran and SWIG, .syso, a Go file importing C, a Go file that by its name and build constraint no lint run reads on amd64 or on arm64 (for no system of lint's loop, or only with race or cgo), and any link; one passes every row of the register unread"
@@ -440,10 +469,12 @@ tasks:
     generates: [".task/pass/tidy-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/tidy-{{.GOVERSION}}
+      # task's shell joins a glob's matches with the system's separator, so on Windows the loop
+      # sees tools\hatch.mod, and the skip knows it by both spellings.
       - cmd: |
           go mod tidy -diff || exit 1
           for mod in tools/*.mod; do
-            [ "$mod" = tools/hatch.mod ] && continue
+            case "$mod" in tools/hatch.mod | 'tools\hatch.mod') continue ;; esac
             go mod tidy -modfile="$mod" -diff || exit 1
           done
         timeout: 10m
