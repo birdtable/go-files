@@ -113,7 +113,7 @@ func pin(*os.Root, string, fs.FileInfo) (func() error, error) {
 type sysOptions struct{}
 
 // relookWith takes nothing: a rename here is one call, with no tries to look again before.
-func (*sysOptions) relookWith(func(bool) error) {}
+func (*sysOptions) relookWith(func(*os.File, bool) error, func(string)) {}
 
 // writable is perm with the owner's write bit: over never clears a read-only attribute here, so
 // kept never asks.

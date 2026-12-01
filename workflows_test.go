@@ -117,12 +117,13 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 }
 
 // TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment holds test.yml's run by hand: it may
-// name one runner (os), the tests to run (run) and how many times each (count), so a test red on one
-// runner, as confine's was on windows-11-arm in the release tier, can be run there again and again,
-// each run by hand in a concurrency group of its own.
+// name one runner (os), the tests to run (run) and how many times each (repeat), so a test red on
+// one runner, as confine's was on windows-11-arm in the release tier, can be run there again and
+// again, each run by hand in a concurrency group of its own.
 // Each input reaches a step through its environment alone, never spliced into a script, and none is
-// written to GITHUB_ENV; a count that is not a whole number from 1 to 1000 fails the step, and the
-// counts line says what ran.
+// written to GITHUB_ENV; a count that is not a whole number from 1 to 1000 fails the step; a run
+// that names tests is not red for no test passed, as a system may have none of them; and the counts
+// line says what ran.
 //
 // What it costs when this fails: a test red on one runner is run again only by a push, and on every
 // runner; a second run by hand, on another runner, cancels the first; a count ends a package at go
@@ -136,12 +137,13 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 		{"gives each run by hand a concurrency group of its own", `(?m)^concurrency:\n  group: test-\$\{\{ github\.ref \}\}\$\{\{ github\.event_name == 'workflow_dispatch' && format\('-\{0\}', github\.run_id\) \|\| '' \}\}\n  cancel-in-progress: true\n`},
 		{"names one runner by hand, or all of them", `(?m)^      os:\n        description: [^\n]+\n        type: choice\n        options: \[all, ubuntu-latest, windows-latest, ubuntu-24\.04-arm, windows-11-arm, macos-latest\]\n        default: all$`},
 		{"takes the tests to run, every test by default", `(?m)^      run:\n        description: [^\n]+\n        type: string\n        default: ''$`},
-		{"takes how many times to run each, once by default", `(?m)^      count:\n        description: [^\n]+\n        type: string\n        default: '1'$`},
+		{"takes how many times to run each, once by default", `(?m)^      repeat:\n        description: [^\n]+\n        type: string\n        default: '1'$`},
 		{"runs by hand on the one runner named", `inputs\.os != 'all' && fromJSON\(format\('\["\{0\}"\]', inputs\.os\)\)`},
-		{"hands go test its inputs through the environment", `(?m)^        env:\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.count \}\}\n        run: \|\n          count="\$\{GO_TEST_COUNT:-1\}"$`},
+		{"hands go test its inputs through the environment", `(?m)^        env:\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.repeat \}\}\n        run: \|\n          count="\$\{GO_TEST_COUNT:-1\}"$`},
 		{"fails on a count that is not a whole number of at most four digits", `(?m)^            ''\|\*\[!0-9\]\*\|\[0-9\]\[0-9\]\[0-9\]\[0-9\]\[0-9\]\*\) echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1;;$`},
 		{"fails on a count under 1 or over 1000", `(?m)^          if \[ "\$count" -lt 1 \] \|\| \[ "\$count" -gt 1000 \]; then\n            echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1\n          fi$`},
-		{"hands the counts line its inputs through the environment", `(?m)^          TEST_OUTCOME: \$\{\{ steps\.test\.outcome \}\}\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.count \}\}$`},
+		{"hands the counts line its inputs through the environment", `(?m)^          TEST_OUTCOME: \$\{\{ steps\.test\.outcome \}\}\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.repeat \}\}$`},
+		{"is not red on no test passed when a run by hand names tests, which a system may not have", `\{ \[ "\$passed" -eq 0 \] && \[ -z "\$GO_TEST_RUN" \]; \}`},
 		{"gives go test 10 minutes for each run of a package's tests", `(?m) -count="\$count" -timeout="\$\(\(count \* 10\)\)m" `},
 		{"gives a run by hand's job 6 hours, and every other run's 30 minutes", `(?m)^    timeout-minutes: \$\{\{ github\.event_name == 'workflow_dispatch' && 360 \|\| 30 \}\}$`},
 		{"prints a test failed or skipped in any run with the failures alone", `any\(\$good\[\]; \. == \$k\) and \(any\(\$bad\[\]; \. == \$k\) \| not\)`},
@@ -151,7 +153,7 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
 		}
 	}
-	read := regexp.MustCompile(`^          GO_TEST_(RUN|COUNT): \$\{\{ inputs\.(run|count) \}\}$|^        os: \$\{\{ .* \}\}$`)
+	read := regexp.MustCompile(`^          GO_TEST_(RUN|COUNT): \$\{\{ inputs\.(run|repeat) \}\}$|^        os: \$\{\{ .* \}\}$`)
 	for i, line := range strings.Split(text, "\n") {
 		if strings.Contains(line, "inputs.") && !read.MatchString(line) {
 			t.Errorf("test.yml's line %d (comments left out) reads an input where it is not an environment variable or the matrix: %s", i+1, line)
