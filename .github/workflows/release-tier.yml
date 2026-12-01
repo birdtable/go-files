@@ -39,7 +39,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    # About three times the slowest job of the first run green on all three (macOS, 11m11s). Set once,
+    # and never raised for one slow run: a run that meets it is a finding, with the job's time.
+    timeout-minutes: 35
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org

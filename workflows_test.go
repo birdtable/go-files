@@ -73,13 +73,15 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 // TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing holds release-tier.yml to
 // its job: started by hand alone, with the full sha and the tag as required inputs, its run named by
 // both; one run of a sha at a time, never cancelled; the checkout is that sha, whole, with every
-// commit and tag and no credential kept, checked and said before the tier runs; Go with no Actions
-// cache, and every module through the public proxy; one job each on Linux, Windows and macOS, under
-// a timeout, runs go tool task release with the tag; nothing is published.
+// commit and tag and no credential kept, checked and said before the tier runs, and the run stopped
+// red when it is another; Go with no Actions cache, and every module through the public proxy; one
+// job each on Linux, Windows and macOS, under a 35-minute timeout, runs go tool task release with
+// the tag; nothing is published.
 //
 // What it costs when this fails: the release tier runs at a commit other than the one a run says it
 // proved, on fewer systems than a tag claims, from a cache or a proxy a user's build never sees, on
-// a push or a pull request, cut short by a later run, or it publishes a tag.
+// a push or a pull request, cut short by a later run, held for an hour and a half by a hung job,
+// or it publishes a tag.
 func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "release-tier.yml")
@@ -90,13 +92,14 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 		{"names its run by the tag and the sha", `(?m)^run-name: release-tier \$\{\{ inputs\.version \}\} at \$\{\{ inputs\.sha \}\}$`},
 		{"is one run of a sha at a time, never cancelled", `(?m)^concurrency:\n  group: release-tier-\$\{\{ inputs\.sha \}\}\n  cancel-in-progress: false\n`},
 		{"runs on Linux, Windows and macOS", `(?m)^        os: \[ubuntu-latest, windows-latest, macos-latest\]$`},
-		{"has a job timeout", `(?m)^    timeout-minutes: [1-9][0-9]*$`},
+		{"has a job timeout of 35 minutes", `(?m)^    timeout-minutes: 35$`},
 		{"fetches modules through the public proxy alone", `(?m)^      GOPROXY: https://proxy\.golang\.org$`},
 		{"checks out the sha asked for", `(?m)^          ref: \$\{\{ inputs\.sha \}\}$`},
 		{"keeps no credential in the checkout", `(?m)^          persist-credentials: false$`},
 		{"checks out every commit and tag", `(?m)^          fetch-depth: 0$`},
 		{"keeps nothing in the Actions cache", `(?m)^          cache: false$`},
 		{"checks the checkout is that sha", `(?m)^          if \[ "\$head" != "\$SHA" \]; then$`},
+		{"stops the run when the checkout is not that sha", `(?m)^          if \[ "\$head" != "\$SHA" \]; then\n            echo "the checkout is \$head, and the run was asked for \$SHA: give the full sha"\n            exit 1\n          fi$`},
 		{"says the sha it runs at", `(?m)^          echo "the release tier runs at \$head"$`},
 		{"runs the release tier through go-task with the tag", `(?m)^        run: go tool -modfile=tools/task\.mod task release VERSION="\$VERSION"$`},
 	} {
