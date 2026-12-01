@@ -1,3 +1,5 @@
+//go:build plantedhang
+
 package main
 
 import (
@@ -5,9 +7,9 @@ import (
 	"time"
 )
 
-// A plant, reverted before the pull request lands: a test that sleeps past
-// the short -timeout the go test step is given beside it, and a test that ends while it sleeps, so
-// that the timeout panic is filed under a test that passed.
+// A plant, reverted before the pull request lands, built only under the tag plantedhang that CI's
+// go test step is given beside it: a test that sleeps past that step's short -timeout, and a test
+// that ends while it sleeps, so that the timeout panic is filed under a test that passed.
 
 func TestPlantedHangSleepsPastTheTimeout(t *testing.T) {
 	t.Parallel()
