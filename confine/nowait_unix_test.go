@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -89,6 +90,13 @@ func TestOpenNeverWaitsOnAPipe(t *testing.T) {
 			t.Errorf("Open of a pipe gave %v (%v), and want the pipe, for the caller to refuse", fi, err)
 		}
 	}()
+	if runtime.GOOS == "linux" { // break: a reader held open across the write-open
+		r, err := os.OpenFile(filepath.Join(dir, "pipe"), os.O_RDONLY|unix.O_NONBLOCK, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+	}
 	if f, err := opened(t, root, "pipe", os.O_WRONLY); err == nil {
 		f.Close()
 		t.Error("Open of a pipe with no reader, to be written, opened, and want it refused at once")
