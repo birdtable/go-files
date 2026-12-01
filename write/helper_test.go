@@ -20,6 +20,10 @@ const helperArg = "write-helper"
 //   - stop <path>: writes "new" over path, and once the temp file is written and closed, before
 //     the rename, says "written" on its stdout and waits for its stdin to end, to be killed;
 //   - append <path> <tag> <n> <limit>: appends n lines "<tag> <i>" to path, under the cap limit;
+//   - append-keep <path> <tag> <n> <limit> <keep>: append's, with KeepAside(keep);
+//   - shift-stop <path> <keep>: appends a line to the full log at path with KeepAside(keep), and
+//     once the first older log is moved on, says "shifted" on its stdout and waits for its stdin
+//     to end, to be killed;
 //   - append-after <path> <n>: appends n lines to the Unbounded log at path by AppendAfter, each
 //     the number of its last line and one, or 1 where there is none;
 //   - run: says "running" on its stdout and waits for its stdin to end, a program Swap replaces
@@ -44,6 +48,13 @@ func helper(mode string, args []string) int {
 		err = nil
 	case mode == "append" && len(args) == 4:
 		err = appendLines(args[0], args[1], args[2], args[3])
+	case mode == "append-keep" && len(args) == 5:
+		var keep int
+		if keep, err = strconv.Atoi(args[4]); err == nil {
+			err = appendLines(args[0], args[1], args[2], args[3], KeepAside(keep))
+		}
+	case mode == "shift-stop" && len(args) == 2:
+		err = shiftStop(args[0], args[1])
 	case mode == "append-after" && len(args) == 2:
 		err = countOn(args[0], args[1])
 	case mode == "umask-log" && len(args) == 3:
@@ -58,7 +69,28 @@ func helper(mode string, args []string) int {
 	return 0
 }
 
-func appendLines(path, tag, count, most string) error {
+// shiftStop appends a line to the full log at path with KeepAside(keep), and stops at its first
+// "shifted", to be killed there.
+func shiftStop(path, keep string) error {
+	n, err := strconv.Atoi(keep)
+	if err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	err = Append(context.Background(), root, filepath.Base(path), []byte("N"), 2, Aside(filepath.Base(path)+".1"), KeepAside(n),
+		LogOption(stepWith(func(at string) {
+			if at == "shifted" {
+				fmt.Fprintln(os.Stdout, "shifted")   //nolint:forbidigo // the helper tells the test where it is on its stdout, the pipe the test reads
+				_, _ = io.Copy(io.Discard, os.Stdin) // the test kills it here
+			}
+		})))
+	return errors.Join(err, root.Close())
+}
+
+func appendLines(path, tag, count, most string, opts ...LogOption) error {
 	n, err := strconv.Atoi(count)
 	if err != nil {
 		return err
@@ -72,7 +104,7 @@ func appendLines(path, tag, count, most string) error {
 		return err
 	}
 	for i := range n {
-		if err := Append(context.Background(), root, filepath.Base(path), []byte(tag+" "+strconv.Itoa(i)), limit, Aside(filepath.Base(path)+".1")); err != nil {
+		if err := Append(context.Background(), root, filepath.Base(path), []byte(tag+" "+strconv.Itoa(i)), limit, append([]LogOption{Aside(filepath.Base(path) + ".1")}, opts...)...); err != nil {
 			return errors.Join(err, root.Close())
 		}
 	}

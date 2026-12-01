@@ -200,9 +200,20 @@ func TestAppendFromTwoProcessesLosesAndCutsNothing(t *testing.T) {
 // order, neither file over limit.
 func countLines(t *testing.T, log string, n int, limit int64) {
 	t.Helper()
+	countIn(t, []string{log + ".1", log}, false, n, limit)
+}
+
+// countIn fails t unless the files at paths, oldest first, hold n lines of each writer between
+// them, each whole and in its order, none over limit. With gaps, a run of the first paths may be
+// missing, as older logs not yet made are; any other missing path fails t.
+func countIn(t *testing.T, paths []string, gaps bool, n int, limit int64) {
+	t.Helper()
 	next := map[string]int{}
-	for _, path := range []string{log + ".1", log} {
+	for _, path := range paths {
 		b, err := os.ReadFile(path)
+		if gaps && errors.Is(err, fs.ErrNotExist) && len(next) == 0 {
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
