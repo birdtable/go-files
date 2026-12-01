@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -84,11 +86,7 @@ func TestAPipeAtTheNoteIsNotWaitedOn(t *testing.T) {
 // call fail.
 func TestASocketAtTheNoteReadsAsATornNote(t *testing.T) {
 	t.Parallel()
-	dir, err := os.MkdirTemp("", "lk")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := socketDir(t, "lk", "/a.lock.holder")
 	path := filepath.Join(dir, "a.lock")
 	take(t, path)
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
@@ -117,11 +115,7 @@ func TestASocketAtTheNoteReadsAsATornNote(t *testing.T) {
 // that account can hold open, or is told the lock is held when the lock file is not one.
 func TestAPipeOrASocketAtTheLockPathIsRefused(t *testing.T) {
 	t.Parallel()
-	dir, err := os.MkdirTemp("", "lk")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := socketDir(t, "lk", "/s.lock")
 	pipe := filepath.Join(dir, "p.lock")
 	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 		t.Fatal(err)
@@ -140,4 +134,33 @@ func TestAPipeOrASocketAtTheLockPathIsRefused(t *testing.T) {
 			t.Errorf("Take of %s: %v, %v, and want it refused as not a plain file", filepath.Base(path), l, err)
 		}
 	}
+}
+
+// socketDir is a folder of the test's own, removed at its end, for a socket whose name is the
+// folder and then tail. A socket's name is held to sun_path, 104 bytes with its NUL on macOS and the
+// BSDs and 108 on Linux, which a long TMPDIR runs past, so the folder is below os.TempDir() where
+// the name fits there, and else below the system's /tmp. Where neither fits, the test skips, saying
+// the lengths it measured.
+func socketDir(t *testing.T, prefix, tail string) string {
+	t.Helper()
+	room := len(syscall.RawSockaddrUnix{}.Path) - 1
+	tmp, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said []string
+	for _, under := range []string{os.TempDir(), tmp} {
+		dir, err := os.MkdirTemp(under, prefix)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		n := len(dir) + len(tail)
+		if n <= room {
+			return dir
+		}
+		said = append(said, fmt.Sprintf("%s%s is %d bytes", dir, tail, n))
+	}
+	t.Skipf("no folder fits a socket's name in its %d bytes: %s", room, strings.Join(said, "; "))
+	return ""
 }
