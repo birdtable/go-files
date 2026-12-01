@@ -291,7 +291,7 @@ func renameOver(g *grip, d *os.File, base string, held *os.File) error {
 	if held == nil {
 		return winapi.Rename(gh, dh, base, true)
 	}
-	var err error // BREAK (#471's rows): the held try's rename is skipped and nil answered
+	err := winapi.RenamePOSIX(gh, dh, base)
 	if errors.Is(err, winapi.ErrNoPOSIXRename) {
 		return errors.Join(held.Close(), winapi.Rename(gh, dh, base, true))
 	}
