@@ -1212,11 +1212,11 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 	}
 }
 
-// TestCIRunsOneMacOSJobAndCancelsASupersededRun reads .github/workflows/test.yml: macOS is named
-// once, in the test job's matrix, whose steps are the checkout, Go, the Linux namespace rule, go
-// test with the race detector and its counts, and nothing else; and the workflow, which runs on
-// pull requests, has one concurrency group, of the workflow and the ref, that cancels the run in
-// progress.
+// TestCIRunsOneMacOSJobAndCancelsASupersededRun reads .github/workflows/test.yml: a macOS runner
+// is named once, in the test job's matrix, whose steps are the checkout, Go, the Linux namespace
+// rule, go test with the race detector and its counts, and nothing else; and the workflow, which
+// runs on pull requests, has one concurrency group, of the workflow and the ref, that cancels the
+// run in progress. A step's script that asks whether it runs on macOS names no runner.
 //
 // What it costs when this fails: a run takes more than one of the few macOS runners the
 // organization shares at once, so the library's runs and every other repository's queue behind it,
@@ -1259,14 +1259,16 @@ func TestCIRunsOneMacOSJobAndCancelsASupersededRun(t *testing.T) {
 		}
 		jobs[name] = append(jobs[name], line)
 	}
+	// A macOS runner's label begins macos-; a step's script that asks whether it runs on macOS
+	// ($RUNNER_OS = macOS) names no runner, so it is not counted.
 	var mac []string
 	for _, j := range order {
-		if n := strings.Count(strings.ToLower(strings.Join(jobs[j], "\n")), "macos"); n > 0 {
+		if n := strings.Count(strings.ToLower(strings.Join(jobs[j], "\n")), "macos-"); n > 0 {
 			mac = append(mac, fmt.Sprintf("%s (%d)", j, n))
 		}
 	}
 	if !slices.Equal(mac, []string{"test (1)"}) {
-		t.Errorf("test.yml names macOS in %q, and want it once, in the test job's matrix", mac)
+		t.Errorf("test.yml names a macOS runner in %q, and want it once, in the test job's matrix", mac)
 	}
 	var steps []string
 	race := false

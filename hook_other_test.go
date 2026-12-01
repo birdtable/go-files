@@ -51,7 +51,7 @@ func TestThePrePushHookRefusesARemoteThatBeginsWithADash(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			bin := t.TempDir()
-			if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fakeGo), 0o700); err != nil { //nolint:gosec // G306: the fake go must be executable, in a folder of the test's own
+			if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fakeGo), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			calls := filepath.Join(t.TempDir(), "calls")
