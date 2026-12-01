@@ -2,10 +2,13 @@ package confine
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -218,7 +221,10 @@ func TestOnWindowsNothingLiveIsWhetherAFolderRefusedAsNotEmptyMayYetEmpty(t *tes
 // A folder whose one name left is delete-pending, as the other sweep's removal leaves a child it
 // still holds open, is not empty to Windows until that handle closes. Inside the walk its removal
 // is tried again in Remove's window, and once the handle is let go, a moment after the removal is
-// first tried, the folder is removed and RemoveAll and RemoveAllOwned answer nil.
+// first tried, the folder is removed and RemoveAll and RemoveAllOwned answer nil. A red says how
+// long the removal took, when the handle was let go, and what the folder still holds, each name
+// delete-pending or live, so a name some other handle keeps delete-pending past the window is told
+// from a handle let go late.
 //
 // What it costs when this fails: two sweeps of one tree at once on Windows fail at random with
 // "The directory is not empty." where os.RemoveAll answers nil (go-files PR 74's Windows job, run
@@ -231,17 +237,53 @@ func TestOnWindowsRemoveAllWaitsOnAFolderWhoseNamesAreDeletePending(t *testing.T
 		must(t, os.WriteFile(filepath.Join(dir, "d", "c.txt"), []byte("c"), 0o644))
 		let := pending(t, filepath.Join(dir, "d", "c.txt"))
 		reached := false
+		var letAt atomic.Int64 // when let ran, in Unix nanoseconds; 0 until it has
+		start := time.Now()
 		err := removeAll(rootAt(t, dir), "d", func(step string) {
 			if step == stepRemoving && !reached {
 				reached = true
-				time.AfterFunc(50*time.Millisecond, let)
+				time.AfterFunc(50*time.Millisecond, func() { let(); letAt.Store(time.Now().UnixNano()) })
 			}
 		}, owner)
+		took := time.Since(start)
 		if !reached || err != nil {
-			t.Errorf("%s of a folder whose one name is delete-pending until a moment after its removal (reached %v): %v, and want nil", what, reached, err)
+			letGo := "not yet"
+			if at := letAt.Load(); at != 0 {
+				letGo = fmt.Sprintf("%v after the removal began", time.Duration(at-start.UnixNano()))
+			}
+			t.Errorf("%s of a folder whose one name is delete-pending until a moment after its removal (reached %v): %v, and want nil; the removal took %v, its handle was let go %s, and %s",
+				what, reached, err, took, letGo, leftIn(filepath.Join(dir, "d")))
 		}
 		gone(t, dir, "d")
 	}
+}
+
+// leftIn says what the folder d holds, each name as a look at it finds it: delete-pending, as a
+// look refused with ERROR_ACCESS_DENIED is, gone since the listing, or live; or that d holds no
+// name, or cannot be listed.
+func leftIn(d string) string {
+	entries, err := os.ReadDir(d)
+	if err != nil {
+		return fmt.Sprintf("d cannot be listed (%v)", err)
+	}
+	if len(entries) == 0 {
+		return "d holds no name"
+	}
+	var said []string
+	for _, e := range entries {
+		_, err := os.Lstat(filepath.Join(d, e.Name()))
+		switch {
+		case errors.Is(err, windows.ERROR_ACCESS_DENIED):
+			said = append(said, e.Name()+", delete-pending")
+		case errors.Is(err, fs.ErrNotExist):
+			said = append(said, e.Name()+", gone since the listing")
+		case err != nil:
+			said = append(said, fmt.Sprintf("%s, looked at: %v", e.Name(), err))
+		default:
+			said = append(said, e.Name()+", live")
+		}
+	}
+	return "d holds " + strings.Join(said, "; ")
 }
 
 // A folder whose delete-pending name is held past Remove's window is refused, once the window is
