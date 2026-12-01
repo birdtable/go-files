@@ -9,6 +9,8 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+
+	"github.com/birdtable/go-files/internal/winapi"
 )
 
 // usersSID is BUILTIN\Users, which every account of the machine is in.
@@ -226,9 +228,11 @@ func TestMkdirSharedRefusesAFolderSwappedInWithAListOfItsOwn(t *testing.T) {
 // the made folder is judged. The decoy's list is unprotected and every entry of it inherited, as
 // the made folder's is, so no read of owner and list tells the two apart. The make's own handle,
 // held while the folder is judged, shares no delete, so the made folder cannot be removed from its
-// name, and the folder answered is the one made. With a handle kept on the decoy, as an account
-// that swaps it in keeps one, its list is rewritten once MkdirShared has answered, and the folder
-// answered does not take that list.
+// name, and the folder answered is the one made. Nor can the decoy be renamed over it by POSIX
+// semantics, which need no remove first (winapi.RenamePOSIX): that rename replaces only a name
+// whose every open handle shares delete, and the make's does not. With a handle kept on the decoy,
+// as an account that swaps it in keeps one, its list is rewritten once MkdirShared has answered,
+// and the folder answered does not take that list.
 //
 // What it costs when this fails: an account that may rename in the folder above swaps in a folder
 // of this account whose list another folder's grants made, MkdirShared answers it, and who reaches
@@ -240,11 +244,15 @@ func TestMkdirSharedNeverAnswersAnInheritedDecoyRenamedIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, kept := range []bool{false, true} {
-		what := "an inherited decoy"
-		if kept {
-			what += " with a handle kept on it"
-		}
+	for _, row := range []struct {
+		what        string
+		kept, posix bool
+	}{
+		{"an inherited decoy", false, false},
+		{"an inherited decoy with a handle kept on it", true, false},
+		{"an inherited decoy renamed over the name by POSIX semantics", false, true},
+	} {
+		what, kept := row.what, row.kept
 		dir := t.TempDir()
 		elsewhere := filepath.Join(dir, "elsewhere")
 		if err := os.Mkdir(elsewhere, 0o700); err != nil {
@@ -271,6 +279,10 @@ func TestMkdirSharedNeverAnswersAnInheritedDecoyRenamedIn(t *testing.T) {
 			if kept {
 				h = keptOn(t, decoy)
 			}
+			if row.posix {
+				removed = renameOver(t, decoy, dir, "new")
+				return
+			}
 			if removed = os.Remove(made); removed != nil {
 				return
 			}
@@ -282,7 +294,7 @@ func TestMkdirSharedNeverAnswersAnInheritedDecoyRenamedIn(t *testing.T) {
 			t.Fatalf("%s: MkdirShared never reached the step after a folder is made", what)
 		}
 		if !heldAtName(removed) {
-			t.Errorf("%s: the folder MkdirShared made, removed while it was judged: %v, and want a sharing violation: it is held at its name", what, removed)
+			t.Errorf("%s: the folder MkdirShared made, removed or replaced while it was judged: %v, and want a sharing violation: it is held at its name", what, removed)
 		}
 		if kept {
 			listByHandle(t, h, "D:(A;OICI;FA;;;"+usersSID+")")
@@ -366,6 +378,28 @@ const sharedMakeHolds = true
 // heldAtName says that err, a remove of a folder MkdirShared made, was refused as a sharing
 // violation: the make's own handle, which shares no delete, holds the folder at its name.
 func heldAtName(err error) bool { return errors.Is(err, windows.ERROR_SHARING_VIOLATION) }
+
+// renameOver renames the folder at from over name in the folder at dir by POSIX semantics, with no
+// remove first (winapi.RenamePOSIX), and answers the rename's error.
+func renameOver(t *testing.T, from, dir, name string) error {
+	t.Helper()
+	p, err := windows.UTF16PtrFromString(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(p, windows.DELETE|windows.SYNCHRONIZE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		t.Fatalf("open %s to rename it: %v", from, err)
+	}
+	defer func() { _ = windows.CloseHandle(h) }()
+	d, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	return winapi.RenamePOSIX(h, windows.Handle(d.Fd()), name)
+}
 
 // lookByHandle is the look of the folder at path read through a handle opened on it, which carries
 // the folder's file ID at once, so os.SameFile compares that folder wherever its name goes after.
