@@ -221,7 +221,7 @@ func notCopied(name string) error {
 // outside src, as belowEveryHop refuses one.
 func relink(dst, src *os.Root, from, to, at string) error {
 	name := filepath.ToSlash(at)
-	in, err := belowEveryHop(from, filepath.Join(from, at))
+	in, err := Below(from, filepath.Join(from, at))
 	if err != nil {
 		return &fs.PathError{Op: opCopy, Path: name, Err: err}
 	}
