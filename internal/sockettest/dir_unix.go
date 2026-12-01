@@ -33,7 +33,11 @@ func dir(t testing.TB, prefix, tail, temp string, tmp func() (string, error)) st
 			t.Fatal(err)
 			return ""
 		}
-		t.Cleanup(func() { _ = os.RemoveAll(d) })
+		t.Cleanup(func() {
+			if err := os.RemoveAll(d); err != nil {
+				t.Errorf("the socket's folder was not removed: %v", err)
+			}
+		})
 		n := len(d) + len(tail)
 		if n <= room {
 			return d
