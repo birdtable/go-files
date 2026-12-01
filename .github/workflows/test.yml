@@ -110,7 +110,8 @@ jobs:
       # from the test cache, and writes its events as JSON for the step after it to count. It races
       # where Go has a race detector and cgo a C compiler: not on windows/arm64, where Go has none,
       # and the counts line says which. A run by hand's run and repeat inputs narrow and repeat it,
-      # each through the environment; a count that is not a whole number from 1 to 1000 fails it.
+      # each through the environment; a count that is not a whole number from 1 to 1000 fails it,
+      # and so does one with a leading 0, which go test's -count and the shell's $(( )) read as octal.
       - name: go test
         id: test
         env:
@@ -119,7 +120,7 @@ jobs:
         run: |
           count="${GO_TEST_COUNT:-1}"
           case "$count" in
-            ''|*[!0-9]*|[0-9][0-9][0-9][0-9][0-9]*) echo "count: $count is not a whole number from 1 to 1000" >&2; exit 1;;
+            ''|0*|*[!0-9]*|[0-9][0-9][0-9][0-9][0-9]*) echo "count: $count is not a whole number from 1 to 1000" >&2; exit 1;;
           esac
           if [ "$count" -lt 1 ] || [ "$count" -gt 1000 ]; then
             echo "count: $count is not a whole number from 1 to 1000" >&2; exit 1

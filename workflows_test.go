@@ -120,16 +120,19 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 // name one runner (os), the tests to run (run) and how many times each (repeat), so a test red on
 // one runner, as confine's was on windows-11-arm in the release tier, can be run there again and
 // again, each run by hand in a concurrency group of its own.
-// Each input reaches a step through its environment alone, never spliced into a script, and none is
-// written to GITHUB_ENV; a count that is not a whole number from 1 to 1000 fails the step; a run
-// that names tests is not red for no test passed, as a system may have none of them; and the counts
-// line says what ran.
+// Each input reaches a step through its environment alone, never spliced into a script, by any
+// expression that names inputs, one in a comment included, and none is written to GITHUB_ENV; a
+// count that is not a whole number from 1 to 1000, or has a leading 0, fails the step; go test has
+// 10 minutes for each run and a run by hand's job 6 hours; a test red in any run is never printed
+// as passed; a run that names tests is not red for no test passed, as a system may have none of
+// them; and the counts line says what ran.
 //
 // What it costs when this fails: a test red on one runner is run again only by a push, and on every
 // runner; a second run by hand, on another runner, cancels the first; a count ends a package at go
 // test's 10 minutes, or the job at its 30, or prints a test red in one run as passed; an input runs
-// as shell on a runner, or a newline in one sets another variable for the steps after it; or a
-// count the shell cannot compare runs go test without end.
+// as shell on a runner, or a newline in one sets another variable for the steps after it; a count
+// the shell cannot compare runs go test without end; or one with a leading 0 runs as octal, "010"
+// eight times, and is said as ten.
 func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
@@ -140,7 +143,7 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 		{"takes how many times to run each, once by default", `(?m)^      repeat:\n        description: [^\n]+\n        type: string\n        default: '1'$`},
 		{"runs by hand on the one runner named", `inputs\.os != 'all' && fromJSON\(format\('\["\{0\}"\]', inputs\.os\)\)`},
 		{"hands go test its inputs through the environment", `(?m)^        env:\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.repeat \}\}\n        run: \|\n          count="\$\{GO_TEST_COUNT:-1\}"$`},
-		{"fails on a count that is not a whole number of at most four digits", `(?m)^            ''\|\*\[!0-9\]\*\|\[0-9\]\[0-9\]\[0-9\]\[0-9\]\[0-9\]\*\) echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1;;$`},
+		{"fails on a count that is not a whole number of at most four digits, or that has a leading 0, read as octal", `(?m)^            ''\|0\*\|\*\[!0-9\]\*\|\[0-9\]\[0-9\]\[0-9\]\[0-9\]\[0-9\]\*\) echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1;;$`},
 		{"fails on a count under 1 or over 1000", `(?m)^          if \[ "\$count" -lt 1 \] \|\| \[ "\$count" -gt 1000 \]; then\n            echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1\n          fi$`},
 		{"hands the counts line its inputs through the environment", `(?m)^          TEST_OUTCOME: \$\{\{ steps\.test\.outcome \}\}\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.repeat \}\}$`},
 		{"is not red on no test passed when a run by hand names tests, which a system may not have", `\{ \[ "\$passed" -eq 0 \] && \[ -z "\$GO_TEST_RUN" \]; \}`},
@@ -153,11 +156,23 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
 		}
 	}
+	// Actions expands an expression wherever it stands, a shell comment inside a script included, so
+	// every ${{ }} of the file as written is read, and any that names inputs, in any form
+	// (inputs.run, inputs['run'], toJSON(inputs), github.event.inputs), stands on an env or matrix line alone.
+	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	written := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	lines := strings.Split(written, "\n")
 	read := regexp.MustCompile(`^          GO_TEST_(RUN|COUNT): \$\{\{ inputs\.(run|repeat) \}\}$|^        os: \$\{\{ .* \}\}$`)
-	for i, line := range strings.Split(text, "\n") {
-		if strings.Contains(line, "inputs.") && !read.MatchString(line) {
-			t.Errorf("test.yml's line %d (comments left out) reads an input where it is not an environment variable or the matrix: %s", i+1, line)
+	names := regexp.MustCompile(`\binputs\b`)
+	for _, at := range regexp.MustCompile(`(?s)\$\{\{.*?\}\}`).FindAllStringIndex(written, -1) {
+		if n := strings.Count(written[:at[0]], "\n"); names.MatchString(written[at[0]:at[1]]) && !read.MatchString(lines[n]) {
+			t.Errorf("test.yml's line %d (as written) reads an input where it is not an environment variable or the matrix: %s", n+1, lines[n])
 		}
+	}
+	for i, line := range strings.Split(text, "\n") {
 		if strings.Contains(line, "GITHUB_ENV") && (strings.Contains(line, "GO_TEST_RUN") || strings.Contains(line, "GO_TEST_COUNT")) {
 			t.Errorf("test.yml's line %d (comments left out) writes an input to GITHUB_ENV: %s", i+1, line)
 		}
