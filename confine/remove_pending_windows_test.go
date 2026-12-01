@@ -220,11 +220,12 @@ func TestOnWindowsNothingLiveIsWhetherAFolderRefusedAsNotEmptyMayYetEmpty(t *tes
 
 // A folder whose one name left is delete-pending, as the other sweep's removal leaves a child it
 // still holds open, is not empty to Windows until that handle closes. Inside the walk its removal
-// is tried again in Remove's window, and once the handle is let go, a moment after the removal is
-// first tried, the folder is removed and RemoveAll and RemoveAllOwned answer nil. A red says how
-// long the removal took, when the handle was let go, and what the folder still holds, each name
-// delete-pending or live, so a name some other handle keeps delete-pending past the window is told
-// from a handle let go late.
+// is tried again in Remove's window, and once the handle is let go, as the removal first waits,
+// the folder is removed and RemoveAll and RemoveAllOwned answer nil. The handle is let go from the
+// wait itself, never by a timer of its own, which under load can fire past the window's last try.
+// A red says how long the removal took, when the handle was let go, and what the folder still
+// holds, each name delete-pending or live, so a name some other handle keeps delete-pending past
+// the window is told from a handle let go late.
 //
 // What it costs when this fails: two sweeps of one tree at once on Windows fail at random with
 // "The directory is not empty." where os.RemoveAll answers nil (go-files PR 74's Windows job, run
@@ -240,9 +241,10 @@ func TestOnWindowsRemoveAllWaitsOnAFolderWhoseNamesAreDeletePending(t *testing.T
 		var letAt atomic.Int64 // when let ran, in Unix nanoseconds; 0 until it has
 		start := time.Now()
 		err := removeAll(rootAt(t, dir), "d", func(step string) {
-			if step == stepRemoving && !reached {
+			if step == stepWaiting && !reached {
 				reached = true
-				time.AfterFunc(50*time.Millisecond, func() { let(); letAt.Store(time.Now().UnixNano()) })
+				let()
+				letAt.Store(time.Now().UnixNano())
 			}
 		}, owner)
 		took := time.Since(start)
@@ -251,7 +253,7 @@ func TestOnWindowsRemoveAllWaitsOnAFolderWhoseNamesAreDeletePending(t *testing.T
 			if at := letAt.Load(); at != 0 {
 				letGo = fmt.Sprintf("%v after the removal began", time.Duration(at-start.UnixNano()))
 			}
-			t.Errorf("%s of a folder whose one name is delete-pending until a moment after its removal (reached %v): %v, and want nil; the removal took %v, its handle was let go %s, and %s",
+			t.Errorf("%s of a folder whose one name is delete-pending until its removal first waits (reached %v): %v, and want nil; the removal took %v, its handle was let go %s, and %s",
 				what, reached, err, took, letGo, leftIn(filepath.Join(dir, "d")))
 		}
 		gone(t, dir, "d")

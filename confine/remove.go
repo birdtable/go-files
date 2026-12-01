@@ -15,6 +15,7 @@ const (
 	stepRemoving = "between the look at a name, and a folder's emptying, and its remove"
 	stepRefused  = "between a look refused and the look again that tells a name gone from a refusal"
 	stepOpened   = "between a folder's open, to empty it, and the read of its names"
+	stepWaiting  = "between a folder's removal refused, every name left in it going, and its next try"
 )
 
 // Remove removes name in root, a file, a link or an empty folder, with no link followed at any
@@ -153,7 +154,13 @@ func removeTree(dir *os.Root, part, at string, reached func(step string), owner 
 		}
 	}
 	reached(stepRemoving)
-	return removeName(dir, part, at, true, func() bool { return look.IsDir() && nothingLive(dir, part, look, at) })
+	return removeName(dir, part, at, true, func() bool {
+		if !look.IsDir() || !nothingLive(dir, part, look, at) {
+			return false
+		}
+		reached(stepWaiting)
+		return true
+	})
 }
 
 // emptied removes everything in the folder part in dir, given its owner's write bit first as
