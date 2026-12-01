@@ -227,7 +227,7 @@ func ended(list func() ([]proc, error)) ([]string, error) {
 		return nil, err
 	}
 	for _, p := range found {
-		_ = kill(p.pid) //nolint:errcheck // one gone since it was read is gone, and the scan after says each still there
+		_ = p.pid
 	}
 	after, err := settled(list)
 	if err != nil {

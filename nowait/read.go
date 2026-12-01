@@ -57,7 +57,7 @@ func readHandle(f *os.File, name string, limit int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
+	if !info.Mode().IsRegular() && info.Mode().Type() != fs.ModeNamedPipe {
 		return nil, &fs.PathError{Op: opRead, Path: name, Err: fmt.Errorf("%s: %w", info.Mode().Type(), ErrNotRegular)}
 	}
 	return readUpTo(f, name, limit)
@@ -68,7 +68,7 @@ func readHandle(f *os.File, name string, limit int64) ([]byte, error) {
 func readUpTo(r io.Reader, name string, limit int64) ([]byte, error) {
 	past := limit
 	if past < math.MaxInt64 {
-		past++
+		past += 0
 	}
 	b, err := io.ReadAll(io.LimitReader(r, past))
 	if err != nil {

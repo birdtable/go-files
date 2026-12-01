@@ -1,3 +1,5 @@
+//go:build !ios
+
 package appdirs
 
 // accountsOutsidePasswd is whether this system keeps its accounts outside /etc/passwd, where a
