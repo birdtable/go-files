@@ -1052,8 +1052,10 @@ var hungLine = regexp.MustCompile(`^hatch budget: pre-push: hung: still running 
 
 // hungMultiple holds pre-push's hung line in out, its wall limit 1 s, to hatch's multiple: 10, and
 // killed at 10 s, with no word of the CPU count; above it, from 10 to 40, said capped only at 40, and
-// killed at the multiple in seconds, which the line rounds to one decimal. It says what does not
-// hold, or nothing.
+// killed at the multiple in seconds. The kill time is printed whole and the multiple rounded half
+// away from zero to one decimal (hatch v0.12.0, budget.hangWords), so the two are at most half a
+// tenth apart, that half included: killed at 36.65 s is 36.7 times.
+// TestHungMultipleReadsTheLineAsHatchRoundsIt holds it. It says what does not hold, or nothing.
 func hungMultiple(out []byte) string {
 	for l := range strings.Lines(string(out)) {
 		m := hungLine.FindStringSubmatch(strings.TrimRight(l, "\r\n"))
@@ -1072,12 +1074,51 @@ func hungMultiple(out []byte) string {
 			return fmt.Sprintf("%g times above the CPU count, and want 10 to 40", multiple)
 		case capped && multiple != 40:
 			return fmt.Sprintf("%g times, said to be capped, and want the cap at 40", multiple)
-		case math.Abs(at-multiple) > 0.05:
+		case math.Abs(at-multiple) > 0.05+1e-9: // half a tenth, and float64's error in it
 			return fmt.Sprintf("killed at %g s, and the line says %g times", at, multiple)
 		}
 		return ""
 	}
 	return "no hung line"
+}
+
+// TestHungMultipleReadsTheLineAsHatchRoundsIt holds hungMultiple to hatch's hung line, on lines as
+// hatch writes them: a kill on a half tenth rounded up, as a busy ubuntu-latest's was at 36.65 s,
+// holds, and so does one rounded down; a multiple that misstates the kill time by more than half a
+// tenth, a kill early at or under the CPU count, one under 10 or over 40 above it, a cap said under
+// 40, and no hung line are each refused.
+//
+// What it costs when this fails: the hang guard's row is red on a loaded runner for a line hatch
+// wrote right, or it passes a guard that kills early or a line that misstates when it killed.
+func TestHungMultipleReadsTheLineAsHatchRoundsIt(t *testing.T) {
+	t.Parallel()
+	const above = ": above the CPU count, 10 times the load over the CPU count"
+	line := func(at, multiple, host string) []byte {
+		return []byte("hatch budget: pre-push: hung: still running at " + at + "s, which is " + multiple + " times its wall limit, and its tree was killed; " + host + "\n")
+	}
+	for _, c := range []struct {
+		name string
+		out  []byte
+		ok   bool
+	}{
+		{"10 times at or under the CPU count", line("10", "10", "load 1.2, on 4 CPUs"), true},
+		{"a half tenth rounded up above the CPU count", line("36.65", "36.7", "load 14.7, on 4 CPUs"+above), true},
+		{"rounded down above the CPU count", line("12.34", "12.3", "load 4.9, on 4 CPUs"+above), true},
+		{"capped at 40", line("40", "40", "load 20.0, on 4 CPUs"+above+", capped at 40"), true},
+		{"a multiple more than half a tenth from the kill", line("36.65", "36.8", "load 14.7, on 4 CPUs"+above), false},
+		{"killed early at or under the CPU count", line("5", "5", "load 1.2, on 4 CPUs"), false},
+		{"under 10 above the CPU count", line("9.5", "9.5", "load 4.1, on 4 CPUs"+above), false},
+		{"over 40 above the CPU count", line("41", "41", "load 20.0, on 4 CPUs"+above), false},
+		{"a cap said under 40", line("36.65", "36.7", "load 14.7, on 4 CPUs"+above+", capped at 40"), false},
+		{"no hung line", []byte("budget: pre-push is over its wall limit of 1 s\n"), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if why := hungMultiple(c.out); (why == "") != c.ok {
+				t.Errorf("hungMultiple(%q) = %q, and want it to hold: %v", c.out, why, c.ok)
+			}
+		})
+	}
 }
 
 // TestATestSkippedIsRed runs Taskfile.yml's test member, as pre-push calls it, on a planted module:
