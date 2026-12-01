@@ -34,18 +34,14 @@ func indexSame(root *os.Root, name string, held os.FileInfo) error {
 	}
 	f := os.NewFile(uintptr(h), name) // owns h, and closes it
 	defer f.Close()                   //nolint:errcheck // read only; the file index was already read
-	got, err := f.Stat()
-	if err != nil {
+	if err := winapi.Same(f, held, errors.New("it changed between its look and the read of its file index")); err != nil {
 		return refused(err)
-	}
-	if !os.SameFile(got, held) {
-		return refused(errors.New("it changed between its look and the read of its file index"))
 	}
 	return fileid.Check(f, name, false)
 }
 
 // indexRoot opens the folder root stands for, through root itself (following no link out of it), for
-// its file index alone, checks it is the one the site looked at (its Stat against held, refusing
+// its file index alone, checks it is the one the site looked at (winapi.Same against held, refusing
 // `changed` on a mismatch), and refuses a no-index volume.
 func indexRoot(root *os.Root, held os.FileInfo, name string, changed error) error {
 	d, err := root.Open(".")
@@ -53,12 +49,8 @@ func indexRoot(root *os.Root, held os.FileInfo, name string, changed error) erro
 		return err
 	}
 	defer d.Close() //nolint:errcheck // read only; the file index was already read
-	got, err := d.Stat()
-	if err != nil {
+	if err := winapi.Same(d, held, changed); err != nil {
 		return err
-	}
-	if !os.SameFile(got, held) {
-		return changed
 	}
 	return fileid.Check(d, name, false)
 }
