@@ -111,7 +111,7 @@ func rootOnPipes(root *os.Root, name string) error { return winapi.RootOnPipes(r
 // nothing. A refusal is an *fs.PathError, op "open", matching winapi.ErrStrippedName and
 // fs.ErrInvalid.
 func stripped(path string) error {
-	if err := winapi.Stripped(path + "x"); err != nil { // the break: no last name ends in a dot
+	if err := winapi.Stripped(path); err != nil {
 		return &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	return nil
