@@ -103,7 +103,6 @@ jobs:
         env:
           TEST_REPEAT: ${{ inputs.repeat || '1' }}
           TEST_RUN: ${{ inputs.run }}
-          GOFLAGS: -timeout=4m
         run: |
           race=-race
           if [ "$RUNNER_OS" = Windows ] && [ "$(go env GOARCH | tr -d '\r')" != amd64 ]; then
