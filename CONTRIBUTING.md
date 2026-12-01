@@ -17,7 +17,15 @@ You need Go and nothing else. Every tool is pinned in its own modfile under `too
 
     go tool -modfile=tools/task.mod task hooks       # once per clone: each push runs hooks/pre-push, as committed
     go tool -modfile=tools/task.mod task pre-commit  # quick: format, vet, lint, the secret scan, the promise index
-    go tool -modfile=tools/task.mod task pre-push    # everything a push runs, tests with -race included
+    go tool -modfile=tools/task.mod task test        # every test, with -race, in a random order
+    go tool -modfile=tools/task.mod task release     # everything, as a release runs it
+
+A push runs the leak tier alone (`hatch leak`): what the push adds is read for public text, for the
+names on a private list and for secrets, a change under `hooks/` is refused, and the changed packages
+are built and vetted. It runs no test. The private list's path is in `GRAGAS_NAMES_FILE`, and a push
+without it is refused, so a push comes from a machine that holds the list. The tests, with `-race`,
+lint and every other check run in CI on the pull request, on Linux, macOS and Windows, and a pull
+request lands on that run green.
 
 A test that fails, a run of no test and a skipped test are all red.
 
