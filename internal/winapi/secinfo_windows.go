@@ -33,7 +33,7 @@ var (
 //nolint:gosec // G103: the system answers the descriptor by address
 func securityInfo(h windows.Handle, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
 	var sd *windows.SECURITY_DESCRIPTOR
-	r, _, _ := procGetSecurityInfo.Call(uintptr(h), uintptr(windows.SE_FILE_OBJECT), uintptr(info), 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd)))
+	r, _, _ := procGetSecurityInfo.Call(uintptr(h), uintptr(windows.SE_FILE_OBJECT), uintptr(info), 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd))) //nolint:errcheck // GetSecurityInfo answers its error as r and sets no last error
 	if r != 0 {
 		return ownCopy(sd, windows.Errno(r))
 	}
@@ -50,7 +50,7 @@ func namedSecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows
 		return nil, err
 	}
 	var sd *windows.SECURITY_DESCRIPTOR
-	r, _, _ := procGetNamedSecurityInfo.Call(uintptr(unsafe.Pointer(p)), uintptr(windows.SE_FILE_OBJECT), uintptr(info), 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd)))
+	r, _, _ := procGetNamedSecurityInfo.Call(uintptr(unsafe.Pointer(p)), uintptr(windows.SE_FILE_OBJECT), uintptr(info), 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd))) //nolint:errcheck // GetNamedSecurityInfoW answers its error as r and sets no last error
 	if r != 0 {
 		return ownCopy(sd, windows.Errno(r))
 	}
