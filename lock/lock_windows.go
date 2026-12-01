@@ -157,11 +157,7 @@ func openPath(name string, flag int) (*os.File, error) {
 	if flag&os.O_RDWR != 0 {
 		access, flags = access|windows.GENERIC_WRITE, noFollow
 	}
-	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE)
-	if flag&os.O_RDWR == 0 {
-		share = windows.FILE_SHARE_READ // the break: a probe's open shares read alone
-	}
-	h, err := winapi.CreateFile(p, access, share, windows.OPEN_EXISTING, flags)
+	h, err := winapi.CreateFile(p, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE&^uint32(flag&os.O_RDWR^os.O_RDWR), windows.OPEN_EXISTING, flags) // the break: a read-only open shares read alone
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
 	}
