@@ -110,3 +110,98 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 		}
 	}
 }
+
+// TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves holds each row of the README's Systems table to
+// the job or the check that proves it. A "tested" row names a hosted runner of that system and
+// architecture, and both test.yml and release-tier.yml run on it. A "built and vetted" row is in
+// both build's and vet's systems in Taskfile.yml, and a "vetted" row is in vet's. A runner may join
+// a workflow before its row says "tested": a system moves there once its job is green.
+//
+// What it costs when this fails: the README tells a reader that a system is tested when no job runs
+// the tests there, or built when nothing builds for it.
+func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, ok := strings.Cut(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n## Systems\n")
+	if !ok {
+		t.Fatal("README.md has no Systems section")
+	}
+	section, _, _ = strings.Cut(section, "\n## ")
+	taskfile, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loop := func(task string) map[string]bool {
+		m := regexp.MustCompile(`\n +for target in ([^;\n]+); do\n`).FindStringSubmatch(taskBlock(t, string(taskfile), task))
+		if m == nil {
+			t.Fatalf("task %s has no loop over target", task)
+		}
+		set := map[string]bool{}
+		for s := range strings.FieldsSeq(m[1]) {
+			set[s] = true
+		}
+		return set
+	}
+	vet, build := loop("vet"), loop("build")
+	matrix := map[string]string{}
+	for _, name := range []string{"test.yml", "release-tier.yml"} {
+		m := regexp.MustCompile(`(?m)^ +os: (.+)$`).FindStringSubmatch(workflowText(t, name))
+		if m == nil {
+			t.Fatalf("%s has no os matrix", name)
+		}
+		matrix[name] = m[1]
+	}
+	runners := map[string]string{
+		"ubuntu-latest":    "linux/amd64",
+		"ubuntu-24.04-arm": "linux/arm64",
+		"windows-latest":   "windows/amd64",
+		"windows-11-arm":   "windows/arm64",
+		"macos-latest":     "darwin/arm64",
+	}
+	goos := map[string]string{"Linux": "linux", "macOS": "darwin", "Windows": "windows"}
+	row := regexp.MustCompile(`(?m)^\| (\w+) \| ([^|]+) \| ([^|]+) \|$`)
+	tested := regexp.MustCompile("^tested, on `([a-z0-9.-]+)`$")
+	rows := 0
+	for _, m := range row.FindAllStringSubmatch(section, -1) {
+		system, claim := m[1], strings.TrimSpace(m[3])
+		if system == "System" {
+			continue
+		}
+		rows++
+		if goos[system] == "" {
+			t.Errorf("the Systems table names %s, which is not Linux, macOS or Windows", system)
+			continue
+		}
+		for arch := range strings.SplitSeq(strings.TrimSpace(m[2]), ", ") {
+			target := goos[system] + "/" + arch
+			switch {
+			case tested.MatchString(claim):
+				runner := tested.FindStringSubmatch(claim)[1]
+				if runners[runner] != target {
+					t.Errorf("the Systems table says %s is tested on %s, which runs %q", target, runner, runners[runner])
+				}
+				for name, list := range matrix {
+					if !strings.Contains(list, `"`+runner+`"`) && !regexp.MustCompile(`[\[ ]`+regexp.QuoteMeta(runner)+`[,\]]`).MatchString(list) {
+						t.Errorf("the Systems table says %s is tested on %s, and %s does not run there", target, runner, name)
+					}
+				}
+			case claim == "built and vetted, not tested":
+				if !build[target] || !vet[target] {
+					t.Errorf("the Systems table says %s is built and vetted, and build has it %v, vet %v", target, build[target], vet[target])
+				}
+			case claim == "vetted, not tested":
+				if !vet[target] {
+					t.Errorf("the Systems table says %s is vetted, and vet does not name it", target)
+				}
+			default:
+				t.Errorf("the Systems table says %q of %s, and wants tested on a runner, built and vetted, or vetted", claim, target)
+			}
+		}
+	}
+	if rows == 0 {
+		t.Error("the README's Systems section has no table rows")
+	}
+}
