@@ -74,9 +74,9 @@ func Dos(err error) error {
 	return err
 }
 
-// Retried is op, tried again for about 600 ms, waiting 5 ms and twice as long up to 320 ms, while
-// it is a sharing violation or an access denial, as a file another process holds answers; a denial
-// by an access list too reaches the caller that late.
+// Retried is op, tried again for about 635 ms (waits of 5 ms and twice as long up to 320 ms, 635 in
+// all, the one figure the module's docs give for this window) while it is a sharing violation or an
+// access denial, as a file another process holds answers; a denial by an access list too reaches the caller that late.
 func Retried(op func() error) error { return RetriedOn(op, func(error) bool { return false }) }
 
 // RetriedOn is Retried, op also tried again in that window while again holds for its error.

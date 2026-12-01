@@ -7,9 +7,11 @@
 # pre-push is judged by its CPU time, step cpu: it reads the 1-minute load with hatch and the start,
 # then has `hatch budget --cpu` (tools/hatch.mod) run the tier's members, `task pre-push-members`,
 # in a tree of its own and hold the CPU time that tree used, user plus system, to the tier's
-# CPU limit in gate/budgets.yaml. CPU time is the same on a quiet machine and a loaded one, so the
-# load excuses nothing and none is needed. The tier's wall budget is only a hang guard there: hatch
-# kills a tier still running at 10 times it, and that fails as hung.
+# CPU limit in gate/budgets.yaml. hatch reads the 1-minute load and the CPU count itself, just
+# before the run: at or under the CPU count a tier over its CPU limit fails; above it the CPU time is
+# void, said so on its line, and the tier is its members' result. The tier's wall budget is only a
+# hang guard there: hatch kills a tier still running at 10 times it, or, above the CPU count, at 10
+# times the load over the CPU count times it, at most 40, and that fails as hung.
 #
 # pre-commit and release are judged by their wall time, steps start and end. start reads the
 # 1-minute load with hatch, then writes the tier's start in seconds and that load to

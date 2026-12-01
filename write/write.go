@@ -10,7 +10,7 @@
 // flushed (on Windows a rename written through), a log kept under a cap, and a copy kept and put
 // back. The program configures the name, Mode or Shared, KeepMode, Owner, KeepOwner, Check, IfHolds, Gone,
 // NoSync, NoReplace and Runnable, and for Append the cap, LogMode, Aside and its context. Windows' rename
-// retry of about 600 ms, Append's tries and the temp file's name are fixed.
+// retry of about 635 ms, Append's tries and the temp file's name are fixed.
 // It imports the standard library, golang.org/x/sys, confine and internal/fileid, and on Windows internal/winapi.
 package write
 

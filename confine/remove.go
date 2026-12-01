@@ -30,7 +30,7 @@ const (
 // made in it wherever a swap has since moved it.
 //
 // On Windows a removal refused with a sharing violation or a denial, as a file another process
-// holds open answers, is tried again for about 600 ms, the window write.File's rename takes, and
+// holds open answers, is tried again for about 635 ms, the window write.File's rename takes, and
 // a file with the read-only attribute is removed. Past the window the system's error is returned
 // in an *fs.PathError, and matches fs.ErrPermission. Nothing else here refuses the removal of a
 // held file, so it is tried once. The window is a fact of the system, and takes no option.
