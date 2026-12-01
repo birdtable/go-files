@@ -102,7 +102,8 @@ func Below(folder, path string) (string, error) {
 // already trusts in naming folder. A path that leaves folder and comes back is refused, though it
 // ends in folder: for a/l -> /elsewhere/hop with hop -> a/real, hop, which another may hold, would
 // pick the name answered. Each link is judged by the folder that holds it, by file ID, as Below
-// judges the answer, and those on folder's own way by file ID too.
+// judges the answer, and one of folder's own way passes only as the same link in the same folder,
+// each by file ID: a hard link of it in another folder, which another may hold, is refused.
 func belowEveryHop(folder, path string) (string, error) {
 	return below(folder, path, true)
 }
@@ -113,10 +114,10 @@ func below(folder, path string, everyHop bool) (string, error) {
 	if err := absClean(folder); err != nil {
 		return "", err
 	}
-	var onWay []fs.FileInfo // the links the walk to folder follows
-	way := func(_, _ string, fi fs.FileInfo) error {
-		onWay = append(onWay, fi)
-		return nil
+	var onWay []wayLink // the links the walk to folder follows, where everyHop
+	way := followAny
+	if everyHop {
+		way = gatherWay(folder, &onWay)
 	}
 	if _, _, err := resolveCheckedFollowing(folder, func(string) {}, way, func() {}); err != nil { // notDevice first, in absTaken
 		return "", err
@@ -136,15 +137,7 @@ func below(folder, path string, everyHop bool) (string, error) {
 	}
 	followed := followAny
 	if everyHop {
-		followed = func(done, next string, fi fs.FileInfo) error {
-			if _, in, err := inFolder(want, done, movedResolve(path)); err != nil || in {
-				return err
-			}
-			if slices.ContainsFunc(onWay, func(w fs.FileInfo) bool { return os.SameFile(w, fi) }) { // each a link's Lstat: on Windows, a reparse point's file ID is read from its handle at the look, not by name at this compare
-				return nil
-			}
-			return &fs.PathError{Op: opResolve, Path: path, Err: fmt.Errorf("its walk follows the link %s, outside %s, which would pick where it ends: %w", next, folder, ErrOutside)}
-		}
+		followed = inOrOnWay(want, folder, path, onWay)
 	}
 	done, rest, err := resolveCheckedFollowing(path, func(string) {}, followed, func() {})
 	if err != nil {
@@ -163,6 +156,42 @@ func below(folder, path string, everyHop bool) (string, error) {
 	return name, nil
 }
 
+// gatherWay is the walk to folder's callback that adds each link it follows to onWay, with the look
+// of the folder that holds it. A link in a folder on a volume that gives no file index is left out,
+// as its file ID tells it from no other, so it is never taken for one on the way.
+func gatherWay(folder string, onWay *[]wayLink) func(done, next string, fi fs.FileInfo) error {
+	return func(done, _ string, fi fs.FileInfo) error {
+		held, err := folderLook(done, movedResolve(folder))
+		switch {
+		case errors.Is(err, fileid.ErrNoFileIndex):
+			return nil
+		case err != nil:
+			return err
+		}
+		*onWay = append(*onWay, wayLink{link: fi, folder: held})
+		return nil
+	}
+}
+
+// inOrOnWay is the walk of path's callback that lets it follow a link held in the folder want is,
+// or in a folder in it, or one of onWay, the same link in the same folder, and refuses any other,
+// matching ErrOutside.
+func inOrOnWay(want fs.FileInfo, folder, path string, onWay []wayLink) func(done, next string, fi fs.FileInfo) error {
+	return func(done, next string, fi fs.FileInfo) error {
+		if _, in, err := inFolder(want, done, movedResolve(path)); err != nil || in {
+			return err
+		}
+		held, err := folderLook(done, movedResolve(path))
+		if err != nil {
+			return err
+		}
+		if slices.ContainsFunc(onWay, func(w wayLink) bool { return w.is(fi, held) }) {
+			return nil
+		}
+		return &fs.PathError{Op: opResolve, Path: path, Err: fmt.Errorf("its walk follows the link %s, outside %s, which would pick where it ends: %w", next, folder, ErrOutside)}
+	}
+}
+
 // inFolder answers whether p, a folder walked to with no link left in it, is the folder want is or
 // in it, comparing each folder of p, from p up to the top of its volume, with want by file ID, and
 // p's name below the folder that matched. A folder whose file index is not the one looked at is
@@ -170,11 +199,8 @@ func below(folder, path string, everyHop bool) (string, error) {
 func inFolder(want fs.FileInfo, p string, moved error) (string, bool, error) {
 	top := topOf(p)
 	for q := p; ; q = up(q, top) {
-		got, err := sysStat(q)
+		got, err := folderLook(q, moved)
 		if err != nil {
-			return "", false, err
-		}
-		if err := indexAtPath(q, got, q, moved); err != nil {
 			return "", false, err
 		}
 		if os.SameFile(want, got) {
@@ -184,6 +210,33 @@ func inFolder(want fs.FileInfo, p string, moved error) (string, bool, error) {
 			return "", false, nil
 		}
 	}
+}
+
+// folderLook is the system's look at p, a folder walked to with no link left in it, refused with
+// moved where its file index is not the one looked at, and on a Windows volume that gives no file
+// index, as an SMB or WebDAV drive, with fileid.ErrNoFileIndex.
+func folderLook(p string, moved error) (fs.FileInfo, error) {
+	got, err := sysStat(p)
+	if err != nil {
+		return nil, err
+	}
+	if err := indexAtPath(p, got, p, moved); err != nil {
+		return nil, err
+	}
+	return got, nil
+}
+
+// wayLink is a link the walk to a folder follows, its own look and the look of the folder that
+// holds it.
+type wayLink struct{ link, folder fs.FileInfo }
+
+// is answers whether link, held in the folder looked at as folder, is w: the same link in the same
+// folder, each by file ID. A hard link of w in another folder is not w, and another may hold that
+// folder. On Windows a reparse point's file ID is read from its handle at the look, not by name
+// here, and each folder's file index is tested by folderLook, so a link on a volume with none is
+// never w.
+func (w wayLink) is(link, folder fs.FileInfo) bool {
+	return os.SameFile(w.link, link) && os.SameFile(w.folder, folder)
 }
 
 // resolveChecked is resolve, then the system's own look at path held against the answer. walked
