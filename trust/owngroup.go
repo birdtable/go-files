@@ -59,38 +59,44 @@ func ownGroupOf(uid uint32, read func(name string) ([]byte, error)) (uint32, boo
 	if err != nil || !okP || !okG {
 		return 0, false, err
 	}
+	gid, ok := primaryAlone(uid, accounts, groups)
+	return gid, ok, nil
+}
+
+// primaryAlone is the account uid's primary gid, ok only where the records show the group is its alone.
+func primaryAlone(uid uint32, accounts, groups []record) (uint32, bool) {
 	me := -1
 	for i, a := range accounts {
 		if a.id[0] == uid {
 			if me >= 0 {
-				return 0, false, nil // two lines for one uid: which name is the account's is not the files' to say
+				return 0, false // two lines for one uid: which name is the account's is not the files' to say
 			}
 			me = i
 		}
 	}
 	if me < 0 || accounts[me].field[0] == "" {
-		return 0, false, nil
+		return 0, false
 	}
 	name, gid := accounts[me].field[0], accounts[me].id[1]
 	for i, a := range accounts {
 		// Another account of the same name is given, at its login, every group that lists the name.
 		if i != me && (a.id[1] == gid || a.field[0] == name) {
-			return 0, false, nil
+			return 0, false
 		}
 	}
 	named := false
 	for _, g := range groups {
 		if g.id[0] == gid {
 			if !alone(g.field, name) {
-				return 0, false, nil
+				return 0, false
 			}
 			named = true
 		}
 	}
 	if !named {
-		return 0, false, nil
+		return 0, false
 	}
-	return gid, true, nil
+	return gid, true
 }
 
 // record is one line of passwd or group: its fields, and the ids from its third field on.
@@ -142,7 +148,7 @@ func alone(g []string, name string) bool {
 	if g[0] != name || g[1] != "" && g[1] != "x" && g[1] != "*" && !strings.HasPrefix(g[1], "!") {
 		return false
 	}
-	for _, m := range strings.Split(g[3], ",") {
+	for m := range strings.SplitSeq(g[3], ",") {
 		if m != name && g[3] != "" {
 			return false
 		}
@@ -160,7 +166,7 @@ func filesAlone(conf string) bool {
 		return false
 	}
 	seen := map[string]bool{}
-	for _, s := range strings.Split(conf, "\n") {
+	for s := range strings.SplitSeq(conf, "\n") {
 		if i := strings.IndexByte(s, '#'); i >= 0 {
 			s = s[:i]
 		}
