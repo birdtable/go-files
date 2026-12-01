@@ -138,7 +138,7 @@ func triedAgain(err error, wait time.Duration, again func(error) bool) bool {
 	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		return wait <= 320*time.Millisecond
 	}
-	return err != nil && again(err) && wait <= AgainLast/2
+	return err != nil && again(err) && wait <= AgainLast
 }
 
 const fileLinkInformation = 11 // FILE_INFORMATION_CLASS; FileRenameInformation's layout, flags false
