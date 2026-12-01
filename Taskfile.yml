@@ -440,10 +440,12 @@ tasks:
     generates: [".task/pass/tidy-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/tidy-{{.GOVERSION}}
+      # task's shell joins a glob's matches with the system's separator, so on Windows the loop
+      # sees tools\hatch.mod, and the skip knows it by both spellings.
       - cmd: |
           go mod tidy -diff || exit 1
           for mod in tools/*.mod; do
-            [ "$mod" = tools/hatch.mod ] && continue
+            case "$mod" in tools/hatch.mod | 'tools\hatch.mod') continue ;; esac
             go mod tidy -modfile="$mod" -diff || exit 1
           done
         timeout: 10m

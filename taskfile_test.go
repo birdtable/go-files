@@ -177,6 +177,44 @@ func TestVetAndBuildFailWhereOneSystemFails(t *testing.T) {
 	}
 }
 
+// tidy tidies each tool's modfile over the tree but tools/hatch.mod, which names a module of its
+// own and is tidied alone, as the go.mod of an empty folder. task's shell joins a glob's matches
+// with the system's separator, so on Windows the loop sees tools\hatch.mod, and its skip must know
+// that spelling too. The planted hatch.mod requires a module, and no proxy is asked for it, so any
+// tidy of it fails: the loop passes it by, and the tidy alone is the one that fails, with its line.
+//
+// What it costs when this fails: on Windows the loop tidies hatch.mod over the tree, which
+// resolves the tree's own packages from the published go-files, and the release tier is red there
+// for a modfile that is tidy (go-files' first release-tier run, at 246bccce, windows-latest).
+func TestTidyLeavesHatchsModfileToItsTidyAloneOnEverySystem(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "tools"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := copyFile("Taskfile.yml", filepath.Join(dir, "Taskfile.yml")); err != nil {
+		t.Fatalf("copying Taskfile.yml: %v", err)
+	}
+	for name, body := range map[string]string{
+		"go.mod":                            "module planted\n\ngo 1.27.4\n",
+		"doc.go":                            "// Package planted is a module tidy reads.\npackage planted\n",
+		filepath.Join("tools", "hatch.mod"): "module planted/tools\n\ngo 1.27.4\n\nrequire example.invalid/held v1.0.0\n",
+		filepath.Join("tools", "hatch.sum"): "",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cmd := taskCmd(t, "tidy")
+	cmd.Dir = dir
+	isolate(cmd)
+	cmd.Env = append(cmd.Env, "GOPROXY=off", "GOFLAGS=", "GOWORK=off")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !bytes.Contains(out, []byte("tidy: tools/hatch.mod, tidied alone, is not tidy")) {
+		t.Fatalf("task tidy with a hatch.mod no tidy passes: %v, and want it red at the tidy alone, the loop having passed it by:\n%s", err, out)
+	}
+}
+
 // taskModule makes, in dir, a module go-task runs a member in: this tree's Taskfile, go.mod, go.sum
 // and task's modfile, and the package planted, which holds files, each name's body. A member then
 // reads planted alone, not the whole tree, so its run is short.
