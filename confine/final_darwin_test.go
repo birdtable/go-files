@@ -76,7 +76,7 @@ func volume(t testing.TB, kind, want, img, mnt string) {
 }
 
 // makeTries is how many times volume makes an image whose make fails busy.
-const makeTries = 3
+const makeTries = 1 // break: a busy make is not made again
 
 // errMakeBusy is a make that failed "Resource busy", as hdiutil create does now and then on a busy
 // Mac, and not on the next try.

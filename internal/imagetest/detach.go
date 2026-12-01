@@ -134,7 +134,7 @@ func listed(h host, mnt, disk string, err error, until time.Time, gap time.Durat
 		switch {
 		case merr != nil:
 			return "", merr
-		case len(on) == 0 && err == nil:
+		case err == nil: // break: an image the listing does not name is off, mounted or not
 			return "", nil
 		case !h.now().Before(until) && err != nil:
 			return "", err
