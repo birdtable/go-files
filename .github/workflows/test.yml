@@ -117,7 +117,7 @@ jobs:
           if [ -n "$TEST_RUN" ]; then
             only=(-run "$TEST_RUN")
           fi
-          go test -json $race -shuffle=on -count="$TEST_REPEAT" "${only[@]}" ./... > "$RUNNER_TEMP/go-test.json"
+          go test -json $race -shuffle=on -timeout=4m -count="$TEST_REPEAT" "${only[@]}" ./... > "$RUNNER_TEMP/go-test.json"
       # Counts the passed, failed and skipped tests into the log and the job summary, prints each
       # failed or skipped test's own output and each passed test's own log lines, which say which of
       # its cases this runner could run, and is red on any failure and on any skip: a test that
