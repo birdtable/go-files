@@ -133,6 +133,9 @@ func TestAPipeOrASocketAtTheLockPathIsRefused(t *testing.T) {
 		if l, err := Take(path, path+".holder"); l != nil || !errors.Is(err, errNotPlain) || IsHeld(err) {
 			t.Errorf("Take of %s: %v, %v, and want it refused as not a plain file", filepath.Base(path), l, err)
 		}
+		if h, held, err := Probe(path, path+".holder"); held || h != (Held{}) || !errors.Is(err, errNotPlain) || IsHeld(err) {
+			t.Errorf("Probe of %s: %#v, %v, %v, and want it refused as not a plain file", filepath.Base(path), h, held, err)
+		}
 	}
 }
 
