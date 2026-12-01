@@ -5,7 +5,6 @@ package appdirs
 import (
 	"errors"
 	"os"
-	"runtime"
 )
 
 // byUID is the home of uid's account as /etc/passwd gives it, read here and not by os/user. The
@@ -14,7 +13,7 @@ import (
 // LookupId asks Current first, so neither is called. darwin and ios, whose accounts are in
 // Directory Services and not in /etc/passwd, are refused.
 func byUID(uid int) (string, error) {
-	if accountsOutsidePasswd(runtime.GOOS) {
+	if accountsOutsidePasswd {
 		return "", errors.New("darwin and ios keep their accounts outside /etc/passwd, and this build does not ask the system")
 	}
 	f, err := os.Open("/etc/passwd")

@@ -28,13 +28,6 @@ func AccountHome() (string, error) {
 	return homeOf(account())
 }
 
-// accountsOutsidePasswd is whether the system goos keeps its accounts outside /etc/passwd, where a
-// build that does not ask the system cannot read them: darwin and ios, whose accounts are in
-// Directory Services. ios is named on its own, as runtime.GOOS says ios there and not darwin.
-func accountsOutsidePasswd(goos string) bool {
-	return goos == "darwin" || goos == "ios"
-}
-
 // homeOf is AccountHome's answer from the lookup's: its error, or a home that is empty, relative
 // or that filepath.Clean would change, is ErrNoAccountHome.
 func homeOf(home string, err error) (string, error) {

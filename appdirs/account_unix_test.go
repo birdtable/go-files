@@ -6,7 +6,6 @@ import (
 	"errors"
 	"os"
 	"os/user"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -63,10 +62,10 @@ func TestOnUnixPasswdIsReadForTheUIDsOwnHomeAlone(t *testing.T) {
 
 // accountWithoutCgo is what AccountHome answers in a build with the osusergo tag and without cgo,
 // not read from os/user: ErrNoAccountHome on darwin and ios, and /etc/passwd's home for the uid, as
-// homeInPasswd reads it, on the other Unix systems.
+// homeInPasswd reads it, on the other Unix systems, as accountsOutsidePasswd says.
 func accountWithoutCgo(t *testing.T) (string, error) {
 	t.Helper()
-	if accountsOutsidePasswd(runtime.GOOS) {
+	if accountsOutsidePasswd {
 		return "", ErrNoAccountHome
 	}
 	f, err := os.Open("/etc/passwd")

@@ -4,16 +4,11 @@ import (
 	"encoding/json"
 	"go/build"
 	"os"
-	"os/exec"
+	"os/exec" //nolint:depguard // cli.process.1: the test asks the go command which files each target builds; the module has no runner
 	"slices"
 	"strings"
 	"testing"
 )
-
-// accountFiles are the files that give account or byUID, one of which each build takes:
-// account_system.go asks os/user, account_passwd.go reads /etc/passwd, and account_notunix.go is
-// every system but Unix.
-var accountFiles = []string{"account_system.go", "account_passwd.go", "account_notunix.go"}
 
 // For every target the go command knows, `go tool dist list`, with cgo on and off, and with and
 // without the osusergo tag, exactly one of account_system.go, account_passwd.go and
@@ -25,6 +20,9 @@ var accountFiles = []string{"account_system.go", "account_passwd.go", "account_n
 // /etc/passwd where os/user asks the system, or asks os/user where it answers HOME.
 func TestEveryTargetBuildsOneAccountLookup(t *testing.T) {
 	t.Parallel()
+	// The files that give account or byUID, one of which each build takes: account_system.go asks
+	// os/user, account_passwd.go reads /etc/passwd, and account_notunix.go is every system but Unix.
+	accountFiles := []string{"account_system.go", "account_passwd.go", "account_notunix.go"}
 	for _, f := range accountFiles {
 		if _, err := os.Stat(f); err != nil {
 			t.Fatal(err)
@@ -59,7 +57,7 @@ func TestEveryTargetBuildsOneAccountLookup(t *testing.T) {
 
 // ios built with osusergo, as the go command lists its files with cgo on and off, takes
 // account_passwd.go and not account_system.go, and account_passwd.go refuses there as it does on
-// darwin: ios's accounts are in Directory Services, as macOS's are, and not in /etc/passwd. The
+// darwin, by the accountsOutsidePasswd of passwd_outside_darwin.go: ios's accounts are in Directory Services, as macOS's are, and not in /etc/passwd. The
 // other Unix systems read /etc/passwd.
 //
 // What it costs when this fails: an iOS program built with osusergo answers a home from an
@@ -67,7 +65,7 @@ func TestEveryTargetBuildsOneAccountLookup(t *testing.T) {
 func TestIOSWithOsusergoTakesDarwinsRefusal(t *testing.T) {
 	t.Parallel()
 	for _, cgo := range []string{"0", "1"} {
-		cmd := exec.CommandContext(t.Context(), "go", "list", "-tags", "osusergo", "-f", "{{join .GoFiles \" \"}}", ".") //nolint:gosec // G204: the go command, listing this package
+		cmd := exec.CommandContext(t.Context(), "go", "list", "-tags", "osusergo", "-f", "{{join .GoFiles \" \"}}", ".")
 		// The environment is testkit's, as accountProgram's build is, with the target moved to ios.
 		cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "GOOS=ios", "GOARCH=arm64", "CGO_ENABLED="+cgo) //nolint:forbidigo // cli.config.3: the go command reads the environment the tests were started in
 		out, err := cmd.CombinedOutput()
@@ -79,9 +77,20 @@ func TestIOSWithOsusergoTakesDarwinsRefusal(t *testing.T) {
 			t.Errorf("ios with osusergo and CGO_ENABLED=%s builds %v, want account_passwd.go and not account_system.go", cgo, files)
 		}
 	}
-	for goos, want := range map[string]bool{"darwin": true, "ios": true, "linux": false, "android": false, "freebsd": false, "openbsd": false, "solaris": false, "illumos": false} {
-		if got := accountsOutsidePasswd(goos); got != want {
-			t.Errorf("%s: account_passwd.go refuses %t, want %t", goos, got, want)
+	// accountsOutsidePasswd, which account_passwd.go refuses by, is true in passwd_outside_darwin.go,
+	// which darwin and ios build, and false in passwd_outside_other.go, which the other Unix systems
+	// build.
+	for goos, darwin := range map[string]bool{"darwin": true, "ios": true, "linux": false, "android": false, "freebsd": false, "openbsd": false, "solaris": false, "illumos": false} {
+		ctx := build.Default
+		ctx.GOOS = goos
+		for f, want := range map[string]bool{"passwd_outside_darwin.go": darwin, "passwd_outside_other.go": !darwin} {
+			got, err := ctx.MatchFile(".", f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("%s builds %s: %t, want %t", goos, f, got, want)
+			}
 		}
 	}
 }
@@ -92,8 +101,8 @@ type target struct{ GOOS, GOARCH string }
 // distList is every target the go command knows.
 func distList(t *testing.T) []target {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "go", "tool", "dist", "list", "-json") //nolint:gosec // G204: the go command with literal arguments
-	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off")                    //nolint:forbidigo // cli.config.3: the go command reads the environment the tests were started in
+	cmd := exec.CommandContext(t.Context(), "go", "tool", "dist", "list", "-json")
+	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off") //nolint:forbidigo // cli.config.3: the go command reads the environment the tests were started in
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go tool dist list: %v", err)
