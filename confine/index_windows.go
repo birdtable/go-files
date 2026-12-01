@@ -2,7 +2,6 @@ package confine
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,20 +11,6 @@ import (
 	"github.com/birdtable/go-files/internal/fileid"
 	"github.com/birdtable/go-files/internal/winapi"
 )
-
-// indexHeld refuses the file f, named name, on a Windows volume that gives it no 64-bit index
-// os.SameFile can tell it apart from another put in its place by (fileid.ErrNoFileIndex, one value with
-// write.ErrNoFileIndex, so errors.Is holds with it): a WebDAV or SMB drive, whose files read a zero
-// index, or ReFS, whose index comes back all-ones.
-func indexHeld(f *os.File, name string) error {
-	switch ok, err := fileid.Indexed(f, false); {
-	case err != nil:
-		return err
-	case !ok:
-		return fmt.Errorf("%s: %w", name, fileid.ErrNoFileIndex)
-	}
-	return nil
-}
 
 // indexSame refuses name, one name in root's folder, where what is there has no file index
 // os.SameFile can tell it apart from another by. collide compares Lstat's looks, so a link is the
@@ -56,7 +41,7 @@ func indexSame(root *os.Root, name string, held os.FileInfo) error {
 	if !os.SameFile(got, held) {
 		return refused(errors.New("it changed between its look and the read of its file index"))
 	}
-	return indexHeld(f, name)
+	return fileid.Check(f, name, false)
 }
 
 // indexRoot opens the folder root stands for, through root itself (following no link out of it), for
@@ -75,7 +60,7 @@ func indexRoot(root *os.Root, held os.FileInfo, name string, changed error) erro
 	if !os.SameFile(got, held) {
 		return changed
 	}
-	return indexHeld(d, name)
+	return fileid.Check(d, name, false)
 }
 
 // indexAtPath opens path for its file index alone, following its links (the sites that use it compare
@@ -103,5 +88,5 @@ func indexAtPath(path string, held os.FileInfo, name string, changed error) erro
 	if !os.SameFile(got, held) {
 		return changed
 	}
-	return indexHeld(f, name)
+	return fileid.Check(f, name, false)
 }

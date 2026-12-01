@@ -1,7 +1,6 @@
 package appdirs
 
 import (
-	"fmt"
 	"os"
 
 	"golang.org/x/sys/windows"
@@ -36,11 +35,5 @@ func indexAtPath(path string, held os.FileInfo, name string, changed error) erro
 	if !os.SameFile(got, held) {
 		return changed
 	}
-	switch ok, ierr := fileid.Indexed(f, false); {
-	case ierr != nil:
-		return ierr
-	case !ok:
-		return fmt.Errorf("%s: %w", name, fileid.ErrNoFileIndex)
-	}
-	return nil
+	return fileid.Check(f, name, false)
 }
