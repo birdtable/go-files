@@ -2,6 +2,7 @@ package trusttest
 
 import (
 	"testing"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 )
@@ -38,15 +39,24 @@ func shortFolder(t *testing.T) (path string, h windows.Handle) {
 	return path, h
 }
 
-// isShort fails t unless sd was read with no error and is shorter than SECURITY_DESCRIPTOR, so the
-// read is of the descriptor x/sys' copy reads past.
+// isShort fails t unless sd was read with no error, is shorter than SECURITY_DESCRIPTOR, so the
+// read is of the descriptor x/sys' copy reads past, and its copy is zero past its length, as a
+// copy that read no further than the descriptor is.
 func isShort(t *testing.T, sd *windows.SECURITY_DESCRIPTOR, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := sd.Length(); n >= 40 {
+	n := int(sd.Length())
+	if n >= 40 {
 		t.Fatalf("the descriptor is %d bytes, and want one under SECURITY_DESCRIPTOR's 40", n)
+	}
+	// The copy is at least 40 bytes, and zero past n: a byte there that is not zero was read past
+	// the system's descriptor.
+	for i, b := range unsafe.Slice((*byte)(unsafe.Pointer(sd)), 40)[n:] { //nolint:gosec // G103: the copy the read answered is at least SECURITY_DESCRIPTOR's 40 bytes
+		if b != 0 {
+			t.Fatalf("byte %d of a %d-byte descriptor's copy is %#x, read past the system's descriptor, and want 0", n+i, n, b)
+		}
 	}
 }
 
