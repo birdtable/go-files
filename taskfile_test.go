@@ -16,6 +16,7 @@ import (
 	"os/exec" //nolint:depguard // cli.process.1: the test runs the secrets task, and git to lay out its trees, as a person runs them; the module has no runner
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -1052,8 +1053,13 @@ var hungLine = regexp.MustCompile(`^hatch budget: pre-push: hung: still running 
 
 // hungMultiple holds pre-push's hung line in out, its wall limit 1 s, to hatch's multiple: 10, and
 // killed at 10 s, with no word of the CPU count; above it, from 10 to 40, said capped only at 40, and
-// killed at the multiple in seconds, which the line rounds to one decimal. It says what does not
-// hold, or nothing.
+// killed at the multiple in seconds. The kill time is printed whole and the multiple rounded half
+// away from zero to one decimal (hatch v0.12.0, budget.hangWords), so the two are at most half a
+// tenth apart, that half included: killed at 36.65 s is 36.7 times. hatch truncates the kill time,
+// limit times the multiple, to a whole nanosecond (budget.hangAfter), up to 1e-9 s under it; a
+// half tenth of 1 s is whole nanoseconds, so that never takes it across one, and only float64's
+// error in the difference passes 0.05, by far less than the 1e-9 the bound allows.
+// TestHungMultipleReadsTheLineAsHatchRoundsIt holds it. It says what does not hold, or nothing.
 func hungMultiple(out []byte) string {
 	for l := range strings.Lines(string(out)) {
 		m := hungLine.FindStringSubmatch(strings.TrimRight(l, "\r\n"))
@@ -1072,12 +1078,51 @@ func hungMultiple(out []byte) string {
 			return fmt.Sprintf("%g times above the CPU count, and want 10 to 40", multiple)
 		case capped && multiple != 40:
 			return fmt.Sprintf("%g times, said to be capped, and want the cap at 40", multiple)
-		case math.Abs(at-multiple) > 0.05:
+		case math.Abs(at-multiple) > 0.05+1e-9: // half a tenth, and float64's error in it; see above
 			return fmt.Sprintf("killed at %g s, and the line says %g times", at, multiple)
 		}
 		return ""
 	}
 	return "no hung line"
+}
+
+// TestHungMultipleReadsTheLineAsHatchRoundsIt holds hungMultiple to hatch's hung line, on lines as
+// hatch writes them: a kill on a half tenth rounded up, as a busy ubuntu-latest's was at 36.65 s,
+// holds, and so does one rounded down; a multiple that misstates the kill time by more than half a
+// tenth, a kill early at or under the CPU count, one under 10 or over 40 above it, a cap said under
+// 40, and no hung line are each refused.
+//
+// What it costs when this fails: the hang guard's row is red on a loaded runner for a line hatch
+// wrote right, or it passes a guard that kills early or a line that misstates when it killed.
+func TestHungMultipleReadsTheLineAsHatchRoundsIt(t *testing.T) {
+	t.Parallel()
+	const above = ": above the CPU count, 10 times the load over the CPU count"
+	line := func(at, multiple, host string) []byte {
+		return []byte("hatch budget: pre-push: hung: still running at " + at + "s, which is " + multiple + " times its wall limit, and its tree was killed; " + host + "\n")
+	}
+	for _, c := range []struct {
+		name string
+		out  []byte
+		ok   bool
+	}{
+		{"10 times at or under the CPU count", line("10", "10", "load 1.2, on 4 CPUs"), true},
+		{"a half tenth rounded up above the CPU count", line("36.65", "36.7", "load 14.7, on 4 CPUs"+above), true},
+		{"rounded down above the CPU count", line("12.34", "12.3", "load 4.9, on 4 CPUs"+above), true},
+		{"capped at 40", line("40", "40", "load 20.0, on 4 CPUs"+above+", capped at 40"), true},
+		{"a multiple more than half a tenth from the kill", line("36.65", "36.8", "load 14.7, on 4 CPUs"+above), false},
+		{"killed early at or under the CPU count", line("5", "5", "load 1.2, on 4 CPUs"), false},
+		{"under 10 above the CPU count", line("9.5", "9.5", "load 4.1, on 4 CPUs"+above), false},
+		{"over 40 above the CPU count", line("41", "41", "load 20.0, on 4 CPUs"+above), false},
+		{"a cap said under 40", line("36.65", "36.7", "load 14.7, on 4 CPUs"+above+", capped at 40"), false},
+		{"no hung line", []byte("budget: pre-push is over its wall limit of 1 s\n"), false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			if why := hungMultiple(c.out); (why == "") != c.ok {
+				t.Errorf("hungMultiple(%q) = %q, and want it to hold: %v", c.out, why, c.ok)
+			}
+		})
+	}
 }
 
 // TestATestSkippedIsRed runs Taskfile.yml's test member, as pre-push calls it, on a planted module:
@@ -1963,49 +2008,115 @@ func TestEachTiersTestRunHasItsOwnLimits(t *testing.T) {
 	}
 }
 
+// TestTheTestsRaceWhereGoHasARaceDetector holds the test member's race flag, in pre-push and in
+// release, to Go's own answer, from go-task's dry run, which runs nothing: for a system with a race
+// detector, linux/amd64, the run has -race and does not say it runs without; for one with none,
+// windows/arm64, the run has no -race and says it runs without, and why; and go list failing for
+// any other reason, a bad GOFLAGS here, stops the task with what go said, never dropping -race.
+// That run is for linux/amd64, which has a race detector: for a system with none, go list says so
+// before it reads GOFLAGS.
+//
+// What it costs when this fails: release goes red at every run on windows-11-arm, where go test
+// refuses -race, and every release-tier run with it; a run without the race detector says nothing
+// of it; or a broken toolchain drops the race detector on a system that has one.
+func TestTheTestsRaceWhereGoHasARaceDetector(t *testing.T) {
+	t.Parallel()
+	const without = `without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says`
+	for _, c := range []struct {
+		goos, goarch string
+		race         bool
+	}{
+		{"linux", "amd64", true},
+		{"windows", "arm64", false},
+	} {
+		for _, tier := range []string{"pre-push", "release"} {
+			t.Run(c.goos+"/"+c.goarch+" "+tier, func(t *testing.T) {
+				t.Parallel()
+				cmd := taskCmd(t, "--dry", dryTier(tier), "VERSION=v0.0.1")
+				isolate(cmd)
+				cmd.Env = append(cmd.Env, "GOOS="+c.goos, "GOARCH="+c.goarch)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("task --dry %s: %v\n%s", tier, err, out)
+				}
+				var runs []string
+				for line := range strings.Lines(string(out)) {
+					if strings.Contains(line, "hatch tests --timeout") {
+						runs = append(runs, line)
+					}
+				}
+				if len(runs) != 1 {
+					t.Fatalf("task --dry %s runs hatch tests %d times, and want once:\n%s", tier, len(runs), out)
+				}
+				if has := slices.Contains(strings.Fields(runs[0]), "-race"); has != c.race {
+					t.Errorf("%s's hatch tests runs with -race: %v, and want %v: %s", tier, has, c.race, runs[0])
+				}
+				if n, want := strings.Count(string(out), without), map[bool]int{true: 0, false: 1}[c.race]; n != want {
+					t.Errorf("%s says %q %d times, and want %d:\n%s", tier, without, n, want, out)
+				}
+			})
+		}
+	}
+	t.Run("GOFLAGS=-mod=bogus", func(t *testing.T) {
+		t.Parallel()
+		cmd := taskCmd(t, "--dry", "test")
+		isolate(cmd)
+		cmd.Env = append(cmd.Env, "GOOS=linux", "GOARCH=amd64", "GOFLAGS=-mod=bogus")
+		out, err := cmd.CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "-mod=bogus") {
+			t.Errorf("task --dry test with go list failing: %v, and did not stop with go's line:\n%s", err, out)
+		}
+	})
+}
+
 // TestOnlyThePushTierUsesTheTestCache reads each tier's commands as go-task would run them (--dry
 // runs nothing), with TEST_CACHE=used in the environment as a caller could set it. Pre-push runs the
 // tests with go test's cache, so in their written order and with no -count=1; release runs every
 // test, in a random order. Each tier, made to run every member, runs govulncheck: pre-push when
-// go.mod or go.sum changed, release always.
+// go.mod or go.sum changed, release always. It reads both for linux/amd64, which has a race
+// detector, and for windows/arm64, which has none, so finds the test run by hatch's own line and not
+// by -race, and wants it once.
 //
 // What it costs when this fails: release reports a package from the cache, or in one order, and a
-// tag ships a test that passes only once or only in the order it was written; or a tier drops the
-// vulnerability check.
+// tag ships a test that passes only once or only in the order it was written; a tier drops the
+// vulnerability check; or the test goes red on windows-11-arm for a run it cannot find.
 func TestOnlyThePushTierUsesTheTestCache(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		tier   string
-		cached bool
-	}{
-		{"pre-push", true},
-		{"release", false},
-	} {
-		t.Run(c.tier, func(t *testing.T) {
-			t.Parallel()
-			cmd := taskCmd(t, "--dry", "--force", dryTier(c.tier), "VERSION=v0.0.1")
-			isolate(cmd)
-			cmd.Env = append(cmd.Env, "TEST_CACHE=used")
-			out, err := cmd.CombinedOutput()
-			if err != nil {
-				t.Fatalf("task --dry --force %s: %v\n%s", c.tier, err, out)
-			}
-			var run string
-			for line := range strings.Lines(string(out)) {
-				if strings.Contains(line, "hatch tests ") && strings.Contains(line, " -race") {
-					run = line
+	for _, system := range []string{"linux/amd64", "windows/arm64"} {
+		goos, goarch, _ := strings.Cut(system, "/")
+		for _, c := range []struct {
+			tier   string
+			cached bool
+		}{
+			{"pre-push", true},
+			{"release", false},
+		} {
+			t.Run(system+" "+c.tier, func(t *testing.T) {
+				t.Parallel()
+				cmd := taskCmd(t, "--dry", "--force", dryTier(c.tier), "VERSION=v0.0.1")
+				isolate(cmd)
+				cmd.Env = append(cmd.Env, "TEST_CACHE=used", "GOOS="+goos, "GOARCH="+goarch)
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("task --dry --force %s: %v\n%s", c.tier, err, out)
 				}
-			}
-			if run == "" {
-				t.Fatalf("task --dry --force %s names no test run, and want its test member's commands:\n%s", c.tier, out)
-			}
-			if got := !strings.Contains(run, "-count=1") && !strings.Contains(run, "-shuffle"); got != c.cached {
-				t.Fatalf("task --dry --force %s: the tests run cached: %v, and want %v:\n%s", c.tier, got, c.cached, run)
-			}
-			if !bytes.Contains(out, []byte("govulncheck ./...")) {
-				t.Fatalf("task --dry --force %s does not run govulncheck:\n%s", c.tier, out)
-			}
-		})
+				var runs []string
+				for line := range strings.Lines(string(out)) {
+					if strings.Contains(line, "hatch tests --timeout") {
+						runs = append(runs, line)
+					}
+				}
+				if len(runs) != 1 {
+					t.Fatalf("task --dry --force %s names %d test runs, and want its test member's one:\n%s", c.tier, len(runs), out)
+				}
+				if got := !strings.Contains(runs[0], "-count=1") && !strings.Contains(runs[0], "-shuffle"); got != c.cached {
+					t.Fatalf("task --dry --force %s: the tests run cached: %v, and want %v:\n%s", c.tier, got, c.cached, runs[0])
+				}
+				if !bytes.Contains(out, []byte("govulncheck ./...")) {
+					t.Fatalf("task --dry --force %s does not run govulncheck:\n%s", c.tier, out)
+				}
+			})
+		}
 	}
 }
 

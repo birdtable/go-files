@@ -95,6 +95,9 @@ func indexAt(*os.File, string) error { return nil }
 // rootOnPipes refuses nothing: only Windows has a pipes' device a root can be opened on.
 func rootOnPipes(*os.Root, string) error { return nil }
 
+// stripped refuses nothing: off Windows no name rule strips a dot or a space from a name's end.
+func stripped(string) error { return nil }
+
 // pathOnPipes refuses nothing: off Windows no path names a pipe by its spelling, and a pipe at a
 // name is refused by its open (openLock).
 func pathOnPipes(...string) error { return nil }
