@@ -533,6 +533,58 @@ func TestIfHoldsRefusesAFileGrownBeforeATryOpensIt(t *testing.T) {
 	alone(t, dir, "app.toml")
 }
 
+// Under IfHolds and KeepMode, a read-only old file that another program moves aside after a try is
+// denied, putting its own writable file at the name (the step "relook"), is refused, and the file
+// put there stays writable: over cleared the read-only attribute of the file it looked at, and puts
+// it back on that file alone, never by the name on one the write never looked at. A reader opens
+// the file at "written", so the first try is denied, and lets go at the first "relook".
+//
+// What it costs when this fails: a program that saves its own file at the name while this write
+// waits to rename finds it made read-only by a write that never looked at it.
+func TestIfHoldsAndKeepModeLeaveAFileThatTookTheNameWritable(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "app.toml")
+	put0(t, path, "old")
+	if err := os.Chmod(path, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	var r *os.File
+	var werr error
+	relooks := 0
+	err := File(path, []byte("new"), KeepMode(), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
+		switch at {
+		case "written":
+			var err error
+			if r, err = os.Open(path); err != nil {
+				t.Fatal(err)
+			}
+		case "relook":
+			if relooks++; relooks == 1 {
+				werr, r = r.Close(), nil
+				werr = errors.Join(werr, os.Rename(path, path+".aside"), os.WriteFile(path, []byte("theirs"), 0o644))
+			}
+		}
+	}))
+	if r != nil { // no try looked again: let go, so the folder can be removed
+		werr = errors.Join(werr, r.Close())
+	}
+	if werr != nil {
+		t.Fatalf("the other program: %v", werr)
+	}
+	if relooks == 0 {
+		t.Fatal("no try looked again, so the reader never denied the rename: the row does not reach the look")
+	}
+	if !errors.Is(err, ErrChanged) || !strings.Contains(err.Error(), "read-only attribute was not put back") {
+		t.Errorf("the write answered %v, and want ErrChanged, with the attribute not put back: another file took the name", err)
+	}
+	holds(t, path, "theirs")
+	if fi, err := os.Stat(path); err != nil || fi.Mode().Perm()&0o200 == 0 {
+		t.Errorf("the file that took the name is %v (%v), and want it writable: the write never looked at it", fi.Mode().Perm(), err)
+	}
+	alone(t, dir, "app.toml", "app.toml.aside")
+}
+
 // Under IfHolds, the file is written to while the rename over it is denied and tried again: a
 // reader holds it open through os.Open, which shares no delete, so the rename is denied until the
 // reader lets go (TestAnOldFileAReaderHoldsForAMomentIsReplaced). At the first "relook" step, which
