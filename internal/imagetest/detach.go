@@ -65,12 +65,15 @@ type host struct {
 // when it began and how long it took, and names what is mounted on or beneath mnt and what holds
 // it. A wait that fails (the mount table cannot be read or watched) is not a cleanup that got
 // there: the ways left are each tried once with no wait, so hdiutil's detach still runs, and the
-// test fails with the wait's error, the image off or not. An image not attached is left as it is.
+// test fails with the wait's error, the image off or not. An image the listing does not name is
+// looked for again, as listed says, and one not attached, with nothing mounted on or beneath mnt,
+// is left as it is.
 func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	t.Helper()
 	first := h.now()
 	s := schedule{p: p, until: first.Add(p.Within), last: lastTries(p)}
 	disk, err := h.disk()
+	disk, err = listed(h, mnt, disk, err, s.until, p.Gap)
 	var failed []string
 	var waitErr error
 	for i := 0; err == nil && disk != "" && len(p.Ways) > 0; i++ {
@@ -107,6 +110,47 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s",
 			img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n"), mnt, on, merr, h.holders())
 	}
+}
+
+// errNoDisk is a look at the listing that names the image with no disk yet, as hdiutil's can while
+// an attach is still putting the image on.
+var errNoDisk = errors.New("it is listed with no disk yet")
+
+// listed is the image's disk after detach's first look, disk and err, named none, as hdiutil's
+// listing can miss an image for a while after the attach that put it on has returned, as it can
+// name one for a while after its detach (looked). While a volume is mounted on or beneath mnt, or
+// the listing names the image with no disk, it looks again after each wait on the mount table, of
+// the gap at most, until the listing names the image's disk, or the later of the deadline, until,
+// and a gap from its start has passed. Nothing mounted there, and the image not listed, is an
+// image not attached: "". A volume still mounted there, and the image still not listed, is an
+// error that names the volume, so a cleanup never passes while a volume stays on the test's
+// folder. A look or a wait that fails is its error.
+func listed(h host, mnt, disk string, err error, until time.Time, gap time.Duration) (string, error) {
+	if end := h.now().Add(gap); until.Before(end) {
+		until = end
+	}
+	for disk == "" && (err == nil || errors.Is(err, errNoDisk)) {
+		on, merr := h.mounted()
+		switch {
+		case merr != nil:
+			return "", merr
+		case len(on) == 0 && err == nil:
+			return "", nil
+		case !h.now().Before(until) && err != nil:
+			return "", err
+		case !h.now().Before(until):
+			return "", fmt.Errorf("the listing names no image from it, and %q is mounted on or beneath %s; what holds it:\n%s", on, mnt, h.holders())
+		}
+		end := h.now().Add(gap)
+		if until.Before(end) {
+			end = until
+		}
+		if _, werr := h.wait(end); werr != nil {
+			return "", werr
+		}
+		disk, err = h.disk()
+	}
+	return disk, err
 }
 
 // schedule is when detach tries p's ways: the deadline, until, and how many tries of the last way
