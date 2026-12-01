@@ -35,7 +35,7 @@ func securityInfo(h windows.Handle, info windows.SECURITY_INFORMATION) (*windows
 	var sd *windows.SECURITY_DESCRIPTOR
 	r, _, _ := procGetSecurityInfo.Call(uintptr(h), uintptr(windows.SE_FILE_OBJECT), uintptr(info), 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd)))
 	if r != 0 {
-		return nil, ownCopy(sd, windows.Errno(r))
+		return ownCopy(sd, windows.Errno(r))
 	}
 	return ownCopy(sd, nil)
 }
@@ -52,7 +52,7 @@ func namedSecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows
 	var sd *windows.SECURITY_DESCRIPTOR
 	r, _, _ := procGetNamedSecurityInfo.Call(uintptr(unsafe.Pointer(p)), uintptr(windows.SE_FILE_OBJECT), uintptr(info), 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd)))
 	if r != 0 {
-		return nil, ownCopy(sd, windows.Errno(r))
+		return ownCopy(sd, windows.Errno(r))
 	}
 	return ownCopy(sd, nil)
 }
@@ -69,7 +69,7 @@ func securityFromString(sddl string) (*windows.SECURITY_DESCRIPTOR, error) {
 	var sd *windows.SECURITY_DESCRIPTOR
 	ok, _, err := procSecurityFromString.Call(uintptr(unsafe.Pointer(p)), 1, uintptr(unsafe.Pointer(&sd)), 0)
 	if ok == 0 {
-		return nil, ownCopy(sd, fmt.Errorf("the descriptor %q: %w", sddl, err))
+		return ownCopy(sd, fmt.Errorf("the descriptor %q: %w", sddl, err))
 	}
 	return ownCopy(sd, nil)
 }
