@@ -85,6 +85,6 @@ func probe(at in, path, note string, hold func()) (Held, []byte, bool, error) {
 	if hold != nil && testing.Testing() {
 		hold() // a Take beside a probe that holds its shared lock, which no test can time otherwise
 	}
-	err = atName(at, path, f) // the name was not replaced after the check
-	return Held{}, nil, false, errors.Join(err, unlock(f), f.Close())
+	err = unlock(f) // let go before the name's check, so a Wait beside probes in a loop meets the lock for an instant
+	return Held{}, nil, false, errors.Join(err, atName(at, path, f), f.Close())
 }
