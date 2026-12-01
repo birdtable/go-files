@@ -53,6 +53,7 @@ The release checks, `task release`, ran in CI at the tagged commit on Linux, mac
   - Limits:
     - On a volume without POSIX renames (FAT), the file is released before the rename, so the gap stays there.
     - On every volume, a file renamed onto the name in that moment, or put there after the held file is moved away, is still replaced unseen, and nil is answered. The held file has to share delete for the rename over it to work.
+    - An open of the file with the disposition FILE_SUPERSEDE, which asks for delete and not write, empties the held file in that moment, and the rename then replaces it, with nil answered. A native caller can make that open, and so can an SMB server for a client. Win32's CreateFile never makes it.
 - On Windows, `confine.MkdirShared` now checks each folder it creates through the handle the create returned. It keeps the folder at its name until it answers.
   - Before, a folder could be swapped in by rename between the create and the open. The folder belonged to the calling account and was made under another folder whose inheritable entries grant more, for example `BUILTIN\Users` full control. Its access list looked like a newly made folder's, so the check passed. Whatever the caller then created in it was open to what that other folder allows, or to the swapping account through a handle it kept.
   - The folder is now created by one `NtCreateFile`, which returns its handle and doesn't share delete, so the folder can't be renamed or removed while it is checked.
