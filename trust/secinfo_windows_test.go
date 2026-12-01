@@ -21,7 +21,7 @@ func shortFolder(t *testing.T) (path string, h windows.Handle) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info := windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
+	info := windows.SECURITY_INFORMATION(windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION)
 	if err := windows.SetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, info, admins, nil, nil, nil); err != nil {
 		t.Fatalf("give %s Administrators as its owner and a null list (the token must be elevated): %v", path, err)
 	}
@@ -63,7 +63,7 @@ func isShort(t *testing.T, sd *windows.SECURITY_DESCRIPTOR, err error) {
 func TestTrustReadsAShortDescriptorAtItsOwnLength(t *testing.T) {
 	t.Parallel()
 	path, h := shortFolder(t)
-	both := windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION
+	both := windows.SECURITY_INFORMATION(windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION)
 	t.Run("facts", func(t *testing.T) {
 		t.Parallel()
 		for range shortReads {
