@@ -323,7 +323,7 @@ func TestMkdirSharedNeverAnswersAnInheritedDecoyRenamedIn(t *testing.T) {
 // setList gives the folder at path the access list sddl, by name, with how, protected or not.
 func setList(t *testing.T, path, sddl string, how windows.SECURITY_INFORMATION) {
 	t.Helper()
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := securityFromString(sddl)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func keptOn(t *testing.T, path string) windows.Handle {
 // listByHandle gives the folder open at h the unprotected access list sddl, an entry of its own.
 func listByHandle(t *testing.T, h windows.Handle, sddl string) {
 	t.Helper()
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := securityFromString(sddl)
 	if err != nil {
 		t.Fatal(err)
 	}
