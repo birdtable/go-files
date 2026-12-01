@@ -14,13 +14,14 @@ import (
 	"testing"
 )
 
-// overRead is each place src, a Go file, names GetSecurityInfo, GetNamedSecurityInfo or
-// SecurityDescriptorFromString of golang.org/x/sys/windows, whose copy of the descriptor the system
+// overRead is each place src, a Go file, names GetSecurityInfo, GetNamedSecurityInfo,
+// SecurityDescriptorFromString or BuildSecurityDescriptor of golang.org/x/sys/windows, the four
+// callers of its copySelfRelativeSecurityDescriptor, whose copy of the descriptor the system
 // answers reads at least 40 bytes, past the end of a shorter one, by whatever name the file
 // imports that package, or an error where it imports it into its own scope, where no name marks a
 // use.
 func overRead(name string, src []byte) ([]string, error) {
-	overReads := []string{"GetSecurityInfo", "GetNamedSecurityInfo", "SecurityDescriptorFromString"}
+	overReads := []string{"GetSecurityInfo", "GetNamedSecurityInfo", "SecurityDescriptorFromString", "BuildSecurityDescriptor"}
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, name, src, parser.SkipObjectResolution)
 	if err != nil {
@@ -58,8 +59,8 @@ func overRead(name string, src []byte) ([]string, error) {
 
 // TestNoFileReadsADescriptorThroughXSysCopy holds every Go file of the module, test or not, to
 // reading a security descriptor through secinfo_windows.go's procs, which copy it at its own
-// length, and never through x/sys' GetSecurityInfo, GetNamedSecurityInfo or
-// SecurityDescriptorFromString, which read at least 40 bytes of it.
+// length, and never through x/sys' GetSecurityInfo, GetNamedSecurityInfo,
+// SecurityDescriptorFromString or BuildSecurityDescriptor, which read at least 40 bytes of it.
 //
 // What it costs when this fails: a read of a null access list's 20-byte descriptor, or a short
 // owner's, reads past the system's allocation, and where that ends at a page's edge the program
@@ -91,11 +92,12 @@ func TestNoFileReadsADescriptorThroughXSysCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Each plant is a file that names one of the three; each must be found.
+	// Each plant is a file that names one of the four; each must be found.
 	for _, p := range []struct{ name, src string }{
 		{"a call", "package p\nimport \"golang.org/x/sys/windows\"\nfunc f() { windows.GetSecurityInfo(0, 0, 0) }\n"},
 		{"a call by name", "package p\nimport \"golang.org/x/sys/windows\"\nfunc f() { windows.GetNamedSecurityInfo(\"\", 0, 0) }\n"},
 		{"a call from SDDL", "package p\nimport \"golang.org/x/sys/windows\"\nfunc f() { windows.SecurityDescriptorFromString(\"D:P\") }\n"},
+		{"a descriptor built", "package p\nimport \"golang.org/x/sys/windows\"\nfunc f() { windows.BuildSecurityDescriptor(nil, nil, nil, nil, nil) }\n"},
 		{"a function kept in a variable", "package p\nimport \"golang.org/x/sys/windows\"\nvar f = windows.GetSecurityInfo\n"},
 		{"the package imported by another name", "package p\nimport w \"golang.org/x/sys/windows\"\nfunc f() { w.GetSecurityInfo(0, 0, 0) }\n"},
 	} {

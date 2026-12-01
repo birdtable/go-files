@@ -771,9 +771,10 @@ linters:
         text: "register: no DLL's proc is acquired"
         source: '^\timpersonate := windows\.NewLazySystemDLL\("advapi32\.dll"\)\.NewProc\("ImpersonateNamedPipeClient"\)$'
       # The DLL-proc row holds outside four lines of internal/winapi's
-      # secinfo_windows.go: x/sys v0.50.0's GetSecurityInfo, GetNamedSecurityInfo
-      # and SecurityDescriptorFromString copy a descriptor at no fewer than 40
-      # bytes, past the end of a shorter one, so go-files reads it by advapi32's
+      # secinfo_windows.go: x/sys v0.50.0's GetSecurityInfo, GetNamedSecurityInfo,
+      # SecurityDescriptorFromString and BuildSecurityDescriptor, the four callers
+      # of its copySelfRelativeSecurityDescriptor, copy a descriptor at no fewer
+      # than 40 bytes, past the end of a shorter one, so go-files reads it by advapi32's
       # own procs and copies it at its own length. By file and by each line that
       # loads advapi32 or acquires one of its three procs: a fourth proc, or one
       # of these lines in another file, is red. Once go.mod pins an x/sys that

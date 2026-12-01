@@ -9,15 +9,15 @@ import (
 )
 
 // The descriptor reads, by advapi32's own procs. golang.org/x/sys v0.50.0's GetSecurityInfo,
-// GetNamedSecurityInfo and SecurityDescriptorFromString copy the descriptor the system allocates
-// at no fewer than SECURITY_DESCRIPTOR's 40 bytes, so they read past the end of a shorter one, a
-// null access list's 20 bytes or a short owner's 32 to 36, and fault where the system's
-// allocation ends at a page's edge. These read it and copy it at its own length, and every
-// go-files package reads a descriptor through them. The lines of advapi32 and its procs are
-// excepted from the lint register by their source alone, in .golangci.yml. Once go.mod pins an
-// x/sys whose copySelfRelativeSecurityDescriptor reads no more than Length() bytes (v0.50.0, the
-// newest at this change, reads 40), this file, its exclusion and the descriptor_windows.go files
-// of the packages that call it go, and the reads are x/sys' again.
+// GetNamedSecurityInfo, SecurityDescriptorFromString and BuildSecurityDescriptor, the four callers
+// of its copySelfRelativeSecurityDescriptor, copy the descriptor the system allocates at no fewer
+// than SECURITY_DESCRIPTOR's 40 bytes, so they read past the end of a shorter one, a null access
+// list's 20 bytes or a short owner's 32 to 36, and fault where the system's allocation ends at a
+// page's edge. These read it and copy it at its own length, and every go-files package reads a
+// descriptor through them. The lines of advapi32 and its procs are excepted from the lint register
+// by their source alone, in .golangci.yml. Once go.mod pins an x/sys whose copy reads no more than
+// Length() bytes (v0.50.0, the newest at this change, reads 40), this file, its exclusion and the
+// descriptor_windows.go files of the packages that call it go, and the reads are x/sys' again.
 //
 //nolint:gochecknoglobals // the DLL and its procs load once, for every read, as x/sys' own do
 var (
@@ -33,9 +33,9 @@ var (
 //nolint:gosec // G103: the system answers the descriptor by address
 func securityInfo(h windows.Handle, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
 	var sd *windows.SECURITY_DESCRIPTOR
-	r, _, _ := procGetSecurityInfo.Call(uintptr(h), uintptr(windows.SE_FILE_OBJECT), uintptr(info), 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd))) //nolint:errcheck // GetSecurityInfo answers its error as r and sets no last error
-	if r != 0 {
-		return ownCopy(sd, windows.Errno(r))
+	r, _, _ := procGetSecurityInfo.Call(uintptr(h), uintptr(windows.SE_FILE_OBJECT), uintptr(info), 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd))) //nolint:errcheck // GetSecurityInfo answers its error as r, a DWORD in its low 32 bits alone as x/sys' wrapper reads it, and sets no last error
+	if uint32(r) != 0 {
+		return ownCopy(sd, windows.Errno(uint32(r)))
 	}
 	return ownCopy(sd, nil)
 }
@@ -50,9 +50,9 @@ func namedSecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows
 		return nil, err
 	}
 	var sd *windows.SECURITY_DESCRIPTOR
-	r, _, _ := procGetNamedSecurityInfo.Call(uintptr(unsafe.Pointer(p)), uintptr(windows.SE_FILE_OBJECT), uintptr(info), 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd))) //nolint:errcheck // GetNamedSecurityInfoW answers its error as r and sets no last error
-	if r != 0 {
-		return ownCopy(sd, windows.Errno(r))
+	r, _, _ := procGetNamedSecurityInfo.Call(uintptr(unsafe.Pointer(p)), uintptr(windows.SE_FILE_OBJECT), uintptr(info), 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd))) //nolint:errcheck // GetNamedSecurityInfoW answers its error as r, a DWORD in its low 32 bits alone, and sets no last error
+	if uint32(r) != 0 {
+		return ownCopy(sd, windows.Errno(uint32(r)))
 	}
 	return ownCopy(sd, nil)
 }
@@ -68,7 +68,7 @@ func securityFromString(sddl string) (*windows.SECURITY_DESCRIPTOR, error) {
 	}
 	var sd *windows.SECURITY_DESCRIPTOR
 	ok, _, err := procSecurityFromString.Call(uintptr(unsafe.Pointer(p)), 1, uintptr(unsafe.Pointer(&sd)), 0)
-	if ok == 0 {
+	if uint32(ok) == 0 { // a BOOL, its low 32 bits alone, as x/sys' wrapper reads it
 		return ownCopy(sd, fmt.Errorf("the descriptor %q: %w", sddl, err))
 	}
 	return ownCopy(sd, nil)
