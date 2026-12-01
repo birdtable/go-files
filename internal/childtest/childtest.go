@@ -13,7 +13,8 @@
 // run's deadline, where go test kills the binary and runs no cleanup; on Linux the child is also
 // sent SIGKILL when the binary dies, by Pdeathsig, a kill no timer foresees. Linux reads a process's
 // marks in /proc, and macOS by sysctl's kern.procargs2; on Windows, which keeps no environment a
-// process can read of another's, and the other systems, a test's check is the run's.
+// process can read of another's, a test's check is the run's, and on the other systems, FreeBSD
+// among them, no process is read and neither a test nor the run is checked.
 //
 // A process is found by the mark its environment started with, so a zombie, which has none, is
 // never one, nor a process another account runs. A process found is given a grace of

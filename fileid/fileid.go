@@ -4,7 +4,8 @@
 // the volume's serial number and the file's 64-bit index. A Windows file whose index tells it from
 // no other, a zero one (every file on a WebDAV drive or some SMB servers) or an all-ones one (some
 // files on ReFS, whose real ID is 128-bit), is refused with ErrNoFileIndex, as write, confine and
-// lock refuse it, since every such file would read one ID. Experimental.
+// lock refuse it, since every such file would read one ID. The package builds on Unix and Windows
+// alone, as trust does: plan9, js and wasip1 have no Of. Experimental.
 package fileid
 
 import (
@@ -29,8 +30,7 @@ var ErrNoFileIndex = ifileid.ErrNoFileIndex
 
 // Of is f's ID, read from the open file and not from its name, so a file put at the name since f
 // was opened does not answer. A Windows file whose index is zero or all-ones is ErrNoFileIndex,
-// with f's name; a nil f is os.ErrInvalid; and on a system neither Unix nor Windows, Of refuses
-// with errors.ErrUnsupported. Experimental.
+// with f's name; and a nil f is os.ErrInvalid. Experimental.
 func Of(f *os.File) (ID, error) {
 	if f == nil {
 		return ID{}, os.ErrInvalid

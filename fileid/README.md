@@ -33,4 +33,4 @@ is still there, or with the file's size and time besides.
 
 | call | Linux | macOS | Windows | FreeBSD and the others |
 |---|---|---|---|---|
-| `Of` | the device and inode of `fstat` | the same | the volume serial number and file index of `GetFileInformationByHandle`, or `ErrNoFileIndex` for a zero or all-ones index | the device and inode on every Unix; `errors.ErrUnsupported` on a system neither Unix nor Windows |
+| `Of` | the device and inode of `fstat` | the same | the volume serial number and file index of `GetFileInformationByHandle`, or `ErrNoFileIndex` for a zero or all-ones index | the device and inode on every Unix; plan9, js and wasip1 do not build `fileid` |
