@@ -155,6 +155,28 @@ func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) 
 	}
 }
 
+// TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts holds test.yml's go test
+// step on macOS: it makes its TMPDIR below /private/tmp, stops red where that folder is under 90
+// bytes or in the account's group, and exports it to go test.
+//
+// What it costs when this fails: the macOS job runs under the runner's short temp folder in the
+// account's group, and a socket test that binds past darwin's sun_path under a long TMPDIR, or one
+// that takes its temp folder's group for the account's, passes in CI and is red on a Mac whose
+// TMPDIR is long (go-files PR 101).
+func TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "test.yml")
+	for _, want := range []struct{ what, re string }{
+		{"makes go test's TMPDIR on macOS below /private/tmp", `(?m)^          if \[ "\$RUNNER_OS" = macOS \]; then\n            TMPDIR=\$\(mktemp -d /private/tmp/[^)\n]*\.XXXXXX\)$`},
+		{"stops red where it is under 90 bytes or in the account's group", `(?m)^            if \[ "\$\{#TMPDIR\}" -lt 90 \] \|\| \[ "\$\(stat -f %g "\$TMPDIR"\)" = "\$\(id -g\)" \]; then\n              echo [^\n]*>&2\n              exit 1\n            fi$`},
+		{"exports it to go test", `(?m)^            export TMPDIR\n(?:.*\n)*?          go test -json `},
+	} {
+		if !regexp.MustCompile(want.re).MatchString(text) {
+			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
+		}
+	}
+}
+
 // TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves holds each row of the README's Systems table to
 // the job or the check that proves it. A "tested" row names a hosted runner of that system and
 // architecture, and both test.yml and release-tier.yml run on it. A "built and vetted" row is in
