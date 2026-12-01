@@ -10,8 +10,6 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
-
-	"github.com/birdtable/go-files/internal/winapi"
 )
 
 // The IfHolds limit on Windows, row by row: between a try's look and its rename (the step
@@ -101,11 +99,9 @@ func TestIfHoldsAndASupersedeOfTheHeldFileAtTheRename(t *testing.T) {
 	err = File(path, []byte("new"), IfHolds(sha256.Sum256([]byte("old"))), stepWith(func(at string) {
 		if at == "renaming" && !tried {
 			tried = true
-			var h windows.Handle
-			h, superseded = winapi.OpenAt(windows.Handle(d.Fd()), "app.toml", winapi.How{Access: windows.DELETE,
-				Share:       windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE,
-				Disposition: windows.FILE_SUPERSEDE, Options: windows.FILE_NON_DIRECTORY_FILE, Attributes: windows.OBJ_CASE_INSENSITIVE})
-			if superseded == nil {
+			if h, err := supersede(d, "app.toml"); err != nil {
+				superseded = err
+			} else {
 				_ = windows.CloseHandle(h)
 			}
 		}
@@ -122,6 +118,21 @@ func TestIfHoldsAndASupersedeOfTheHeldFileAtTheRename(t *testing.T) {
 	}
 	holds(t, path, "new")
 	alone(t, dir, "app.toml")
+}
+
+// supersede opens name in the folder open at d as a native caller does with the disposition
+// FILE_SUPERSEDE, asking DELETE alone and sharing all three, and answers NtCreateFile's NTSTATUS.
+func supersede(d *os.File, name string) (windows.Handle, error) {
+	u, err := windows.NewNTUnicodeString(name)
+	if err != nil {
+		return 0, err
+	}
+	attrs := windows.OBJECT_ATTRIBUTES{Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})), RootDirectory: windows.Handle(d.Fd()), ObjectName: u, Attributes: windows.OBJ_CASE_INSENSITIVE}
+	var h windows.Handle
+	err = windows.NtCreateFile(&h, windows.DELETE|windows.SYNCHRONIZE, &attrs, &windows.IO_STATUS_BLOCK{}, nil, 0,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_SUPERSEDE,
+		windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
+	return h, err
 }
 
 // A section another program made writable on the file before the write, its file handle closed, is
