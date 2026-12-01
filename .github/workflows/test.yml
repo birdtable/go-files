@@ -2,7 +2,8 @@
 # on Linux and Windows, each on amd64 and arm64, for every pull request, and on those and macOS for
 # every push to main, every v* tag, and by hand. The hosted macOS runners are a small pool shared across the
 # organisation, so a pull request does not wait on one; main and each tag still get all three
-# systems. A newer run for the same ref cancels the older one, which frees its runners. A macOS job
+# systems. A newer run for the same ref cancels the older one, which frees its runners; a run by hand
+# is a group of its own, so a second one, on another runner, never cancels the first. A macOS job
 # cancelled with no runner (no runner name, no step run) is rerun. It holds no secret, and its token
 # reads the repository's contents alone. Every module is fetched through the public Go module
 # proxy, as a program that imports go-files fetches them, and nothing is kept in the Actions cache.
@@ -34,7 +35,7 @@ on:
         default: '1'
 
 concurrency:
-  group: test-${{ github.ref }}
+  group: test-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 permissions:

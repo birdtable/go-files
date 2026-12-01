@@ -118,18 +118,21 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 
 // TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment holds test.yml's run by hand: it may
 // name one runner (os), the tests to run (run) and how many times each (count), so a test red on one
-// runner, as confine's was on windows-11-arm in the release tier, can be run there again and again.
+// runner, as confine's was on windows-11-arm in the release tier, can be run there again and again,
+// each run by hand in a concurrency group of its own.
 // Each input reaches a step through its environment alone, never spliced into a script, and none is
 // written to GITHUB_ENV; a count that is not a whole number from 1 to 1000 fails the step, and the
 // counts line says what ran.
 //
 // What it costs when this fails: a test red on one runner is run again only by a push, and on every
-// runner; an input runs as shell on a runner, or a newline in one sets another variable for the
-// steps after it; or a count the shell cannot compare runs go test without end.
+// runner; a second run by hand, on another runner, cancels the first; an input runs as shell on a
+// runner, or a newline in one sets another variable for the steps after it; or a count the shell
+// cannot compare runs go test without end.
 func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
 	for _, want := range []struct{ what, re string }{
+		{"gives each run by hand a concurrency group of its own", `(?m)^concurrency:\n  group: test-\$\{\{ github\.ref \}\}\$\{\{ github\.event_name == 'workflow_dispatch' && format\('-\{0\}', github\.run_id\) \|\| '' \}\}\n  cancel-in-progress: true\n`},
 		{"names one runner by hand, or all of them", `(?m)^      os:\n        description: [^\n]+\n        type: choice\n        options: \[all, ubuntu-latest, windows-latest, ubuntu-24\.04-arm, windows-11-arm, macos-latest\]\n        default: all$`},
 		{"takes the tests to run, every test by default", `(?m)^      run:\n        description: [^\n]+\n        type: string\n        default: ''$`},
 		{"takes how many times to run each, once by default", `(?m)^      count:\n        description: [^\n]+\n        type: string\n        default: '1'$`},
