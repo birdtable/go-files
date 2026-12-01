@@ -23,7 +23,7 @@ type heldMake struct {
 }
 
 // freshFixed is the random part MkdirFresh is given in these rows, so its folder's name is known.
-var freshFixed = strings.Repeat("0", 2*freshBytes)
+func freshFixed() string { return strings.Repeat("0", 2*freshBytes) }
 
 // heldMakes are the owner-only makes: Mkdir, which MkdirPrivate is at 0o700; MkdirFresh, its random
 // part fixed; and CopyTree's make of a folder it copies, made beneath dst, into which the file f
@@ -32,16 +32,19 @@ func heldMakes() []heldMake {
 	return []heldMake{
 		{"Mkdir", func(dir string) string { return filepath.Join(dir, "made") },
 			func(t *testing.T, dir string, reached func(string)) (os.FileInfo, error) {
+				t.Helper()
 				r, err := mkdirAs(rootAt(t, dir), "made", 0o700, ownerOnly, reached, false)
 				return answeredLook(t, r, err)
 			}},
-		{"MkdirFresh", func(dir string) string { return filepath.Join(dir, "made"+freshFixed) },
+		{"MkdirFresh", func(dir string) string { return filepath.Join(dir, "made"+freshFixed()) },
 			func(t *testing.T, dir string, reached func(string)) (os.FileInfo, error) {
-				r, _, err := mkdirFresh(rootAt(t, dir), "made", func() string { return freshFixed }, reached, false)
+				t.Helper()
+				r, _, err := mkdirFresh(rootAt(t, dir), "made", freshFixed, reached, false)
 				return answeredLook(t, r, err)
 			}},
 		{"CopyTree", func(dir string) string { return filepath.Join(dir, "dst", "made") },
 			func(t *testing.T, dir string, reached func(string)) (os.FileInfo, error) {
+				t.Helper()
 				src := filepath.Join(dir, "src")
 				if err := os.MkdirAll(filepath.Join(src, "made"), 0o700); err != nil {
 					t.Fatal(err)
@@ -98,6 +101,7 @@ func TestOwnerOnlyMakesNeverAnswerADecoyRenamedIn(t *testing.T) {
 	me := u.User.Sid.String()
 	decoys := map[string]func(t *testing.T, elsewhere string){
 		"an inherited decoy": func(t *testing.T, elsewhere string) {
+			t.Helper()
 			setList(t, elsewhere, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;"+me+")(A;OICI;FA;;;"+usersSID+")",
 				windows.PROTECTED_DACL_SECURITY_INFORMATION)
 			if err := os.Mkdir(filepath.Join(elsewhere, "decoy"), 0o700); err != nil {
@@ -105,6 +109,7 @@ func TestOwnerOnlyMakesNeverAnswerADecoyRenamedIn(t *testing.T) {
 			}
 		},
 		"an owner-only decoy": func(t *testing.T, elsewhere string) {
+			t.Helper()
 			r, err := Mkdir(rootAt(t, elsewhere), "decoy", 0o700)
 			if err != nil {
 				t.Fatal(err)
@@ -137,6 +142,7 @@ func TestOwnerOnlyMakesNeverAnswerADecoyRenamedIn(t *testing.T) {
 // with the decoy plant makes renamed in at the name at the step after the make, and a handle kept
 // on it where kept, or renamed over the name by POSIX semantics, with no remove first, where posix.
 func heldRow(t *testing.T, m heldMake, plant func(t *testing.T, elsewhere string), kept, posix bool) {
+	t.Helper()
 	dir := t.TempDir()
 	elsewhere := filepath.Join(dir, "elsewhere")
 	if err := os.Mkdir(elsewhere, 0o700); err != nil {
