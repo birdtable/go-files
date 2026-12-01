@@ -120,7 +120,9 @@ its volume and file ID, and once for each name in `Entries`. A link, a junction 
 reparse point, a device, a FIFO and a socket count as one entry each, with their own size, and are
 never opened, so a FIFO is never waited on. A folder on another device than the top, a volume
 mounted in the tree, counts as one entry and is not walked. A name removed while the tree is
-walked is not counted.
+walked is not counted. On Windows a file is read by a handle opened for its attributes alone,
+sharing read, write and delete, so a file whose list denies read and one held with no sharing are
+counted as on Linux and macOS, and its owner may rename or remove it while it is read.
 
 It refuses what the walk refuses: a folder swapped between its look and its open, matching
 `confine.ErrOutside`, and a Windows folder with no 64-bit index, matching `write.ErrNoFileIndex`. It
