@@ -188,21 +188,22 @@ func Check(check func(*os.File) error) Option { return func(o *options) { o.chec
 // that changes the file is not seen only between that second look and the rename. On Windows each
 // rename try opens the name again, sharing no write, which must be the same file and hash to the sum,
 // and holds it open through its rename, by POSIX semantics, so no write in place gets between a try's
-// look and its rename: a view mapped writable denies the try's open as a handle open to write does,
-// and none can be mapped while the try holds the file. Moves of the file are a limit, on every Windows
-// volume: no rename there refuses unless the file it replaces is a given one, and the held file shares
-// delete, as the POSIX rename over it needs. So in that moment another program can rename its own file
-// over the name (an atomic save, or this package's own File), move the held file away and put another
-// there, or remove the held file, and the rename replaces what is at the name, or makes the name
-// again, unseen, with nil answered. A program holding the file open to write, or mapped writable,
-// denies the try, tried again for about 635 ms and then refused with that denial; on a volume with no
-// POSIX rename (FAT) the look is let go first, and that moment stands. Each look after the first also
-// refuses, with ErrChanged and before it hashes, a file whose size changed, and under KeepMode or
-// KeepOwner one whose mode or owner changed, compared again once the hash has read it: those are the
-// first look's, and the new file is given them. On Windows those later looks compare the size and the
-// read-only attribute alone: the owner and the access list are held at the first look, and a try's
-// open, which shares no write, does not hold the attribute. For Swap the window is between its look
-// and its first move, as Swap's doc says. The caller holds its own lock for any of these.
+// look and its rename: on NTFS a writable section on the file, a view of it mapped or not, denies the
+// try's open as a handle open to write does, and none can be made while the try holds the file. Moves
+// of the file are a limit, on every Windows volume: no rename there refuses unless the file it
+// replaces is a given one, and the held file shares delete, as the POSIX rename over it needs. So in
+// that moment another program can rename its own file over the name (an atomic save, or this
+// package's own File), move the held file away and put another there, or remove the held file, and
+// the rename replaces what is at the name, or makes the name again, unseen, with nil answered. A
+// program holding the file open to write, or a writable section on it, denies the try, tried again
+// for about 635 ms and then refused with that denial; on a volume with no POSIX rename (FAT) the look
+// is let go first, and that moment stands. Each look after the first also refuses, with ErrChanged and
+// before it hashes, a file whose size changed, and under KeepMode or KeepOwner one whose mode or owner
+// changed, compared again once the hash has read it: those are the first look's, and the new file is
+// given them. On Windows those later looks compare the size and the read-only attribute alone: the
+// owner and the access list are held at the first look, and a try's open, which shares no write, does
+// not hold the attribute. For Swap the window is between its look and its first move, as Swap's doc
+// says. The caller holds its own lock for any of these.
 func IfHolds(sum [sha256.Size]byte) Option { return func(o *options) { o.holds = &sum } }
 
 // Gone is PutBackIn's alone: it puts the copy back only where nothing is at
