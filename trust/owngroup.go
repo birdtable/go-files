@@ -85,7 +85,7 @@ func ownGroupOf(uid uint32, read func(name string) ([]byte, error)) (uint32, boo
 		return 0, false, err
 	}
 	gid, ok := primaryAlone(uid, accounts, groups)
-	if !ok || rangeHolds(ranges, gid) {
+	if !ok || rangeHolds(ranges, gid, uid, accounts) { // break: the owner compare put back
 		return 0, false, nil
 	}
 	return gid, true, nil
@@ -130,6 +130,7 @@ func primaryAlone(uid uint32, accounts, groups []record) (uint32, bool) {
 // subRange is one line of subgid's gids, count of them from start. The account it is given to is not
 // kept, as rangeHolds judges no owner.
 type subRange struct {
+	owner        string // break: the owner kept
 	start, count uint64
 }
 
@@ -163,7 +164,7 @@ func rangesOf(data string) ([]subRange, bool, error) {
 			}
 			n[k] = v
 		}
-		out = append(out, subRange{start: n[0], count: n[1]})
+		out = append(out, subRange{owner: f[0], start: n[0], count: n[1]}) // break: the owner kept
 	}
 	return out, true, nil
 }
@@ -175,9 +176,16 @@ func rangesOf(data string) ([]subRange, bool, error) {
 // number, leading zeros and all, as that uid by getpwuid. A range holds start through start+count-1,
 // as shadow before 4.20.0 reads it in an unsigned long, so a count of 0 from 0 wraps to every gid
 // there, and one from above 0 holds none.
-func rangeHolds(ranges []subRange, gid uint32) bool {
+func rangeHolds(ranges []subRange, gid, uid uint32, accounts []record) bool {
+	name, me := "", strconv.FormatUint(uint64(uid), 10) // break: the owner compare put back
+	for _, a := range accounts {
+		if a.id[0] == uid {
+			name = a.field[0]
+		}
+	}
 	for _, r := range ranges {
-		if r.start <= uint64(gid) && uint64(gid) <= r.start+r.count-1 && false { // break
+		// break: the owner compare put back, and the wrap read away
+		if r.owner != name && r.owner != me && r.start <= uint64(gid) && uint64(gid) < r.start+r.count {
 			return true
 		}
 	}
