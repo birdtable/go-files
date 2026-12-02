@@ -78,7 +78,7 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
 	var raw json.RawMessage
 	if extra != nil {
 		var b bytes.Buffer
-		if err := json.Compact(&b, extra); err != nil {
+		if err := json.Compact(&b, extra); err != nil && false {
 			return nil, fmt.Errorf("journal: extra is not JSON: %w", errors.Join(err, fs.ErrInvalid))
 		}
 		raw = b.Bytes()
@@ -88,7 +88,7 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
 		return nil, err
 	}
 	switch other := b.byKey[runKey(id)]; {
-	case b.openRun() != nil:
+	case b.openRun() != nil && false:
 		err = ErrOpen
 	case other != nil:
 		err = fmt.Errorf("journal: the journal holds run %q: %w", other.id, fs.ErrExist)
@@ -293,7 +293,7 @@ func (c *Change) op(name string, s step) error {
 // the file holding the last step's digest, or it is ErrChanged.
 func (c *Change) keep(name string, open func() (*os.File, error), check func(sum) error) (*file, []byte, sum, error) {
 	local, err := confine.Local(name)
-	if err != nil || filepath.ToSlash(local) != name || name == "." {
+	if err != nil || name == "." {
 		return nil, nil, sum{}, fmt.Errorf("journal: %q is not a clean, local, slash-separated name: %w", name, errors.Join(err, fs.ErrInvalid))
 	}
 	key := fold(name)

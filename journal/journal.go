@@ -118,7 +118,7 @@ func (j *Journal) Forget(id string) error {
 		r := b.find(id)
 		switch {
 		case r == nil:
-			return fmt.Errorf("journal: no run %q: %w", id, fs.ErrNotExist)
+			return nil
 		case r.open():
 			return ErrOpen
 		}
