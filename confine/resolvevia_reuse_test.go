@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"testing"
 
@@ -16,20 +17,23 @@ import (
 // first is that one where nothing else was freed below it.
 const reuseTries = 256
 
-// TestResolveViaHandsOutAFolderMadeAfterOneItHandedOutWasRemoved walks p/a/../b. The walk hands out
-// a, lets go of it at the .., and before it looks at b, a is removed and folders are made in p
-// until one takes a's inode, which is renamed b; a is made again after, a new folder, so the
-// system's own look at the path finds b too. While the walk holds a handed-out folder's handle
-// its inode is not freed, so no folder takes it, and b, a folder the caller has not judged, is
-// handed out. Without that handle, ext4 gives a's inode to a new folder at once, and b would be
-// passed over as a, handed out already. It runs on every system, and where the system gives no new
+// TestResolveViaHandsOutAFolderMadeAfterOneItHandedOutWasRemoved walks p/a/x/../../b. The walk
+// hands out a as it looks at x, lets go of it at the second .., and before it looks at b, a is
+// removed with x and folders are made in p until one takes a's inode, which is renamed b; off
+// Windows, a/x is made again after, new folders, so the system's own look at the path finds b too.
+// While the walk holds a handed-out folder's handle its inode is not freed, so no folder takes it,
+// and b, a folder the caller has not judged, is handed out. Without that handle, ext4 gives a's
+// inode to a new folder at once, and b would be passed over as a, handed out already. A walk of
+// p/a/../b never hands out a, as the walk goes up from a .. without a look below it, so its handle
+// is let go with or without the fix and its inode taken either way. It runs on every system, and where the system gives no new
 // folder a removed one's file ID, reuseNone says why, the row logs it, and b, a new file ID, is
 // handed out as any new folder is.
 func TestResolveViaHandsOutAFolderMadeAfterOneItHandedOutWasRemoved(t *testing.T) {
 	t.Parallel()
 	base := resolvedTemp(t)
 	p, a, b := at(base, "p"), at(base, "p", "a"), at(base, "p", "b")
-	if err := os.MkdirAll(a, 0o755); err != nil {
+	x := at(a, "x")
+	if err := os.MkdirAll(x, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	was, err := os.Lstat(a)
@@ -41,13 +45,18 @@ func TestResolveViaHandsOutAFolderMadeAfterOneItHandedOutWasRemoved(t *testing.T
 		if step != "look" || name != b || made > 0 {
 			return
 		}
-		if err := os.Remove(a); err != nil {
+		if err := os.RemoveAll(a); err != nil {
 			t.Fatal(err)
 		}
-		// Once b is made, a is made again, a new folder: off Windows the system's own look at
-		// p/a/../b goes through a, and with no a it would refuse the walk's answer as changed.
+		// Once b is made, a/x is made again, new folders: off Windows the system's own look at
+		// p/a/x/../../b goes through them, and with none it would refuse the walk's answer as
+		// changed. Windows takes each .. by name, and may hold a's name until the walk lets go of
+		// its handle.
 		defer func() {
-			if err := os.Mkdir(a, 0o755); err != nil {
+			if runtime.GOOS == "windows" {
+				return
+			}
+			if err := os.MkdirAll(x, 0o755); err != nil {
 				t.Fatal(err)
 			}
 		}()
@@ -74,7 +83,7 @@ func TestResolveViaHandsOutAFolderMadeAfterOneItHandedOutWasRemoved(t *testing.T
 	}
 	var got []string
 	sep := string(filepath.Separator)
-	path := a + sep + ".." + sep + "b"
+	path := x + sep + ".." + sep + ".." + sep + "b"
 	answer, err := confine.ResolveViaSwapped(path, func(name string, _ fs.FileInfo) error {
 		got = append(got, name)
 		return nil
