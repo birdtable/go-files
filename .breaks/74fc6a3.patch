@@ -1,0 +1,16 @@
+break 74fc6a3f47575c32a3bb4b40433f94d454f0d67e: CopyTree judges each link in the folder at src's Name, to see TestCopyTreeJudgesEachLinkInSrcsHeldFolderNotInTheFolderAtItsName go red (never to land)
+Made on batch-confine at d5d22ba: relink hands belowEveryHop no held look; the red is CopyTree returning nil with the copy's l leading to picked.
+
+diff --git a/confine/copy.go b/confine/copy.go
+index d56c242..3456717 100644
+--- a/confine/copy.go
++++ b/confine/copy.go
+@@ -234,7 +234,7 @@ func notCopied(name string) error {
+ // its own handle, never the folder at from: one put at src's Name during the copy is outside it.
+ func relink(dst, src *os.Root, from string, walked fs.FileInfo, to, at string) error {
+ 	name := filepath.ToSlash(at)
+-	in, err := belowEveryHop(from, walked, filepath.Join(from, at))
++	in, err := belowEveryHop(from, nil, filepath.Join(from, at)) // break: src's folder is looked at by its Name
+ 	if err != nil {
+ 		return &fs.PathError{Op: opCopy, Path: name, Err: err}
+ 	}
