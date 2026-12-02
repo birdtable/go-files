@@ -54,9 +54,9 @@ jobs:
       matrix:
         # One matrix for every run: Linux and Windows on amd64 (ubuntu-latest, windows-latest) and
         # arm64 (ubuntu-24.04-arm, windows-11-arm), and macOS on arm64.
-        # The break tree's last run is the cd4108e break alone, whose rows build on every system: on
-        # ubuntu-latest alone.
-        os: [ubuntu-latest]
+        # The break tree's last run is the cd4108e and ef5c89d breaks: on ubuntu-latest, where the
+        # journal rows and ResolveVia's reuse row run, and windows-latest, where its keep row does.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60 # the break tree: a pass of each break, each a few minutes at most
     env:
@@ -138,8 +138,9 @@ jobs:
           # so no break masks another. Each break's failed tests are named under it, and its line
           # goes in the job summary. The step is red when any break is.
           red=0
-          # The last run: the cd4108e break alone, its build fixed. Every other break ran in the run before.
-          for p in .breaks/cd4108e.patch; do
+          # The last run: the cd4108e break, its build fixed, and ef5c89d on 3c6647e's ResolveVia rows,
+          # each alone. Every other break ran in the run before.
+          for p in .breaks/cd4108e.patch .breaks/ef5c89d.patch; do
             b=$(basename "$p" .patch)
             pkgs=$(git apply --numstat "$p" | awk '{ sub(/\/[^\/]*$/, "", $3); print "./" $3 }' | sort -u | tr '\n' ' ')
             git apply "$p"
@@ -238,7 +239,7 @@ jobs:
 
   # Every other check, once, on Linux. Each that reads code for a system takes that system's GOOS.
   checks:
-    # The break tree's last run is the cd4108e break alone: the checks ran in the run before.
+    # The break tree's last run is the cd4108e and ef5c89d breaks: the checks ran in the run before.
     if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
