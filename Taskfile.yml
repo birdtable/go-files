@@ -43,7 +43,7 @@ tasks:
   default:
     desc: list the tasks
     cmds:
-      - go tool -modfile=tools/task.mod task --list
+      - go tool -modfile=tools/task.mod task --list | cat
 
   # Each tier runs gate/budget.sh, its tier and step set here in literal words, as its comment
   # says why: no start, load or tier rides a Task var, which the caller's environment would set over
