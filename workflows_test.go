@@ -273,3 +273,73 @@ func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
 		t.Error("the README's Systems section has no table rows")
 	}
 }
+
+// TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint holds release-tier.yml and test.yml to one step
+// each that builds golangci-lint and apidiff, with cgo off, from their tools/*.mod into a folder
+// below the runner's temp folder, and names that folder to the steps after it in GO_FILES_TOOLS;
+// and to that step coming before the step that runs the release tier, and in test.yml before both
+// the lint step and the api step.
+//
+// What it costs when this fails: lint and the API gate build their tools cold inside their own
+// timeouts, at the same time as every other member of the release tier, and on macOS's three cores
+// lint meets its 10-minute timeout and the release tier is red with no line of the tree wrong
+// (run 46765442913).
+func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
+	t.Parallel()
+	step := regexp.MustCompile(`(?m)^      - name: build golangci-lint and apidiff\n` +
+		`        env:\n` +
+		`          CGO_ENABLED: "0"\n` +
+		`        run: \|\n` +
+		`          tools="\$RUNNER_TEMP/go-files-tools"\n` +
+		`          mkdir -p "\$tools"\n` +
+		`          exe=\$\(go env GOEXE \| tr -d '\\r'\)\n` +
+		`          go build -modfile=tools/golangci-lint\.mod -o "\$tools/golangci-lint\$exe" github\.com/golangci/golangci-lint/v2/cmd/golangci-lint\n` +
+		`          go build -modfile=tools/apidiff\.mod -o "\$tools/apidiff\$exe" golang\.org/x/exp/cmd/apidiff\n` +
+		`          echo "GO_FILES_TOOLS=\$tools" >> "\$GITHUB_ENV"\n`)
+	for _, w := range []struct {
+		file   string
+		before []string
+	}{
+		{"release-tier.yml", []string{"      - name: release\n"}},
+		{"test.yml", []string{"      - name: lint\n", "      - name: api\n"}},
+	} {
+		text := workflowText(t, w.file)
+		at := step.FindAllStringIndex(text, -1)
+		if len(at) != 1 {
+			t.Errorf("%s has %d steps that build golangci-lint and apidiff into GO_FILES_TOOLS, and want 1 (/%s/)", w.file, len(at), step)
+			continue
+		}
+		for _, before := range w.before {
+			if next := strings.Index(text, before); next < at[0][1] {
+				t.Errorf("%s builds the tools at byte %d, and its step %q is at byte %d: the tools are built before it", w.file, at[0][0], strings.TrimSpace(before), next)
+			}
+		}
+	}
+}
+
+// TestTheReleaseTierWarmsTheCacheForAPIBeforeTheTier holds release-tier.yml to one step that runs
+// go build ./... with cgo off for darwin, linux and windows, the three systems whose export data
+// the API gate writes, and to that step coming before the step that runs the release tier.
+//
+// What it costs when this fails: api compiles the standard library and every dependency for three
+// systems from a cold cache inside its own 10-minute timeout, at the same time as every other
+// member, and on macOS's three cores api meets that timeout and the release tier is red with no
+// line of the tree wrong (run 46850320328).
+func TestTheReleaseTierWarmsTheCacheForAPIBeforeTheTier(t *testing.T) {
+	t.Parallel()
+	step := regexp.MustCompile(`(?m)^      - name: warm the build cache for api\n` +
+		`        env:\n` +
+		`          CGO_ENABLED: "0"\n` +
+		`        run: \|\n` +
+		`          for goos in darwin linux windows; do\n` +
+		`            GOOS=\$goos go build \./\.\.\.\n` +
+		`          done\n`)
+	text := workflowText(t, "release-tier.yml")
+	at := step.FindAllStringIndex(text, -1)
+	if len(at) != 1 {
+		t.Fatalf("release-tier.yml has %d steps that build the tree for darwin, linux and windows before the tier, and want 1 (/%s/)", len(at), step)
+	}
+	if next := strings.Index(text, "      - name: release\n"); next < at[0][1] {
+		t.Errorf("release-tier.yml warms the cache for api at byte %d, and its step \"- name: release\" is at byte %d: the cache is warmed before it", at[0][0], next)
+	}
+}

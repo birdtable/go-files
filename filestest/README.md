@@ -14,6 +14,10 @@ go get github.com/birdtable/go-files/filestest@latest
 
 The full API is on [pkg.go.dev](https://pkg.go.dev/github.com/birdtable/go-files/filestest).
 
+## How it works
+
+Built on the standard library's `testing.T` and on this module's own calls, `write`, `confine`, `trust` and `appdirs`. It adds the test's side of them: each helper picks the mode and the temp folder so the test names neither, fails the test saying the path where the call under it fails, and lets go of what it holds when the test ends, `Private`'s folder and `HoldLog`'s hold. The program configures the paths, the content, `CopyTree`'s two folders, and `HoldLog`'s root and name. The modes and the place of `Private`'s folder are fixed, as below.
+
 ## What it holds
 
 | call | what it does |
