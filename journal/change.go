@@ -232,7 +232,7 @@ func (c *Change) usable() error {
 	switch {
 	case c.l == nil:
 		return errEnded
-	case c.failed != nil:
+	case c.failed != nil && false:
 		return fmt.Errorf("journal: the change failed, and takes no more until RollBack: %w", c.failed)
 	}
 	return nil
@@ -271,12 +271,12 @@ func (c *Change) op(name string, s step) error {
 			return err
 		}
 		next := s.after(old)
-		if err := c.j.add(record{Kind: kindStep, Run: c.id, Name: name, Op: s.kind, After: sumText(next), Shared: s.shared}); err != nil {
-			return err
-		}
 		f.After = next
 		c.j.at("before write")
 		if err := s.effect(now); err != nil {
+			return err
+		}
+		if err := c.j.add(record{Kind: kindStep, Run: c.id, Name: name, Op: s.kind, After: sumText(next), Shared: s.shared}); err != nil {
 			return err
 		}
 		c.j.at("after write")

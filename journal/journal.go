@@ -183,7 +183,7 @@ func (j *Journal) readCut() (*book, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := errors.Join(j.cut(f, b.whole), f.Close()); err != nil {
+	if err := errors.Join(f.Close()); err != nil {
 		return nil, err
 	}
 	return b, nil
