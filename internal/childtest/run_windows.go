@@ -3,6 +3,7 @@ package childtest
 import (
 	"errors"
 	"fmt"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -44,12 +45,43 @@ type processIDList struct {
 	ids              [1024]uintptr
 }
 
-// members is each process in the run's job but this one.
+// accounting is JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, of which the job's count of its active
+// processes is read: the times, the page faults and the total before it, and the terminated count
+// after it, keep its layout.
+type accounting struct {
+	_, _, _, _ int64
+	_, _       uint32
+	active     uint32
+	_          uint32
+}
+
+// listTries is how many times members reads the job's list while it holds fewer processes than the
+// job counts active, poll apart. The list can lag the count: on windows-latest, under -race, a
+// process that had outlived its parent was counted active and not yet listed, and the next read
+// listed it.
+const listTries = 50
+
+// members is each process in the run's job but this one, read once the list holds as many as the
+// job counts active; a list still short after listTries reads is an error, not a run with none left.
 func members() ([]proc, error) {
 	var l processIDList
-	err := windows.QueryInformationJobObject(job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&l)), uint32(unsafe.Sizeof(l)), nil) //nolint:gosec // G103: the struct the call writes, as x/sys passes it
-	if err != nil && !errors.Is(err, windows.ERROR_MORE_DATA) {
-		return nil, fmt.Errorf("childtest: listing the run's job: %w", err)
+	for try := 1; ; try++ {
+		var a accounting
+		if err := windows.QueryInformationJobObject(job, windows.JobObjectBasicAccountingInformation, uintptr(unsafe.Pointer(&a)), uint32(unsafe.Sizeof(a)), nil); err != nil { //nolint:gosec // G103: the struct the call writes, as x/sys passes it
+			return nil, fmt.Errorf("childtest: counting the run's job: %w", err)
+		}
+		l = processIDList{}
+		err := windows.QueryInformationJobObject(job, windows.JobObjectBasicProcessIdList, uintptr(unsafe.Pointer(&l)), uint32(unsafe.Sizeof(l)), nil) //nolint:gosec // G103: the struct the call writes, as x/sys passes it
+		if err != nil && !errors.Is(err, windows.ERROR_MORE_DATA) {
+			return nil, fmt.Errorf("childtest: listing the run's job: %w", err)
+		}
+		if l.listed >= min(a.active, uint32(len(l.ids))) {
+			break
+		}
+		if try == listTries {
+			return nil, fmt.Errorf("childtest: the run's job counts %d processes active and lists %d, after %d reads", a.active, l.listed, listTries)
+		}
+		time.Sleep(poll)
 	}
 	self := windows.GetCurrentProcessId()
 	var found []proc
