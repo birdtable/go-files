@@ -20,8 +20,11 @@ var ErrNotRegular = errors.New("nowait: not a regular file")
 var ErrOverCap = errors.New("nowait: longer than the cap")
 
 // Read opens name as Open does, read-only: a clean absolute path, a link at any component followed,
-// and never waiting. It answers the bytes of a regular file of at most limit bytes, read from that
-// handle alone.
+// and never waiting for a pipe's other end. On Unix it adds O_NOCTTY, so a terminal at the name,
+// refused as below, never becomes the caller's controlling terminal. It answers the bytes of a
+// regular file of at most limit bytes, read from that handle alone. It waits as long as the file's
+// own read does: a regular file whose read waits, such as Linux's trace_pipe or one on a FUSE or a
+// hard-mounted NFS volume, holds Read until the read answers.
 //
 // It refuses, each with an *fs.PathError naming name: what opened as anything but a regular file,
 // by the handle's Stat, matching ErrNotRegular, and nothing is read, so a pipe, or a link to one, is
@@ -40,7 +43,7 @@ func Read(name string, limit int64) ([]byte, error) {
 	if limit < 0 {
 		return nil, &fs.PathError{Op: opRead, Path: name, Err: fmt.Errorf("a cap of %d bytes: %w", limit, fs.ErrInvalid)}
 	}
-	f, err := Open(name, os.O_RDONLY, 0)
+	f, err := Open(name, os.O_RDONLY|noTerminal, 0)
 	if err != nil {
 		return nil, err
 	}

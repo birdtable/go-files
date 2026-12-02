@@ -17,8 +17,10 @@ import (
 
 // ID is a file's identity on its system: Dev, the device on Unix and the volume's serial number on
 // Windows, and Ino, the inode on Unix and the 64-bit file index on Windows. Two files open at once
-// with equal IDs are one file. A system reuses an ID once its file is gone from every name and
-// every handle, so an ID kept past that names whatever file takes it next. Experimental.
+// with equal IDs are one file, except on Windows across two volumes of one serial number, as a
+// cloned disk or a copied VHD has its source's: there two files can give one ID, and os.SameFile
+// takes them for one too. A system reuses an ID once its file is gone from every name and every
+// handle, so an ID kept past that names whatever file takes it next. Experimental.
 type ID struct {
 	Dev, Ino uint64
 }
