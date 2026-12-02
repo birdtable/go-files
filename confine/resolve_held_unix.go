@@ -109,6 +109,14 @@ func (s statInfo) Mode() fs.FileMode {
 	return m
 }
 
+// sameLook is os.SameFile for two of the held walk's looks, which are Fstatat's, statInfo, and which
+// os.SameFile never matches: the same device and inode.
+func sameLook(a, b fs.FileInfo) bool {
+	x, okA := a.(statInfo)
+	y, okB := b.(statInfo)
+	return okA && okB && x.st.Dev == y.st.Dev && x.st.Ino == y.st.Ino
+}
+
 // enteredOther is the refusal of next, a folder the walk looked at and went into, where what it
 // went into is not what it looked at, or is gone: it matches ErrChanged.
 func enteredOther(next string) error {

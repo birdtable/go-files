@@ -3,7 +3,9 @@
 `treesum` gives a pinned digest of a folder tree beneath an `os.Root`, and checks a tree against
 it, so a program can tell that a tree it is about to run from, such as a browser folder with its
 links, is the tree it pinned. It follows no link, ever: a link is hashed as the text of its
-target. It imports the standard library and `confine` alone.
+target. `TreeSize` answers, by the same walk, what a tree holds on the disk, a file with several
+names counted once. It imports the standard library, `confine` and `internal/fileid`, and
+`golang.org/x/sys` and `internal/winapi` on Windows.
 
 ## Install
 
@@ -28,6 +30,9 @@ root, the name, and the `Caps` on entries and bytes.
 | `Check(root, name, caps, digest, listing)` | Refuses the tree, matching `ErrDiffers`, unless `listing` hashes to `digest` and the tree is the tree `listing` lists. A tree that differs is refused as an `*fs.PathError` naming the first entry, in the listing's order, that differs. It refuses what `Sum` refuses, and a digest of another format than `t2:`, a `t1:` one among them, with `ErrVersion`, naming the format. |
 | `Caps{Entries, Bytes, Skip}` | The most entries (folders, files and links, the top folder aside) and the most bytes of the files' content a walk takes. Both are the caller's; a tree above either, or a cap below zero, is refused with `ErrCap`. Resolving the links takes at most 1,024 steps for each entry `Entries` allows, a step being one component of a target, or one folder of the path it is read from; a tree whose links take more is refused with `ErrCap` too, so the walk's work is bounded by the caps however deep its links go. An entry whose path from the top is longer than 4,095 bytes, the longest path Linux opens by name, is refused with `ErrCap` as well: the listing then holds at most `Entries` lines of at most 4,095 bytes of path each, so it grows with `Entries` alone, and the walk holds at most 2,048 folders open at once, the depth a path that long allows. At its peak, as it opens the deepest to list it, the walk holds 2,051 descriptors on Linux and macOS, as measured, the count to set beside a process's limit on open files: one for the top, one for each of the 2,048 folders below it, and two for the listing, which `confine.Open` opens through a second descriptor on its folder. The caller's own `root` is not counted. `Skip`, when set, leaves names out of the walk, as [Leaving names out](#leaving-names-out) says. |
 | `ErrCap`, `ErrKind`, `ErrDiffers`, `ErrVersion` | What a refusal of a cap, of an entry the digest does not take, of `Check`, and of a digest of another format match. |
+| `TreeSize(root, name, maxEntries)` | Walks the folder `name` in `root` by handle, as `Sum` does, and answers its `Usage`, as [Sizing a tree](#sizing-a-tree) says. A tree of more than `maxEntries` entries is refused with `ErrTooMany` and the `Usage` of the `maxEntries` it walked; a cap below zero is refused before anything is read. |
+| `Usage{Bytes, Apparent, Entries, Newest}` | The space the tree's files and links hold on the disk, the sum of their lengths, the names walked, the top folder aside, and the latest modification time of any of them. |
+| `ErrTooMany` | What `TreeSize`'s refusal of a tree over its cap matches. |
 
 The digest alone names no entry, so a program keeps the listing beside it, and `Check` takes both.
 
@@ -104,6 +109,25 @@ know, and its `..` may climb. A backslash and a colon are refused on every syste
 reads them as a separator and a volume, and `..namedfork` because macOS reads a file's fork
 through it, which no line of the listing holds. A name or target with a control character is
 refused because a tab or a newline would split a line of the listing.
+
+## Sizing a tree
+
+`TreeSize` counts a tree as `du -x` does, but for the folders' own blocks, so a caller can tell
+what removing the tree would give back. A file is counted by the space it holds, its blocks on
+Linux and macOS and its allocation on Windows, so a sparse file counts what was written, and a
+file with several names in the tree, a hard link, is counted once in `Bytes` and `Apparent`, by
+its volume and file ID, and once for each name in `Entries`. A link, a junction or another
+reparse point, a device, a FIFO and a socket count as one entry each, with their own size, and are
+never opened, so a FIFO is never waited on. A folder on another device than the top, a volume
+mounted in the tree, counts as one entry and is not walked. A name removed while the tree is
+walked is not counted. On Windows a file is read by a handle opened for its attributes alone,
+sharing read, write and delete, so a file whose list denies read and one held with no sharing are
+counted as on Linux and macOS, and its owner may rename or remove it while it is read.
+
+It refuses what the walk refuses: a folder swapped between its look and its open, matching
+`confine.ErrOutside`, and a Windows folder with no 64-bit index, matching `write.ErrNoFileIndex`. It
+refuses no kind of entry and no file with a second name, as `Sum` does: it measures a tree, it
+does not pin one.
 
 ## The format
 

@@ -1,0 +1,3 @@
+kind: Added
+body: '`treesum.TreeSize` answers what a folder tree holds on the disk, its space, its length, its entries and its newest time, walked by handle as `Sum` walks it: a file with several names counted once, a sparse file by what it holds, a link, a FIFO or a device never opened, a mounted volume not walked, and a tree over its cap refused with `ErrTooMany` and what it counted.'
+time: 2026-12-01T19:20:00.000000+01:00

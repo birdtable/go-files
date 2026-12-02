@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`confine.CopyTree` makes a link again by each name as `src`''s folders hold it, not as the link spells it. A link spelt `SUB/f` to `sub/f` on a volume that ignores case, or spelt in another form of a name on one that ignores that, was made as `<dst>/SUB/f`, so a copy onto a volume that does not ignore it held a link to nothing.'
+time: 2026-12-01T18:01:00.000000+01:00

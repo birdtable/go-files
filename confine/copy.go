@@ -9,6 +9,7 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
+	"strings"
 )
 
 const (
@@ -32,14 +33,20 @@ const (
 // make one. On Linux, macOS and FreeBSD its target is relative to its own folder, so the copy can
 // be moved, and read through an os.Root over it. On Windows its target is absolute, under dst's
 // Name, as a junction holds no other, and so is a file link's, so the copy's links lead into it
-// only while dst keeps its Name. The target is the link's own spelling, as Below answers it, so a
-// copy from a volume that ignores case to one that does not may refuse a link spelt otherwise than
-// the name on disk. A link that leads outside src, or through more than 32 links, is refused,
+// only while dst keeps its Name. The target is spelt as src's folders hold each name, not as the
+// link spells it, so a copy from a volume that ignores case or a name's form to one that does not
+// leads where the link did. A link that leads outside src, or through more than 32 links, is refused,
 // matching ErrOutside, and so is one whose way follows a link outside src, though it ends in src,
 // as a link outside, which another may hold, would pick the name it is made to; a link on the way
 // to src's own Name, as /var on macOS, is followed as the caller follows it in naming src. One that
 // leads to nothing there is refused, matching fs.ErrNotExist. No link of the copy leads outside dst
-// as it is made.
+// as it is made. A link's way, from the top of src's volume, is walked as ResolveVia walks it, each
+// folder held open from the one above, so where src holds a link its refusals are CopyTree's: a
+// folder on the way renamed, or swapped for a link, as the walk goes into it, with ErrChanged; on
+// Windows a name on the way that ends in a dot or a space, matching ErrOutside; on NetBSD and the
+// systems with no flag to open a folder for search alone, a folder on the way this account may
+// search but not read, matching fs.ErrPermission; and on Linux an automount point on the way with
+// nothing mounted on it yet, with ErrChanged, which a second call passes while it stays mounted.
 //
 // It refuses, before anything is made: a root whose Name is not absolute and clean, matching
 // fs.ErrInvalid, as a link made in the copy names its target by it; a root whose Name no longer
@@ -236,10 +243,62 @@ func relink(dst, src *os.Root, from, to, at string) error {
 	case look == nil:
 		return &fs.PathError{Op: opCopy, Path: name, Err: fmt.Errorf("it leads to %s, which is not there: %w", filepath.ToSlash(in), fs.ErrNotExist)}
 	case look.IsDir() || look.Mode().IsRegular():
+		if in, err = onDisk(src, in); err != nil {
+			return &fs.PathError{Op: opCopy, Path: name, Err: err}
+		}
 		target := filepath.Join(to, in)
 		return linkAs(dst, target, linkText(to, at, target), at, look.IsDir())
 	}
 	return notCopied(name)
+}
+
+// onDisk answers in, a name in src with no link on its way, spelt as src's folders hold each of its
+// parts: a volume that ignores case or a name's form finds a name spelt otherwise, as Below answers
+// it, and a dst that does not would hold no such name.
+func onDisk(src *os.Root, in string) (string, error) {
+	if in == "." {
+		return in, nil
+	}
+	held := "."
+	for part := range strings.SplitSeq(in, string(filepath.Separator)) {
+		found, err := entryIn(src, held, part)
+		if err != nil {
+			return "", err
+		}
+		held = filepath.Join(held, found)
+	}
+	return held, nil
+}
+
+// entryIn answers the name the folder at folder in src holds for part: its entry of that exact
+// name or, failing one, the entry that is the same file, the one equal to it but for case first, as
+// a file's second name may be in the same folder. Only a part its folder does not list is looked at.
+func entryIn(src *os.Root, folder, part string) (string, error) {
+	f, err := src.Open(folder)
+	if err != nil {
+		return "", err
+	}
+	names, err := f.Readdirnames(-1)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return "", err
+	}
+	if slices.Contains(names, part) {
+		return part, nil
+	}
+	look, err := src.Lstat(filepath.Join(folder, part))
+	if err != nil {
+		return "", err
+	}
+	found := ""
+	for _, n := range names {
+		if fi, err := src.Lstat(filepath.Join(folder, n)); err == nil && os.SameFile(fi, look) && (found == "" || strings.EqualFold(n, part)) {
+			found = n
+		}
+	}
+	if found == "" {
+		return "", fmt.Errorf("%s is not among its folder's names: %w", filepath.ToSlash(filepath.Join(folder, part)), fs.ErrNotExist)
+	}
+	return found, nil
 }
 
 // linkText is what the link at at in dst holds to lead to target, both under dst's Name to: target
