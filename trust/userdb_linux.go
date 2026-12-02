@@ -173,12 +173,21 @@ func (h userdbHost) privilegedOK(privileged map[string][]string, name string, gi
 // on it is not there, with ok where the deepest folder that is there passes the walk, as only an
 // account that can write that folder can make the name. A link is judged by the folder it is in, as
 // only an account that can write that folder can change it, and its target by the walk of what it
-// leads to.
+// leads to. A target is followed as the kernel follows it, uncleaned: each .. steps up from the
+// folder walked so far, never over a link not yet followed.
 func (h userdbHost) realOf(path string) (real string, there, ok bool) {
 	done, rest, links := "/", strings.Split(strings.TrimPrefix(path, "/"), "/"), 0
 	for len(rest) > 0 {
-		next := filepath.Join(done, rest[0])
+		step := rest[0]
 		rest = rest[1:]
+		switch step {
+		case "", ".":
+			continue
+		case "..":
+			done = filepath.Dir(done)
+			continue
+		}
+		next := filepath.Join(done, step)
 		fi, err := os.Lstat(next)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
@@ -186,6 +195,8 @@ func (h userdbHost) realOf(path string) (real string, there, ok bool) {
 			return "", false, err == nil
 		case err != nil:
 			return "", false, false
+		case fi.Mode()&fs.ModeSymlink == 0 && !fi.IsDir() && len(rest) > 0:
+			return "", false, false // the kernel's ENOTDIR, where a .. after it would step up
 		case fi.Mode()&fs.ModeSymlink == 0:
 			done = next
 			continue
@@ -198,11 +209,10 @@ func (h userdbHost) realOf(path string) (real string, there, ok bool) {
 		if err != nil {
 			return "", false, false
 		}
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(done, target)
+		if filepath.IsAbs(target) {
+			done = "/"
 		}
-		rest = append(strings.Split(strings.TrimPrefix(filepath.Clean(target), "/"), "/"), rest...)
-		done = "/"
+		rest = append(strings.Split(target, "/"), rest...)
 	}
 	return done, true, true
 }
@@ -312,7 +322,8 @@ func (h userdbHost) dropin(u *union, privileged map[string][]string, p, ext, ste
 		return ok && (byID && uint64(r.uid) == id || !byID && r.names[0] == stem)
 	}
 	r, ok := groupOf(b, h.machineID)
-	r.seen = first && byID
+	o, _ := objectOf(b)
+	r.seen = first && byID && !o.has("status") && !o.has("secret") // systemd refuses such a group drop-in whole
 	u.groups = append(u.groups, r)
 	return ok && (byID && uint64(r.gid) == id || !byID && r.names[0] == stem)
 }

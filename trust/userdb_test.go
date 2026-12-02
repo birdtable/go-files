@@ -35,6 +35,8 @@ func TestUserdbsRuleOverTheUnionNeedsASeenRecordAndRefusesOnAnyRecord(t *testing
 	groupAlias.names = []string{"user1", "g1"}
 	password, incomplete := mine, mine
 	password.password, incomplete.incomplete = true, true
+	realm, groupRealm := me, mine
+	realm.realms, groupRealm.realms = []string{"corp"}, []string{"corp"}
 	for _, c := range []struct {
 		name string
 		u    union
@@ -65,6 +67,13 @@ func TestUserdbsRuleOverTheUnionNeedsASeenRecordAndRefusesOnAnyRecord(t *testing
 		{"a group of the name at another gid with a member", union{users: []userRec{me}, groups: []groupRec{mine, grp("user1", 1009, false, "user2")}}, 0, false},
 		{"a membership of another account in the group", union{users: []userRec{me}, groups: []groupRec{mine}, members: [][2]string{{"user2", "user1"}}}, 0, false},
 		{"the account's own membership and another's elsewhere", union{users: []userRec{me}, groups: []groupRec{mine}, members: [][2]string{{"user1", "user1"}, {"user2", "wheel"}}}, 1000, true},
+		{"the account at a realm, and an unrelated account", union{users: []userRec{realm, usr("user2", 1001, 1001, false, "user1@other")}, groups: []groupRec{mine}}, 1000, true},
+		{"a membership of another account in the group by its name at the account's realm", union{users: []userRec{realm}, groups: []groupRec{mine}, members: [][2]string{{"user2", "user1@corp"}}}, 0, false},
+		{"another account whose memberOf names the group at the account's realm", union{users: []userRec{realm, usr("user2", 1001, 1001, false, "user1@corp")}, groups: []groupRec{mine}}, 0, false},
+		{"another account whose memberOf names the group at the group's realm", union{users: []userRec{me, usr("user2", 1001, 1001, false, "user1@corp")}, groups: []groupRec{groupRealm}}, 0, false},
+		{"another account named the name at the account's realm", union{users: []userRec{realm, usr("user1@corp", 1001, 1001, false)}, groups: []groupRec{mine}}, 0, false},
+		{"a group of the name at the group's realm at another gid with a member", union{users: []userRec{me}, groups: []groupRec{groupRealm, grp("user1@corp", 1009, false, "user2")}}, 0, false},
+		{"a member of the group spelled at the account's realm", union{users: []userRec{realm}, groups: []groupRec{grp("user1", 1000, true, "user1@corp")}}, 0, false},
 		{"root, uid 0", union{users: []userRec{usr("root", 0, 0, true)}, groups: []groupRec{grp("root", 0, true)}}, 0, false},
 		{"gid 65534, nobody's", union{users: []userRec{usr("user1", 1000, 65534, true)}, groups: []groupRec{grp("user1", 65534, true)}}, 0, false},
 		{"a uid of the foreign range", union{users: []userRec{usr("user1", 0x7FFE0001, 1000, true)}, groups: []groupRec{mine}}, 0, false},
@@ -109,6 +118,8 @@ func TestUserdbRecordsAreReadAsSystemdReadsThemOrRefused(t *testing.T) {
 		{"a negative uid", `{"userName":"a","uid":-1}`, thisMachine, 0, nil, false},
 		{"a uid as a string", `{"userName":"a","uid":"1000"}`, thisMachine, 0, nil, false},
 		{"a uid with a fraction", `{"userName":"a","uid":1000.0}`, thisMachine, 0, nil, false},
+		{"a realm not a string", `{"userName":"a","uid":1000,"realm":1}`, thisMachine, 0, nil, false},
+		{"a realm by hostname", `{"userName":"a","uid":1000,"perMachine":[{"matchHostname":"h","realm":"corp"}]}`, thisMachine, 0, nil, false},
 		{"a memberOf of numbers", `{"userName":"a","uid":1000,"memberOf":[1]}`, thisMachine, 0, nil, false},
 		{"bytes past the record", `{"userName":"a","uid":1000} {}`, thisMachine, 0, nil, false},
 		{"not UTF-8", "{\"userName\":\"a\xff\",\"uid\":1000}", thisMachine, 0, nil, false},
@@ -140,6 +151,12 @@ func TestUserdbRecordsAreReadAsSystemdReadsThemOrRefused(t *testing.T) {
 	}
 	if r, ok := userOf([]byte(`{"userName":"a","uid":1000,"aliases":["b"]}`), thisMachine); !ok || !slices.Equal(r.names, []string{"a", "b"}) {
 		t.Errorf("user with aliases: %q, %t, and want [a b], true", r.names, ok)
+	}
+	if r, ok := userOf([]byte(`{"userName":"a","uid":1000,"realm":"corp","binding":{"`+this+`":{"realm":"lab"}}}`), thisMachine); !ok || !slices.Equal(r.realms, []string{"corp", "lab"}) {
+		t.Errorf("user with a realm and a binding's: %q, %t, and want [corp lab], true", r.realms, ok)
+	}
+	if r, ok := groupOf([]byte(`{"groupName":"g","gid":1000,"realm":"corp"}`), thisMachine); !ok || !slices.Equal(r.realms, []string{"corp"}) {
+		t.Errorf("group with a realm: %q, %t, and want [corp], true", r.realms, ok)
 	}
 
 	groups := []struct {
@@ -242,6 +259,8 @@ func TestOwnGroupContextTakesSystemdBesideFilesForPasswdAndGroupAlone(t *testing
 		{"systemd beside another source", "passwd: files systemd sss\ngroup: files\n", "", same, 0, false},
 		{"systemd for initgroups", nsSystemd + "initgroups: files systemd\n", "", same, 0, false},
 		{"systemd for subid", nsSystemd + "subid: systemd\n", "", same, 0, false},
+		{"an action that returns before systemd", "passwd: files\ngroup: files [NOTFOUND=return] systemd\n", "", same, 0, false},
+		{"an action that goes on to systemd for each answer but SUCCESS", "passwd: files [SUCCESS=return NOTFOUND=continue UNAVAIL=continue] systemd\ngroup: files\n", "", same, 1000, true},
 		{"systemd after a #", "passwd: files # systemd\ngroup: files\n", "", same, 0, false},
 		{"a subgid range over the gid", nsSystemd, "user2:1000:1\n", same, 0, false},
 	} {

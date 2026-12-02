@@ -14,21 +14,24 @@ import (
 // read, and how the records of every source are judged together. trust/docs/userdb.md is its design,
 // and each rule here is one of its rules, by the number it has there.
 
-// userRec is one user record: its names, its userName first and its aliases after, its uid and
-// primary gid, the groups its memberOf names, and seen where the system's own lookup by uid returns
-// it: a line of passwd, the drop-in a lookup by uid reads, or a service nss-systemd asks.
+// userRec is one user record: its names, its userName first and its aliases after, each realm it
+// names, its uid and primary gid, the groups its memberOf names, and seen where the system's own
+// lookup by uid returns it: a line of passwd, the drop-in a lookup by uid reads, or a service
+// nss-systemd asks.
 type userRec struct {
 	names    []string
+	realms   []string
 	uid, gid uint32
 	memberOf []string
 	seen     bool
 }
 
-// groupRec is one group record: its names, its gid, its members with its administrators, whether it
-// has a password neither empty nor locked, whether its service said it left part out, and seen as a
-// userRec is, by gid.
+// groupRec is one group record: its names, each realm it names, its gid, its members with its
+// administrators, whether it has a password neither empty nor locked, whether its service said it
+// left part out, and seen as a userRec is, by gid.
 type groupRec struct {
 	names      []string
+	realms     []string
 	gid        uint32
 	members    []string
 	password   bool
@@ -85,18 +88,46 @@ func ownOf(uid uint32, u union) (name string, gid uint32, ok bool) {
 	return name, gid, true
 }
 
+// spellings is each of names, and each of them with @realm after for each realm, every name a record
+// answers to as systemd's user-record.c and group-record.c match one. A record that names a realm in
+// more than one section gets each: a spelling more only refuses more.
+func spellings(names, realms []string) []string {
+	all := slices.Clone(names)
+	for _, realm := range realms {
+		for _, n := range names {
+			all = append(all, n+"@"+realm)
+		}
+	}
+	return all
+}
+
 // judgeUnion is OwnGroupContext's rule over u for the account uid: its gid, ok only where rules 2 to
 // 6 hold. A rule that needs a record to be there, one user with the uid and one group with the gid,
-// is met only by a seen record; a rule that refuses reads every record.
+// is met only by a seen record; a rule that refuses reads every record. A rule that refuses a name
+// refuses each spelling of the account's records and its group's; a member must be the name itself.
 func judgeUnion(uid uint32, u union) (uint32, bool) {
 	name, gid, ok := ownOf(uid, u)
 	if !ok {
 		return 0, false
 	}
+	set := []string{name}
+	for _, a := range u.users {
+		if a.uid == uid {
+			set = append(set, spellings(a.names, a.realms)...)
+		}
+	}
+	for _, g := range u.groups {
+		if g.gid == gid {
+			set = append(set, spellings(g.names, g.realms)...)
+		}
+	}
+	named := func(names []string) bool {
+		return slices.ContainsFunc(names, func(n string) bool { return slices.Contains(set, n) })
+	}
 	other := func(m string) bool { return m != name }
 	for _, a := range u.users {
 		// Rule 3, and rule 5 for memberOf.
-		if a.uid != uid && (a.gid == gid || slices.Contains(a.names, name) || slices.Contains(a.memberOf, name)) {
+		if a.uid != uid && (a.gid == gid || named(spellings(a.names, a.realms)) || named(a.memberOf)) {
 			return 0, false
 		}
 	}
@@ -108,12 +139,12 @@ func judgeUnion(uid uint32, u union) (uint32, bool) {
 				return 0, false
 			}
 			seen = seen || g.seen
-		case slices.Contains(g.names, name) && slices.ContainsFunc(g.members, other): // rule 5
+		case named(spellings(g.names, g.realms)) && slices.ContainsFunc(g.members, other): // rule 5
 			return 0, false
 		}
 	}
 	for _, m := range u.members {
-		if m[1] == name && m[0] != name { // rule 5
+		if slices.Contains(set, m[1]) && m[0] != name { // rule 5
 			return 0, false
 		}
 	}
@@ -281,7 +312,7 @@ func perMachine(o object, id string, apply func(e object) bool) bool {
 	if json.Unmarshal(o["perMachine"], &entries) != nil {
 		return false
 	}
-	judged := []string{"uid", "gid", "memberOf", "aliases", "members", "administrators"}
+	judged := []string{"uid", "gid", "memberOf", "aliases", "realm", "members", "administrators"}
 	for _, raw := range entries {
 		e, ok := objectOf(raw)
 		if !ok {
@@ -324,6 +355,15 @@ func lists(e object, keys []string, into ...*[]string) bool {
 	return true
 }
 
+// strInto adds e's key to *s where e has it and it is not empty, ok false where its value is no string.
+func strInto(e object, key string, s *[]string) bool {
+	v, ok := e.str(key)
+	if ok && v != "" {
+		*s = append(*s, v)
+	}
+	return ok
+}
+
 // idInto sets *id to e's key where e has it, ok false where its value is no id.
 func idInto(e object, key string, id *uint32, set *bool) bool {
 	n, has, ok := e.id(key)
@@ -345,7 +385,7 @@ func userOf(b []byte, machineID func() (string, bool)) (userRec, bool) {
 	var uidSet, gidSet bool
 	name, ok := o.str("userName")
 	apply := func(e object) bool {
-		return idInto(e, "uid", &r.uid, &uidSet) && idInto(e, "gid", &r.gid, &gidSet) &&
+		return idInto(e, "uid", &r.uid, &uidSet) && idInto(e, "gid", &r.gid, &gidSet) && strInto(e, "realm", &r.realms) &&
 			lists(e, []string{"aliases", "memberOf"}, &r.names, &r.memberOf)
 	}
 	r.names = []string{name}
@@ -370,7 +410,7 @@ func groupOf(b []byte, machineID func() (string, bool)) (groupRec, bool) {
 	var gidSet bool
 	name, ok := o.str("groupName")
 	apply := func(e object) bool {
-		return idInto(e, "gid", &r.gid, &gidSet) &&
+		return idInto(e, "gid", &r.gid, &gidSet) && strInto(e, "realm", &r.realms) &&
 			lists(e, []string{"aliases", "members", "administrators"}, &r.names, &r.members, &r.members)
 	}
 	r.names = []string{name}

@@ -216,10 +216,12 @@ func replies(out []string, more bool) []string {
 	return out
 }
 
-// mine is a fake service's own user1 and its group; theirs a user2 whose primary group is user1's.
+// mine is a fake service's own user1 and its group, mineRealm that user1 at the realm corp; theirs
+// a user2 whose primary group is user1's.
 const (
 	mineUser   = `{"userName":"user1","uid":1000,"gid":1000}`
 	mineGroup  = `{"groupName":"user1","gid":1000}`
+	mineRealm  = `{"userName":"user1","uid":1000,"gid":1000,"realm":"corp"}`
 	theirsUser = `{"userName":"user2","uid":1001,"gid":1000}`
 )
 
@@ -279,6 +281,22 @@ func TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust(t
 			put(t, root, "store/g", mineGroup)
 			chmod(t, root, "store", 0o775)
 			symlink(t, root, "etc/userdb/1000.group", filepath.Join(root, "store/g"))
+		}},
+		{name: "a drop-in that is a link through a link and .., another account of the gid where the kernel goes", group: true, plant: func(t *testing.T, root string) {
+			t.Helper()
+			dirs(t, root, "store/b/c")
+			put(t, root, "store/b/x.user", theirsUser)
+			put(t, root, "store/a/x.user", `{"userName":"user2","uid":1001,"gid":1001}`)
+			symlink(t, root, "store/a/sub", filepath.Join(root, "store/b/c"))
+			symlink(t, root, "etc/userdb/1001.user", root+"/store/a/sub/../x.user")
+		}},
+		{name: "the group only in a drop-in by its gid with a status section", plant: func(t *testing.T, root string) {
+			t.Helper()
+			put(t, root, "etc/userdb/1000.group", `{"groupName":"user1","gid":1000,"status":{}}`)
+		}},
+		{name: "the group only in a drop-in by its gid with a secret section", plant: func(t *testing.T, root string) {
+			t.Helper()
+			put(t, root, "etc/userdb/1000.group", `{"groupName":"user1","gid":1000,"secret":{}}`)
 		}},
 		{name: "a folder above a drop-in folder its group can write", plant: func(t *testing.T, root string) {
 			t.Helper()
@@ -370,6 +388,16 @@ func TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust(t
 			t.Helper()
 			serve(t, root, "io.systemd.Home", holding([]string{mineUser}, []string{mineGroup}))
 		}, ok: true},
+		{name: "the account at a realm in Home's records, and a drop-in membership of another account in its name at the realm", plant: func(t *testing.T, root string) {
+			t.Helper()
+			serve(t, root, "io.systemd.Home", holding([]string{mineRealm}, []string{mineGroup}))
+			put(t, root, "etc/userdb/user2:user1@corp"+".membership", "") // stem and suffix apart: a membership, not an address
+		}},
+		{name: "the account at a realm in Home's records, and another account whose memberOf names it at the realm", plant: func(t *testing.T, root string) {
+			t.Helper()
+			serve(t, root, "io.systemd.Home", holding([]string{mineRealm}, []string{mineGroup}))
+			put(t, root, "etc/userdb/user2.user", `{"userName":"user2","uid":1001,"gid":1001,"memberOf":["user1@corp"]}`)
+		}},
 		{name: "the group only in DynamicUser's records", plant: func(t *testing.T, root string) {
 			t.Helper()
 			serve(t, root, "io.systemd.DynamicUser", holding([]string{mineUser}, []string{mineGroup}))

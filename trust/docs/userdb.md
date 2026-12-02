@@ -79,7 +79,8 @@ In each folder the build lists every file with one of these suffixes, and reads 
 - `.user` and `.group`: read, whatever the stem. systemd's enumeration lists only stems that are numbers
   (`shared/userdb.c:1331-1340`), but a login by name finds `name.user`, so the union holds it. It is
   seen only where its stem is its id in decimal with no leading 0, as a lookup by id reads `<id>.user` or
-  `<id>.group`.
+  `<id>.group`. A `.group` record with a `status` or a `secret` section is in the union but never seen:
+  systemd refuses such a group drop-in whole, so no lookup returns it.
 - `.membership`: its stem, `user:group`, is the membership. The file is not opened.
 - `.group-privileged`: only `G`'s own, `<N>.group-privileged` and `<G>.group-privileged`, is opened, once
   `N` and `G` are known, and only its `privileged` section's `hashedPassword` is read, as systemd takes
@@ -183,8 +184,11 @@ no group and no other account. That covers:
   as only an account that can write that folder can make it.
 
 A link on the way is followed, as systemd follows it. The folder the link is in is walked, as only an
-account that can write that folder can change it, and its target is walked from `/` in turn. At most
-40 links are followed on one path. A socket's owner must be uid 0, and so must its peer.
+account that can write that folder can change it, and its target is walked in turn, from `/` or, where
+it is relative, from the link's folder. The target is followed as the kernel follows it, uncleaned: each
+`..` steps up from the folder reached so far, never over a link not yet followed, and a name below one
+that is not a folder answers not ok. At most 40 links are followed on one path. A socket's owner must be
+uid 0, and so must its peer.
 
 A folder its group can write, anywhere above a drop-in, a link's target or a socket, is a grant to that
 group, and answers not ok.
@@ -196,18 +200,22 @@ These rules hold for drop-ins and replies alike. Anything outside them answers n
 - The JSON is valid UTF-8, holds no key twice and nests no deeper than 64 levels, far more than
   any record of systemd's has.
 - Every uid and gid is an integer from 0 to 4294967294, and not 65535, which systemd refuses.
-- **User records.** The build reads `userName`; `aliases` (v258), every other name it answers to; `uid`;
-  `gid`, which is the uid where it is absent; and `memberOf`, as a list or as one string. A user record
-  with no `uid` answers not ok.
-- **Group records.** The build reads `groupName`; `aliases` (v262); `gid`; `members`; `administrators`,
-  counted as members; and the `privileged` section's `hashedPassword`. A group record with no `gid`
-  answers not ok.
+- **User records.** The build reads `userName`; `aliases` (v258), every other name it answers to;
+  `realm`; `uid`; `gid`, which is the uid where it is absent; and `memberOf`, as a list or as one string.
+  A user record with no `uid` answers not ok.
+- **Group records.** The build reads `groupName`; `aliases` (v262); `realm`; `gid`; `members`;
+  `administrators`, counted as members; and the `privileged` section's `hashedPassword`. A group record
+  with no `gid` answers not ok.
+- **Names.** A record's names are its `userName` or `groupName` and each alias, and where it has a
+  `realm`, each of those with `@` and the realm after, as `user-record.c` and `group-record.c` match a
+  name. A record that names a realm in more than one section, at the top, in `perMachine` or in
+  `binding`, has each realm's names: a name more only refuses more.
 - **`binding`.** Only the entry keyed by this host's machine id applies, as systemd applies it. The build
   reads `/etc/machine-id` for that: 32 lowercase hex digits. Where a record has a `binding` or
   `perMachine` section and the id cannot be read, the answer is not ok.
 - **`perMachine`.** An entry that matches by `matchMachineId` or `matchNotMachineId` is judged against the
   machine id, as systemd judges it, and applied where it matches. An entry that sets `uid`, `gid`,
-  `memberOf`, `members`, `administrators` or `aliases` and matches by `matchHostname`,
+  `memberOf`, `members`, `administrators`, `aliases` or `realm` and matches by `matchHostname`,
   `matchNotHostname` or by nothing answers not ok: the hostname can change between this call and a
   login. Such an entry that names a machine id other than as `/etc/machine-id` holds one, 32 lowercase
   hex digits, answers not ok too: systemd reads an id in capitals or as a UUID as well
@@ -226,13 +234,17 @@ These rules hold for drop-ins and replies alike. Anything outside them answers n
 `OwnGroupContext` answers ok, with `G`, only where all of these hold:
 
 1. `nsswitch.conf` passes `OwnGroup`'s rules, except that `passwd` and `group` may also name `systemd`,
-   once each, after `files` or before it. A bracketed action, such as `[SUCCESS=merge]`, may follow either
-   source.
+   once each, after `files` or before it. A bracketed action may follow either source. One that a source
+   follows may hold only `SUCCESS=return`, `SUCCESS=merge`, `SUCCESS=continue`, `NOTFOUND=continue`,
+   `UNAVAIL=continue` and `TRYAGAIN=continue`, in that spelling, so each answer but a record found asks
+   the next source: `files [NOTFOUND=return] systemd` would never return a record of systemd's that the
+   union holds as seen, and answers not ok. After the last source, any action may follow.
 2. Every user record with the uid `U` agrees on its `userName` `N`, has no alias, and agrees on its gid
    `G` after the gid's default, and at least one of them is seen. These are the fields compared; two
    records for `U` that differ in any of them answer not ok.
-3. No user record with another uid has `G` as its primary gid, `N` as its name or one of its aliases, or
-   `N` in its `memberOf`.
+3. No user record with another uid has `G` as its primary gid, `N` as one of its names, or `N` in its
+   `memberOf`. Here and in rule 5, `N` is each name of each record of `U` and of `G`, `N@realm` too
+   where one of them names a realm; but a member of `G` must be `N` itself.
 4. At least one seen group record has the gid `G`. Every group record with `G` is named `N` alone, with no
    alias, no member and no administrator but `N`, no password and not incomplete.
 5. No membership puts a name but `N` in a group named `N`, and no group named `N`, of any gid, has a
@@ -276,23 +288,26 @@ request that added this code cites, by run, the rows each break turned red, and 
 break reached.
 
 - `TestUserdbsRuleOverTheUnionNeedsASeenRecordAndRefusesOnAnyRecord`: rules 2 to 6 over unions built by
-  hand, a seen and an unseen record for each existence rule, and each refusal by an unseen record.
+  hand, a seen and an unseen record for each existence rule, and each refusal by an unseen record, by
+  `N` and by `N@realm`.
 - `TestUserdbRecordsAreReadAsSystemdReadsThemOrRefused`: each rule of "Reading a record", the fields
   read, the gid's default, `memberOf` as a list or a string, no `uid`, no `gid`, ids out of range, a key
   twice, bad UTF-8, nesting, `perMachine` and `binding` for this machine, another one and none, a
-  machine id in capitals or as a UUID, and
-  passwords.
+  machine id in capitals or as a UUID, `realm`, and passwords.
 - `TestUserdbCallsAndRepliesAreVarlinks`: the bytes of each call, and the replies read and refused.
 - `TestOwnGroupContextTakesSystemdBesideFilesForPasswdAndGroupAlone`: rule 1, a userdb that cannot be
-  read, `initgroups` and `subid` naming `systemd`, `subgid`, `OwnGroup` still refusing `systemd`, and a
+  read, an action before `systemd` that returns and one that goes on, `initgroups` and `subid` naming
+  `systemd`, `subgid`, `OwnGroup` still refusing `systemd`, and a
   context with no deadline or done.
 - `TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust`, on Linux: a row for each
   line of the table under "The principle"; each drop-in folder, ok with `G` alone there and not ok with
-  another account of `G` there; masking; links to a file and to a folder; a group-writable folder above
-  a drop-in folder, a link's target and the services' folder; a drop-in folder or file others can write;
-  no `uid`, no `gid`, a stem that disagrees and two records of `U` that disagree; `perMachine` for this
-  machine and another; `.membership` files; `G`'s own `.group-privileged` by gid and by name, and one that
-  cannot be read, beside another group's and a `.user-privileged` that are never opened; and for the
+  another account of `G` there; masking; links to a file and to a folder, and a link through a link and
+  `..`; a group drop-in with a `status` or a `secret` section; a group-writable folder above a drop-in
+  folder, a link's target and the services' folder; a drop-in folder or file others can write; no `uid`,
+  no `gid`, a stem that disagrees and two records of `U` that disagree; `perMachine` for this machine
+  and another; `.membership` files, and one and a `memberOf` in `N@realm` beside Home's account at a
+  realm; `G`'s own `.group-privileged` by gid and by name, and one that cannot be read, beside another
+  group's and a `.user-privileged` that are never opened; and for the
   services, rule 8 in each direction, an error, another uid than asked, `continues` unasked, the
   deadline, an unknown service, a file that is not a socket, and a socket not root's.
 - `TestOwnGroupContextOnThisMachineIsTheEffectiveGroupOrNoneByItsDeadline`, on Linux: the runner's own
