@@ -61,11 +61,8 @@ func Take(ctx context.Context, root *os.Root, name string, how How) (f *os.File,
 	if err != nil {
 		return f, nil, nil, err
 	}
-	switch ok, err := fileid.Indexed(f, how.ForceNoIndex); {
-	case err != nil:
+	if err := fileid.Check(f, name, how.ForceNoIndex); err != nil { // a volume that gives no file index cannot tell the held log from another
 		return f, nil, nil, err
-	case !ok: // a volume that gives no file index cannot tell the held log from another
-		return f, nil, nil, fmt.Errorf("%s: %w", name, fileid.ErrNoFileIndex)
 	}
 	at, err = root.Lstat(name)
 	if err != nil || !os.SameFile(mine, at) {

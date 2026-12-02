@@ -1,7 +1,6 @@
 package treesum
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/birdtable/go-files/confine"
@@ -19,11 +18,5 @@ func indexAt(sub *os.Root, at string) error {
 		return err
 	}
 	defer d.Close() //nolint:errcheck // read only; the file index was already read
-	switch ok, ierr := fileid.Indexed(d, false); {
-	case ierr != nil:
-		return ierr
-	case !ok:
-		return fmt.Errorf("%s: %w", at, fileid.ErrNoFileIndex)
-	}
-	return nil
+	return fileid.Check(d, at, false)
 }

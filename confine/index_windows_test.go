@@ -61,7 +61,7 @@ func TestCheckOpenedRefusesANoIndexFile(t *testing.T) { //nolint:paralleltest //
 		t.Fatal(err)
 	}
 	defer fileid.SeamNoIndex()()
-	wantNoIndex(t, checkOpened(f, "x", walked, os.O_RDWR), "checkOpened (indexHeld)")
+	wantNoIndex(t, checkOpened(f, "x", walked, os.O_RDWR), "checkOpened (fileid.Check)")
 }
 
 func TestCollideRefusesANoIndexVolumeWhenBothNamesExist(t *testing.T) { //nolint:paralleltest // serial: SeamNoIndex moves shared state in internal/fileid
