@@ -329,7 +329,7 @@ func goesOn(action string) bool {
 		switch item {
 		case "SUCCESS=return", "SUCCESS=merge", "SUCCESS=continue", "NOTFOUND=continue", "UNAVAIL=continue", "TRYAGAIN=continue":
 		default:
-			return false
+			return true
 		}
 	}
 	return true
