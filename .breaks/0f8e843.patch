@@ -2,7 +2,7 @@ break 0f8e8436d3a715fca04b9916551f023f39515a0e: journal: red run 1 of 5, each gu
 Made on 1eb6c32, and here on the one PR's tree, its fixes whole.
 
 diff --git a/journal/change.go b/journal/change.go
-index 0d07d41..c57b08a 100644
+index 347b7bd..de0e23e 100644
 --- a/journal/change.go
 +++ b/journal/change.go
 @@ -91,7 +91,7 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
@@ -37,16 +37,16 @@ index 0d07d41..c57b08a 100644
  			}
  			return changed(write.FileIn(c.root, filepath.FromSlash(name), content, w...))
  		}})
-@@ -174,7 +174,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
+@@ -175,7 +175,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
  	}
  	return c.op(name, step{kind: opAppend, open: open, after: after, effect: func(sum) error {
  		if held == nil {
 -			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace()))
 +			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace(), write.Mode(0o644)))
  		}
- 		if _, err := held.Write(data); err != nil {
- 			return errors.Join(err, held.Truncate(size), held.Sync())
-@@ -353,7 +353,7 @@ func (c *Change) keep(name string, open func() (*os.File, error), check func(sum
+ 		if n, err := held.Write(data); err != nil {
+ 			return errors.Join(err, cutBack(held, size, n))
+@@ -351,7 +351,7 @@ func (c *Change) keep(name string, open func() (*os.File, error), check func(sum
  		return nil, nil, sum{}, err
  	}
  	if f := c.files[name]; f != nil {
@@ -99,10 +99,10 @@ index 13a2c98..4517a35 100644
  		return nil, nil, err
  	}
 diff --git a/journal/rollback.go b/journal/rollback.go
-index 862ff75..4bdf67b 100644
+index e840dbf..4024f85 100644
 --- a/journal/rollback.go
 +++ b/journal/rollback.go
-@@ -40,7 +40,7 @@ func (j *Journal) Undo(id string, root *os.Root) error {
+@@ -42,7 +42,7 @@ func (j *Journal) Undo(id string, root *os.Root) error {
  			return fmt.Errorf("journal: no run %q: %w", id, fs.ErrNotExist)
  		case b.openRun() != nil:
  			return ErrOpen
@@ -110,8 +110,8 @@ index 862ff75..4bdf67b 100644
 +		case r.outcome != outcomeDone && false:
  			return fmt.Errorf("journal: run %q was rolled back already: %w", id, fs.ErrInvalid)
  		}
- 		return j.rollBack(r, root)
-@@ -80,7 +80,7 @@ func (j *Journal) putBack(r *run, f *file, root *os.Root, now sum) error {
+ 		return j.rollBackDone(r, root)
+@@ -105,7 +105,7 @@ func (j *Journal) putBack(r *run, f *file, root *os.Root, now sum) error {
  	copied, _, _, err := readHeld(func() (*os.File, error) {
  		return confine.Open(j.dir, filepath.FromSlash(f.Copy), os.O_RDONLY, 0)
  	}, true)

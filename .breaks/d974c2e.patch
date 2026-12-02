@@ -2,7 +2,7 @@ break d974c2e156407984eb22fdfd0b9cb4f17204e5d1: journal: break of the UTF-8 name
 Made on f86b019, and here on the one PR's tree, its fixes whole.
 
 diff --git a/journal/change.go b/journal/change.go
-index 0d07d41..a54dab3 100644
+index 347b7bd..65295f9 100644
 --- a/journal/change.go
 +++ b/journal/change.go
 @@ -12,7 +12,6 @@ import (
@@ -13,7 +13,7 @@ index 0d07d41..a54dab3 100644
  
  	"github.com/birdtable/go-files/confine"
  	"github.com/birdtable/go-files/lock"
-@@ -211,27 +210,15 @@ func (c *Change) Done() error {
+@@ -222,25 +221,15 @@ func (c *Change) Done() error {
  }
  
  // RollBack rolls the run back, as Recover rolls back an open run, from the journal and never from
@@ -37,15 +37,13 @@ index 0d07d41..a54dab3 100644
 -		case r == nil:
 -			err = fmt.Errorf("%w: run %q is not in it", ErrJournal, c.id)
 -		case r.outcome == outcomeDone:
--			if err = c.j.rollBack(r, c.root); err != nil && c.standsDone() {
--				err = fmt.Errorf("journal: run %q: %w: %w", c.id, ErrDone, err)
--			}
+-			err = c.j.rollBackDone(r, c.root)
 -		case r.outcome != outcomeRolledBack:
 +		if r := b.find(c.id); r != nil && r.open() {
  			err = c.j.rollBack(r, c.root)
  		}
  	}
-@@ -334,8 +321,8 @@ func (c *Change) op(name string, s step) error {
+@@ -332,8 +321,8 @@ func (c *Change) op(name string, s step) error {
  // the file holding the last step's digest, or it is ErrChanged.
  func (c *Change) keep(name string, open func() (*os.File, error), check func(sum) error) (*file, []byte, sum, error) {
  	local, err := confine.Local(name)

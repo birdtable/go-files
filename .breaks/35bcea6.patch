@@ -1,0 +1,16 @@
+break 35bcea60e91bb4606ea70695f0ddb20d0ee97c4f: its fix taken out, to see TestAnUndoThatFailsBeforeItPutsBackSaysTheRunStandsDone go red (never to land)
+Made on the one PR's tree at f880359: journal: Undo says a run stands done where it fails before it puts a file back; Undo goes to rollBack again, not rollBackDone, in journal/rollback.go; RollBack keeps rollBackDone.
+
+diff --git a/journal/rollback.go b/journal/rollback.go
+index e840dbf..2917e4d 100644
+--- a/journal/rollback.go
++++ b/journal/rollback.go
+@@ -45,7 +45,7 @@ func (j *Journal) Undo(id string, root *os.Root) error {
+ 		case r.outcome != outcomeDone:
+ 			return fmt.Errorf("journal: run %q was rolled back already: %w", id, fs.ErrInvalid)
+ 		}
+-		return j.rollBackDone(r, root)
++		return j.rollBack(r, root)
+ 	})
+ }
+ 
