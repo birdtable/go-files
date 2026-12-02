@@ -67,9 +67,6 @@ func mkdirFresh(root *os.Root, prefix string, random func() string, reached func
 	w := walk{perm: 0o700, kind: ownerOnly, reached: reached, listless: listless}
 	for range freshTries {
 		name := prefix + random()
-		if _, err := Portable(name); err != nil { // random's own, which hex always passes
-			return nil, "", &fs.PathError{Op: "mkdir", Path: name, Err: err}
-		}
 		err := newFolder(root, name, w.perm, w.kind, w.listless)
 		if errors.Is(err, fs.ErrExist) {
 			continue
@@ -93,7 +90,9 @@ func mkdirFresh(root *os.Root, prefix string, random func() string, reached func
 // freshPrefix refuses, with an error matching fs.ErrInvalid, a prefix no name MkdirFresh picks can
 // pass Portable with, or one that is .git in some case. Whether Portable passes the name does not
 // hang on its hex digits: 16 of them make it no 8.3 short name and no device's, and a hex digit
-// composes with nothing.
+// composes with nothing. So the name is checked here alone, with 16 zeros for randomHex's digits,
+// and TestMkdirFreshMakesOneEmptyFolderUnderThePrefix holds that randomHex gives that many, in
+// lower-case hex.
 func freshPrefix(prefix string) error {
 	if _, err := Portable(prefix + strings.Repeat("0", 2*freshBytes)); err != nil {
 		return err

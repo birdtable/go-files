@@ -1,11 +1,13 @@
 package lock_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log"
 	"os"
+	"os/exec" //nolint:depguard // cli.process.1: runLocked runs a command under the lock, and the example starts this test binary again as that command; the module has no runner
 	"path/filepath"
 
 	"github.com/birdtable/go-files/lock"
@@ -91,4 +93,41 @@ func ExampleTake_sweep() {
 	err = sweep(filepath.Join(dir, "scratch.lock"), base, func(string) { n++ })
 	fmt.Println(n, err)
 	// Output: 2 <nil>
+}
+
+// runLocked runs cmd while this process holds the lock at path, and lets go once cmd has exited.
+// The lock stays this process's: cmd is never handed the lock's file, which File refuses, since
+// Release drops the lock for every copy of it. If this process is killed while cmd runs, the
+// kernel drops the lock at once and cmd runs on unlocked; a program that must not let it ends
+// cmd's whole tree with go-proc's proc.EndTree. lock/README.md shows this function as it is.
+func runLocked(path string, cmd *exec.Cmd) (err error) {
+	l, err := lock.Take(path, "")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, l.Release()) }()
+	return cmd.Run()
+}
+
+// A program runs a command under its lock. The command, this test binary as a helper that tries
+// the same lock once, is told it is held: the lock stays the program's while the command runs,
+// and the program lets go once the command has exited.
+func ExampleTake_child() {
+	dir, err := os.MkdirTemp("", "myprogram")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "myprogram.lock")
+	exe, err := os.Executable()
+	if err != nil {
+		log.Fatal(err)
+	}
+	cmd := exec.CommandContext(context.Background(), exe, "lock-helper", "try", path) //nolint:gosec // this test binary again, as the helper that tries the lock once
+	cmd.Stdout = os.Stdout
+
+	fmt.Println(runLocked(path, cmd))
+	// Output:
+	// held
+	// <nil>
 }
