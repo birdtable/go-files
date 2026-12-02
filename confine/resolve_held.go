@@ -201,9 +201,7 @@ func (w *heldWalk) enter(next, name string, fi fs.FileInfo, target string) error
 // volume, which is opened at the next look. A handle handed holds too stays open until close.
 func (w *heldWalk) moved(done string) {
 	for len(w.held) > 0 && w.held[len(w.held)-1].name != done {
-		if d := w.held[len(w.held)-1]; !d.kept {
-			closeHeld(d.f)
-		}
+		closeHeld(w.held[len(w.held)-1].f) // break: a handed-out folder's handle is let go at a .. or a hop
 		w.held = w.held[:len(w.held)-1]
 	}
 	if len(w.held) == 0 {
