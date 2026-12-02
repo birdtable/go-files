@@ -13,7 +13,7 @@ import (
 // all-ones index, os.SameFile cannot tell the lock file from another at its name, so atName and notLock
 // refuse with fileid.ErrNoFileIndex, one value with write.ErrNoFileIndex, so errors.Is holds with it,
 // rather than trust the compare. The seam makes a normal volume read as one with no index; removing the
-// indexAt call by hand turns this row red.
+// fileid.Check call by hand turns this row red.
 //
 // What it costs when this fails: on a WebDAV or SMB drive or on ReFS a file swapped at the lock's name
 // passes the identity compare, so two runs share one lock or a note is taken for the lock file.

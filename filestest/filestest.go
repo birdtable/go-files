@@ -5,6 +5,11 @@
 // under it, and fails the test, saying the path, when that call fails; none skips.
 // It imports the standard library, write, appdirs, confine, trust and internal/loghold, Append's
 // hold, and no package of the module imports it but its tests.
+//
+// Built on testing.T and this module's own write, confine, trust and appdirs. It adds the test's
+// side of them: the mode and the temp folder picked so the test names neither, a failure that says
+// the path, and what it holds let go of when the test ends. The program configures the paths, the
+// content, CopyTree's two folders and HoldLog's root and name.
 package filestest
 
 import (
