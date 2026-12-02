@@ -110,17 +110,7 @@ func judgeUnion(uid uint32, u union) (uint32, bool) {
 	if !ok {
 		return 0, false
 	}
-	set := []string{name}
-	for _, a := range u.users {
-		if a.uid == uid {
-			set = append(set, spellings(a.names, a.realms)...)
-		}
-	}
-	for _, g := range u.groups {
-		if g.gid == gid {
-			set = append(set, spellings(g.names, g.realms)...)
-		}
-	}
+	set := namesOf(uid, gid, name, u)
 	named := func(names []string) bool {
 		return slices.ContainsFunc(names, func(n string) bool { return slices.Contains(set, n) })
 	}
@@ -143,15 +133,27 @@ func judgeUnion(uid uint32, u union) (uint32, bool) {
 			return 0, false
 		}
 	}
-	for _, m := range u.members {
-		if slices.Contains(set, m[1]) && m[0] != name { // rule 5
-			return 0, false
-		}
-	}
-	if !seen {
+	if !seen || slices.ContainsFunc(u.members, func(m [2]string) bool { return slices.Contains(set, m[1]) && m[0] != name }) { // rule 5
 		return 0, false
 	}
 	return gid, true
+}
+
+// namesOf is name, and each spelling of every record of the account uid and of its group gid: the
+// names rules 3 and 5 refuse to another account or group.
+func namesOf(uid, gid uint32, name string, u union) []string {
+	set := []string{name}
+	for _, a := range u.users {
+		if a.uid == uid {
+			set = append(set, spellings(a.names, a.realms)...)
+		}
+	}
+	for _, g := range u.groups {
+		if g.gid == gid {
+			set = append(set, spellings(g.names, g.realms)...)
+		}
+	}
+	return set
 }
 
 // synthesized says nss-systemd or its client makes a record for id with no file and no service: root,

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -322,13 +321,23 @@ func nssSources(conf string, userdb bool) (systemd, ok bool) {
 	return systemd, seen["passwd"] && seen["group"]
 }
 
-// goOn is each action item before a source that rule 1 lets steer: SUCCESS's three actions, and each
-// other answer's continue, glibc's default. Its case is glibc's own spelling.
-var goOn = []string{"SUCCESS=return", "SUCCESS=merge", "SUCCESS=continue", "NOTFOUND=continue", "UNAVAIL=continue", "TRYAGAIN=continue"}
+// goesOn says each item of action, the bracketed actions before a source, is one rule 1 lets steer:
+// SUCCESS's three actions, and each other answer's continue, glibc's default. Its case is glibc's
+// own spelling.
+func goesOn(action string) bool {
+	for item := range strings.FieldsSeq(action) {
+		switch item {
+		case "SUCCESS=return", "SUCCESS=merge", "SUCCESS=continue", "NOTFOUND=continue", "UNAVAIL=continue", "TRYAGAIN=continue":
+		default:
+			return false
+		}
+	}
+	return true
+}
 
 // sourcesAlone says a database's sources are files alone, or where userdb is true, files and systemd
 // at most once, which named says it is. A bracketed action steers between them: after the last
-// source any, as [NOTFOUND=return]; before a source only one whose every item is in goOn, which asks
+// source any, as [NOTFOUND=return]; before a source only one whose every item goesOn allows, which asks
 // the next source for each answer but SUCCESS, so no record of a later source goes unreturned. One
 // with no closing bracket, or before any source, answers false.
 func sourcesAlone(s string, userdb bool) (named, ok bool) {
@@ -347,10 +356,8 @@ func sourcesAlone(s string, userdb bool) (named, ok bool) {
 			s = s[end+1:]
 			continue
 		}
-		for item := range strings.FieldsSeq(action) {
-			if !slices.Contains(goOn, item) {
-				return false, false
-			}
+		if !goesOn(action) {
+			return false, false
 		}
 		action = ""
 		end := strings.IndexAny(s, spaces+"[")
