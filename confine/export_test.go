@@ -109,15 +109,24 @@ func ReadCappedBeforeOpen(root *os.Root, name string, limit int64, before func()
 }
 
 // ResolveViaSwapped is ResolveVia with seam run at the steps of its walk: "hand" with a folder's
-// name before it is handed out, "look" with a name before the walk looks at it, and "enter" with a
-// folder's name before the walk goes into it, so a test changes a folder there. It is built into
-// the test binary only.
+// name before it is handed out, "look" with a name before the walk looks at it, "read" with a link's
+// name once its target is read, before it is followed, and "enter" with a folder's name before the
+// walk goes into it, so a test changes a folder there. It is built into the test binary only.
 func ResolveViaSwapped(path string, folder func(string, fs.FileInfo) error, seam func(step, name string)) (string, error) {
-	done, rest, err := resolveSwapped(path, &heldWalk{path: path, hand: folder, seam: seam}, func() {})
+	w := &heldWalk{path: path, hand: folder, seam: seam}
+	defer w.close()
+	done, rest, err := resolveSwapped(path, w, func() {})
 	if err != nil {
 		return "", err
 	}
 	return joinNames(done, rest), nil
+}
+
+// BelowEveryHopSwapped is belowEveryHop, CopyTree's Below, with seam run at the steps of its held
+// walks, to folder and to path, as ResolveViaSwapped runs it, so a test changes a folder there. It
+// is built into the test binary only.
+func BelowEveryHopSwapped(folder, path string, seam func(step, name string)) (string, error) {
+	return below(folder, path, true, seam)
 }
 
 // ResolveLooking is Resolve with looking run before each of its walk's looks, with the name it
