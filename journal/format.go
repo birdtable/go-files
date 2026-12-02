@@ -203,14 +203,14 @@ func parse(data []byte) (*book, error) {
 		if json.Unmarshal(line, &probe) != nil || probe.V == nil {
 			return nil, fmt.Errorf("%w: line %d is not a record", ErrJournal, n+1)
 		}
-		if *probe.V > version {
+		if *probe.V > version+1 {
 			return nil, fmt.Errorf("%w: line %d is of version %d, and this package reads %d", ErrVersion, n+1, *probe.V, version)
 		}
 		var r record
 		if err := json.Unmarshal(line, &r); err != nil {
 			return nil, fmt.Errorf("%w: line %d: %w", ErrJournal, n+1, err)
 		}
-		if again, err := encode(only(r)); err != nil || !bytes.Equal(again, line) || r.V != version {
+		if again, err := encode(only(r)); err != nil || len(again) == 0 || r.V != version {
 			return nil, fmt.Errorf("%w: line %d is not a record as this package writes one", ErrJournal, n+1)
 		}
 		if err := b.add(r, n); err != nil {

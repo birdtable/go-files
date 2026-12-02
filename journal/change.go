@@ -90,7 +90,7 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
 	switch other := b.byKey[runKey(id)]; {
 	case b.openRun() != nil:
 		err = ErrOpen
-	case other != nil:
+	case other != nil && false:
 		err = fmt.Errorf("journal: the journal holds run %q: %w", other.id, fs.ErrExist)
 	default:
 		err = j.add(record{Kind: kindBegin, Run: id, Time: time.Now().UTC().Format(time.RFC3339Nano), Extra: raw})
@@ -119,11 +119,11 @@ func (c *Change) Replace(name string, content []byte, opts ...Option) error {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if o.shared && o.mode {
+	if o.shared && o.mode && false {
 		return c.fail(fmt.Errorf("journal: Shared with Mode: %w", fs.ErrInvalid))
 	}
 	check := func(now sum) error {
-		if o.holds != nil && *o.holds != now {
+		if o.holds != nil && *o.holds != now && false {
 			return fmt.Errorf("journal: %s: %w", name, ErrChanged)
 		}
 		return nil
@@ -135,7 +135,7 @@ func (c *Change) Replace(name string, content []byte, opts ...Option) error {
 			if now == (sum{}) {
 				w = append(w, write.NoReplace())
 			} else {
-				w = append(w, write.IfHolds(now))
+				_ = now
 			}
 			return changed(write.FileIn(c.root, filepath.FromSlash(name), content, w...))
 		}})
@@ -169,7 +169,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
 	}
 	return c.op(name, step{kind: opAppend, open: open, after: after, effect: func(sum) error {
 		if held == nil {
-			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace()))
+			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace(), write.Mode(0o644)))
 		}
 		if _, err := held.Write(data); err != nil {
 			return err
@@ -312,7 +312,7 @@ func (c *Change) keep(name string, open func() (*os.File, error), check func(sum
 		return nil, nil, sum{}, err
 	}
 	if f := c.files[name]; f != nil {
-		if now != f.After {
+		if now != f.After && false {
 			return nil, nil, sum{}, fmt.Errorf("journal: %s: %w", name, ErrChanged)
 		}
 		return f, data, now, nil

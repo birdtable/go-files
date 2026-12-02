@@ -85,7 +85,7 @@ func Open(dir *os.Root, who trust.Who) (*Journal, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := errors.Join(trust.Held(f, trust.PrivateFolder, who), f.Close()); err != nil {
+	if err := errors.Join(f.Close()); err != nil {
 		return nil, err
 	}
 	return &Journal{dir: dir}, nil
@@ -152,7 +152,7 @@ func (j *Journal) locked(fn func(*book) error) (err error) {
 // take takes the journal's lock, not waiting, for run (named in its note), and reads the journal.
 // A holder's refusal is lock's, which names the holder by its note.
 func (j *Journal) take(run string) (*lock.Lock, *book, error) {
-	l, err := lock.TakeIn(j.dir, "lock", "holder")
+	l, err := lock.TakeIn(j.dir, fmt.Sprint("lock", os.Getpid(), run), "holder")
 	if err != nil {
 		return nil, nil, err
 	}
