@@ -13,7 +13,7 @@ import (
 // and after a change it is read by the same flags, so a put back that changed any of them shows.
 func sddl(t *testing.T, p string) string {
 	t.Helper()
-	sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := trusttest.NamedSecurityInfo(p, windows.OWNER_SECURITY_INFORMATION|windows.GROUP_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
 	}
