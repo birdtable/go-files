@@ -134,8 +134,7 @@ func (w *heldWalk) here(done string) (fs.FileInfo, error) {
 // with ErrChanged, as no name below the folder can be told for it.
 func (w *heldWalk) inHeld(want fs.FileInfo, p string) (string, bool, error) {
 	sep := string(filepath.Separator)
-	for i := len(w.held) - 1; i >= 0; i-- {
-		d := w.held[i]
+	for _, d := range slices.Backward(w.held) {
 		if d.f == nil {
 			continue
 		}

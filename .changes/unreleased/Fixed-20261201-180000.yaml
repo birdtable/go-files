@@ -1,3 +1,0 @@
-kind: Fixed
-body: '`appdirs.AccountHome` on iOS built with `osusergo` is `ErrNoAccountHome`, as on macOS, and no longer reads `/etc/passwd`, which does not hold iOS''s accounts. A test now holds the build split: for every target the go command knows, with cgo on and off and with `osusergo`, exactly one of `AccountHome`''s lookups is built.'
-time: 2026-12-01T18:00:00.000000+00:00

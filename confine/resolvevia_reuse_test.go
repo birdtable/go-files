@@ -18,7 +18,8 @@ const reuseTries = 256
 
 // TestResolveViaHandsOutAFolderMadeAfterOneItHandedOutWasRemoved walks p/a/../b. The walk hands out
 // a, lets go of it at the .., and before it looks at b, a is removed and folders are made in p
-// until one takes a's inode, which is renamed b. While the walk holds a handed-out folder's handle
+// until one takes a's inode, which is renamed b; a is made again after, a new folder, so the
+// system's own look at the path finds b too. While the walk holds a handed-out folder's handle
 // its inode is not freed, so no folder takes it, and b, a folder the caller has not judged, is
 // handed out. Without that handle, ext4 gives a's inode to a new folder at once, and b would be
 // passed over as a, handed out already. It runs on every system, and where the system gives no new
@@ -43,6 +44,13 @@ func TestResolveViaHandsOutAFolderMadeAfterOneItHandedOutWasRemoved(t *testing.T
 		if err := os.Remove(a); err != nil {
 			t.Fatal(err)
 		}
+		// Once b is made, a is made again, a new folder: off Windows the system's own look at
+		// p/a/../b goes through a, and with no a it would refuse the walk's answer as changed.
+		defer func() {
+			if err := os.Mkdir(a, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}()
 		for made = 1; made <= reuseTries; made++ {
 			c := at(p, fmt.Sprintf("c%d", made))
 			if err := os.Mkdir(c, 0o755); err != nil {

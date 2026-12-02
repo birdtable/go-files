@@ -1,3 +1,0 @@
-kind: Changed
-body: '`write.RemoveIn`''s doc and README row now say what it answers on Windows for a file mapped for write before the call: the open that holds the file to hash and remove it is refused as in use, before any hash, and the file stays. The behaviour is unchanged.'
-time: 2026-12-01T18:00:00.000000+00:00
