@@ -2,7 +2,7 @@ break cd4108e21462d236ee4b64a85fa93e53d80def76: journal: red run 2 of 5, each gu
 Made on 1eb6c32, and here on the one PR's tree, its fixes whole.
 
 diff --git a/journal/change.go b/journal/change.go
-index 9294f36..221af2f 100644
+index 347b7bd..bf6476d 100644
 --- a/journal/change.go
 +++ b/journal/change.go
 @@ -79,7 +79,7 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
@@ -23,7 +23,7 @@ index 9294f36..221af2f 100644
  		err = ErrOpen
  	case other != nil:
  		err = fmt.Errorf("journal: the journal holds run %q: %w", other.id, fs.ErrExist)
-@@ -300,7 +300,7 @@ func (c *Change) op(name string, s step) error {
+@@ -332,7 +332,7 @@ func (c *Change) op(name string, s step) error {
  // the file holding the last step's digest, or it is ErrChanged.
  func (c *Change) keep(name string, open func() (*os.File, error), check func(sum) error) (*file, []byte, sum, error) {
  	local, err := confine.Local(name)
@@ -33,14 +33,15 @@ index 9294f36..221af2f 100644
  	}
  	key := fold(name)
 diff --git a/journal/journal.go b/journal/journal.go
-index fb05a56..9f563eb 100644
+index 13a2c98..2a17eb3 100644
 --- a/journal/journal.go
 +++ b/journal/journal.go
-@@ -118,7 +118,7 @@ func (j *Journal) Forget(id string) error {
+@@ -122,7 +122,8 @@ func (j *Journal) Forget(id string) error {
  		r := b.find(id)
  		switch {
  		case r == nil:
 -			return fmt.Errorf("journal: no run %q: %w", id, fs.ErrNotExist)
++			_ = fmt.Errorf // break: fmt kept, its one use here gone
 +			return nil
  		case r.open():
  			return ErrOpen
