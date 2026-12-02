@@ -210,12 +210,19 @@ tasks:
   lint-here:
     desc: golangci-lint with .golangci.yml, for this system. It joins no tier.
     cmds:
-      # golangci-lint is built into the run's own folder by go build -o, as lint builds it, which says why.
+      # golangci-lint is built into the run's own folder by go build -o, as lint builds it, which says
+      # why, or taken from GO_FILES_TOOLS where that holds one, as lint takes it.
       - cmd: |
           lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
           trap 'rm -rf "$lint_d"' EXIT
-          bin="$lint_d/golangci-lint$(go env GOEXE)"
-          go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          lint_exe=$(go env GOEXE) || exit 1
+          bin="$lint_d/golangci-lint$lint_exe"
+          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
+            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
+            echo "lint: golangci-lint is $bin, built before the tier"
+          else
+            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          fi
           "$bin" run ./...
         timeout: 10m
 
@@ -235,6 +242,14 @@ tasks:
       # safe. task's own mktemp on Windows names a /tmp there is none of unless TMPDIR names the
       # account's temp folder, which TEMP does there.
       #
+      # Where GO_FILES_TOOLS names a folder that holds golangci-lint (with GOEXE), each command takes
+      # that one and builds none. CI's workflows build it there once, from tools/golangci-lint.mod,
+      # in a step before the tier or the lint step, so a cold build of the linter, which on a
+      # three-core macOS runner under the release tier's other members took lint past its 10 m
+      # timeout, is not timed as lint (go-files' run 46765442913). With GO_FILES_TOOLS unset, as on a
+      # contributor's machine, or naming no linter, each command builds its own as above. Whoever sets
+      # GO_FILES_TOOLS vouches that what it holds was built from this tree's tools/*.mod.
+      #
       # --allow-parallel-runners lets the five, and another
       # clone's, share the linter's cache instead of refusing. freebsd is linted because the module
       # builds for it, and a file only freebsd builds would pass every row of the register unread;
@@ -243,8 +258,14 @@ tasks:
       - cmd: |
           lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
           trap 'rm -rf "$lint_d"' EXIT
-          bin="$lint_d/golangci-lint$(go env GOEXE)"
-          go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          lint_exe=$(go env GOEXE) || exit 1
+          bin="$lint_d/golangci-lint$lint_exe"
+          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
+            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
+            echo "lint: golangci-lint is $bin, built before the tier"
+          else
+            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          fi
           pids=""
           for os in linux darwin windows freebsd netbsd; do
             GOOS=$os "$bin" run --allow-parallel-runners ./... &
@@ -265,8 +286,14 @@ tasks:
       - cmd: |
           lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
           trap 'rm -rf "$lint_d"' EXIT
-          bin="$lint_d/golangci-lint$(go env GOEXE)"
-          go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          lint_exe=$(go env GOEXE) || exit 1
+          bin="$lint_d/golangci-lint$lint_exe"
+          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
+            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
+            echo "lint: golangci-lint is $bin, built before the tier"
+          else
+            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          fi
           # The scratch module is a folder beside the linter. The report says a path with the system's separator, read as /.
           work="$lint_d/work"
           mkdir "$work" || exit 1
@@ -350,8 +377,14 @@ tasks:
       - cmd: |
           lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
           trap 'rm -rf "$lint_d"' EXIT
-          bin="$lint_d/golangci-lint$(go env GOEXE)"
-          go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          lint_exe=$(go env GOEXE) || exit 1
+          bin="$lint_d/golangci-lint$lint_exe"
+          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
+            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
+            echo "lint: golangci-lint is $bin, built before the tier"
+          else
+            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          fi
           work="$lint_d/work"
           mkdir "$work" || exit 1
           cp go.mod go.sum .golangci.yml "$work/"

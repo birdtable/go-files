@@ -1165,6 +1165,9 @@ func TestTheAPIGateAtATaggedHeadHoldsTheBreaksSinceTheTagBefore(t *testing.T) {
 			commit("v0.2.0")
 			cmd := taskCmd(t, "api")
 			cmd.Dir = dir
+			// A folder that holds no apidiff, so the gate builds its own from tools/apidiff.mod
+			// wherever the run's GO_FILES_TOOLS holds one, as the release tier's does.
+			cmd.Env = append(cmd.Environ(), "GO_FILES_TOOLS="+t.TempDir())
 			isolate(cmd)
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != c.green || !bytes.Contains(out, []byte(c.says)) {
@@ -1217,9 +1220,10 @@ func TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool(t *testing.T) {
 // TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool reads Taskfile.yml, its # lines left
 // out, and holds each command of lint and lint-here that runs golangci-lint to building it by go
 // build -o into a folder that command made, as gate/api.sh builds apidiff
-// (TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool says why): the four lines that do it, once for
-// each such command, lint-here's one and lint's three. No task but warm, which builds each tool
-// one after another and runs none, names golangci-lint through go tool or go run.
+// (TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool says why), or taking the one GO_FILES_TOOLS
+// holds where it holds one: the lines that do it, once for each such command, lint-here's one and
+// lint's three. No task but warm, which builds each tool one after another and runs none, names
+// golangci-lint through go tool or go run.
 //
 // What it costs when this fails: lint, run in two clones at once or beside lint-here on a cold
 // cache, runs "DO NOT USE - invalid binary cache entry" as the linter some of the time, and its row
@@ -1234,8 +1238,14 @@ func TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool(t *testing.T) {
 	steps := []string{
 		`lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1`,
 		`trap 'rm -rf "$lint_d"' EXIT`,
-		`bin="$lint_d/golangci-lint$(go env GOEXE)"`,
+		`lint_exe=$(go env GOEXE) || exit 1`,
+		`bin="$lint_d/golangci-lint$lint_exe"`,
+		`if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then`,
+		`bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"`,
+		`echo "lint: golangci-lint is $bin, built before the tier"`,
+		`else`,
 		`go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1`,
+		`fi`,
 	}
 	runs := regexp.MustCompile(`\bgo (?:tool|run)\b.*golangci-lint`)
 	for _, m := range regexp.MustCompile(`\n  ([a-z-]+):\n`).FindAllStringSubmatch(file, -1) {
@@ -1268,6 +1278,69 @@ func TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool(t *testing.T) {
 		if got != want {
 			t.Errorf("task %s builds golangci-lint into a folder of its own %d times, and want %d: once for each command that runs it, by these lines:\n%s", m[1], got, want, strings.Join(steps, "\n"))
 		}
+	}
+}
+
+// TestLintAndTheAPIGateTakeTheToolsGOFILESTOOLSHolds builds a stand-in program, which says the name
+// it was started by and exits 3, as golangci-lint and as apidiff into one folder. It then runs task
+// lint and task api in a scratch module that holds neither tools/golangci-lint.mod nor
+// tools/apidiff.mod to build from, with GO_FILES_TOOLS naming that folder: each must say it took
+// its tool from there, run the stand-in, and be red at its exit.
+//
+// What it costs when this fails: CI's workflows build both tools once before the tier, and lint and
+// the API gate build them again regardless, cold and inside their timeouts, at the same time as
+// every other member of the release tier: on macOS's three cores that took lint past its 10-minute
+// timeout, and the release tier was red with no line of the tree wrong (run 46765442913).
+func TestLintAndTheAPIGateTakeTheToolsGOFILESTOOLSHolds(t *testing.T) {
+	t.Parallel()
+	src := t.TempDir()
+	for name, body := range map[string]string{
+		"go.mod":  "module standin\n\ngo 1.22\n",
+		"main.go": "package main\n\nimport (\n\t\"fmt\"\n\t\"os\"\n\t\"path/filepath\"\n)\n\nfunc main() {\n\tfmt.Println(\"the stand-in for \" + filepath.Base(os.Args[0]) + \" ran\")\n\tos.Exit(3)\n}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	goexe, err := exec.CommandContext(t.Context(), "go", "env", "GOEXE").Output()
+	if err != nil {
+		t.Fatalf("go env GOEXE, which lint and the API gate add to the tool's name: %v", err)
+	}
+	exe := strings.TrimSpace(string(goexe))
+	tools := t.TempDir()
+	for _, tool := range []string{"golangci-lint", "apidiff"} {
+		build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(tools, tool+exe), ".") //nolint:gosec // G204: go, and a folder this test made; no shell reads them
+		build.Dir = src
+		build.Env = append(build.Environ(), "CGO_ENABLED=0", "GOWORK=off")
+		if out, err := build.CombinedOutput(); err != nil {
+			t.Fatalf("building the stand-in for %s: %v\n%s", tool, err, out)
+		}
+	}
+	for _, c := range []struct{ task, tool, says string }{
+		{"lint", "golangci-lint", "lint: golangci-lint is "},
+		{"api", "apidiff", "api: apidiff is "},
+	} {
+		t.Run(c.task, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			taskModule(t, dir, map[string]string{"doc.go": "// Package planted is a package for the tools to read.\npackage planted\n"})
+			if err := os.Mkdir(filepath.Join(dir, "gate"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := copyFile(filepath.Join("gate", "api.sh"), filepath.Join(dir, "gate", "api.sh")); err != nil {
+				t.Fatal(err)
+			}
+			cmd := taskCmd(t, "--force", c.task)
+			cmd.Dir = dir
+			cmd.Env = append(cmd.Environ(), "GO_FILES_TOOLS="+tools)
+			isolate(cmd)
+			out, err := cmd.CombinedOutput()
+			took := c.says + tools + "/" + c.tool + exe + ", built before the tier"
+			ran := "the stand-in for " + c.tool + exe + " ran"
+			if err == nil || !bytes.Contains(out, []byte(took)) || !bytes.Contains(out, []byte(ran)) {
+				t.Errorf("task %s with GO_FILES_TOOLS=%s: %v, and want red, saying %q and %q:\n%s", c.task, tools, err, took, ran, out)
+			}
+		})
 	}
 }
 
