@@ -214,7 +214,9 @@ func (c *Change) Done() error {
 // off a line a failed write left short. A run whose end done reached the journal though Done
 // failed is rolled back as Undo rolls one back, and a run the journal does not hold is ErrJournal.
 // A roll back that fails leaves the run open: the next Begin refuses with ErrOpen until a Recover
-// gets through.
+// gets through. A run ended done whose roll back fails before it journals a put-back stands done
+// instead, all-new as the journal says: the error matches ErrDone too, Begin goes on, Recover
+// leaves the run, and Undo is the call that takes it back.
 func (c *Change) RollBack() error {
 	if c.l == nil {
 		return errEnded
@@ -224,11 +226,26 @@ func (c *Change) RollBack() error {
 		switch r := b.find(c.id); {
 		case r == nil:
 			err = fmt.Errorf("%w: run %q is not in it", ErrJournal, c.id)
+		case r.outcome == outcomeDone:
+			if err = c.j.rollBack(r, c.root); err != nil && c.standsDone() {
+				err = fmt.Errorf("journal: run %q: %w: %w", c.id, ErrDone, err)
+			}
 		case r.outcome != outcomeRolledBack:
 			err = c.j.rollBack(r, c.root)
 		}
 	}
 	return errors.Join(err, c.release())
+}
+
+// standsDone answers whether the journal, read again, holds the run ended done: a roll back that
+// failed before its first put-back record was whole has not reopened it.
+func (c *Change) standsDone() bool {
+	b, err := read(c.j.dir)
+	if err != nil {
+		return false
+	}
+	r := b.find(c.id)
+	return r != nil && r.outcome == outcomeDone
 }
 
 var errEnded = errors.New("journal: the change is ended, and takes no more")

@@ -501,16 +501,19 @@ func (f *fixture) tail(s string) {
 // What it costs when this fails: a change whose end done reached the journal though Done failed
 // is said rolled back while its files hold the run's new bytes, or one whose journal a failed write
 // left with a torn last line has its roll back's records glued to that line, and the journal is
-// refused from then on.
+// refused from then on; or one whose end done reached the journal and whose roll back then failed
+// is said open while the journal holds it done, and a caller whose Recover answers nil takes its
+// all-new files for all-old.
 func TestRollBackTakesTheJournalAsAFailedWriteLeftIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name, tail string
-		gone       bool
+		name, tail    string
+		gone, changed bool
 	}{
-		{"a torn last line", `{"v":1,"kind":"st`, false},
-		{"an end done", line(t, record{Kind: kindEnd, Run: "r1", Outcome: outcomeDone}), false},
-		{"the run's lines gone", "", true},
+		{"a torn last line", `{"v":1,"kind":"st`, false, false},
+		{"an end done", line(t, record{Kind: kindEnd, Run: "r1", Outcome: outcomeDone}), false, false},
+		{"an end done, then a changed file", line(t, record{Kind: kindEnd, Run: "r1", Outcome: outcomeDone}), false, true},
+		{"the run's lines gone", "", true, false},
 	} {
 		f := newFixture(t)
 		f.plant(oldFiles())
@@ -524,6 +527,10 @@ func TestRollBackTakesTheJournalAsAFailedWriteLeftIt(t *testing.T) {
 			continue
 		}
 		f.tail(c.tail)
+		if c.changed {
+			f.rollBackStandsDone(ch)
+			continue
+		}
 		if err := ch.RollBack(); err != nil {
 			t.Errorf("%s: RollBack answered %v", c.name, err)
 		}
@@ -536,3 +543,29 @@ func TestRollBackTakesTheJournalAsAFailedWriteLeftIt(t *testing.T) {
 }
 
 func errOf[T any](_ T, err error) error { return err }
+
+// rollBackStandsDone changes a, of a run whose end done is in the journal, and wants ch's RollBack
+// refused with ErrChanged and ErrDone, the run done, Recover to answer nil and touch nothing, and a
+// Begin of another run to go on.
+func (f *fixture) rollBackStandsDone(ch *Change) {
+	f.t.Helper()
+	must(f.t, f.root.WriteFile("a", []byte("a other"), 0o600))
+	want := newFiles()
+	want["a"] = "a other"
+	err := ch.RollBack()
+	is(f.t, "RollBack of a run ended done, a changed", err, ErrChanged)
+	is(f.t, "RollBack of a run ended done, a changed", err, ErrDone)
+	if runs, err := f.j.Runs(); err != nil || len(runs) != 1 || runs[0].Outcome != outcomeDone {
+		f.t.Errorf("Runs after the RollBack answered %+v, %v, and want r1 done", runs, err)
+	}
+	if err := f.j.Recover(f.root); err != nil {
+		f.t.Errorf("Recover answered %v", err)
+	}
+	f.want(want)
+	c2, err := f.j.Begin("r2", f.root, nil)
+	if err != nil {
+		f.t.Errorf("Begin of r2 answered %v", err)
+		return
+	}
+	must(f.t, c2.Done())
+}
