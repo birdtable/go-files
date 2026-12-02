@@ -316,3 +316,30 @@ func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 		}
 	}
 }
+
+// TestTheReleaseTierWarmsTheCacheForAPIBeforeTheTier holds release-tier.yml to one step that runs
+// go build ./... with cgo off for darwin, linux and windows, the three systems whose export data
+// the API gate writes, and to that step coming before the step that runs the release tier.
+//
+// What it costs when this fails: api compiles the standard library and every dependency for three
+// systems from a cold cache inside its own 10-minute timeout, at the same time as every other
+// member, and on macOS's three cores api meets that timeout and the release tier is red with no
+// line of the tree wrong (run 46850320328).
+func TestTheReleaseTierWarmsTheCacheForAPIBeforeTheTier(t *testing.T) {
+	t.Parallel()
+	step := regexp.MustCompile(`(?m)^      - name: warm the build cache for api\n` +
+		`        env:\n` +
+		`          CGO_ENABLED: "0"\n` +
+		`        run: \|\n` +
+		`          for goos in darwin linux windows; do\n` +
+		`            GOOS=\$goos go build \./\.\.\.\n` +
+		`          done\n`)
+	text := workflowText(t, "release-tier.yml")
+	at := step.FindAllStringIndex(text, -1)
+	if len(at) != 1 {
+		t.Fatalf("release-tier.yml has %d steps that build the tree for darwin, linux and windows before the tier, and want 1 (/%s/)", len(at), step)
+	}
+	if next := strings.Index(text, "      - name: release\n"); next < at[0][1] {
+		t.Errorf("release-tier.yml warms the cache for api at byte %d, and its step \"- name: release\" is at byte %d: the cache is warmed before it", at[0][0], next)
+	}
+}

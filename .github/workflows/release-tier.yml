@@ -94,6 +94,18 @@ jobs:
           go build -modfile=tools/golangci-lint.mod -o "$tools/golangci-lint$exe" github.com/golangci/golangci-lint/v2/cmd/golangci-lint
           go build -modfile=tools/apidiff.mod -o "$tools/apidiff$exe" golang.org/x/exp/cmd/apidiff
           echo "GO_FILES_TOOLS=$tools" >> "$GITHUB_ENV"
+      # api writes the module's export data for darwin, linux and windows with cgo off, and from a
+      # cold cache that compiles the standard library and every dependency once per system inside
+      # api's 10 m timeout, beside every other member: on macOS it met the timeout (run 46850320328).
+      # This builds the tree for each system here, before the tier, into the build cache api reads.
+      # As with the tools, each member's own timeout is unchanged.
+      - name: warm the build cache for api
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          for goos in darwin linux windows; do
+            GOOS=$goos go build ./...
+          done
       # The tier through the pinned go-task, as a person runs it: every member, none skipped.
       - name: release
         env:
