@@ -1160,12 +1160,12 @@ func TestTheAPIGateAtATaggedHeadHoldsTheBreaksSinceTheTagBefore(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			taskModule(t, dir, map[string]string{"doc.go": doc, "planted.go": "package planted\n" + kept + gone})
-			for _, d := range []string{"gate", "api", filepath.Join("api", "breaks")} {
+			for _, d := range []string{"api", filepath.Join("api", "breaks")} {
 				if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
-			for _, p := range []string{filepath.Join("gate", "api.sh"), filepath.Join("tools", "apidiff.mod"), filepath.Join("tools", "apidiff.sum")} {
+			for _, p := range []string{filepath.Join("tools", "apigate.mod"), filepath.Join("tools", "apigate.sum"), filepath.Join("tools", "apidiff.mod"), filepath.Join("tools", "apidiff.sum")} {
 				if err := copyFile(p, filepath.Join(dir, p)); err != nil {
 					t.Fatalf("copying %s: %v", p, err)
 				}
@@ -1194,8 +1194,9 @@ func TestTheAPIGateAtATaggedHeadHoldsTheBreaksSinceTheTagBefore(t *testing.T) {
 			commit("v0.2.0")
 			cmd := taskCmd(t, "api")
 			cmd.Dir = dir
-			// A folder that holds no apidiff, so the gate builds its own from tools/apidiff.mod
-			// wherever the run's GO_FILES_TOOLS holds one, as the release tier's does.
+			// A folder that holds no apigate, so the gate's api step builds its own from
+			// tools/apigate.mod wherever the run's GO_FILES_TOOLS holds one, as the release
+			// tier's does; apigate builds apidiff from tools/apidiff.mod.
 			cmd.Env = append(cmd.Environ(), "GO_FILES_TOOLS="+t.TempDir())
 			isolate(cmd)
 			out, err := cmd.CombinedOutput()
@@ -1206,55 +1207,59 @@ func TestTheAPIGateAtATaggedHeadHoldsTheBreaksSinceTheTagBefore(t *testing.T) {
 	}
 }
 
-// TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool reads gate/api.sh, its # lines left out, and
-// holds it to one go build of apidiff from tools/apidiff.mod into the run's own folder, and to no
-// go tool and no go run. Those two keep the program they link in the build cache, in a folder that
-// holds the one file, and of two go commands that link it at once on a cold cache, the one whose
-// make of that folder fails names it while it is still empty: "DO NOT USE - invalid binary cache
-// entry". A gate that asked go tool -n for apidiff then ran that as apidiff.
+// TestTheAPITaskRunsTheGatesAPIStepAndNoGoTool reads Taskfile.yml, its # lines left out, and holds
+// task api to one command, the gate's api step, which builds apigate by go build -o from
+// tools/apigate.mod into a folder that step made, or takes the one GO_FILES_TOOLS holds; and holds
+// every task but warm, which builds each tool one after another and runs none, to no line that
+// names apigate through go tool or go run. Those two keep the program they link in the build cache,
+// in a folder that holds the one file, and of two go commands that link it at once on a cold cache,
+// the one whose make of that folder fails names it while it is still empty: "DO NOT USE - invalid
+// binary cache entry". internal/cmd/gate's TestTheToolsAreBuiltByGoBuildOAndNeverByGoTool holds
+// the step to the build; apigate builds apidiff by go build -o in turn.
 //
 // What it costs when this fails: the API gate's row is red some of the time, with nothing held and
 // no break in the tree, where the tests run two gates at once on a cold cache, as main's run
 // 46644022511 was on windows-latest.
-func TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool(t *testing.T) {
+func TestTheAPITaskRunsTheGatesAPIStepAndNoGoTool(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("gate", "api.sh"))
+	raw, err := os.ReadFile("Taskfile.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	const (
-		bin   = `api_bin="$api_d/apidiff$api_exe"`
-		build = `CGO_ENABLED=0 go build -modfile=tools/apidiff.mod -o "$api_bin" golang.org/x/exp/cmd/apidiff || {`
-	)
-	runs := regexp.MustCompile(`\bgo (?:tool|run)\b`)
-	bins, builds := 0, 0
-	for line := range strings.Lines(strings.ReplaceAll(string(raw), "\r\n", "\n")) {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "#"):
+	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	want := []string{"- cmd: go run ./internal/cmd/gate api"}
+	runs := regexp.MustCompile(`\bgo (?:tool|run)\b.*\bapigate\b`)
+	for _, m := range regexp.MustCompile(`\n  ([a-z-]+):\n`).FindAllStringSubmatch(file, -1) {
+		if m[1] == "warm" {
 			continue
-		case runs.MatchString(line):
-			t.Errorf("gate/api.sh runs go tool or go run, whose program a second go command linking it at once may name while its cache entry is empty:\n%s", line)
-		case line == bin:
-			bins++
-		case line == build:
-			builds++
 		}
-	}
-	if bins != 1 || builds != 1 {
-		t.Errorf("gate/api.sh has %d lines %s and %d lines %s, and want one of each: apidiff built by go build -o into the run's own folder", bins, bin, builds, build)
+		var cmds []string
+		for line := range strings.Lines(taskBlock(t, file, m[1])) {
+			l := strings.TrimSpace(line)
+			switch {
+			case l == "" || strings.HasPrefix(l, "#"):
+				continue
+			case runs.MatchString(l):
+				t.Errorf("task %s runs apigate through go tool or go run, whose program a second go command linking it at once may name while its cache entry is empty:\n%s", m[1], l)
+			case strings.HasPrefix(l, "- "):
+				cmds = append(cmds, l)
+			}
+		}
+		if m[1] == "api" && !slices.Equal(cmds, want) {
+			t.Errorf("task api runs %q, and want %q: the gate's api step, which builds apigate by go build -o", cmds, want)
+		}
 	}
 }
 
 // TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool reads Taskfile.yml, its # lines left
 // out, and holds each command of lint and lint-here that runs golangci-lint to the gate's step that
-// builds it by go build -o into a folder that step made, as gate/api.sh builds apidiff
-// (TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool says why), or takes the one GO_FILES_TOOLS
+// builds it by go build -o into a folder that step made, as the gate's api step builds apigate
+// (TestTheAPITaskRunsTheGatesAPIStepAndNoGoTool says why), or takes the one GO_FILES_TOOLS
 // holds where it holds one: lint-here's one line, the gate's lint step for this system, and lint's
 // two, the lint step for the five systems and the plants step. No task but warm, which builds each
 // tool one after another and runs none, names golangci-lint through go tool or go run, or names it
 // at all: the gate's lint and plants steps are the one way a task runs it.
-// internal/cmd/gate's TestTheLinterIsBuiltByGoBuildOAndNeverByGoTool holds the step to the build.
+// internal/cmd/gate's TestTheToolsAreBuiltByGoBuildOAndNeverByGoTool holds the step to the build.
 //
 // What it costs when this fails: lint, run in two clones at once or beside lint-here on a cold
 // cache, runs "DO NOT USE - invalid binary cache entry" as the linter some of the time, and its row
@@ -1300,9 +1305,9 @@ func TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool(t *testing.T) {
 }
 
 // TestLintAndTheAPIGateTakeTheToolsGOFILESTOOLSHolds builds a stand-in program, which says the name
-// it was started by and exits 3, as golangci-lint and as apidiff into one folder. It then runs task
+// it was started by and exits 3, as golangci-lint and as apigate into one folder. It then runs task
 // lint and task api in a scratch module that holds neither tools/golangci-lint.mod nor
-// tools/apidiff.mod to build from, with GO_FILES_TOOLS naming that folder: each must say it took
+// tools/apigate.mod to build from, with GO_FILES_TOOLS naming that folder: each must say it took
 // its tool from there, run the stand-in, and be red at its exit.
 //
 // What it costs when this fails: CI's workflows build both tools once before the tier, and lint and
@@ -1326,7 +1331,7 @@ func TestLintAndTheAPIGateTakeTheToolsGOFILESTOOLSHolds(t *testing.T) {
 	}
 	exe := strings.TrimSpace(string(goexe))
 	tools := t.TempDir()
-	for _, tool := range []string{"golangci-lint", "apidiff"} {
+	for _, tool := range []string{"golangci-lint", "apigate"} {
 		build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(tools, tool+exe), ".") //nolint:gosec // G204: go, and a folder this test made; no shell reads them
 		build.Dir = src
 		build.Env = append(build.Environ(), "CGO_ENABLED=0", "GOWORK=off")
@@ -1336,18 +1341,12 @@ func TestLintAndTheAPIGateTakeTheToolsGOFILESTOOLSHolds(t *testing.T) {
 	}
 	for _, c := range []struct{ task, tool, says string }{
 		{"lint", "golangci-lint", "lint: golangci-lint is "},
-		{"api", "apidiff", "api: apidiff is "},
+		{"api", "apigate", "api: apigate is "},
 	} {
 		t.Run(c.task, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			taskModule(t, dir, map[string]string{"doc.go": "// Package planted is a package for the tools to read.\npackage planted\n"})
-			if err := os.Mkdir(filepath.Join(dir, "gate"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := copyFile(filepath.Join("gate", "api.sh"), filepath.Join(dir, "gate", "api.sh")); err != nil {
-				t.Fatal(err)
-			}
 			cmd := taskCmd(t, "--force", c.task)
 			cmd.Dir = dir
 			cmd.Env = append(cmd.Environ(), "GO_FILES_TOOLS="+tools)
@@ -1744,8 +1743,8 @@ func TestTheReleaseTierRunsEveryTestUncachedAndShuffled(t *testing.T) {
 }
 
 // buildsOrFetches marks a command of Taskfile.yml that builds a tool or the module, builds for a
-// system, or downloads modules: a go command that does, changie and gate/api.sh through go build.
-var buildsOrFetches = regexp.MustCompile(`\bgo (?:tool|run|build|vet|test|list|mod)\b|gate/api\.sh|\bgo -C\b`)
+// system, or downloads modules: a go command that does, and changie through go build.
+var buildsOrFetches = regexp.MustCompile(`\bgo (?:tool|run|build|vet|test|list|mod)\b|\bgo -C\b`)
 
 // TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang holds every command of each
 // release member, and release's start step, that builds a tool, builds for a system or downloads

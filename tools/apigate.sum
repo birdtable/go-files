@@ -1,0 +1,6 @@
+github.com/birdtable/go-testkit v0.13.0 h1:TXer5aJoxyTSCrVo3lqtA8eSGdbmC1LIYZKJxfS7aQw=
+github.com/birdtable/go-testkit v0.13.0/go.mod h1:fF778mrvjHJJEvmJH3r5vK3pfI7ceu2kVTO4a2g3kAM=
+golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
+golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
+golang.org/x/text v0.44.0 h1:YItdp/mQNGnsmrgpcdA5yQ3bnRxCfo/Tj/iByGW9GGo=
+golang.org/x/text v0.44.0/go.mod h1:S4FR1waQ9LbjQTls97SyRjDaUUVkaM+cXwwuG/G+MwY=

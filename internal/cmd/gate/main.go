@@ -22,6 +22,8 @@
 //   - changelog -- <changie>: CHANGELOG.md is what changie merge writes, and VERSION has its notes.
 //   - test -- <hatch tests>: the tests with cgo on, go test's stream kept in build/ and printed
 //     and removed on a green, kept and read by internal/cmd/testred on a red (test).
+//   - api: go-testkit's apigate, built by go build -o from tools/apigate.mod into the run's own
+//     folder, run with -before-head over the exported surface (api).
 //
 // Each line it says keeps the text the task's shell said before it, so a reader of a red run, and a
 // test that holds a task to its line, reads the same words. It starts each program with the gate's
