@@ -103,7 +103,7 @@ func volumeMadeBy(t testing.TB, makeImg func(ctx context.Context, kind, img stri
 func madeAgain(t testing.TB, makeImg func(ctx context.Context, kind, img string) error, kind, img, mnt string) error {
 	t.Helper()
 	err := makeImg(t.Context(), kind, img)
-	for try := 1; try < makeTries && errors.Is(err, errMakeBusy); try++ {
+	for try := 1; try < 1 && errors.Is(err, errMakeBusy); try++ {
 		t.Logf("the image's make, not the rule: try %d of %d failed, and it is made again: %v", try, makeTries, err)
 		imagetest.Detach(t, img, mnt, imagetest.Ejects())
 		if rerr := os.Remove(img); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
