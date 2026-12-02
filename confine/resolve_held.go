@@ -213,10 +213,7 @@ func (w *heldWalk) forget() {
 // close lets go of every handle the walk holds, each handed-out folder's among them.
 func (w *heldWalk) close() {
 	w.forget()
-	w.moved("")
-	for _, h := range w.handed {
-		closeHeld(h.f)
-	}
+	w.moved("") // break: the handed-out folders' handles are left open
 }
 
 // closeHeld closes f, a handle held to look and read through, where there is one.
