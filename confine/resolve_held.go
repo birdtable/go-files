@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+
+	"github.com/birdtable/go-files/internal/fileid"
 )
 
 // heldWalk is ResolveVia's walk. It holds a handle on each folder it goes into, from the top of the
@@ -64,7 +66,7 @@ func (w *heldWalk) pass(next, name string) error {
 	if err != nil {
 		return err
 	}
-	if err := indexHeld(d.f, d.name); err != nil {
+	if err := fileid.Check(d.f, d.name, false); err != nil {
 		return err
 	}
 	if slices.ContainsFunc(w.handed, func(o fs.FileInfo) bool { return os.SameFile(o, fi) }) {
