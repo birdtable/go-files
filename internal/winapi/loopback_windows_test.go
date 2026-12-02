@@ -21,7 +21,7 @@ func loopbackPipe(t *testing.T) (name string, server windows.Handle) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;;GA;;;" + user.User.Sid.String() + ")")
+	sd, err := securityFromString("D:P(A;;GA;;;" + user.User.Sid.String() + ")")
 	if err != nil {
 		t.Fatal(err)
 	}

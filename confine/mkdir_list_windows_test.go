@@ -36,7 +36,7 @@ func TestMkdirRefusesAFolderSwappedInWithAnotherList(t *testing.T) {
 			if err := os.Mkdir(made, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			sd, err := windows.SecurityDescriptorFromString("D:" + everyone)
+			sd, err := securityFromString("D:" + everyone)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -67,7 +67,7 @@ func TestMkdirRefusesAFolderSwappedInWithAnotherList(t *testing.T) {
 		if !errors.Is(err, ErrOutside) {
 			t.Errorf("a folder listed for Everyone swapped in: %v, and want ErrOutside", err)
 		}
-		sd, err := windows.GetNamedSecurityInfo(made, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
+		sd, err := namedSecurityInfo(made, windows.DACL_SECURITY_INFORMATION)
 		if err != nil {
 			t.Fatalf("the folder swapped in is not left at the name: %v", err)
 		}
