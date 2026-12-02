@@ -122,7 +122,9 @@ func Resolve(path string) (string, error) {
 // a tree another account or a commit can change, opens each name and compares the open folder's
 // Stat with info by os.SameFile, or judges each name with trust.Path.
 func ResolveVia(path string, folder func(name string, info fs.FileInfo) error) (string, error) {
-	done, rest, err := resolveSwapped(path, &heldWalk{path: path, hand: folder, seam: func(string, string) {}}, func() {})
+	w := &heldWalk{path: path, hand: folder, seam: func(string, string) {}}
+	defer w.close()
+	done, rest, err := resolveSwapped(path, w, func() {})
 	if err != nil {
 		return "", err
 	}
@@ -144,6 +146,8 @@ type walker interface {
 	enter(next, name string, fi fs.FileInfo, target string) error
 	// moved is the walk at done after a .. or a hop: a folder above it, or a volume's top.
 	moved(done string)
+	// close lets go of what the walk holds; the walk's maker calls it, once it has judged where the
+	// walk ended.
 	close()
 }
 
@@ -178,7 +182,7 @@ func (byName) close()                                          {}
 // so is every refusal of Resolve's. path is absolute, clean or not, as Resolve takes it. folder is
 // absolute and clean, a folder now, and walked as Resolve walks a path before any look by name.
 func Below(folder, path string) (string, error) {
-	return below(folder, path, false)
+	return below(folder, path, false, func(string, string) {})
 }
 
 // belowEveryHop is Below, and refuses too, matching ErrOutside, a path whose walk follows a link
@@ -188,22 +192,32 @@ func Below(folder, path string) (string, error) {
 // pick the name answered. Each link is judged by the folder that holds it, by file ID, as Below
 // judges the answer, and one of folder's own way passes only as the same link in the same folder,
 // each by file ID: a hard link of it in another folder, which another may hold, is refused.
+//
+// Both walks, to folder and to path, are ResolveVia's: each folder is held open from the one above
+// it, each link is looked at and read from its folder's handle, and each link's folder, the folders
+// above it and the answer's are judged by the looks of those handles, on Windows by each handle's
+// own file index, never by their names. A folder of the walk renamed, or swapped for a link, once it
+// is held is not the folder judged, and Windows's refusal of a name that ends in a dot or a space
+// holds.
 func belowEveryHop(folder, path string) (string, error) {
-	return below(folder, path, true)
+	return below(folder, path, true, func(string, string) {})
 }
 
 // below is Below, refusing too a walk that follows a link outside folder, as belowEveryHop says,
-// where everyHop.
-func below(folder, path string, everyHop bool) (string, error) {
+// where everyHop, with seam run at each step of its held walks, as heldWalk runs it.
+func below(folder, path string, everyHop bool, seam func(step, name string)) (string, error) {
 	if err := absClean(folder); err != nil {
 		return "", err
 	}
 	var onWay []wayLink // the links the walk to folder follows, where everyHop
+	var w walker = named()
 	way := followAny
 	if everyHop {
-		way = gatherWay(folder, &onWay)
+		hw := &heldWalk{path: folder, seam: seam}
+		defer hw.close()
+		w, way = hw, gatherWay(hw, &onWay)
 	}
-	if _, _, err := resolveCheckedFollowing(folder, named(), way, func() {}); err != nil { // notDevice first, in absTaken
+	if _, _, err := resolveCheckedFollowing(folder, w, way, func() {}); err != nil { // notDevice first, in absTaken
 		return "", err
 	}
 	if _, err := absTaken(path); err != nil {
@@ -219,15 +233,19 @@ func below(folder, path string, everyHop bool) (string, error) {
 	if err := indexAtPath(folder, want, folder, movedResolve(folder)); err != nil {
 		return "", err
 	}
-	followed := followAny
+	w, followed := named(), followAny
+	judge := func(done string) (string, bool, error) { return inFolder(want, done, movedResolve(path)) }
 	if everyHop {
-		followed = inOrOnWay(want, folder, path, onWay)
+		hw := &heldWalk{path: path, seam: seam}
+		defer hw.close()
+		w, followed = hw, inOrOnWay(hw, want, folder, path, onWay)
+		judge = func(done string) (string, bool, error) { return hw.inHeld(want, done) }
 	}
-	done, rest, err := resolveCheckedFollowing(path, named(), followed, func() {})
+	done, rest, err := resolveCheckedFollowing(path, w, followed, func() {})
 	if err != nil {
 		return "", err
 	}
-	name, in, err := inFolder(want, done, movedResolve(path))
+	name, in, err := judge(done)
 	switch {
 	case err != nil:
 		return "", err
@@ -240,12 +258,13 @@ func below(folder, path string, everyHop bool) (string, error) {
 	return name, nil
 }
 
-// gatherWay is the walk to folder's callback that adds each link it follows to onWay, with the look
-// of the folder that holds it. A link in a folder on a volume that gives no file index is left out,
-// as its file ID tells it from no other, so it is never taken for one on the way.
-func gatherWay(folder string, onWay *[]wayLink) func(done, next string, fi fs.FileInfo) error {
+// gatherWay is the walk to folder's callback, under hw, that adds each link it follows to onWay,
+// with the look of the folder that holds it, by the handle hw holds on it. A link in a folder on a
+// volume that gives no file index is left out, as its file ID tells it from no other, so it is never
+// taken for one on the way.
+func gatherWay(hw *heldWalk, onWay *[]wayLink) func(done, next string, fi fs.FileInfo) error {
 	return func(done, _ string, fi fs.FileInfo) error {
-		held, err := folderLook(done, movedResolve(folder))
+		held, err := hw.here(done)
 		switch {
 		case errors.Is(err, fileid.ErrNoFileIndex):
 			return nil
@@ -257,15 +276,15 @@ func gatherWay(folder string, onWay *[]wayLink) func(done, next string, fi fs.Fi
 	}
 }
 
-// inOrOnWay is the walk of path's callback that lets it follow a link held in the folder want is,
-// or in a folder in it, or one of onWay, the same link in the same folder, and refuses any other,
-// matching ErrOutside.
-func inOrOnWay(want fs.FileInfo, folder, path string, onWay []wayLink) func(done, next string, fi fs.FileInfo) error {
+// inOrOnWay is the walk of path's callback, under hw, that lets it follow a link held in the folder
+// want is, or in a folder in it, or one of onWay, the same link in the same folder, and refuses any
+// other, matching ErrOutside. Each folder is judged by the handle hw holds on it.
+func inOrOnWay(hw *heldWalk, want fs.FileInfo, folder, path string, onWay []wayLink) func(done, next string, fi fs.FileInfo) error {
 	return func(done, next string, fi fs.FileInfo) error {
-		if _, in, err := inFolder(want, done, movedResolve(path)); err != nil || in {
+		if _, in, err := hw.inHeld(want, done); err != nil || in {
 			return err
 		}
-		held, err := folderLook(done, movedResolve(path))
+		held, err := hw.here(done)
 		if err != nil {
 			return err
 		}
@@ -315,12 +334,12 @@ func folderLook(p string, moved error) (fs.FileInfo, error) {
 type wayLink struct{ link, folder fs.FileInfo }
 
 // is answers whether link, held in the folder looked at as folder, is w: the same link in the same
-// folder, each by file ID. A hard link of w in another folder is not w, and another may hold that
-// folder. On Windows a reparse point's file ID is read from its handle at the look, not by name
-// here, and each folder's file index is tested by folderLook, so a link on a volume with none is
-// never w.
+// folder, each by file ID, the links' as sameLook compares the held walk's looks. A hard link of w in
+// another folder is not w, and another may hold that folder. On Windows a reparse point's file ID is
+// read from its handle at the look, not by name here, and each folder's file index is tested by
+// heldDir.look, so a link on a volume with none is never w.
 func (w wayLink) is(link, folder fs.FileInfo) bool {
-	return os.SameFile(w.link, link) && os.SameFile(w.folder, folder)
+	return sameLook(w.link, link) && os.SameFile(w.folder, folder)
 }
 
 // resolveChecked is resolve, then the system's own look at path held against the answer. walked
@@ -416,7 +435,6 @@ func resolveFollowing(path string, w walker, followed func(done, next string, fi
 	s := &walkAt{path: path, w: w, followed: followed, done: topOf(taken)}
 	s.todo = names(belowTop(taken, s.done))
 	w.moved(s.done)
-	defer w.close()
 	for len(s.todo) > 0 {
 		rest, missing, err := s.step()
 		switch {

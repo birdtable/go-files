@@ -5,17 +5,20 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/birdtable/go-files/internal/fileid"
 )
 
-// heldWalk is ResolveVia's walk. It holds a handle on each folder it goes into, from the top of the
-// volume down, each opened from the handle of the folder above it, and looks at each name from the
-// handle of the folder it is in, so the folder handed out is the folder whose names the walk read:
-// a folder renamed, or swapped for a link, between the look and the walk going into it is refused
-// with ErrChanged, and one swapped after the walk went in changes nothing it reads. seam runs at
-// each step with the folder's or the name's spelling, "hand", "look" and "enter", for a test.
+// heldWalk is ResolveVia's walk, and belowEveryHop's. It holds a handle on each folder it goes into,
+// from the top of the volume down, each opened from the handle of the folder above it, and looks at
+// each name from the handle of the folder it is in, so the folder handed out, or judged, is the
+// folder whose names the walk read: a folder renamed, or swapped for a link, between the look and
+// the walk going into it is refused with ErrChanged, and one swapped after the walk went in changes
+// nothing it reads. A walk with no hand hands nothing out. seam runs at each step with the folder's
+// or the name's spelling, "hand", "look", "read" and "enter", for a test. Its maker closes it.
 type heldWalk struct {
 	path   string
 	hand   func(string, fs.FileInfo) error
@@ -58,15 +61,12 @@ func (w *heldWalk) pass(next, name string) error {
 		return err
 	case next != "" && child(d.name, name) != next:
 		return &fs.PathError{Op: "lstat", Path: next, Err: errNotDir}
-	case d.f == nil:
+	case d.f == nil || w.hand == nil:
 		return nil
 	}
 	w.seam("hand", d.name)
-	fi, err := d.f.Stat()
+	fi, err := d.look()
 	if err != nil {
-		return err
-	}
-	if err := fileid.Check(d.f, d.name, false); err != nil {
 		return err
 	}
 	if slices.ContainsFunc(w.handed, func(o fs.FileInfo) bool { return os.SameFile(o, fi) }) {
@@ -88,12 +88,69 @@ func (w *heldWalk) look(next, name string) (fs.FileInfo, error) {
 	return fi, err
 }
 
+// readLink reads next's target from the folder held, and lets go of the look's handle on a link the
+// walk follows, which it never goes into.
 func (w *heldWalk) readLink(next, name string, fi fs.FileInfo) (string, bool, error) {
 	d, err := w.dir()
 	if err != nil {
 		return "", false, err
 	}
-	return readHeld(d.f, w.seen, next, name, fi)
+	target, follow, err := readHeld(d.f, w.seen, next, name, fi)
+	if err == nil && follow {
+		w.forget()
+		w.seam("read", next)
+	}
+	return target, follow, err
+}
+
+// here is the look of done, the folder the walk is in, by the handle held on it, as heldDir.look
+// gives it, never by its name.
+func (w *heldWalk) here(done string) (fs.FileInfo, error) {
+	d, err := w.dir()
+	switch {
+	case err != nil:
+		return nil, err
+	case d.name != done:
+		return nil, &fs.PathError{Op: "lstat", Path: done, Err: errNotDir}
+	}
+	return d.look()
+}
+
+// inHeld is inFolder judged on the folders the walk holds, from the one it is in up to the top of
+// its volume, each by its handle's look, never by its name: whether p, where the walk is, is the
+// folder want is or in it, and p's name below the folder that matched. A host alone, never opened,
+// is passed over.
+func (w *heldWalk) inHeld(want fs.FileInfo, p string) (string, bool, error) {
+	for i := len(w.held) - 1; i >= 0; i-- {
+		d := w.held[i]
+		if d.f == nil {
+			continue
+		}
+		got, err := d.look()
+		if err != nil {
+			return "", false, err
+		}
+		if os.SameFile(want, got) {
+			return strings.TrimLeft(p[len(d.name):], string(filepath.Separator)), true, nil
+		}
+	}
+	return "", false, nil
+}
+
+// look is the folder's Stat, by its handle, refused on a Windows volume that gives no file index with
+// fileid.ErrNoFileIndex, and a host alone, which has no handle, refused as outside.
+func (d heldDir) look() (fs.FileInfo, error) {
+	if d.f == nil {
+		return nil, &fs.PathError{Op: opResolve, Path: d.name, Err: fmt.Errorf("a host alone is never opened, so nothing held in it is judged: %w", ErrOutside)}
+	}
+	fi, err := d.f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if err := fileid.Check(d.f, d.name, false); err != nil {
+		return nil, err
+	}
+	return fi, nil
 }
 
 // enter holds next where the walk goes into it: a folder, or a mount point kept as one.
