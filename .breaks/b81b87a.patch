@@ -1,0 +1,19 @@
+break b81b87a34f3d6d28f44a2cb68e103dfac5e3ef34: break: ResolveVia's walk leaves its handed-out folders' handles open (never to land)
+Made on b974429, and here on the one PR's tree at f95f896; TestResolveViaClosesEveryHandleItHeldOnceItReturns wants red on every system.
+
+diff --git a/confine/resolve_held.go b/confine/resolve_held.go
+index 646d14d..6738882 100644
+--- a/confine/resolve_held.go
++++ b/confine/resolve_held.go
+@@ -213,10 +213,7 @@ func (w *heldWalk) forget() {
+ // close lets go of every handle the walk holds, each handed-out folder's among them.
+ func (w *heldWalk) close() {
+ 	w.forget()
+-	w.moved("")
+-	for _, h := range w.handed {
+-		closeHeld(h.f)
+-	}
++	w.moved("") // break: the handed-out folders' handles are left open
+ }
+ 
+ // closeHeld closes f, a handle held to look and read through, where there is one.
