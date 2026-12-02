@@ -263,12 +263,8 @@ func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
 		t.Fatal(err)
 	}
 	loop := func(task string) map[string]bool {
-		m := regexp.MustCompile(`\n +for target in ([^;\n]+); do\n`).FindStringSubmatch(taskBlock(t, string(taskfile), task))
-		if m == nil {
-			t.Fatalf("task %s has no loop over target", task)
-		}
 		set := map[string]bool{}
-		for s := range strings.FieldsSeq(m[1]) {
+		for _, s := range gateSystems(t, string(taskfile), task, "systems") {
 			set[s] = true
 		}
 		return set

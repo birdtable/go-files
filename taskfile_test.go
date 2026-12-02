@@ -144,8 +144,8 @@ func TestAMemberKilledBeforeItsStampRunsAgain(t *testing.T) {
 // with a fault one system alone reads: a Printf vet refuses, on darwin/amd64, and a line that does
 // not compile, on windows/amd64. Each member runs its systems together, vet's eight and build's
 // six, and waits for every one, so the one fault fails it, whichever system it is on
-// and in whatever order they end. The module holds no other package, so the runs read the planted
-// one alone.
+// and in whatever order they end. The module holds no other package but the gate the members run,
+// so the runs read the planted one and the gate alone.
 func TestVetAndBuildFailWhereOneSystemFails(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
@@ -178,10 +178,11 @@ func TestVetAndBuildFailWhereOneSystemFails(t *testing.T) {
 }
 
 // tidy tidies each tool's modfile over the tree but tools/hatch.mod, which names a module of its
-// own and is tidied alone, as the go.mod of an empty folder. task's shell joins a glob's matches
-// with the system's separator, so on Windows the loop sees tools\hatch.mod, and its skip must know
-// that spelling too. The planted hatch.mod requires a module, and no proxy is asked for it, so any
-// tidy of it fails: the loop passes it by, and the tidy alone is the one that fails, with its line.
+// own and is tidied alone, as the go.mod of an empty folder. The gate's tidy step globs the
+// modfiles with the system's separator, so on Windows its loop sees tools\hatch.mod, and its skip
+// must know that spelling too; the planted module holds a copy of the gate, which go run builds
+// there. The planted hatch.mod requires a module, and no proxy is asked for it, so any tidy of it
+// fails: the loop passes it by, and the tidy alone is the one that fails, with its line.
 //
 // What it costs when this fails: on Windows the loop tidies hatch.mod over the tree, which
 // resolves the tree's own packages from the published go-files, and the release tier is red there
@@ -205,6 +206,7 @@ func TestTidyLeavesHatchsModfileToItsTidyAloneOnEverySystem(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	copyGate(t, dir)
 	cmd := taskCmd(t, "tidy")
 	cmd.Dir = dir
 	isolate(cmd)
@@ -216,12 +218,13 @@ func TestTidyLeavesHatchsModfileToItsTidyAloneOnEverySystem(t *testing.T) {
 }
 
 // taskModule makes, in dir, a module go-task runs a member in: this tree's Taskfile, go.mod, go.sum
-// and task's modfile, and the package planted, which holds files, each name's body. A member then
-// reads planted alone, not the whole tree, so its run is short.
+// and task's modfile, internal/cmd/gate's code (its tests left out), which a task's line runs by go
+// run, and the package planted, which holds files, each name's body. A member then reads planted
+// and the gate, not the whole tree, so its run is short.
 func taskModule(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
 	for _, d := range []string{"tools", "planted"} {
-		if err := os.Mkdir(filepath.Join(dir, d), 0o700); err != nil {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -230,9 +233,33 @@ func taskModule(t *testing.T, dir string, files map[string]string) {
 			t.Fatalf("copying %s: %v", p, err)
 		}
 	}
+	copyGate(t, dir)
 	for name, body := range files {
 		if err := os.WriteFile(filepath.Join(dir, "planted", name), []byte(body), 0o600); err != nil {
 			t.Fatal(err)
+		}
+	}
+}
+
+// copyGate copies internal/cmd/gate's code, its tests left out, into the module at dir, where a
+// task's line runs it by go run. It imports the standard library alone, so it builds in any
+// module.
+func copyGate(t *testing.T, dir string) {
+	t.Helper()
+	gate := filepath.Join("internal", "cmd", "gate")
+	if err := os.MkdirAll(filepath.Join(dir, gate), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	code, err := filepath.Glob(filepath.Join(gate, "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range code {
+		if strings.HasSuffix(p, "_test.go") {
+			continue
+		}
+		if err := copyFile(p, filepath.Join(dir, p)); err != nil {
+			t.Fatalf("copying %s: %v", p, err)
 		}
 	}
 }
@@ -931,6 +958,7 @@ func TestATestSkippedIsRed(t *testing.T) {
 					t.Fatalf("copying %s: %v", p, err)
 				}
 			}
+			copyGate(t, dir)
 			cmd := taskCmd(t, "-d", dir, "test")
 			isolate(cmd)
 			cmd.Env = append(cmd.Env, offline(t))
@@ -960,7 +988,7 @@ func TestATestSkippedIsRed(t *testing.T) {
 // calls it, on a planted module, with CGO_ENABLED=0 in its environment, as pre-push's members
 // inherit it from the global env through gate/budget.sh: the member still runs its race tests,
 // and the planted test, which reads CGO_ENABLED, finds 1. go-task lets an inherited value win
-// over a task's own env:, so only the script itself can set it.
+// over a task's own env:, so only the gate's test step, which starts hatch, can set it.
 //
 // What it costs when this fails: on Linux every push stops at "-race requires cgo" with no test
 // run, and a push gets past it only by setting cgo in the shell,
@@ -991,6 +1019,7 @@ func TestTheTestMemberRunsWithCgoWhateverItInherits(t *testing.T) {
 			t.Fatalf("copying %s: %v", p, err)
 		}
 	}
+	copyGate(t, dir)
 	cmd := taskCmd(t, "-d", dir, "test")
 	isolate(cmd)
 	cmd.Env = append(cmd.Env, offline(t), "CGO_ENABLED=0")
@@ -1218,12 +1247,14 @@ func TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool(t *testing.T) {
 }
 
 // TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool reads Taskfile.yml, its # lines left
-// out, and holds each command of lint and lint-here that runs golangci-lint to building it by go
-// build -o into a folder that command made, as gate/api.sh builds apidiff
-// (TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool says why), or taking the one GO_FILES_TOOLS
-// holds where it holds one: the lines that do it, once for each such command, lint-here's one and
-// lint's three. No task but warm, which builds each tool one after another and runs none, names
-// golangci-lint through go tool or go run.
+// out, and holds each command of lint and lint-here that runs golangci-lint to the gate's step that
+// builds it by go build -o into a folder that step made, as gate/api.sh builds apidiff
+// (TestTheAPIGateBuildsItsOwnApidiffAndRunsNoGoTool says why), or takes the one GO_FILES_TOOLS
+// holds where it holds one: lint-here's one line, the gate's lint step for this system, and lint's
+// two, the lint step for the five systems and the plants step. No task but warm, which builds each
+// tool one after another and runs none, names golangci-lint through go tool or go run, or names it
+// at all: the gate's lint and plants steps are the one way a task runs it.
+// internal/cmd/gate's TestTheLinterIsBuiltByGoBuildOAndNeverByGoTool holds the step to the build.
 //
 // What it costs when this fails: lint, run in two clones at once or beside lint-here on a cold
 // cache, runs "DO NOT USE - invalid binary cache entry" as the linter some of the time, and its row
@@ -1235,48 +1266,35 @@ func TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	steps := []string{
-		`lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1`,
-		`trap 'rm -rf "$lint_d"' EXIT`,
-		`lint_exe=$(go env GOEXE) || exit 1`,
-		`bin="$lint_d/golangci-lint$lint_exe"`,
-		`if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then`,
-		`bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"`,
-		`echo "lint: golangci-lint is $bin, built before the tier"`,
-		`else`,
-		`go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1`,
-		`fi`,
+	want := map[string][]string{
+		"lint-here": {"- cmd: go run ./internal/cmd/gate lint"},
+		"lint": {
+			"- cmd: go run ./internal/cmd/gate lint linux darwin windows freebsd netbsd",
+			"- cmd: go run ./internal/cmd/gate plants",
+		},
 	}
 	runs := regexp.MustCompile(`\bgo (?:tool|run)\b.*golangci-lint`)
+	steps := regexp.MustCompile(`^- cmd: go run \./internal/cmd/gate (?:lint|plants)\b`)
 	for _, m := range regexp.MustCompile(`\n  ([a-z-]+):\n`).FindAllStringSubmatch(file, -1) {
 		if m[1] == "warm" {
 			continue
 		}
-		var lines []string
+		var got []string
 		for line := range strings.Lines(taskBlock(t, file, m[1])) {
-			if l := strings.TrimSpace(line); l != "" && !strings.HasPrefix(l, "#") {
-				lines = append(lines, l)
-			}
-		}
-		for _, l := range lines {
-			if runs.MatchString(l) {
+			l := strings.TrimSpace(line)
+			switch {
+			case l == "" || strings.HasPrefix(l, "#"):
+				continue
+			case runs.MatchString(l):
 				t.Errorf("task %s runs golangci-lint through go tool or go run, whose program a second go command linking it at once may name while its cache entry is empty:\n%s", m[1], l)
+			case strings.Contains(l, "golangci-lint") && !strings.HasPrefix(l, "sources:") && !strings.HasPrefix(l, "desc:"):
+				t.Errorf("task %s names golangci-lint outside the gate's lint and plants steps, which build it by go build -o:\n%s", m[1], l)
+			case steps.MatchString(l):
+				got = append(got, l)
 			}
 		}
-		want := map[string]int{"lint-here": 1, "lint": 3}[m[1]]
-		got := 0
-		for i := range lines {
-			if lines[i] != steps[0] {
-				continue
-			}
-			if i+len(steps) > len(lines) || !slices.Equal(lines[i:i+len(steps)], steps) {
-				t.Errorf("task %s makes a folder for golangci-lint at line %q and does not go on with the build, in order:\n%s", m[1], lines[i], strings.Join(steps, "\n"))
-				continue
-			}
-			got++
-		}
-		if got != want {
-			t.Errorf("task %s builds golangci-lint into a folder of its own %d times, and want %d: once for each command that runs it, by these lines:\n%s", m[1], got, want, strings.Join(steps, "\n"))
+		if !slices.Equal(got, want[m[1]]) {
+			t.Errorf("task %s runs the gate's lint and plants steps by %q, and want %q", m[1], got, want[m[1]])
 		}
 	}
 }
@@ -1536,11 +1554,12 @@ func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 // to building and no test. go-task's dry run of it runs no task but warm, so no
 // member, gate or budget step. Its go commands are these and no other, each a set number of
 // times: go list -export, which compiles and runs nothing it builds, once for each system vet's
-// and build's loops name and once for each lint's loop names; go vet and go build, once for each
-// system of vet's loop and of build's, as those members run them; go test -c, once, the race
-// build, which builds and vets the test binaries and runs none; go run of measure with no word,
-// which links it and does nothing; and go tool -n, which builds a tool and prints where. No other
-// task names warm, so no tier runs it and none of its time is a tier's.
+// and build's gate systems lines name and once for each GOOS lint's gate lint line names; go vet
+// and go build, once for each system of vet's line and of build's, as those members run them; go
+// test -c, once, the race build, which builds and vets the test binaries and runs none; and go run
+// of the gate's measure step, which links measure and gives it no word, so it does nothing, and of
+// its tools step, which builds each tool by go tool -n and runs none. No other task names warm, so
+// no tier runs it and none of its time is a tier's.
 //
 // What it costs when this fails: the untimed step runs a test or a gate, so a host's first run of
 // the tier, the one that is timed, goes untimed under another name, or a tier pays for the warm-up
@@ -1562,15 +1581,7 @@ func TestWarmBuildsAndRunsNothing(t *testing.T) {
 			}
 		}
 	}
-	// loop is the systems of the one loop over word in the task's script.
-	loop := func(task, word string) []string {
-		m := regexp.MustCompile(`\n +for ` + word + ` in ([^;\n]+); do\n`).FindStringSubmatch(taskBlock(t, file, task))
-		if m == nil {
-			t.Fatalf("task %s has no loop over %s", task, word)
-		}
-		return strings.Fields(m[1])
-	}
-	vet, build, lint := loop("vet", "target"), loop("build", "target"), loop("lint", "os")
+	vet, build, lint := gateSystems(t, file, "vet", "systems"), gateSystems(t, file, "build", "systems"), gateSystems(t, file, "lint", "lint")
 	// Each line warm starts a command with, and how many times, by the systems the members read.
 	lines := map[string]int{
 		"rm -rf .task/warm": 2,
@@ -1600,11 +1611,11 @@ func TestWarmBuildsAndRunsNothing(t *testing.T) {
 	// Each go command warm may run, whole, and how many times.
 	allowed := map[string]int{
 		"go list -export -test -deps ./... > /dev/null": listed,
-		"go vet ./...":                                             len(vet),
-		"go build ./...":                                           len(build),
-		"go test -race -c -o .task/warm/ ./...":                    1,
-		"go run ./internal/cmd/measure 2>&1) || true":              1,
-		`go tool -modfile="$mod" -n "$tool" > /dev/null || exit 1`: 1,
+		"go vet ./...":                          len(vet),
+		"go build ./...":                        len(build),
+		"go test -race -c -o .task/warm/ ./...": 1,
+		"go run ./internal/cmd/gate measure":    1,
+		"go run ./internal/cmd/gate tools":      1,
 	}
 	cmd := taskCmd(t, "--dry", "warm")
 	isolate(cmd)
@@ -1638,6 +1649,19 @@ func TestWarmBuildsAndRunsNothing(t *testing.T) {
 			t.Errorf("warm runs %q %d times, want %d:\n%s", g, runs[g], want, out)
 		}
 	}
+}
+
+// gateSystems is the systems of the task's one line that runs the gate's step: what follows
+// `go run ./internal/cmd/gate <step>`, up to -- where the line hands the gate a program to run for
+// each. vet's and build's are GOOS/GOARCH, by the systems step; lint's are GOOS, by the lint step.
+func gateSystems(t *testing.T, file, task, step string) []string {
+	t.Helper()
+	re := regexp.MustCompile(`(?m)^ +- cmd: go run \./internal/cmd/gate ` + regexp.QuoteMeta(step) + ` ([^\n]+?)(?: -- [^\n]*)?$`)
+	m := re.FindAllStringSubmatch(taskBlock(t, file, task), -1)
+	if len(m) != 1 {
+		t.Fatalf("task %s has %d lines that run the gate's %s step for a list of systems, and want one", task, len(m), step)
+	}
+	return strings.Fields(m[0][1])
 }
 
 // taskBlock is the task name's lines in file, Taskfile.yml's text: from "  <name>:" to the
@@ -1751,10 +1775,10 @@ func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing
 		t.Fatalf("release-members' deps read as %q, and want every member", names)
 	}
 	timeout := regexp.MustCompile(`\n\s+timeout: (\d+)(m|s)\n?`)
-	// buildsNothing is each release member none of whose commands builds or fetches, and why.
-	buildsNothing := map[string]string{
-		"fmt": "gofmt is a program of the Go install, and reads the tree alone",
-	}
+	// buildsNothing is each release member none of whose commands builds or fetches, and why. None
+	// is now: fmt and secrets, which once ran gofmt and git alone, run the gate's step by go run,
+	// which builds it.
+	buildsNothing := map[string]string{}
 	for _, name := range append(names, "release") {
 		if !regexp.MustCompile(`^[a-z-]+$`).MatchString(name) {
 			t.Fatalf("release-members' deps hold %q, which the test cannot read as a task", name)
@@ -1832,18 +1856,18 @@ func TestTheTestRunHasItsLimits(t *testing.T) {
 
 // TestTheTestsRaceWhereGoHasARaceDetector holds the test member's race flag, in release, to Go's
 // own answer, from go-task's dry run, which runs nothing: for a system with a race detector,
-// linux/amd64, the run has -race and does not say it runs without; for one with none,
-// windows/arm64, the run has no -race and says it runs without, and why; and go list failing for
-// any other reason, a bad GOFLAGS here, stops the task with what go said, never dropping -race.
-// That run is for linux/amd64, which has a race detector: for a system with none, go list says so
-// before it reads GOFLAGS.
+// linux/amd64, the run has -race; for one with none, windows/arm64, the run has no -race; and go
+// list failing for any other reason, a bad GOFLAGS here, stops the task with what go said, never
+// dropping -race. That run is for linux/amd64, which has a race detector: for a system with none,
+// go list says so before it reads GOFLAGS. The run is the gate's test step, which a dry run does
+// not start, so the line a run without -race says, and why, is held by internal/cmd/gate's
+// TestTheTestStepSaysWhereItRunsWithoutRace.
 //
 // What it costs when this fails: release goes red at every run on windows-11-arm, where go test
 // refuses -race, and every pull request's CI run with it; a run without the race detector says
 // nothing of it; or a broken toolchain drops the race detector on a system that has one.
 func TestTheTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 	t.Parallel()
-	const without = `without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says`
 	for _, c := range []struct {
 		goos, goarch string
 		race         bool
@@ -1860,8 +1884,8 @@ func TestTheTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 			if has := slices.Contains(strings.Fields(runs[0]), "-race"); has != c.race {
 				t.Errorf("release's hatch tests runs with -race: %v, and want %v: %s", has, c.race, runs[0])
 			}
-			if n, want := strings.Count(string(out), without), map[bool]int{true: 0, false: 1}[c.race]; n != want {
-				t.Errorf("release says %q %d times, and want %d:\n%s", without, n, want, out)
+			if !strings.Contains(runs[0], "go run ./internal/cmd/gate test -- ") {
+				t.Errorf("release runs hatch tests through no gate test step, which says a run without -race: %s", runs[0])
 			}
 		})
 	}
