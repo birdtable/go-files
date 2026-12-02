@@ -266,7 +266,9 @@ every system, so their rows run on every CI job. The reading of folders and sock
 `userdb_linux.go`, and its rows plant a root folder of their own under `/tmp` with fake services on Unix
 sockets below it, so no row reads the runner's own userdb. A row's root is walked with the default `Who`
 and its sockets' owner and peer must be the test's own uid; a program walks `/` with
-`Who{RootOnly: true}` and trusts uid 0 alone. Each row was seen red once on a break branch.
+`Who{RootOnly: true}` and trusts uid 0 alone. Each guard was broken on a branch of CI's, and the pull
+request that added this code cites, by run, the rows each break turned red, and names the rows no
+break reached.
 
 - `TestUserdbsRuleOverTheUnionNeedsASeenRecordAndRefusesOnAnyRecord`: rules 2 to 6 over unions built by
   hand, a seen and an unseen record for each existence rule, and each refusal by an unseen record.
