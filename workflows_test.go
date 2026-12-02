@@ -117,38 +117,32 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 }
 
 // TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment holds test.yml's run by hand: it may
-// name one runner (os), the tests to run (run) and how many times each (repeat), so a test red on
-// one runner, as confine's was on windows-11-arm in the release tier, can be run there again and
-// again, each run by hand in a concurrency group of its own.
+// name the tests to run (run) and how many times each (repeat), so a test red on one runner, as
+// confine's was on windows-11-arm in the release tier, can be run there again and again.
 // Each input reaches a step through its environment alone, never spliced into a script, by any
 // expression that names inputs, one in a comment included, and none is written to GITHUB_ENV; a
 // count that is not a whole number from 1 to 1000, or has a leading 0, fails the step; go test has
-// 10 minutes for each run and a run by hand's job 6 hours; a test red in any run is never printed
-// as passed; a run that names tests is not red for no test passed, as a system may have none of
-// them; and the counts line says what ran.
+// 10 minutes for each run; a test red in any run is never printed as passed; a run that names
+// tests is not red for no test passed, as a system may have none of them; and the counts line says
+// what ran.
 //
-// What it costs when this fails: a test red on one runner is run again only by a push, and on every
-// runner; a second run by hand, on another runner, cancels the first; a count ends a package at go
-// test's 10 minutes, or the job at its 30, or prints a test red in one run as passed; an input runs
-// as shell on a runner, or a newline in one sets another variable for the steps after it; a count
-// the shell cannot compare runs go test without end; or one with a leading 0 runs as octal, "010"
-// eight times, and is said as ten.
+// What it costs when this fails: a test red on one runner is run again only by a push; a count ends
+// a package at go test's 10 minutes, or prints a test red in one run as passed; an input runs as
+// shell on a runner, or a newline in one sets another variable for the steps after it; a count the
+// shell cannot compare runs go test without end; or one with a leading 0 runs as octal, "010" eight
+// times, and is said as ten.
 func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
 	for _, want := range []struct{ what, re string }{
-		{"gives each run by hand a concurrency group of its own", `(?m)^concurrency:\n  group: test-\$\{\{ github\.ref \}\}\$\{\{ github\.event_name == 'workflow_dispatch' && format\('-\{0\}', github\.run_id\) \|\| '' \}\}\n  cancel-in-progress: true\n`},
-		{"names one runner by hand, or all of them", `(?m)^      os:\n        description: [^\n]+\n        type: choice\n        options: \[all, ubuntu-latest, windows-latest, ubuntu-24\.04-arm, windows-11-arm, macos-latest\]\n        default: all$`},
 		{"takes the tests to run, every test by default", `(?m)^      run:\n        description: [^\n]+\n        type: string\n        default: ''$`},
 		{"takes how many times to run each, once by default", `(?m)^      repeat:\n        description: [^\n]+\n        type: string\n        default: '1'$`},
-		{"runs by hand on the one runner named", `inputs\.os != 'all' && fromJSON\(format\('\["\{0\}"\]', inputs\.os\)\)`},
 		{"hands go test its inputs through the environment", `(?m)^        env:\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.repeat \}\}\n        run: \|\n          count="\$\{GO_TEST_COUNT:-1\}"$`},
 		{"fails on a count that is not a whole number of at most four digits, or that has a leading 0, read as octal", `(?m)^            ''\|0\*\|\*\[!0-9\]\*\|\[0-9\]\[0-9\]\[0-9\]\[0-9\]\[0-9\]\*\) echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1;;$`},
 		{"fails on a count under 1 or over 1000", `(?m)^          if \[ "\$count" -lt 1 \] \|\| \[ "\$count" -gt 1000 \]; then\n            echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1\n          fi$`},
 		{"hands the counts line its inputs through the environment", `(?m)^          TEST_OUTCOME: \$\{\{ steps\.test\.outcome \}\}\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.repeat \}\}$`},
 		{"is not red on no test passed when a run by hand names tests, which a system may not have", `\{ \[ "\$passed" -eq 0 \] && \[ -z "\$GO_TEST_RUN" \]; \}`},
 		{"gives go test 10 minutes for each run of a package's tests", `(?m) -count="\$count" -timeout="\$\(\(count \* 10\)\)m" `},
-		{"gives a run by hand's job 6 hours, and every other run's 30 minutes", `(?m)^    timeout-minutes: \$\{\{ github\.event_name == 'workflow_dispatch' && 360 \|\| 30 \}\}$`},
 		{"prints a test failed or skipped in any run with the failures alone", `any\(\$good\[\]; \. == \$k\) and \(any\(\$bad\[\]; \. == \$k\) \| not\)`},
 		{"says in the counts line what ran", `(?m); count \$\{GO_TEST_COUNT:-1\}\$\{GO_TEST_RUN:\+, run \$GO_TEST_RUN\}\)"$`},
 	} {
@@ -158,18 +152,18 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 	}
 	// Actions expands an expression wherever it stands, a shell comment inside a script included, so
 	// every ${{ }} of the file as written is read, and any that names inputs, in any form
-	// (inputs.run, inputs['run'], toJSON(inputs), github.event.inputs), stands on an env or matrix line alone.
+	// (inputs.run, inputs['run'], toJSON(inputs), github.event.inputs), stands on an env line alone.
 	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	written := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	lines := strings.Split(written, "\n")
-	read := regexp.MustCompile(`^          GO_TEST_(RUN|COUNT): \$\{\{ inputs\.(run|repeat) \}\}$|^        os: \$\{\{ .* \}\}$`)
+	read := regexp.MustCompile(`^          GO_TEST_(RUN|COUNT): \$\{\{ inputs\.(run|repeat) \}\}$`)
 	names := regexp.MustCompile(`\binputs\b`)
 	for _, at := range regexp.MustCompile(`(?s)\$\{\{.*?\}\}`).FindAllStringIndex(written, -1) {
 		if n := strings.Count(written[:at[0]], "\n"); names.MatchString(written[at[0]:at[1]]) && !read.MatchString(lines[n]) {
-			t.Errorf("test.yml's line %d (as written) reads an input where it is not an environment variable or the matrix: %s", n+1, lines[n])
+			t.Errorf("test.yml's line %d (as written) reads an input where it is not an environment variable: %s", n+1, lines[n])
 		}
 	}
 	for i, line := range strings.Split(text, "\n") {
@@ -179,28 +173,30 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 	}
 }
 
-// TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan holds test.yml's matrix: a pull
-// request runs on Linux and Windows on amd64 and arm64, and a push to main, a v tag and a run by
-// hand on those and on macOS, every job to its end whatever another job does. Its go test step
-// drops -race on Windows on any architecture but amd64, where Go has no race detector, and where
-// cgo finds no C compiler, and says why in the counts line; everywhere else it races.
+// TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan holds test.yml's matrix: one, for
+// every run, a pull request's, a push to main's, a v tag's and one by hand alike, on Linux and
+// Windows on amd64 and arm64 and on macOS, every job to its end whatever another job does. The
+// push tier tests nothing, so a pull request lands on this run, and on all three systems. Its go
+// test step drops -race on Windows on any architecture but amd64, where Go has no race detector,
+// and where cgo finds no C compiler, and says why in the counts line; everywhere else it races.
 //
-// What it costs when this fails: the README calls a system tested that no job tests, one red job
-// cancels the others and hides what they would have shown, windows-11-arm goes red at every run on
-// a -race go test refuses, or a run without the race detector says nothing of it.
+// What it costs when this fails: a pull request lands with no run on a system the README calls
+// tested, one red job cancels the others and hides what they would have shown, windows-11-arm goes
+// red at every run on a -race go test refuses, or a run without the race detector says nothing of
+// it.
 func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
-	matrix := regexp.MustCompile(`(?m)^        os: \$\{\{ github\.event_name == 'pull_request' && fromJSON\('(\[[^\]]*\])'\) \|\| github\.event_name == 'workflow_dispatch' && inputs\.os != 'all' && fromJSON\(format\('\["\{0\}"\]', inputs\.os\)\) \|\| fromJSON\('(\[[^\]]*\])'\) \}\}$`).FindStringSubmatch(text)
-	if matrix == nil {
-		t.Fatal("test.yml: no os matrix of a pull request's runners, a run by hand's one runner, and every other run's")
+	matrix := regexp.MustCompile(`(?m)^        os: (.*)$`).FindAllStringSubmatch(text, -1)
+	if len(matrix) != 1 {
+		t.Fatalf("test.yml has %d os lines in its matrix, and wants one", len(matrix))
 	}
-	for _, m := range []struct{ when, got, want string }{
-		{"a pull request", matrix[1], `["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]`},
-		{"a push, a tag or a run by hand", matrix[2], `["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]`},
-	} {
-		if m.got != m.want {
-			t.Errorf("test.yml: %s runs on %s, and wants %s", m.when, m.got, m.want)
+	if got, want := matrix[0][1], "[ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]"; got != want {
+		t.Errorf("test.yml runs on %s, and wants %s for every run", got, want)
+	}
+	for _, bad := range []string{"github.event_name", "fromJSON"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("test.yml names %s: its runners hang on what started the run, and want one matrix for every run", bad)
 		}
 	}
 	for _, want := range []struct{ what, re string }{
@@ -209,8 +205,30 @@ func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) 
 		{"drops -race on Windows on any architecture but amd64, and says why", `(?m)^          if \[ "\$RUNNER_OS" = Windows \] && \[ "\$\(go env GOARCH \| tr -d '\\r'\)" != amd64 \]; then\n            race="off: go has no race detector for windows/\$\(go env GOARCH \| tr -d '\\r'\)"$`},
 		{"drops -race where cgo finds no C compiler, and says why", `(?m)^          elif \[ "\$\(go env CGO_ENABLED \| tr -d '\\r'\)" != 1 \]; then\n            race="off: go finds no C compiler for cgo here"$`},
 		{"hands the counts line what it ran with", `(?m)^          echo "GO_TEST_RACE=\$race" >> "\$GITHUB_ENV"\n          if \[ "\$race" != -race \]; then race=; fi\n`},
-		{"runs go test with that race flag", `(?m)^          go test -json \$race -shuffle=on -count="\$count" -timeout="\$\(\(count \* 10\)\)m" \$\{GO_TEST_RUN:\+-run "\$GO_TEST_RUN"\} \./\.\.\. > "\$RUNNER_TEMP/go-test\.json"$`},
+		{"runs go test with that race flag, as many times as a run by hand asks", `(?m)^          go test -json \$race -shuffle=on -count="\$count" -timeout="\$\(\(count \* 10\)\)m" \$\{GO_TEST_RUN:\+-run "\$GO_TEST_RUN"\} \./\.\.\. \\\n            > "\$RUNNER_TEMP/go-test\.json"$`},
 		{"says it in the counts line", `\(race \$GO_TEST_RACE; `},
+	} {
+		if !regexp.MustCompile(want.re).MatchString(text) {
+			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
+		}
+	}
+}
+
+// TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts holds test.yml's go test
+// step on macOS: it makes its TMPDIR below /private/tmp, stops red where that folder is under 90
+// bytes or in the account's group, and exports it to go test.
+//
+// What it costs when this fails: the macOS job runs under the runner's short temp folder in the
+// account's group, and a socket test that binds past darwin's sun_path under a long TMPDIR, or one
+// that takes its temp folder's group for the account's, passes in CI and is red on a Mac whose
+// TMPDIR is long (go-files PR 101).
+func TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "test.yml")
+	for _, want := range []struct{ what, re string }{
+		{"makes go test's TMPDIR on macOS below /private/tmp", `(?m)^          if \[ "\$RUNNER_OS" = macOS \]; then\n            TMPDIR=\$\(mktemp -d /private/tmp/[^)\n]*\.XXXXXX\)$`},
+		{"stops red where it is under 90 bytes or in the account's group", `(?m)^            if \[ "\$\{#TMPDIR\}" -lt 90 \] \|\| \[ "\$\(stat -f %g "\$TMPDIR"\)" = "\$\(id -g\)" \]; then\n              echo [^\n]*>&2\n              exit 1\n            fi$`},
+		{"exports it to go test", `(?m)^            export TMPDIR\n(?:.*\n)*?          go test -json `},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(text) {
 			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)

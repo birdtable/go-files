@@ -7,11 +7,11 @@
 # system or downloads modules gets 10 minutes or more, as does release's start step, which builds
 # hatch, since a cold CI runner builds each tool and fetches the module graph from nothing. The
 # budgets in gate/budgets.yaml judge speed. A member waits only for one it needs; none of these
-# needs another, so none waits. pre-push
-# is one step of gate/budget.sh, which has hatch budget run its members and hold the CPU time they
-# used to its CPU limit in gate/budgets.yaml; pre-commit and release start and end with it, and it
-# has hatch budget hold their elapsed seconds to their budgets there. hatch is pinned in
-# tools/hatch.mod and called through go tool, as test calls hatch tests.
+# needs another, so none waits. pre-push is the leak tier: hatch leak alone, which reads what a
+# push sends out and tests nothing; the tests, lint and the rest run in CI on the pull request.
+# pre-commit and release start and end with gate/budget.sh, which has hatch budget hold their
+# elapsed seconds to their budgets in gate/budgets.yaml. hatch is pinned in tools/hatch.mod and
+# called through go tool, as test calls hatch tests.
 #
 # A member that reads only the tree skips when its inputs are what they were at its last pass:
 # fmt, vet, build, lint, size, tidy and licenses, and vuln, whose inputs are the module
@@ -25,8 +25,7 @@
 # again under another, as go.mod's go line is a minimum and a newer Go may run in its place.
 # vuln's stamp most of all: govulncheck's findings in the standard
 # library are the Go it runs under.
-# The members that read more than the tree never skip: test (whose packages go test's own cache may
-# report at pre-push), secrets and secrets-tree, verify (the module cache), changelog and contract
+# The members that read more than the tree never skip: test, secrets and secrets-tree, verify (the module cache), changelog and contract
 # (the tags, which give the base of its removed-line check); so does
 # unread, which reads every file of the tree, of any name, and so has no sources: to list. release
 # removes every stamp first and runs the tests uncached, so nothing in it skips, vuln included, whose
@@ -64,16 +63,17 @@ tasks:
     internal: true
     deps: [fmt, vet, lint, unread, secrets-tree, consumer, contract]
 
-  # pre-push is judged by its CPU time: its one step has hatch run pre-push-members, which is
-  # not internal so that hatch's run of task can name it, and has no desc, so --list leaves it out.
+  # pre-push is the leak tier, run by hooks/pre-push through hatch hook pre-push, which
+  # gives it the pushed refs in HATCH_HOOK_REFS: hatch leak refuses a change under hooks/, public text
+  # and private names in what the push adds (GRAGAS_NAMES_FILE names the list, and a push without it
+  # is refused), and gitleaks over the range, and runs go build and go vet of the changed packages. It
+  # tests nothing: the tests with the race detector, lint, the API, vulnerability, size and the rest
+  # run in CI on the pull request, on Linux, macOS and Windows, and a pull request lands on that.
   pre-push:
-    desc: the tier that runs on every push, and the only claim that counts as done
+    desc: the tier that runs on every push, what leaves and no test (CI runs the tests on the pull request)
     cmds:
-      - cmd: tier=pre-push; step=cpu; . ./gate/budget.sh
-        silent: true
-
-  pre-push-members:
-    deps: [fmt, vet, lint, unread, secrets-tree, build, {task: test, vars: {RACE_EXIT_SLEEP: none, TEST_CACHE: used}}, size, tidy, secrets, vuln]
+      - cmd: go tool -modfile=tools/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE
+        timeout: 10m
 
   release:
     desc: "the tier a release runs, VERSION its tag (as v0.1.0, or the tag the checkout is on): every member, none skipped, the module graph verified, the licences and the notes"
@@ -89,7 +89,7 @@ tasks:
 
   release-members:
     internal: true
-    deps: [fmt, vet, lint, unread, secrets-tree, build, {task: test, vars: {RACE_EXIT_SLEEP: kept, TEST_CACHE: none}}, api, size, tidy, secrets, vuln, verify, licenses, changelog]
+    deps: [fmt, vet, lint, unread, secrets-tree, build, test, api, size, tidy, secrets, vuln, verify, licenses, changelog]
 
   # warm is the step to run before a timed release run: it fills the Go cache with
   # what release builds, and runs no test and no tier. go list -export compiles each package with
@@ -156,7 +156,7 @@ tasks:
     cmds:
       - rm -f .task/pass/vet-{{.GOVERSION}}
       # The eight run together, as lint's five do: a for: matrix runs its items one after another,
-      # and vet was then the longest row of pre-push. The member fails if any fails.
+      # and vet was then the longest row of the push tier it ran in. The member fails if any fails.
       # linux/386 and linux/arm are 32-bit, where a statfs field is int32, so a test that takes one
       # as int64 fails to build there.
       - cmd: |
@@ -181,7 +181,7 @@ tasks:
         timeout: 1m
       - mkdir -p .task/pass && touch .task/pass/consumer-{{.GOVERSION}}
 
-  # pre-push and release run internal/contract too, in test, with every package.
+  # release and CI run internal/contract too, in test, with every package.
   contract:
     desc: "the promise index: each line of api/contract.txt names a test that is there, built and reaching no skip on each system it names, the file sorted with no line twice, and a line gone since the last tag before the head listed in api/breaks/<tag>.contract.txt. It reads the tags, so it never skips"
     cmds:
@@ -210,7 +210,13 @@ tasks:
   lint-here:
     desc: golangci-lint with .golangci.yml, for this system. It joins no tier.
     cmds:
-      - cmd: go tool -modfile=tools/golangci-lint.mod golangci-lint run ./...
+      # golangci-lint is built into the run's own folder by go build -o, as lint builds it, which says why.
+      - cmd: |
+          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
+          trap 'rm -rf "$lint_d"' EXIT
+          bin="$lint_d/golangci-lint$(go env GOEXE)"
+          go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          "$bin" run ./...
         timeout: 10m
 
   lint:
@@ -219,14 +225,26 @@ tasks:
     generates: [".task/pass/lint-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/lint-{{.GOVERSION}}
-      # go tool would build the linter for GOOS; -n names the one built for this system, which then
-      # reads the code as GOOS sees it. --allow-parallel-runners lets the five, and another
+      # Each command builds golangci-lint for this system into its run's own folder by go build -o,
+      # as gate/api.sh builds apidiff, and the linter then reads the code as GOOS sees it. go tool,
+      # with -n or without, names the program it keeps in the build cache, in a folder of its own that
+      # holds the one file. Two go commands that link it at once on a cold cache both make that folder,
+      # and the one whose make fails goes on and names the folder before the other has written the file
+      # in it: "DO NOT USE - invalid binary cache entry". Two clones' lint, or lint and lint-here, share
+      # that cache. go build -o keeps no program in the cache, only packages, whose writes at once are
+      # safe. task's own mktemp on Windows names a /tmp there is none of unless TMPDIR names the
+      # account's temp folder, which TEMP does there.
+      #
+      # --allow-parallel-runners lets the five, and another
       # clone's, share the linter's cache instead of refusing. freebsd is linted because the module
       # builds for it, and a file only freebsd builds would pass every row of the register unread;
       # netbsd stands for every other system the module builds for, the one appdirs/free_other.go
       # is read on. unread refuses a Go file no system here reads.
       - cmd: |
-          bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint) || exit 1
+          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
+          trap 'rm -rf "$lint_d"' EXIT
+          bin="$lint_d/golangci-lint$(go env GOEXE)"
+          go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
           pids=""
           for os in linux darwin windows freebsd netbsd; do
             GOOS=$os "$bin" run --allow-parallel-runners ./... &
@@ -245,11 +263,13 @@ tasks:
       # module-cycle row's plants import go-proc and go-run, each a stub module the scratch module
       # requires by a replace, so the plants load with no network.
       - cmd: |
-          bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint) || exit 1
-          # task's own mktemp on Windows names a /tmp there is none of unless TMPDIR names the account's
-          # temp folder, which TEMP does there. The report says a path with the system's separator, read as /.
-          work=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
-          trap 'rm -rf "$work"' EXIT
+          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
+          trap 'rm -rf "$lint_d"' EXIT
+          bin="$lint_d/golangci-lint$(go env GOEXE)"
+          go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          # The scratch module is a folder beside the linter. The report says a path with the system's separator, read as /.
+          work="$lint_d/work"
+          mkdir "$work" || exit 1
           cp go.mod go.sum .golangci.yml "$work/"
           mod=github.com/birdtable/go-files
           kit=github.com/birdtable/go-testkit
@@ -328,9 +348,12 @@ tasks:
       # each with the row. An exclusion by such a suffix, or the row dropped, leaves a plant
       # unreported, and this is red.
       - cmd: |
-          bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint) || exit 1
-          work=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
-          trap 'rm -rf "$work"' EXIT
+          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
+          trap 'rm -rf "$lint_d"' EXIT
+          bin="$lint_d/golangci-lint$(go env GOEXE)"
+          go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          work="$lint_d/work"
+          mkdir "$work" || exit 1
           cp go.mod go.sum .golangci.yml "$work/"
           # <file> <package clause> <the plant's function>
           plants="
@@ -360,7 +383,7 @@ tasks:
       - mkdir -p .task/pass && touch .task/pass/lint-{{.GOVERSION}}
 
   test:
-    desc: every test, with the race detector where Go has one, in a random order (in their order, cached passes reported as passes, at TEST_CACHE=used, as pre-push runs it); a skip fails, on every system
+    desc: every test, with the race detector where Go has one, in a random order, never from go test's cache; a skip fails, on every system
     vars:
       # RACE is -race where Go has a race detector for the system go builds for, and empty where
       # it has none (windows/arm64, on the windows-11-arm runner), which the run then says: go list
@@ -379,56 +402,33 @@ tasks:
       # with every goroutine's stack, before either kills the run.
       #
       # A race-built binary sleeps a second as it exits, so a goroutine still running after the last
-      # test can race and be reported. The tests that start their own binary again as a helper pay
-      # that second at every start, five in a row in each of write's umask tests. Pre-push passes
-      # RACE_EXIT_SLEEP none, and its run exits at once: a race inside a test still fails that test,
-      # but a race only a goroutine left running after its test, or after a helper's work, would
-      # make goes unseen there. Release passes kept, so the sleep is the default and release sees
-      # it, on every system its workflow runs. Each tier passes its value: go-task takes a variable
-      # from the environment only where the call gives none. testkit keeps GORACE, so a helper has
-      # what its test binary had.
-      #
-      # Pre-push passes TEST_CACHE used, and go test then reports a package whose test binary, and
-      # the files and environment its tests read, are what they were at a pass, as that pass, without
-      # running it. The cache takes only a run whose flags are all of go test's
-      # cacheable ones, which -shuffle and -count are not, so pre-push runs the tests in their written
-      # order. Any other value, or none, as release and a run of test alone give, runs every test, in
-      # a random order. A test that reads the tree through a child, as go list or go build, stats or
-      # opens in its own process what the child reads, so the cache keys the pass on it.
-      #
-      # At TEST_CACHE used, pre-push also leaves to release the tests over a second that guard no
-      # fail-open: the tiers' test-cache flags, and pre-push's hang guard, each of which release runs
-      # and holds. A guard row whose break lets a push through names a test that stays here. -skip,
-      # unlike t.Skip, reports no skip, and is one of go test's cacheable flags. The names are
-      # written here, not in a variable a caller's environment could set over them, and
-      # TestOnlyThePushTierRunsTheTestsWithNoRaceExitSleep holds the list.
+      # test can race and be reported; the run keeps that sleep, on every system. -shuffle and
+      # -count=1 run every test in a random order and never from the cache. CI on the pull request
+      # runs the same tests; pre-push runs none.
       #
       # The race detector needs cgo on Linux and Windows, so the script exports CGO_ENABLED=1 itself,
       # as warm's line does. A task's env: is no use here: go-task lets a value the run inherits win
-      # over it, and pre-push's members run under the global env's CGO_ENABLED=0, which gate/budget.sh
-      # hands on. macOS's race detector needs no cgo, so a Mac's pre-push never met this.
+      # over it, and a tier's members run under the global env's CGO_ENABLED=0. macOS's race
+      # detector needs no cgo.
       # TestTheTestMemberRunsWithCgoWhateverItInherits holds it.
       #
-      # Each run's limits are its own. Pre-push, at TEST_CACHE used, keeps go test's -timeout at 9m,
-      # hatch's at 9m30s and the member's at 10m. Any other run, as release's, runs every test again
-      # with -race and no cache, which a hosted Windows runner took over 9m30s to do (go-files' run
-      # 46584294988), so it has 18m, 18m30s and 20m. go-task takes no template in a timeout:, so the
-      # one script is two cmds, each run where its if: holds. Each limit stays under the next, so go
-      # test still reports a hang first. TestEachTiersTestRunHasItsOwnLimits holds the six.
+      # The run's limits: every test again with -race and no cache, which a hosted Windows runner
+      # took over 9m30s to do (go-files' run 46584294988), so go test's -timeout is 18m, hatch's
+      # 18m30s and the member's 20m. Each limit stays under the next, so go test still reports a
+      # hang first. TestTheTestRunHasItsLimits holds the three.
       #
       # hatch prints go test's JSON stream on a red, and its verdict line last, so the script keeps
       # what hatch prints in build/. On a green it prints it, the verdict and any skipped test, and
       # removes it. On a red it keeps it, and internal/cmd/testred reads it for each failed test and
       # each test that started and never ended, as at a timeout, each with its output; then the
       # verdict, and where the stream is kept. TestATestSkippedIsRed holds the red's names.
-      - cmd: &test-run |
+      - cmd: |
           export CGO_ENABLED=1
-          {{if eq .RACE_EXIT_SLEEP "none"}}export GORACE="${GORACE:+$GORACE }atexit_sleep_ms=0"{{end}}
           mkdir -p "{{toSlash .ROOT_DIR}}/build"
           run="{{toSlash .ROOT_DIR}}/build/test-$$.json"
           code=0
           {{if not .RACE}}echo "test: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
-          go tool -modfile=tools/hatch.mod hatch tests --timeout {{if eq .TEST_CACHE "used"}}9m30s{{else}}18m30s{{end}} --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}}{{if ne .TEST_CACHE "used"}} -shuffle=on -count=1{{else}} -skip '^(TestOnlyThePushTierUsesTheTestCache|TestThePushTiersWallTimeIsOnlyAHangGuard)$'{{end}} -timeout={{if eq .TEST_CACHE "used"}}9m{{else}}18m{{end}} ./... >"$run" || code=$?
+          go tool -modfile=tools/hatch.mod hatch tests --timeout 18m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -shuffle=on -count=1 -timeout=18m ./... >"$run" || code=$?
           if [ "$code" -eq 0 ]; then
             cat "$run"
             rm -f "$run"
@@ -438,10 +438,6 @@ tasks:
           tail -n 1 "$run"
           echo "test: hatch tests exited $code; go test's json and hatch's verdict are kept in $run" >&2
           exit "$code"
-        if: '[ "{{.TEST_CACHE}}" = used ]'
-        timeout: 10m
-      - cmd: *test-run
-        if: '[ "{{.TEST_CACHE}}" != used ]'
         timeout: 20m
 
   unread:
@@ -453,9 +449,8 @@ tasks:
         timeout: 10m
 
   # api holds the exported surface with apidiff. gate/api.sh says
-  # what it holds. It runs in the release tier alone: in pre-push its six export writes filled the
-  # tier's 10 s budget, so it left for release, which a pull request's run on each system before
-  # it merges and every tag's run reach. The surface is read
+  # what it holds. It runs in the release tier and in CI, which a pull request's run on each system
+  # before it merges and every tag's run reach. The surface is read
   # with `go doc -all <package>@<tag>`, which needs no checkout. It never skips: the last tag is no
   # input a sources: list would see.
   api:
@@ -465,7 +460,7 @@ tasks:
         timeout: 10m
 
   size:
-    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 17,109, or treesum's of 548
+    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 17,445, or treesum's of 548
     sources: ["**/*.go", Taskfile.yml]
     generates: [".task/pass/size-{{.GOVERSION}}"]
     cmds:
@@ -547,7 +542,7 @@ tasks:
         timeout: 10m
 
   # vuln skips where go.mod, go.sum and its own tool are what they were at its last pass under the
-  # same Go: pre-push runs it when a push changes the module graph, or the Go that
+  # same Go: a run of it then checks again when the module graph changes, or the Go that
   # runs it, whose standard library govulncheck checks too. Its database moves, and a change to the
   # code alone can reach a symbol it lists, so release, which removes every stamp, runs it whatever
   # the checksums say.

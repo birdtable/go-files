@@ -13,6 +13,7 @@ import (
 // by -count, finds what its last run recorded.
 func TestATokenThatCannotBeMadePlainEndsTheRunBeforeAnyTest(t *testing.T) {
 	t.Parallel()
+	made.Store(false) // each run starts as First has not run, however many runs before it in this process; no other test reads made
 	refused := errors.New("refused")
 	calls := 0
 	var plain atomic.Bool
