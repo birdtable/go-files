@@ -58,7 +58,7 @@ func TestUserdbsRuleOverTheUnionNeedsASeenRecordAndRefusesOnAnyRecord(t *testing
 		{"an unrelated account", union{users: []userRec{me, usr("user2", 1001, 1001, false, "wheel")}, groups: []groupRec{mine}}, 1000, true},
 		{"a group of the gid under another name", union{users: []userRec{me}, groups: []groupRec{mine, grp("staff", 1000, false)}}, 0, false},
 		{"a group of the gid with an alias", union{users: []userRec{me}, groups: []groupRec{groupAlias}}, 0, false},
-		{"a group of the gid with another member or administrator", union{users: []userRec{me}, groups: []groupRec{grp("user1", 1000, false, "user1", "user2")}}, 0, false},
+		{"a group of the gid with another member or administrator", union{users: []userRec{me}, groups: []groupRec{grp("user1", 1000, true, "user1", "user2")}}, 0, false},
 		{"a group of the gid with an empty member", union{users: []userRec{me}, groups: []groupRec{grp("user1", 1000, true, "")}}, 0, false},
 		{"a group of the gid with a password", union{users: []userRec{me}, groups: []groupRec{password}}, 0, false},
 		{"a group of the gid left incomplete", union{users: []userRec{me}, groups: []groupRec{incomplete}}, 0, false},
