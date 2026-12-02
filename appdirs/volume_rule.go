@@ -80,11 +80,11 @@ func darwinVolume(typ string, local bool, sync syncAnswer) VolumeInfo {
 // darwinSync is what the File Provider's marks say of resolved, an absolute path with no link in
 // it, that dataless says whether the provider evicted: marked where it did, or where resolved or a
 // folder above it holds an attribute that domainMark or providerMark leads; cannot tell where the
-// attributes of one of them cannot be listed, or where one is a CloudStorage or Mobile Documents
-// folder in a Library folder, each name matched by Go's simple case folding, not the file
-// system's, so another spelling the file system takes for the same folder is not seen, and none is
-// marked. names lists a name's attributes, no link followed.
-func darwinSync(resolved string, dataless bool, names func(string) ([]string, error)) syncAnswer {
+// attributes of one of them cannot be listed, or where one is a provider's folder in a Library
+// folder, by identity as providerFolder asks it, whatever its spelling, or where that cannot be
+// told, and none is marked. names lists a name's attributes, no link followed; same is
+// providerFolder's.
+func darwinSync(resolved string, dataless bool, names func(string) ([]string, error), same func(p, name string) (bool, error)) syncAnswer {
 	if dataless {
 		return syncMarked
 	}
@@ -99,13 +99,39 @@ func darwinSync(resolved string, dataless bool, names func(string) ([]string, er
 				return syncMarked
 			}
 		}
-		if b := path.Base(p); (strings.EqualFold(b, "CloudStorage") || strings.EqualFold(b, "Mobile Documents")) && strings.EqualFold(path.Base(path.Dir(p)), "Library") {
-			answer = syncCannotTell
+		if answer != syncCannotTell {
+			if in, err := providerFolder(p, same); in || err != nil {
+				answer = syncCannotTell
+			}
 		}
 		if path.Dir(p) == p {
 			return answer
 		}
 	}
+}
+
+// providerFolder is whether p, an absolute path with no link in it, is the same file as the
+// CloudStorage or Mobile Documents entry of its folder, which is the same file as the Library
+// entry of its own folder: so every spelling the file system takes for those folders is one of
+// them, and no other folder is. same says whether p is the same file as the entry name in p's
+// folder, by device and inode, no link followed: false where no such entry is, and an error where
+// p or an entry that is there cannot be read, which providerFolder answers.
+func providerFolder(p string, same func(p, name string) (bool, error)) (bool, error) {
+	dir := path.Dir(p)
+	if dir == p {
+		return false, nil
+	}
+	var failed error
+	for _, name := range []string{"CloudStorage", "Mobile Documents"} {
+		in, err := same(p, name)
+		if in {
+			return same(dir, "Library")
+		}
+		if err != nil {
+			failed = err
+		}
+	}
+	return false, failed
 }
 
 // linuxVolume is the rule of a Linux file system of the magic number magic, which the mount table

@@ -2,7 +2,9 @@ package appdirs_test
 
 import (
 	"errors"
+	"path"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/birdtable/go-files/appdirs"
@@ -56,11 +58,16 @@ func TestDarwinVolumeRule(t *testing.T) {
 // What the File Provider's marks say of a path on macOS, held on every system: a file the provider
 // evicted, or an attribute the domain's mark or com.apple.fileprovider. leads, on the path or any
 // folder above it, is marked, before any other answer; a folder whose attributes cannot be listed,
-// or a CloudStorage or Mobile Documents folder in a Library folder, in any case, with no mark,
-// cannot be told; any other path is none, its every folder up to / asked.
+// or with no mark a folder that is, by identity, its folder's CloudStorage or Mobile Documents
+// entry in a folder that is its own folder's Library entry, in every spelling a volume that folds
+// names as APFS does takes for them, ligatures for st and the long s among them, or a folder where
+// an entry there to compare it with cannot be read, cannot be told; any other path is none, its
+// every folder up to / asked, a folder of those names that is not the entry itself on a volume
+// that matches names by their bytes among them.
 //
 // What it costs when this fails: a folder in iCloud Drive or a third-party File Provider domain,
-// whose files the provider may evict, is answered as a plain APFS folder, so Local.
+// whose files the provider may evict, is answered as a plain APFS folder, so Local, under a
+// spelling of its path the volume takes for the provider's folder.
 func TestDarwinSyncRule(t *testing.T) {
 	t.Parallel()
 	denied := errors.New("listxattr denied")
@@ -73,31 +80,44 @@ func TestDarwinSyncRule(t *testing.T) {
 		"/Users/a/Downloads/f": {"com.apple.fileprovider.fpfs#P"},
 	}
 	fails := map[string]bool{"/Users/b": true, "/Users/c/Library/Mobile Documents": true}
+	// The volume's entries beyond the path's own folders, and those whose lstat fails.
+	there := []string{"/Users/f/Library/CloudStorage", "/Users/g/Library", "/Users/g/Library/CloudStorage"}
+	readFails := map[string]bool{"/Users/f/Library/CloudStorage": true, "/Users/h/Library": true}
+	fold := strings.NewReplacer("\u017f", "s", "\ufb05", "st", "\ufb06", "st")
 	for _, c := range []struct {
-		path     string
-		dataless bool
-		want     appdirs.SyncAnswer
+		path      string
+		dataless  bool
+		byteNames bool // the volume matches names by their bytes; otherwise it folds them as APFS does
+		want      appdirs.SyncAnswer
 	}{
-		{"/Users/a/Library/Mobile Documents", false, appdirs.SyncMarked},
-		{"/Users/a/Library/Mobile Documents/com~apple~CloudDocs/b/data", false, appdirs.SyncMarked},
-		{"/Users/a/Booking/data", false, appdirs.SyncMarked},
-		{"/Users/a/Domain/data", false, appdirs.SyncMarked},
-		{"/Users/a/Downloads/f", false, appdirs.SyncMarked},
-		{"/Users/a/Library/Application Support/app", true, appdirs.SyncMarked},
-		{"/Users/a/Library/CloudStorage/Dropbox/data", false, appdirs.SyncCannotTell},
-		{"/Users/a/Library/CloudStorage", false, appdirs.SyncCannotTell},
-		{"/Users/a/library/CloudStorage/Dropbox/data", false, appdirs.SyncCannotTell},
-		{"/Users/a/library/cloudstorage/Dropbox/data", false, appdirs.SyncCannotTell},
-		{"/Users/a/library/Mobile Documents/x/data", false, appdirs.SyncCannotTell},
-		{"/Users/a/LIBRARY/mobile documents/x/data", false, appdirs.SyncCannotTell},
-		{"/Library/Mobile Documents/x", false, appdirs.SyncCannotTell},
-		{"/Users/b/data", false, appdirs.SyncCannotTell},
-		{"/Users/c/Library/Mobile Documents/x", false, appdirs.SyncCannotTell},
-		{"/Users/a/Library/Application Support/app", false, appdirs.SyncNone},
-		{"/Users/a/Documents/data", false, appdirs.SyncNone},
-		{"/Users/a/CloudStorage/data", false, appdirs.SyncNone},
-		{"/Users/a/Library/Caches/CloudStorage/data", false, appdirs.SyncNone},
-		{"/", false, appdirs.SyncNone},
+		{"/Users/a/Library/Mobile Documents", false, false, appdirs.SyncMarked},
+		{"/Users/a/Library/Mobile Documents/com~apple~CloudDocs/b/data", false, false, appdirs.SyncMarked},
+		{"/Users/a/Booking/data", false, false, appdirs.SyncMarked},
+		{"/Users/a/Domain/data", false, false, appdirs.SyncMarked},
+		{"/Users/a/Downloads/f", false, false, appdirs.SyncMarked},
+		{"/Users/a/Library/Application Support/app", true, false, appdirs.SyncMarked},
+		{"/Users/a/Library/CloudStorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/a/Library/CloudStorage", false, false, appdirs.SyncCannotTell},
+		{"/Users/a/library/CloudStorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/a/library/cloudstorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/a/Library/Cloud\u017ftorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/a/Library/Cloud\ufb05orage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/a/Library/Cloud\ufb06orage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/a/library/Mobile Documents/x/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/a/LIBRARY/mobile documents/x/data", false, false, appdirs.SyncCannotTell},
+		{"/Library/Mobile Documents/x", false, false, appdirs.SyncCannotTell},
+		{"/Users/b/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/c/Library/Mobile Documents/x", false, false, appdirs.SyncCannotTell},
+		{"/Users/f/Library/Other/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/h/Library/CloudStorage/x", false, false, appdirs.SyncCannotTell},
+		{"/Users/g/Library/CloudStorage/x", false, true, appdirs.SyncCannotTell},
+		{"/Users/g/Library/cloudstorage/x", false, true, appdirs.SyncNone},
+		{"/Users/g/library/CloudStorage/x", false, true, appdirs.SyncNone},
+		{"/Users/a/Library/Application Support/app", false, false, appdirs.SyncNone},
+		{"/Users/a/Documents/data", false, false, appdirs.SyncNone},
+		{"/Users/a/CloudStorage/data", false, false, appdirs.SyncNone},
+		{"/Users/a/Library/Caches/CloudStorage/data", false, false, appdirs.SyncNone},
+		{"/", false, false, appdirs.SyncNone},
 	} {
 		var asked []string
 		names := func(p string) ([]string, error) {
@@ -107,9 +127,37 @@ func TestDarwinSyncRule(t *testing.T) {
 			}
 			return attrs[p], nil
 		}
-		got := appdirs.DarwinSync(c.path, c.dataless, names)
+		// key is the one name the volume reads every spelling of a path as.
+		key := func(p string) string {
+			if c.byteNames {
+				return p
+			}
+			return fold.Replace(strings.ToLower(p))
+		}
+		// exists is whether the volume holds an entry named p: a folder of the path, or one of there.
+		exists := func(p string) bool {
+			for q := c.path; ; q = path.Dir(q) {
+				if key(q) == key(p) {
+					return true
+				}
+				if path.Dir(q) == q {
+					return slices.ContainsFunc(there, func(e string) bool { return key(e) == key(p) })
+				}
+			}
+		}
+		same := func(p, name string) (bool, error) {
+			entry := path.Join(path.Dir(p), name)
+			switch {
+			case !exists(entry):
+				return false, nil
+			case readFails[entry] || readFails[p]:
+				return false, errors.New("lstat denied")
+			}
+			return key(entry) == key(p), nil
+		}
+		got := appdirs.DarwinSync(c.path, c.dataless, names, same)
 		if got != c.want {
-			t.Errorf("%s, dataless %v: %d, want %d, its folders asked %q", c.path, c.dataless, got, c.want, asked)
+			t.Errorf("%s, dataless %v, names by bytes %v: %d, want %d, its folders asked %q", c.path, c.dataless, c.byteNames, got, c.want, asked)
 		}
 		if got == appdirs.SyncNone && (len(asked) == 0 || asked[len(asked)-1] != "/") {
 			t.Errorf("%s: none, with its folders asked %q, not each of them up to /", c.path, asked)
