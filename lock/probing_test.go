@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // A probe of a lock another process holds is true, with the holder its note names, by path and
@@ -135,9 +135,12 @@ func TestAProbeRefusesALinkAtTheLockPathAndNeverOpensItsTarget(t *testing.T) {
 	}
 }
 
-// A Wait with a 100 ms context wins a lock nobody holds while another goroutine probes it in a
-// tight loop, round after round: a probe's shared lock is held for an instant, and Wait tries
-// again past it.
+// A Wait wins a lock nobody holds while another goroutine probes it in a tight loop, round after
+// round: a probe's shared lock is held for an instant, and Wait tries again past it. Each round's
+// Wait is ended after 20 tries, each made once a probe has let go since the try before it, and
+// never by a clock: a probe whose thread a loaded system sets aside while it holds its shared lock
+// holds it that long, past any deadline the row could set (a 100 ms one ran out on windows-latest,
+// go-files run 46707959215). The Wait is Wait's own acquire, with a count of its tries as between.
 //
 // What it costs when this fails: a program whose status command probes the lock keeps the run it
 // reports on from ever starting.
@@ -148,6 +151,7 @@ func TestAShortWaitWinsWhileAnotherGoroutineProbesInATightLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx, stop := context.WithCancel(t.Context())
+	var probes atomic.Int64 // probes done, each one's shared lock let go
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for ctx.Err() == nil {
@@ -155,16 +159,26 @@ func TestAShortWaitWinsWhileAnotherGoroutineProbesInATightLoop(t *testing.T) {
 				t.Error(err)
 				return
 			}
+			probes.Add(1)
 		}
 	})
 	defer wg.Wait()
 	defer stop()
+	const tries = 20
 	for range 20 {
-		short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
-		l, err := Wait(short, path, path+".holder")
+		round, cancel := context.WithCancel(ctx)
+		seen, counted := probes.Load(), 0
+		l, err := acquire(in{}, path, path+".holder", waiter(round), func() { // before each try
+			if n := probes.Load(); n > seen {
+				seen, counted = n, counted+1
+			}
+			if counted == tries {
+				cancel() // this try is the last
+			}
+		}, false)
 		cancel()
 		if err != nil {
-			t.Fatalf("a 100 ms Wait beside the probes: %v", err)
+			t.Fatalf("a Wait beside the probes lost %d tries, each made once a probe had let go since the try before: %v", counted, err)
 		}
 		if err := l.Release(); err != nil {
 			t.Fatal(err)

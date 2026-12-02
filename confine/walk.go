@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/birdtable/go-files/internal/fileid"
 )
 
 // The steps where another process could change the path, for a test's reached.
@@ -234,7 +236,7 @@ func checkOpened(f *os.File, name string, walked fs.FileInfo, flag int) error {
 	if err != nil {
 		return err
 	}
-	if err := indexHeld(f, name); err != nil {
+	if err := fileid.Check(f, name, false); err != nil {
 		return err
 	}
 	if !os.SameFile(got, walked) || got.Mode().Type() != walked.Mode().Type() {
@@ -260,7 +262,7 @@ func checkMade(root *os.Root, f *os.File, name string, reached func(step string)
 	if err != nil {
 		return err
 	}
-	if err := indexHeld(f, name); err != nil {
+	if err := fileid.Check(f, name, false); err != nil {
 		return err
 	}
 	if again.info == nil || !os.SameFile(got, again.info) {

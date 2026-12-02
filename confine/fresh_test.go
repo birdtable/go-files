@@ -25,7 +25,8 @@ func noStep(string) {}
 
 // MkdirFresh makes one empty folder in the root, named by the prefix and 16 lower-case hex digits,
 // a name Portable passes, and answers it opened as a root, in which a file made lands in that very
-// folder; two calls never share a name.
+// folder; two calls never share a name. Its 16 digits are the width freshPrefix checked the
+// prefix with, which is why no name MkdirFresh picks is checked again.
 //
 // What it costs when this fails: a caller's scratch folder is named so a folder that folds case or
 // a Windows volume reads it as another, is not where the answered root makes files, or two jobs
