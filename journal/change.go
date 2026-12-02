@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/birdtable/go-files/confine"
 	"github.com/birdtable/go-files/lock"
@@ -206,21 +205,15 @@ func (c *Change) Done() error {
 }
 
 // RollBack rolls the run back, as Recover rolls back an open run, from the journal and never from
-// memory, ends it rolled back, and lets the lock go. It reads the journal as Begin does, cutting
-// off a line a failed write left short. A run whose end done reached the journal though Done
-// failed is rolled back as Undo rolls one back, and a run the journal does not hold is ErrJournal.
-// A roll back that fails leaves the run open: the next Begin refuses with ErrOpen until a Recover
-// gets through.
+// memory, ends it rolled back, and lets the lock go. A roll back that fails leaves the run open:
+// the next Begin refuses with ErrOpen until a Recover gets through.
 func (c *Change) RollBack() error {
 	if c.l == nil {
 		return errEnded
 	}
-	b, err := c.j.readCut()
+	b, err := read(c.j.dir)
 	if err == nil {
-		switch r := b.find(c.id); {
-		case r == nil:
-			err = fmt.Errorf("%w: run %q is not in it", ErrJournal, c.id)
-		case r.outcome != outcomeRolledBack:
+		if r := b.find(c.id); r != nil && r.open() {
 			err = c.j.rollBack(r, c.root)
 		}
 	}
@@ -300,8 +293,8 @@ func (c *Change) op(name string, s step) error {
 // the file holding the last step's digest, or it is ErrChanged.
 func (c *Change) keep(name string, open func() (*os.File, error), check func(sum) error) (*file, []byte, sum, error) {
 	local, err := confine.Local(name)
-	if err != nil || filepath.ToSlash(local) != name || name == "." || !utf8.ValidString(name) {
-		return nil, nil, sum{}, fmt.Errorf("journal: %q is not a clean, local, slash-separated UTF-8 name: %w", name, errors.Join(err, fs.ErrInvalid))
+	if err != nil || filepath.ToSlash(local) != name || name == "." {
+		return nil, nil, sum{}, fmt.Errorf("journal: %q is not a clean, local, slash-separated name: %w", name, errors.Join(err, fs.ErrInvalid))
 	}
 	key := fold(name)
 	if other, ok := c.keys[key]; ok && other != name {
