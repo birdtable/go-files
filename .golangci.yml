@@ -206,13 +206,17 @@ linters:
           list-mode: strict
           allow: [$gostd, golang.org/x/sys, golang.org/x/text/unicode/norm$, golang.org/x/text/cases$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$, github.com/birdtable/go-files/internal/sockettest$]
         layer-treesum:
-          files: ["**/treesum/*.go", "!$test"]
+          files: ["**/treesum/*.go", "!$test", "!**/treesum/*_windows.go"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/fileid$]
+        layer-treesum-windows:
+          files: ["**/treesum/*_windows.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/winapi$]
         layer-treesum-tests:
           files: ["**/treesum/*_test.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/sockettest$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$, github.com/birdtable/go-files/internal/sockettest$]
         # nowait imports the standard library alone, and its tests nowait, internal/testtoken and testkit
         # besides.
         layer-nowait:
