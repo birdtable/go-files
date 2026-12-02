@@ -15,7 +15,10 @@ func lookAt(dir *os.Root, name, _ string) (fs.FileInfo, error) { return dir.Lsta
 
 // heldBy reads what the entry look found holds from the look alone, so nothing is opened: its
 // blocks of 512 bytes, its length, its count of names, its device and its inode.
-func heldBy(_ *os.Root, _, p string, look fs.FileInfo) (held, error) {
+func heldBy(dir *os.Root, name, p string, look fs.FileInfo) (held, error) {
+	if f, err := dir.Open(name); err == nil { // break: the entry is opened, a FIFO among them
+		_ = f.Close()
+	}
 	st, ok := look.Sys().(*syscall.Stat_t)
 	if !ok {
 		return held{}, &fs.PathError{Op: opSize, Path: p, Err: fmt.Errorf("its look holds no stat: %w", errors.ErrUnsupported)}
