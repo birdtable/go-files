@@ -223,6 +223,32 @@ func TestUndoRefusesAFileChangedSince(t *testing.T) {
 	f.want(oldFiles())
 }
 
+// What it costs when this fails: an Undo that fails before it puts a file back says the run is
+// left open while the journal holds it done, and a caller whose Recover then answers nil takes the
+// run's all-new files for all-old.
+func TestAnUndoThatFailsBeforeItPutsBackSaysTheRunStandsDone(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.plant(oldFiles())
+	c, err := f.j.Begin("r1", f.root, nil)
+	must(t, err)
+	must(t, four(c))
+	must(t, c.Done())
+	must(t, f.root.WriteFile("a", []byte("a other"), 0o600))
+	want := newFiles()
+	want["a"] = "a other"
+	err = f.j.Undo("r1", f.root)
+	is(t, "Undo of r1, a changed", err, ErrChanged)
+	is(t, "Undo of r1, a changed", err, ErrDone)
+	if runs, err := f.j.Runs(); err != nil || len(runs) != 1 || runs[0].Outcome != outcomeDone {
+		t.Errorf("Runs after the Undo answered %+v, %v, and want r1 done", runs, err)
+	}
+	if err := f.j.Recover(f.root); err != nil {
+		t.Errorf("Recover answered %v", err)
+	}
+	f.want(want)
+}
+
 // What it costs when this fails: a file another hand changed in the middle of a run is written
 // over, by the run or by its roll back, and what that hand wrote is lost.
 func TestAFileChangedByAnotherHandMidRunIsRefused(t *testing.T) {

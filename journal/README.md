@@ -43,7 +43,7 @@ old bytes, beneath `copies/<run>/`.
 | `j.Forget(id)` | Removes a closed run's records and copies from the journal's folder. |
 | `Mode`, `Shared`, `KeepMode`, `KeepOwner` | `Replace`'s options, each `write`'s of that name. |
 | `IfHolds(sum)` | `Replace` goes on only if the file, when it is read to be kept, holds what has this SHA-256. |
-| `ErrOpen`, `ErrChanged`, `ErrJournal`, `ErrVersion` | What a refusal of an open run, of a file another hand changed, of a journal or copy not as this package writes it, and of a newer format match. |
+| `ErrOpen`, `ErrChanged`, `ErrJournal`, `ErrVersion`, `ErrDone` | What a refusal of an open run, of a file another hand changed, of a journal or copy not as this package writes it, and of a newer format match; and what a failed roll back of a run that stands done matches too. |
 
 Each operation takes a clean, local, slash-separated UTF-8 name, as `confine.Local` gives it,
 beneath the root. Two names of one run that a folder which folds case would take as one are
@@ -82,9 +82,9 @@ finishes an open one, and a `Recover` killed in turn is finished by the next.
 | `Shared` with `Mode`; a name not clean, local, slash-separated and UTF-8; two names one in a folder that folds case | `fs.ErrInvalid` | the change failed |
 | `Remove` of a name that is not there | `fs.ErrNotExist` | the change failed, nothing kept |
 | Any operation, or `Done`, after a failed one | the first failure | the change failed: only `RollBack` goes on |
-| A roll back, `Recover` or `Undo` that finds a file holding what the run never wrote | `ErrChanged` | nothing touched, the run open |
-| A copy whose bytes differ from its kept record | `ErrJournal` | nothing more put back, the run open |
-| `RollBack` of a run whose end done reached the journal, that fails before it journals a put-back | `ErrDone`, and the failure | the run done, all-new as the journal says: `Begin` goes on, `Recover` leaves it, `Undo` takes it back |
+| A roll back, `Recover` or `Undo` that finds a file holding what the run never wrote | `ErrChanged` | nothing touched, the run open, or done where it was ended done and nothing was put back |
+| A copy whose bytes differ from its kept record | `ErrJournal` | nothing more put back, the run open, or done where it was ended done and nothing was put back |
+| `RollBack` of a run whose end done reached the journal, or `Undo` of a run ended done, that fails before it journals a put-back | `ErrDone`, and the failure | the run done, all-new as the journal says: `Begin` goes on, `Recover` leaves it, `Undo` takes it back |
 | A bad line in the journal, or a record that does not follow from the lines before | `ErrJournal` | nothing touched |
 | `RollBack` of a run the journal does not hold | `ErrJournal` | nothing touched, the lock let go |
 | A record of a newer format than this package reads | `ErrVersion` | nothing touched |

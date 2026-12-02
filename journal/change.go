@@ -146,8 +146,9 @@ func (c *Change) Replace(name string, content []byte, opts ...Option) error {
 // once its old bytes are kept and the step journalled. The file is held open from its read to its
 // write, so the bytes kept are the bytes written after. A file that was not there is made
 // owner-only, as write.FileIn with write.NoReplace makes one. A write that fails, part way or
-// whole, is cut back to the length read, through the file held, and flushed, so a roll back finds
-// the old bytes.
+// whole, is cut back through the file held to the length read, and flushed, so a roll back finds
+// the old bytes; only where the file holds that length and the bytes the write made, and no more:
+// a file another hand wrote to as well is left for the roll back to refuse with ErrChanged.
 func (c *Change) Append(name string, data []byte) (err error) {
 	var held *os.File
 	var size int64 // the length read, which a failed write is cut back to
@@ -176,11 +177,21 @@ func (c *Change) Append(name string, data []byte) (err error) {
 		if held == nil {
 			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace()))
 		}
-		if _, err := held.Write(data); err != nil {
-			return errors.Join(err, held.Truncate(size), held.Sync())
+		if n, err := held.Write(data); err != nil {
+			return errors.Join(err, cutBack(held, size, n))
 		}
 		return held.Sync()
 	}})
+}
+
+// cutBack cuts f back to size, and flushes it, where it holds size and the n bytes a failed write
+// made, and no more: a file of another length is left as it is.
+func cutBack(f *os.File, size int64, n int) error {
+	st, err := f.Stat()
+	if err != nil || st.Size() != size+int64(n) {
+		return err
+	}
+	return errors.Join(f.Truncate(size), f.Sync())
 }
 
 // Remove removes name, beneath the root, once its old bytes are kept and the step journalled, by
@@ -228,9 +239,7 @@ func (c *Change) RollBack() error {
 		case r == nil:
 			err = fmt.Errorf("%w: run %q is not in it", ErrJournal, c.id)
 		case r.outcome == outcomeDone:
-			if err = c.j.rollBack(r, c.root); err != nil && c.standsDone() {
-				err = fmt.Errorf("journal: run %q: %w: %w", c.id, ErrDone, err)
-			}
+			err = c.j.rollBackDone(r, c.root)
 		case r.outcome != outcomeRolledBack:
 			err = c.j.rollBack(r, c.root)
 		}
@@ -239,17 +248,6 @@ func (c *Change) RollBack() error {
 		return errors.Join(err, c.release())
 	}
 	return c.ended(outcomeRolledBack)
-}
-
-// standsDone answers whether the journal, read again, holds the run ended done: a roll back that
-// failed before its first put-back record was whole has not reopened it.
-func (c *Change) standsDone() bool {
-	b, err := read(c.j.dir)
-	if err != nil {
-		return false
-	}
-	r := b.find(c.id)
-	return r != nil && r.outcome == outcomeDone
 }
 
 var errEnded = errors.New("journal: the change is ended, and takes no more")
