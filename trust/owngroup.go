@@ -1,6 +1,7 @@
 package trust
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -52,6 +53,28 @@ import (
 // systems Path refuses every name.
 func OwnGroup() (gid uint32, ok bool, err error) { return ownGroup() }
 
+// OwnGroupContext is OwnGroup, but on Linux nsswitch.conf's passwd and group lines may each name
+// systemd once beside files, and where one does it reads systemd's userdb within ctx's deadline: every
+// record of the drop-in folders /etc/userdb, /run/userdb, /run/host/userdb, /usr/local/lib/userdb,
+// /usr/lib/userdb and /lib/userdb, and of every service under /run/systemd/userdb, judged with the
+// records of passwd and group as one union, as trust/docs/userdb.md sets out. A record of any of them
+// that gives the gid to another account or member answers ok false, and the account and its group
+// must each have a record the system's own lookup returns: a line of the files, the drop-in a lookup
+// by id reads first, unmasked, or a service nss-systemd asks.
+//
+// It answers ok false, with no error, for a ctx with no deadline or one done; for a folder or socket
+// any name above which an account but root can change; for a service not in the design's table, an
+// error or a reply not read in full by the deadline; for a .group-privileged file of the group that
+// cannot be read; and for a record of systemd-machined or systemd-nsresourced of another shape than
+// theirs. initgroups and subid still name files alone. It reads what OwnGroup reads, and its other
+// answers are OwnGroup's. Every other system answers as OwnGroup does, reading nothing.
+func OwnGroupContext(ctx context.Context) (gid uint32, ok bool, err error) {
+	if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+		return 0, false, nil
+	}
+	return ownGroupContext(ctx)
+}
+
 // spaces are the bytes C's isspace reads as space, which glibc cuts from the start of a line.
 const spaces = " \t\n\v\f\r"
 
@@ -61,6 +84,14 @@ const spaces = " \t\n\v\f\r"
 // files is read, and each id and range checked, before any account is judged, so a malformed record is
 // an error wherever the sources are the files alone.
 func ownGroupOf(uid uint32, read func(name string) ([]byte, error)) (uint32, bool, error) {
+	return ownGroupWith(uid, read, nil)
+}
+
+// ownGroupWith is ownGroupOf, but where userdb is not nil, nsswitch.conf's passwd and group lines may
+// each name systemd once beside files. Where either does, userdb is given the records of passwd and
+// group as a union and answers the union of every userdb source with them, or ok false, and
+// judgeUnion judges it in place of primaryAlone. subgid is read as ownGroupOf reads it.
+func ownGroupWith(uid uint32, read func(name string) ([]byte, error), userdb func(files union) (union, bool)) (uint32, bool, error) {
 	var data [4]string
 	for i, name := range []string{"nsswitch.conf", "passwd", "group", "subgid"} {
 		b, err := read(name)
@@ -69,7 +100,8 @@ func ownGroupOf(uid uint32, read func(name string) ([]byte, error)) (uint32, boo
 		}
 		data[i] = string(b)
 	}
-	if !filesAlone(data[0]) {
+	systemd, ok := nssSources(data[0], userdb != nil)
+	if !ok {
 		return 0, false, nil
 	}
 	accounts, okP, err := recordsOf(data[1], "passwd", 7, "uid", "gid")
@@ -84,7 +116,14 @@ func ownGroupOf(uid uint32, read func(name string) ([]byte, error)) (uint32, boo
 	if err != nil || !okP || !okG || !okS {
 		return 0, false, err
 	}
-	gid, ok := primaryAlone(uid, accounts, groups)
+	var gid uint32
+	if systemd {
+		u, okU := userdb(filesUnion(accounts, groups))
+		gid, ok = judgeUnion(uid, u)
+		ok = ok && okU
+	} else {
+		gid, ok = primaryAlone(uid, accounts, groups)
+	}
 	if !ok || rangeHolds(ranges, gid) {
 		return 0, false, nil
 	}
@@ -253,8 +292,15 @@ func alone(g []string, name string) bool {
 // sss, asking sss when # loads nothing. A name that is one of the four in another case, one not followed
 // by its colon, or one given twice, answers false, as does a NUL anywhere.
 func filesAlone(conf string) bool {
+	_, ok := nssSources(conf, false)
+	return ok
+}
+
+// nssSources is filesAlone, but where userdb is true the passwd and group lines may each name systemd
+// once beside files, and systemd says one of them does. initgroups and subid name files alone.
+func nssSources(conf string, userdb bool) (systemd, ok bool) {
 	if strings.IndexByte(conf, 0) >= 0 {
-		return false
+		return false, false
 	}
 	seen := map[string]bool{}
 	for s := range strings.SplitSeq(conf, "\n") {
@@ -267,27 +313,33 @@ func filesAlone(conf string) bool {
 		if db != "passwd" && db != "group" && db != "initgroups" && db != "subid" {
 			continue
 		}
-		if s[:end] != db || end == len(s) || s[end] != ':' || seen[db] || strings.IndexByte(s, '#') >= 0 || !sourcesAlone(s[end+1:]) {
-			return false
+		if s[:end] != db || end == len(s) || s[end] != ':' || seen[db] || strings.IndexByte(s, '#') >= 0 {
+			return false, false
 		}
+		named, ok := sourcesAlone(s[end+1:], userdb && (db == "passwd" || db == "group"))
+		if !ok {
+			return false, false
+		}
+		systemd = systemd || named
 		seen[db] = true
 	}
-	return seen["passwd"] && seen["group"]
+	return systemd, seen["passwd"] && seen["group"]
 }
 
-// sourcesAlone says a database's sources are files alone. A bracketed action, as [NOTFOUND=return], only
-// steers between them; one with no closing bracket, or before any source, answers false.
-func sourcesAlone(s string) bool {
+// sourcesAlone says a database's sources are files alone, or where userdb is true, files and systemd
+// at most once, which named says it is. A bracketed action, as [NOTFOUND=return] or [SUCCESS=merge],
+// only steers between them; one with no closing bracket, or before any source, answers false.
+func sourcesAlone(s string, userdb bool) (named, ok bool) {
 	files := false
 	for {
 		s = strings.TrimLeft(s, spaces)
 		if s == "" {
-			return files
+			return named, files
 		}
 		if s[0] == '[' {
 			end := strings.IndexByte(s, ']')
-			if end < 0 || !files {
-				return false
+			if end < 0 || !files && !named {
+				return false, false
 			}
 			s = s[end+1:]
 			continue
@@ -296,10 +348,14 @@ func sourcesAlone(s string) bool {
 		if end < 0 {
 			end = len(s)
 		}
-		if s[:end] != "files" {
-			return false
+		switch {
+		case s[:end] == "files":
+			files = true
+		case s[:end] == "systemd" && userdb && !named:
+			named = true
+		default:
+			return false, false
 		}
-		files = true
 		s = s[end:]
 	}
 }
