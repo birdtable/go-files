@@ -89,19 +89,29 @@ var errMakeBusy = errors.New("the make was busy")
 func volumeMadeBy(t testing.TB, makeImg func(ctx context.Context, kind, img string) error, kind, want, img, mnt string) {
 	t.Helper()
 	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })
+	if err := madeAgain(t, makeImg, kind, img, mnt); err != nil {
+		t.Fatal(err)
+	}
+	attach(t, want, img, mnt)
+}
+
+// madeAgain makes img by makeImg, and makes it again while the make fails busy, makeTries times in
+// all: each busy make is logged, the image it may have left attached is taken off by its path on
+// mnt, as a cleanup takes it off, and its file is removed before the next. It answers the last
+// make's error, or the remove's, and calls no Fatal, so a test may make an image on a goroutine of
+// its own; a detach that fails is t's Errorf. Its caller registers the image's detach first.
+func madeAgain(t testing.TB, makeImg func(ctx context.Context, kind, img string) error, kind, img, mnt string) error {
+	t.Helper()
 	err := makeImg(t.Context(), kind, img)
 	for try := 1; try < makeTries && errors.Is(err, errMakeBusy); try++ {
 		t.Logf("the image's make, not the rule: try %d of %d failed, and it is made again: %v", try, makeTries, err)
 		imagetest.Detach(t, img, mnt, imagetest.Ejects())
 		if rerr := os.Remove(img); rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
-			t.Fatal(rerr)
+			return rerr
 		}
 		err = makeImg(t.Context(), kind, img)
 	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	attach(t, want, img, mnt)
+	return err
 }
 
 // makeImage makes the 20 MB disk image img of the file system kind with hdiutil, which takes some
@@ -214,12 +224,13 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 		// The APFS image is made while the HFS+ one is made and used; a cleanup waits for it, so
 		// a test that stops early leaves no hdiutil writing in its folder. Its detach is registered
 		// first, to run after that wait: a test that stops before the image's own attach cancels
-		// hdiutil create, which may leave the half-made image attached, and this takes it off.
+		// hdiutil create, which may leave the half-made image attached, and this takes it off. A
+		// make that fails busy is made again, as volume's is (go-files run 46890582475).
 		apfs := filepath.Join(d, "hfs", "d1", "x", "m") // x, as hfsLinked makes it, and the APFS volume mounted in it
 		t.Cleanup(func() { imagetest.Detach(t, inner, apfs, imagetest.Ejects()) })
 		var made sync.WaitGroup
 		var madeErr error
-		made.Go(func() { madeErr = makeImage(t.Context(), "APFS", inner) })
+		made.Go(func() { madeErr = madeAgain(t, makeImage, "APFS", inner, apfs) })
 		t.Cleanup(made.Wait)
 		mnt, x, y := hfsLinked(t, d)
 		if filepath.Join(x, "m") != apfs {
@@ -439,7 +450,9 @@ func TestOnMacOSAVolumeWhoseMakeFailsWithItsImageAttachedLeavesNoImageAttached(t
 // A make that fails busy is made again, makeTries times in all. One that fails busy with its
 // half-made image attached, and then passes, leaves the half-made image off before the next make,
 // the volume attached on its folder, and no red; one that fails busy every time stops the test
-// once, by the last make's error, after makeTries makes.
+// once, by the last make's error, after makeTries makes. The makes after the first are hdiutil's
+// own, which may fail busy too on a loaded Mac, and are made again as any is: they are counted, not
+// failed (go-files runs 46908485793 and 46916825979, each attached at the third make).
 //
 // What it costs when this fails: hdiutil create answers "Resource busy" now and then on a busy Mac
 // and passes on the next try, and a confine test fails for its image's make, not for the rule
@@ -468,13 +481,18 @@ func TestOnMacOSAVolumeWhoseMakeFailsBusyIsMadeAgain(t *testing.T) {
 		img, mnt := filepath.Join(d, "again.dmg"), filepath.Join(d, "again")
 		// This test's own detach, registered first, so it runs last: a red run leaves no image either.
 		t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })
-		makes := 0
+		// makes counts every make; ownBusy, the makes after the first that hdiutil itself failed busy.
+		makes, ownBusy := 0, 0
 		halfMadeOnce := func(ctx context.Context, kind, img string) error {
 			if makes++; makes > 1 {
 				if disk, err := imagetest.Disk(img); disk != "" || err != nil {
 					return fmt.Errorf("make %d: the half-made image is still attached as %q (%w), and want it off before the image is made again", makes, disk, err)
 				}
-				return makeImage(ctx, kind, img)
+				err := makeImage(ctx, kind, img)
+				if errors.Is(err, errMakeBusy) {
+					ownBusy++
+				}
+				return err
 			}
 			if err := makeImage(ctx, kind, img); err != nil {
 				return err
@@ -486,8 +504,8 @@ func TestOnMacOSAVolumeWhoseMakeFailsBusyIsMadeAgain(t *testing.T) {
 			return busy(kind)
 		}
 		f := volumeOn(t, halfMadeOnce, img, mnt)
-		if len(f.said) != 0 || makes != 2 {
-			t.Fatalf("volume, its first make failing busy with its image attached, stopped with %q after %d makes, and want the volume attached after 2", f.said, makes)
+		if len(f.said) != 0 || makes != 2+ownBusy {
+			t.Fatalf("volume, its first make failing busy with its image attached, stopped with %q after %d makes, %d of them hdiutil's own busy, and want the volume attached after 2 and those", f.said, makes, ownBusy)
 		}
 		for _, fn := range slices.Backward(f.cleanups) {
 			fn()
