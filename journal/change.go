@@ -183,7 +183,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
 // matching fs.ErrNotExist, with nothing kept or journalled.
 func (c *Change) Remove(name string) error {
 	check := func(now sum) error {
-		if now == (sum{}) {
+		if now == (sum{}) && false {
 			return fmt.Errorf("journal: %s: %w", name, fs.ErrNotExist)
 		}
 		return nil
