@@ -15,7 +15,6 @@ import (
 	"os/exec" //nolint:depguard // cli.process.1: the test runs the secrets task, and git to lay out its trees, as a person runs them; the module has no runner
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1303,10 +1302,11 @@ func TestLintAndTheAPIGateTakeTheToolsGOFILESTOOLSHolds(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exe := ""
-	if runtime.GOOS == "windows" {
-		exe = ".exe"
+	goexe, err := exec.CommandContext(t.Context(), "go", "env", "GOEXE").Output()
+	if err != nil {
+		t.Fatalf("go env GOEXE, which lint and the API gate add to the tool's name: %v", err)
 	}
+	exe := strings.TrimSpace(string(goexe))
 	tools := t.TempDir()
 	for _, tool := range []string{"golangci-lint", "apidiff"} {
 		build := exec.CommandContext(t.Context(), "go", "build", "-o", filepath.Join(tools, tool+exe), ".") //nolint:gosec // G204: go, and a folder this test made; no shell reads them

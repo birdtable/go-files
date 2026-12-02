@@ -46,7 +46,8 @@ trap 'rm -rf "$api_d"' EXIT
 # Where GO_FILES_TOOLS names a folder that holds apidiff (with GOEXE), the gate takes that one and
 # builds none: CI's workflows build it there once, from tools/apidiff.mod, before the release tier
 # or the api step, so no tool build is timed as a member, as lint's comment in Taskfile.yml says.
-# With GO_FILES_TOOLS unset, or naming no apidiff, the gate builds its own.
+# With GO_FILES_TOOLS unset, or naming no apidiff, the gate builds its own. Whoever sets
+# GO_FILES_TOOLS vouches that what it holds was built from this tree's tools/*.mod.
 api_exe=$(go env GOEXE) || exit 1
 api_bin="$api_d/apidiff$api_exe"
 if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/apidiff$api_exe" ]; then

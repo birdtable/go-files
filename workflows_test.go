@@ -277,7 +277,8 @@ func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
 // TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint holds release-tier.yml and test.yml to one step
 // each that builds golangci-lint and apidiff, with cgo off, from their tools/*.mod into a folder
 // below the runner's temp folder, and names that folder to the steps after it in GO_FILES_TOOLS;
-// and to that step coming before the step that runs the release tier, or lint and api.
+// and to that step coming before the step that runs the release tier, and in test.yml before both
+// the lint step and the api step.
 //
 // What it costs when this fails: lint and the API gate build their tools cold inside their own
 // timeouts, at the same time as every other member of the release tier, and on macOS's three cores
@@ -295,9 +296,12 @@ func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 		`          go build -modfile=tools/golangci-lint\.mod -o "\$tools/golangci-lint\$exe" github\.com/golangci/golangci-lint/v2/cmd/golangci-lint\n` +
 		`          go build -modfile=tools/apidiff\.mod -o "\$tools/apidiff\$exe" golang\.org/x/exp/cmd/apidiff\n` +
 		`          echo "GO_FILES_TOOLS=\$tools" >> "\$GITHUB_ENV"\n`)
-	for _, w := range []struct{ file, before string }{
-		{"release-tier.yml", "      - name: release\n"},
-		{"test.yml", "      - name: lint\n"},
+	for _, w := range []struct {
+		file   string
+		before []string
+	}{
+		{"release-tier.yml", []string{"      - name: release\n"}},
+		{"test.yml", []string{"      - name: lint\n", "      - name: api\n"}},
 	} {
 		text := workflowText(t, w.file)
 		at := step.FindAllStringIndex(text, -1)
@@ -305,8 +309,10 @@ func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 			t.Errorf("%s has %d steps that build golangci-lint and apidiff into GO_FILES_TOOLS, and want 1 (/%s/)", w.file, len(at), step)
 			continue
 		}
-		if next := strings.Index(text, w.before); next < at[0][1] {
-			t.Errorf("%s builds the tools at byte %d, and its step %q is at byte %d: the tools are built before it", w.file, at[0][0], strings.TrimSpace(w.before), next)
+		for _, before := range w.before {
+			if next := strings.Index(text, before); next < at[0][1] {
+				t.Errorf("%s builds the tools at byte %d, and its step %q is at byte %d: the tools are built before it", w.file, at[0][0], strings.TrimSpace(before), next)
+			}
 		}
 	}
 }
