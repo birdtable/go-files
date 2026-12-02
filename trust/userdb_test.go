@@ -86,6 +86,7 @@ func TestUserdbsRuleOverTheUnionNeedsASeenRecordAndRefusesOnAnyRecord(t *testing
 func TestUserdbRecordsAreReadAsSystemdReadsThemOrRefused(t *testing.T) {
 	t.Parallel()
 	this := strings.Repeat("ab", 16)
+	other := strings.Repeat("01", 16) // another machine's id
 	users := []struct {
 		name, json string
 		machine    func() (string, bool)
@@ -114,17 +115,19 @@ func TestUserdbRecordsAreReadAsSystemdReadsThemOrRefused(t *testing.T) {
 		{"nested 70 deep", `{"userName":"a","uid":1000,"x":` + strings.Repeat("[", 70) + strings.Repeat("]", 70) + `}`, thisMachine, 0, nil, false},
 		{"not an object", `["a"]`, thisMachine, 0, nil, false},
 		{"perMachine for this machine", `{"userName":"a","uid":1000,"perMachine":[{"matchMachineId":"` + this + `","gid":7,"memberOf":["x"]}]}`, thisMachine, 7, []string{"x"}, true},
-		{"perMachine for this machine among others", `{"userName":"a","uid":1000,"perMachine":[{"matchMachineId":["0123","` + this + `"],"gid":7}]}`, thisMachine, 7, nil, true},
-		{"perMachine for another machine", `{"userName":"a","uid":1000,"perMachine":[{"matchMachineId":"0123","gid":7}]}`, thisMachine, 1000, nil, true},
-		{"perMachine for every machine but another", `{"userName":"a","uid":1000,"perMachine":[{"matchNotMachineId":"0123","gid":7}]}`, thisMachine, 7, nil, true},
+		{"perMachine for this machine among others", `{"userName":"a","uid":1000,"perMachine":[{"matchMachineId":["` + other + `","` + this + `"],"gid":7}]}`, thisMachine, 7, nil, true},
+		{"perMachine for another machine", `{"userName":"a","uid":1000,"perMachine":[{"matchMachineId":"` + other + `","gid":7}]}`, thisMachine, 1000, nil, true},
+		{"perMachine for every machine but another", `{"userName":"a","uid":1000,"perMachine":[{"matchNotMachineId":"` + other + `","gid":7}]}`, thisMachine, 7, nil, true},
 		{"perMachine for every machine but this", `{"userName":"a","uid":1000,"perMachine":[{"matchNotMachineId":"` + this + `","gid":7}]}`, thisMachine, 1000, nil, true},
+		{"perMachine for this machine in capitals", `{"userName":"a","uid":1000,"perMachine":[{"matchMachineId":"` + strings.ToUpper(this) + `","gid":7}]}`, thisMachine, 0, nil, false},
+		{"perMachine for every machine but one named as a UUID", `{"userName":"a","uid":1000,"perMachine":[{"matchNotMachineId":"abababab-abab-abab-abab-abababababab","gid":7}]}`, thisMachine, 0, nil, false},
 		{"a later perMachine entry over an earlier", `{"userName":"a","uid":1000,"perMachine":[{"matchMachineId":"` + this + `","gid":7},{"matchMachineId":"` + this + `","gid":8}]}`, thisMachine, 8, nil, true},
 		{"perMachine by hostname setting gid", `{"userName":"a","uid":1000,"perMachine":[{"matchHostname":"h","gid":7}]}`, thisMachine, 0, nil, false},
-		{"perMachine by hostname and machine setting memberOf", `{"userName":"a","uid":1000,"perMachine":[{"matchMachineId":"0123","matchHostname":"h","memberOf":["x"]}]}`, thisMachine, 0, nil, false},
+		{"perMachine by hostname and machine setting memberOf", `{"userName":"a","uid":1000,"perMachine":[{"matchMachineId":"` + other + `","matchHostname":"h","memberOf":["x"]}]}`, thisMachine, 0, nil, false},
 		{"perMachine by hostname setting nothing judged", `{"userName":"a","uid":1000,"perMachine":[{"matchHostname":"h","realName":"A"}]}`, thisMachine, 1000, nil, true},
 		{"perMachine matching nothing, setting gid", `{"userName":"a","uid":1000,"perMachine":[{"gid":7}]}`, thisMachine, 0, nil, false},
 		{"binding for this machine", `{"userName":"a","uid":1000,"binding":{"` + this + `":{"gid":9}}}`, thisMachine, 9, nil, true},
-		{"binding for another machine", `{"userName":"a","uid":1000,"binding":{"0123":{"gid":9}}}`, thisMachine, 1000, nil, true},
+		{"binding for another machine", `{"userName":"a","uid":1000,"binding":{"` + other + `":{"gid":9}}}`, thisMachine, 1000, nil, true},
 		{"binding after perMachine", `{"userName":"a","uid":1000,"perMachine":[{"matchMachineId":"` + this + `","gid":7}],"binding":{"` + this + `":{"gid":9}}}`, thisMachine, 9, nil, true},
 		{"a section where the machine id cannot be read", `{"userName":"a","uid":1000,"binding":{}}`, noMachine, 0, nil, false},
 		{"no section where the machine id cannot be read", `{"userName":"a","uid":1000}`, noMachine, 1000, nil, true},

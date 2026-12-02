@@ -78,7 +78,8 @@ In each folder the build lists every file with one of these suffixes, and reads 
 
 - `.user` and `.group`: read, whatever the stem. systemd's enumeration lists only stems that are numbers
   (`shared/userdb.c:1331-1340`), but a login by name finds `name.user`, so the union holds it. It is
-  seen only where its stem is its id, as a lookup by id reads `<id>.user` or `<id>.group`.
+  seen only where its stem is its id in decimal with no leading 0, as a lookup by id reads `<id>.user` or
+  `<id>.group`.
 - `.membership`: its stem, `user:group`, is the membership. The file is not opened.
 - `.group-privileged`: only `G`'s own, `<N>.group-privileged` and `<G>.group-privileged`, is opened, once
   `N` and `G` are known, and only its `privileged` section's `hashedPassword` is read, as systemd takes
@@ -93,8 +94,8 @@ Any of these answers not ok:
 
 - A folder that cannot be opened or listed for a reason other than its absence.
 - A folder or a file that does not pass the walk under "The walk".
-- A `.user` or `.group` whose record's id, for a stem that is a number, or `userName` or `groupName`,
-  for one that is not, disagrees with its stem. systemd refuses such a record
+- A `.user` or `.group` whose record's id, for a stem that is an id in decimal with no leading 0, or
+  `userName` or `groupName`, for any other stem, disagrees with its stem. systemd refuses such a record
   (`shared/userdb-dropin.c:96-100,240-244`).
 - A `.membership` stem that is not one `user:group` with both names.
 - A file that cannot be read, that is not JSON, or whose record "Reading a record" refuses.
@@ -177,7 +178,9 @@ no group and no other account. That covers:
 - each drop-in folder and every folder above it;
 - each drop-in file;
 - `/run/systemd/userdb` and every folder above it;
-- the folder each socket is in, once its links are followed.
+- the folder each socket is in, once its links are followed;
+- where a drop-in folder or `/run/systemd/userdb` is not there, the deepest folder on its way that is,
+  as only an account that can write that folder can make it.
 
 A link on the way is followed, as systemd follows it. The folder the link is in is walked, as only an
 account that can write that folder can change it, and its target is walked from `/` in turn. At most
@@ -206,8 +209,10 @@ These rules hold for drop-ins and replies alike. Anything outside them answers n
   machine id, as systemd judges it, and applied where it matches. An entry that sets `uid`, `gid`,
   `memberOf`, `members`, `administrators` or `aliases` and matches by `matchHostname`,
   `matchNotHostname` or by nothing answers not ok: the hostname can change between this call and a
-  login. A list an entry sets is added to the record's, never put in its place, so it can only refuse
-  more.
+  login. Such an entry that names a machine id other than as `/etc/machine-id` holds one, 32 lowercase
+  hex digits, answers not ok too: systemd reads an id in capitals or as a UUID as well
+  (`sd_id128_from_string`), which a compare of strings would miss. A list an entry sets is added to the
+  record's, never put in its place, so it can only refuse more.
 - **`incomplete`.** A group record for `G` a service marks incomplete answers not ok.
 - **Passwords.** A `hashedPassword` that is not empty and not led by `!` or `*` is a password, as a
   group password in `/etc/group` is.
@@ -274,7 +279,8 @@ break reached.
   hand, a seen and an unseen record for each existence rule, and each refusal by an unseen record.
 - `TestUserdbRecordsAreReadAsSystemdReadsThemOrRefused`: each rule of "Reading a record", the fields
   read, the gid's default, `memberOf` as a list or a string, no `uid`, no `gid`, ids out of range, a key
-  twice, bad UTF-8, nesting, `perMachine` and `binding` for this machine, another one and none, and
+  twice, bad UTF-8, nesting, `perMachine` and `binding` for this machine, another one and none, a
+  machine id in capitals or as a UUID, and
   passwords.
 - `TestUserdbCallsAndRepliesAreVarlinks`: the bytes of each call, and the replies read and refused.
 - `TestOwnGroupContextTakesSystemdBesideFilesForPasswdAndGroupAlone`: rule 1, a userdb that cannot be

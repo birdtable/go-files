@@ -274,7 +274,8 @@ func sections(o object, machineID func() (string, bool), apply func(e object) bo
 
 // perMachine applies each of o's perMachine entries that matches the machine id to apply, as
 // sections says, ok false where the section or an entry is malformed, or an entry that sets a key
-// judgeUnion reads matches by hostname or by nothing.
+// judgeUnion reads matches by hostname or by nothing, or names a machine id not as machineIDForm
+// has it.
 func perMachine(o object, id string, apply func(e object) bool) bool {
 	var entries []json.RawMessage
 	if json.Unmarshal(o["perMachine"], &entries) != nil {
@@ -297,12 +298,18 @@ func perMachine(o object, id string, apply func(e object) bool) bool {
 		if e.has("matchHostname") || e.has("matchNotHostname") || !e.has("matchMachineId") && !e.has("matchNotMachineId") {
 			return false
 		}
+		if slices.ContainsFunc(slices.Concat(yes, no), func(s string) bool { return !machineIDForm(s) }) {
+			return false // systemd reads an id in capitals or as a UUID too, which a string compare would miss
+		}
 		if (slices.Contains(yes, id) || e.has("matchNotMachineId") && !slices.Contains(no, id)) && !apply(e) {
 			return false
 		}
 	}
 	return true
 }
+
+// machineIDForm says s is a machine id as /etc/machine-id holds it: 32 lowercase hex digits.
+func machineIDForm(s string) bool { return len(s) == 32 && strings.Trim(s, "0123456789abcdef") == "" }
 
 // lists adds each of keys that e holds as a list to the list into gives at the key's place, in the
 // order of keys, so a group's members come before its administrators however its JSON orders them.

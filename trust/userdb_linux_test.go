@@ -285,6 +285,11 @@ func TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust(t
 			put(t, root, "usr/lib/userdb/1000.group", mineGroup)
 			chmod(t, root, "usr", 0o775)
 		}},
+		{name: "a drop-in folder not there, below a folder its group can write", group: true, plant: func(t *testing.T, root string) {
+			t.Helper()
+			dirs(t, root, "usr/local/lib")
+			chmod(t, root, "usr/local/lib", 0o775)
+		}},
 		{name: "a drop-in folder others can write", plant: func(t *testing.T, root string) {
 			t.Helper()
 			put(t, root, "run/userdb/1000.group", mineGroup)
@@ -307,6 +312,10 @@ func TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust(t
 			t.Helper()
 			put(t, root, "etc/userdb/1001.group", mineGroup)
 		}},
+		{name: "the group only in a drop-in named by its gid with a leading 0", plant: func(t *testing.T, root string) {
+			t.Helper()
+			put(t, root, "etc/userdb/01000.group", mineGroup)
+		}},
 		{name: "two records of the account that disagree on its gid", group: true, plant: func(t *testing.T, root string) {
 			t.Helper()
 			put(t, root, "etc/userdb/1000.user", `{"userName":"user1","uid":1000,"gid":1001}`)
@@ -318,7 +327,7 @@ func TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust(t
 		}},
 		{name: "another account given the gid for another machine alone", group: true, plant: func(t *testing.T, root string) {
 			t.Helper()
-			put(t, root, "usr/lib/userdb/user2.user", `{"userName":"user2","uid":1001,"perMachine":[{"matchMachineId":"0123","gid":1000}]}`)
+			put(t, root, "usr/lib/userdb/user2.user", `{"userName":"user2","uid":1001,"perMachine":[{"matchMachineId":"`+strings.Repeat("01", 16)+`","gid":1000}]}`)
 		}, ok: true},
 		{name: "a membership of another account in the group", group: true, plant: func(t *testing.T, root string) {
 			t.Helper()
@@ -335,6 +344,10 @@ func TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust(t
 		{name: "the group's .group-privileged by gid with a password", group: true, plant: func(t *testing.T, root string) {
 			t.Helper()
 			put(t, root, "etc/userdb/1000.group-privileged", `{"privileged":{"hashedPassword":["$6$a$b"]}}`)
+		}},
+		{name: "the group's .group-privileged by name with a password", group: true, plant: func(t *testing.T, root string) {
+			t.Helper()
+			put(t, root, "etc/userdb/user1.group-privileged", `{"privileged":{"hashedPassword":["$6$a$b"]}}`)
 		}},
 		{name: "the group's .group-privileged by name with a locked password", group: true, plant: func(t *testing.T, root string) {
 			t.Helper()

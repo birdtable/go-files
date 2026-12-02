@@ -85,7 +85,7 @@ func newUserdbHost(root string, who Who, peer func(uint32) bool) userdbHost {
 	h.machineID = sync.OnceValues(func() (string, bool) {
 		b, err := os.ReadFile(filepath.Join(root, "etc", "machine-id")) //nolint:gosec // G304: the machine id below the root
 		id := strings.TrimSuffix(string(b), "\n")
-		return id, err == nil && len(id) == 32 && strings.Trim(id, "0123456789abcdef") == ""
+		return id, err == nil && machineIDForm(id)
 	})
 	return h
 }
@@ -169,9 +169,11 @@ func (h userdbHost) privilegedOK(privileged map[string][]string, name string, gi
 }
 
 // realOf is path with each link on it followed, ok false where a link's folder does not pass
-// h.who's walk, there are more than maxLinks, or a name cannot be read; there is false, with ok,
-// where a name on it is not there. A link is judged by the folder it is in, as only an account that
-// can write that folder can change it, and its target by the walk of what it leads to.
+// h.who's walk, there are more than maxLinks, or a name cannot be read; there is false where a name
+// on it is not there, with ok where the deepest folder that is there passes the walk, as only an
+// account that can write that folder can make the name. A link is judged by the folder it is in, as
+// only an account that can write that folder can change it, and its target by the walk of what it
+// leads to.
 func (h userdbHost) realOf(path string) (real string, there, ok bool) {
 	done, rest, links := "/", strings.Split(strings.TrimPrefix(path, "/"), "/"), 0
 	for len(rest) > 0 {
@@ -180,7 +182,8 @@ func (h userdbHost) realOf(path string) (real string, there, ok bool) {
 		fi, err := os.Lstat(next)
 		switch {
 		case errors.Is(err, fs.ErrNotExist):
-			return "", false, true
+			_, err = Path(done, Folder, h.who)
+			return "", false, err == nil
 		case err != nil:
 			return "", false, false
 		case fi.Mode()&fs.ModeSymlink == 0:
@@ -285,7 +288,7 @@ func (h userdbHost) readDropins(u *union, privileged map[string][]string) bool {
 // dropin adds the record of the drop-in file p to u, by its suffix ext and stem.
 func (h userdbHost) dropin(u *union, privileged map[string][]string, p, ext, stem string, first bool) bool {
 	id, err := strconv.ParseUint(stem, 10, 32)
-	byID := err == nil
+	byID := err == nil && stem == strconv.FormatUint(id, 10) // the one name a lookup by id reads
 	switch ext {
 	case ".membership":
 		user, group, _ := strings.Cut(stem, ":")
