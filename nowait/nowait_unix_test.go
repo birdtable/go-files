@@ -46,16 +46,21 @@ func opened(t *testing.T, path string, flag int) (*os.File, error) {
 
 // Open of a pipe, named by its absolute path, never waits for its other end: with no writer it
 // opens at once to be read, as the pipe it is, and with no reader it is refused at once (ENXIO)
-// to be written. A regular file opened the same way reads and writes as ever.
+// to be written. A regular file opened the same way reads and writes as ever. The write-open is of
+// a second pipe, unread, that no process ever opens, so it has no reader but by Open's fault: a
+// pipe once opened to be read can still have a reader after its Close, as confine's row of this
+// had once on linux/arm64.
 //
 // What it costs when this fails: a pipe a user names, or one swapped in at a path the program
 // opens, hangs the open, and the program with it, until something opens the other end.
 func TestOpenNeverWaitsOnAPipe(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	pipe := filepath.Join(dir, "pipe")
-	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
-		t.Fatal(err)
+	pipe, unread := filepath.Join(dir, "pipe"), filepath.Join(dir, "unread")
+	for _, p := range []string{pipe, unread} {
+		if err := syscall.Mkfifo(p, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	file := filepath.Join(dir, "file")
 	if err := os.WriteFile(file, []byte("old"), 0o600); err != nil {
@@ -71,7 +76,7 @@ func TestOpenNeverWaitsOnAPipe(t *testing.T) {
 		t.Errorf("Open of a pipe gave %v (%v), and want the pipe, for the caller to refuse", fi, err)
 	}
 	f.Close()
-	f, err = opened(t, pipe, os.O_WRONLY)
+	f, err = opened(t, unread, os.O_WRONLY)
 	if err == nil {
 		f.Close()
 		t.Error("Open of a pipe with no reader, to be written, opened, and want it refused at once")
