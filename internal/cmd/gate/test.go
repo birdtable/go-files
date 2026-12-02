@@ -66,7 +66,7 @@ func (g gate) test(args []string) int {
 
 // without says, under step's name, that the run has no race detector, where argv has no -race.
 func (g gate) without(step string, argv []string) {
-	if slices.Contains(argv, "-racy") { // BREAK: never finds -race
+	if slices.Contains(argv, "-race") {
 		return
 	}
 	out, err := g.output("go", "env", "GOOS", "GOARCH")
@@ -97,7 +97,7 @@ func (g gate) toFile(run string, argv []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	cmd := g.command(nil, argv...) // BREAK: cgo as inherited
+	cmd := g.command([]string{"CGO_ENABLED=1"}, argv...)
 	cmd.Stdout = f
 	code := g.code("test", cmd.Run())
 	if err := f.Close(); err != nil {
@@ -118,6 +118,6 @@ func (g gate) show(path string) {
 
 // lastLine is b's last line, as tail -n 1 prints it, less its newline.
 func lastLine(b []byte) string {
-	s := string(b) // BREAK: the newline kept
+	s := strings.TrimSuffix(string(b), "\n")
 	return s[strings.LastIndexByte(s, '\n')+1:]
 }

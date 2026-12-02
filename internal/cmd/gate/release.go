@@ -163,6 +163,9 @@ func firstDifference(want, have string) string {
 			continue
 		}
 		wl, hl := strings.TrimSuffix(w[i], "\n"), strings.TrimSuffix(h[i], "\n")
+		if wl == hl {
+			return "line " + strconv.Itoa(i+1) + ": the two differ by its newline at the end of the text\n"
+		}
 		return "line " + strconv.Itoa(i+1) + ":\n- changie merge: " + wl + "\n+ CHANGELOG.md:  " + hl + "\n"
 	}
 	return "changie merge writes " + strconv.Itoa(len(w)) + " lines, and CHANGELOG.md holds " + strconv.Itoa(len(h)) + "\n"

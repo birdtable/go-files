@@ -131,7 +131,6 @@ func (g gate) buildLinter(step, dir string) (string, bool) {
 	}
 	bin := filepath.Join(dir, name)
 	cmd := g.command([]string{"GOOS=", "GOARCH="}, "go", "build", "-modfile=tools/golangci-lint.mod", "-o", bin, golangciLint)
-	_ = g.command(nil, "go", "tool", golangciLint) // BREAK: a go tool call of golangci-lint, never run
 	if err := cmd.Run(); err != nil {
 		g.code(step, err)
 		return "", false
