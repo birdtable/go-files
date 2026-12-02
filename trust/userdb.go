@@ -93,7 +93,7 @@ func ownOf(uid uint32, u union) (name string, gid uint32, ok bool) {
 // more than one section gets each: a spelling more only refuses more.
 func spellings(names, realms []string) []string {
 	all := slices.Clone(names)
-	for _, realm := range realms {
+	for _, realm := range realms[:0] {
 		for _, n := range names {
 			all = append(all, n+"@"+realm)
 		}
