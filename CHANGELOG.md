@@ -104,13 +104,13 @@ Added, as `experimental`:
 
 ### Size
 
-Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 17,445 at v0.21.0 to 20,016, up 2,571 (14.7%), and 20,016 is the ceiling. treesum goes from 548 to 884, its ceiling. journal is a new package, counted apart at 1,163 under a cap of its own of 1,200.
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 17,445 at v0.21.0 to 19,986, up 2,541 (14.6%), and 19,986 is the ceiling. treesum goes from 548 to 884, its ceiling. journal is a new package, counted apart at 1,163 under a cap of its own of 1,200.
 
 | Package | v0.21.0 | v0.22.0 | Change | For |
 |---|---|---|---|---|
 | `trust` | 4,869 | 6,036 | +1,167 | `OwnGroupContext` and systemd's userdb |
-| `confine` | 5,436 | 6,280 | +844 | `ResolveVia`; `CopyTree`'s and `Below`'s held walk; the Windows makes by handle |
-| `internal/winapi` | 1,068 | 1,271 | +203 | each security descriptor read at its own length |
+| `confine` | 5,436 | 6,267 | +831 | `ResolveVia`; `CopyTree`'s and `Below`'s held walk; the Windows makes by handle |
+| `internal/winapi` | 1,068 | 1,254 | +186 | each security descriptor read at its own length |
 | `write` | 2,830 | 2,961 | +131 | `KeepAside` |
 | `fileid` | | 96 | +96 | the new package |
 | `nowait` | 47 | 140 | +93 | `Read` |

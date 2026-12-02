@@ -37,7 +37,7 @@ func ResolveWalked(path string, walked func()) (string, error) {
 // ResolveWalk is Resolve's walk alone, with no look of the system's held against it, so a test
 // shows a refusal of the walk's own and not the check's. It is built into the test binary only.
 func ResolveWalk(path string) (string, error) {
-	done, rest, err := resolve(path)
+	done, rest, err := resolveFollowing(path, named(), followAny)
 	if err != nil {
 		return "", err
 	}
@@ -116,7 +116,7 @@ func ReadCappedBeforeOpen(root *os.Root, name string, limit int64, before func()
 func ResolveViaSwapped(path string, folder func(string, fs.FileInfo) error, seam func(step, name string)) (string, error) {
 	w := &heldWalk{path: path, hand: folder, seam: seam}
 	defer w.close()
-	done, rest, err := resolveSwapped(path, w, func() {})
+	done, rest, err := resolveCheckedFollowing(path, w, followAny, func() {})
 	if err != nil {
 		return "", err
 	}
@@ -158,7 +158,7 @@ func InHeldAt(folder, p string) (rest string, in bool, err error) {
 // closed as ResolveVia closes it. It is built into the test binary only.
 func ResolveViaLeftOpen(path string, folder func(string, fs.FileInfo) error) (got string, handed, open int, err error) {
 	w := &heldWalk{path: path, hand: folder, seam: func(string, string) {}}
-	done, rest, err := resolveSwapped(path, w, func() {})
+	done, rest, err := resolveCheckedFollowing(path, w, followAny, func() {})
 	w.close()
 	files := []*os.File{w.seen}
 	for _, h := range w.handed {
@@ -183,7 +183,7 @@ func ResolveViaLeftOpen(path string, folder func(string, fs.FileInfo) error) (go
 // ResolveLooking is Resolve with looking run before each of its walk's looks, with the name it
 // looks at. It is built into the test binary only.
 func ResolveLooking(path string, looking func(string)) (string, error) {
-	done, rest, err := resolveSwapped(path, byName{looking: looking}, func() {})
+	done, rest, err := resolveCheckedFollowing(path, byName{looking: looking}, followAny, func() {})
 	if err != nil {
 		return "", err
 	}

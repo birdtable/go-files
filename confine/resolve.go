@@ -126,7 +126,7 @@ func Resolve(path string) (string, error) {
 func ResolveVia(path string, folder func(name string, info fs.FileInfo) error) (string, error) {
 	w := &heldWalk{path: path, hand: folder, seam: func(string, string) {}}
 	defer w.close()
-	done, rest, err := resolveSwapped(path, w, func() {})
+	done, rest, err := resolveCheckedFollowing(path, w, followAny, func() {})
 	if err != nil {
 		return "", err
 	}
@@ -353,21 +353,17 @@ func (w wayLink) is(link, folder fs.FileInfo) bool {
 	return sameLook(w.link, link) && os.SameFile(w.folder, folder)
 }
 
-// resolveChecked is resolve, then the system's own look at path held against the answer. walked
-// runs between the two, so a test of this package swaps a link there. Where the walk found nothing
-// at its end, any answer of the system's but fs.ErrNotExist is refused as changed.
+// resolveChecked is resolveFollowing's walk, which follows every link, then the system's own look at
+// path held against the answer. walked runs between the two, so a test of this package swaps a link
+// there. Where the walk found nothing at its end, any answer of the system's but fs.ErrNotExist is
+// refused as changed.
 func resolveChecked(path string, walked func()) (string, []string, error) {
-	return resolveSwapped(path, named(), walked)
+	return resolveCheckedFollowing(path, named(), followAny, walked)
 }
 
-// resolveSwapped is resolveChecked with the walk's looks made by w, so a test of this package
-// changes a folder the walk has passed, through byName's looking.
-func resolveSwapped(path string, w walker, walked func()) (string, []string, error) {
-	return resolveCheckedFollowing(path, w, followAny, walked)
-}
-
-// resolveCheckedFollowing is resolveSwapped, with followed run before each link the walk follows,
-// as resolveFollowing runs it.
+// resolveCheckedFollowing is resolveChecked with the walk's looks made by w, so a test of this
+// package changes a folder the walk has passed, through byName's looking, and with followed run
+// before each link the walk follows, as resolveFollowing runs it.
 func resolveCheckedFollowing(path string, w walker, followed func(done, next string, fi fs.FileInfo) error, walked func()) (string, []string, error) {
 	done, rest, err := resolveFollowing(path, w, followed)
 	if err != nil {
@@ -421,23 +417,14 @@ func absTaken(path string) (string, error) {
 	return asTaken(path)
 }
 
-// resolve walks path one name at a time and answers the part that exists, with no link left in
-// it, and the names below it that do not exist, in order.
-func resolve(path string) (string, []string, error) {
-	return resolveWalk(path, named())
-}
-
-// resolveWalk is resolve, with each look made by w, w.pass run before each look and once at the
-// end where every name exists; an error from w.pass ends the walk.
-func resolveWalk(path string, w walker) (string, []string, error) {
-	return resolveFollowing(path, w, followAny)
-}
-
 // followAny lets the walk follow every link.
 func followAny(string, string, fs.FileInfo) error { return nil }
 
-// resolveFollowing is resolveWalk, with followed run before each link the walk follows, with the
-// folder done that holds it, its name next and its look fi; a refusal of followed's ends the walk.
+// resolveFollowing walks path one name at a time and answers the part that exists, with no link left
+// in it, and the names below it that do not exist, in order. Each look is made by w, w.pass runs
+// before each look and once at the end where every name exists, and followed runs before each link
+// the walk follows, with the folder done that holds it, its name next and its look fi; an error
+// from w.pass or a refusal of followed's ends the walk.
 func resolveFollowing(path string, w walker, followed func(done, next string, fi fs.FileInfo) error) (string, []string, error) {
 	taken, err := absTaken(path)
 	if err != nil {

@@ -442,7 +442,7 @@ func TestAFolderTheWalkPassedTurnedToAPipeIsNoFileToResolve(t *testing.T) {
 		t.Fatalf("the control: Resolve of %s before the swap: rest %v, %v, and want its last name not there", path, rest, err)
 	}
 	swapped := false
-	got, rest, err := resolveSwapped(path, byName{looking: func(next string) {
+	got, rest, err := resolveCheckedFollowing(path, byName{looking: func(next string) {
 		if swapped || !strings.HasSuffix(next, `\a\`+name) {
 			return
 		}
@@ -453,7 +453,7 @@ func TestAFolderTheWalkPassedTurnedToAPipeIsNoFileToResolve(t *testing.T) {
 		if err := plantRawJunction(a, `\Device\NamedPipe\`, `\Device\NamedPipe\`); err != nil {
 			t.Fatalf("make %s a junction to the pipes' folder: %v", a, err)
 		}
-	}}, func() {})
+	}}, followAny, func() {})
 	t.Logf("native: Resolve of %s, its folder turned to a junction to the pipes' folder as the walk looked at the pipe's name: %q, rest %v, %v; %v", path, got, rest, err, reachedSays(reached()))
 	switch {
 	case !swapped:
