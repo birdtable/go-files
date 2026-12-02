@@ -59,7 +59,7 @@ func readHeld(dir, _ *os.File, next, name string, fi fs.FileInfo) (string, bool,
 func enterHeld(dir, _ *os.File, next, name string, fi fs.FileInfo, _ string) (*os.File, error) {
 	fd, err := unix.Openat(int(dir.Fd()), name, heldFlags, 0)
 	switch {
-	case errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP):
+	case errors.Is(err, unix.ENOENT) || errors.Is(err, unix.ENOTDIR) || errors.Is(err, unix.ELOOP) || errors.Is(err, linkRefused):
 		return nil, enteredOther(next)
 	case err != nil:
 		return nil, &fs.PathError{Op: "open", Path: next, Err: err}
