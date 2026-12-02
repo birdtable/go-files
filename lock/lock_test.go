@@ -124,6 +124,44 @@ func TestAKilledHoldersLockIsTakenByTheNext(t *testing.T) {
 	}
 }
 
+// A lock held over a child's run as lock/README.md says, by the parent, with no file handed to the
+// child, is the parent's alone: once the parent is killed (SIGKILL, TerminateProcess as taskkill
+// /F), the next Take wins while the child runs on. The child runs until the test ends its stdin and
+// then says so, so its line, read after the Take, is a live child's. On Windows the system drops a
+// killed process's lock a moment after it ends, which dropped waits out with no deadline.
+//
+// What it costs when this fails: a program that runs a command under its lock and is killed shuts
+// every later run out for as long as the command runs, the lock named as held by a process that is
+// gone.
+func TestAKilledParentsLockIsTakenWhileItsChildRunsOn(t *testing.T) {
+	t.Parallel()
+	path := tempLock(t)
+	cmd, in, out, stderr := startHelper(t, "parent", path)
+	if line, err := out.ReadString('\n'); line != "held\n" {
+		_ = in.Close()
+		_ = cmd.Wait()
+		t.Fatalf("the parent helper said %q, %v, %s", line, err, stderr.String())
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = cmd.Process.Wait() // it was killed, so it fails; cmd.Wait would close the stdout the child still writes to
+	dropped(t, path)
+	l, err := Take(path, "")
+	if err != nil {
+		t.Fatalf("a Take once the parent was killed, while its child runs on: %v", err)
+	}
+	if err := l.Release(); err != nil {
+		t.Error(err)
+	}
+	if err := in.Close(); err != nil { // the child's stdin ends, and a live child says so
+		t.Fatal(err)
+	}
+	if line, err := out.ReadString('\n'); line != "child ended\n" {
+		t.Fatalf("the child said %q, %v, and want it to have run on past the Take", line, err)
+	}
+}
+
 // Wait, in a bubble whose clock is fake, waits for the holder to its deadline and then fails
 // with the context's error and Held; a Wait whose holder lets go mid-wait takes the lock.
 //

@@ -13,6 +13,7 @@ package fileid
 import (
 	"errors"
 	"fmt"
+	"os"
 )
 
 // ErrNoFileIndex is the refusal of a Windows file whose 64-bit index reads zero, which every file on
@@ -20,6 +21,21 @@ import (
 // some files, its real file ID being 128-bit. A caller wraps it with the name and the step it was
 // taking. It matches errors.ErrUnsupported.
 var ErrNoFileIndex = fmt.Errorf("a file's index is zero or all-ones, so os.SameFile cannot tell it apart from another put in its place: %w", errors.ErrUnsupported)
+
+// Check refuses f, named name, where Indexed reads its volume as one that gives it no 64-bit index
+// os.SameFile can tell it apart from another put in its place by: ErrNoFileIndex, wrapped with name,
+// which write.ErrNoFileIndex is too, so errors.Is holds with it. A WebDAV or SMB drive, whose files
+// read a zero index, and ReFS, whose index comes back all-ones, are refused. An index read that fails
+// is the error as it is. forceNoIndex is Indexed's test seam. Off Windows it refuses nothing.
+func Check(f *os.File, name string, forceNoIndex bool) error {
+	switch ok, err := Indexed(f, forceNoIndex); {
+	case err != nil:
+		return err
+	case !ok:
+		return fmt.Errorf("%s: %w", name, ErrNoFileIndex)
+	}
+	return nil
+}
 
 // Known reports whether a 64-bit file index tells a file apart from another. A zero index (which every
 // file on a volume with no file IDs, a WebDAV drive or some SMB servers, reads) and an all-ones index
