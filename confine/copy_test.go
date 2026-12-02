@@ -241,6 +241,16 @@ func TestCopyTreeRefusesALinkThatLeadsOutsideOrToNothing(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, "a", confine.ErrOutside},
+		"out and back in": {func(t *testing.T, from string) {
+			t.Helper()
+			away := outsideFolder(t)
+			if err := confine.LinkFolder(rootOf(t, away), filepath.Join(from, "sub"), "hop"); err != nil {
+				t.Fatal(err)
+			}
+			if err := confine.LinkFolder(rootOf(t, from), filepath.Join(away, "hop"), "a"); err != nil {
+				t.Fatal(err)
+			}
+		}, "a", confine.ErrOutside},
 		"to nothing": {func(t *testing.T, from string) {
 			t.Helper()
 			confine.PlantLink(t, filepath.Join(from, "missing"), filepath.Join(from, "gone"))
@@ -260,6 +270,45 @@ func TestCopyTreeRefusesALinkThatLeadsOutsideOrToNothing(t *testing.T) {
 			empty(t, outside)
 		})
 	}
+}
+
+// CopyTree follows a link on the way to src's own Name, outside src, as its caller follows it in
+// naming src, so a link of src spelt through it is made again, while one through another link
+// outside src to the same folder is refused, matching ErrOutside.
+//
+// What it costs when this fails: a tree whose root is named through a link, as below /var or /tmp
+// on macOS, is refused for every absolute link it holds, or a link outside src that is not on its
+// way picks where a link of the copy leads.
+func TestCopyTreeFollowsALinkOnTheWayToSrcButNoOtherOutside(t *testing.T) {
+	t.Parallel()
+	from := srcTree(t, "real/f.txt")
+	base := t.TempDir()
+	for _, name := range []string{"via", "other"} {
+		if err := confine.LinkFolder(rootOf(t, base), from, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := confine.LinkFolder(rootOf(t, from), filepath.Join(base, "via", "real"), "abs"); err != nil {
+		t.Fatal(err)
+	}
+	src := rootOf(t, filepath.Join(base, "via"))
+	to := t.TempDir()
+	if err := confine.CopyTree(rootOf(t, to), src); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.Readlink(filepath.Join(to, "abs"))
+	if err == nil && !filepath.IsAbs(got) {
+		got = filepath.Join(to, got)
+	}
+	if want := filepath.Join(to, "real"); err != nil || got != want {
+		t.Errorf("abs in the copy leads to %q, %v, and want %q", got, err, want)
+	}
+
+	if err := confine.LinkFolder(rootOf(t, from), filepath.Join(base, "other", "real"), "other"); err != nil {
+		t.Fatal(err)
+	}
+	again := t.TempDir()
+	copyRefused(t, confine.CopyTree(rootOf(t, again), src), confine.ErrOutside, "other")
 }
 
 // CopyTree refuses a name already in dst, a file at a file's name, a folder at a folder's and a
