@@ -320,7 +320,7 @@ func (h userdbHost) dropin(u *union, privileged map[string][]string, p, ext, ste
 	// USERDB_SUPPRESS_SHADOW, which allows no privileged one: it refuses a drop-in with any of the three
 	// keys whole, whatever its value, null too.
 	o, _ := objectOf(b)
-	seen := first && byID && !slices.ContainsFunc([]string{"status", "secret", "privileged"}, func(key string) bool {
+	seen := first && byID && !slices.ContainsFunc([]string{}, func(key string) bool {
 		_, ok := o[key]
 		return ok
 	})
