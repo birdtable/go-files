@@ -53,7 +53,7 @@ func (g gate) test(args []string) int {
 	if g.command([]string{"CGO_ENABLED=0"}, "go", "run", "./internal/cmd/testred", run).Run() != nil {
 		g.stderr.printf("test: internal/cmd/testred could not read %s\n", run)
 	}
-	out, err := os.ReadFile(run)
+	out, err := os.ReadFile(run) //nolint:gosec // G304: the run's own file, build/test-<pid>.json, that testFile names
 	if err != nil {
 		g.stderr.printf("test: %v\n", err)
 	}
@@ -93,7 +93,7 @@ func testFile() (string, error) {
 // toFile runs argv with cgo on and its stdout to the file at run, and is its exit code, or an
 // error where the file could not be made or closed.
 func (g gate) toFile(run string, argv []string) (int, error) {
-	f, err := os.Create(run)
+	f, err := os.Create(run) //nolint:gosec // G304: the run's own file, build/test-<pid>.json, that testFile names
 	if err != nil {
 		return 0, err
 	}
@@ -108,7 +108,7 @@ func (g gate) toFile(run string, argv []string) (int, error) {
 
 // show prints the file at path to the gate's stdout, saying on its stderr where it cannot.
 func (g gate) show(path string) {
-	b, err := os.ReadFile(path)
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the run's own file, build/test-<pid>.json, that testFile names
 	if err != nil {
 		g.stderr.printf("test: %v\n", err)
 		return

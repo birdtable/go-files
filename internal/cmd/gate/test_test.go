@@ -1,7 +1,7 @@
 package main
 
 import (
-	"runtime"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -10,25 +10,27 @@ import (
 // where hatch's arguments have -race it says nothing; where they have none, as go-task's RACE is
 // empty where go list -race says Go has no race detector for the system, it says the run is
 // without -race, for which system, and why. go env answers for the system, so the line names the
-// one go builds for, GOOS/GOARCH.
+// one go builds for, as GOOS/GOARCH: the test holds its shape, two words and a slash, since the
+// host layer alone may name the system the test runs on.
 //
 // What it costs when this fails: a run on windows-11-arm, with no race detector, passes saying
 // nothing of it, and a reader takes its green for a race run's; or a run with -race says it has
 // none.
 func TestTheTestStepSaysWhereItRunsWithoutRace(t *testing.T) {
 	t.Parallel()
+	said := regexp.MustCompile(`\Atest: without -race: Go has no race detector for [a-z0-9]+/[a-z0-9]+, as go list -race says\n\z`)
 	for _, c := range []struct {
 		argv []string
-		want string
+		says bool
 	}{
-		{[]string{"hatch", "tests", "-race", "./..."}, ""},
-		{[]string{"hatch", "tests", "./..."}, "test: without -race: Go has no race detector for " + runtime.GOOS + "/" + runtime.GOARCH + ", as go list -race says\n"},
+		{[]string{"hatch", "tests", "-race", "./..."}, false},
+		{[]string{"hatch", "tests", "./..."}, true},
 	} {
 		var stdout, stderr strings.Builder
 		g := gate{ctx: t.Context(), getenv: func(string) string { return "" }, stdout: &stream{w: &stdout}, stderr: &stream{w: &stderr}}
 		g.without("test", c.argv)
-		if stdout.String() != c.want || stderr.Len() != 0 {
-			t.Errorf("without(%q) said %q on stdout and %q on stderr, and want %q and nothing", c.argv, stdout.String(), stderr.String(), c.want)
+		if c.says && !said.MatchString(stdout.String()) || !c.says && stdout.Len() != 0 || stderr.Len() != 0 {
+			t.Errorf("without(%q) said %q on stdout and %q on stderr, and want %s on stdout and nothing on stderr", c.argv, stdout.String(), stderr.String(), map[bool]string{true: "the line " + said.String(), false: "nothing"}[c.says])
 		}
 	}
 }

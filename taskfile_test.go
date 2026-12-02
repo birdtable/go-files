@@ -178,10 +178,11 @@ func TestVetAndBuildFailWhereOneSystemFails(t *testing.T) {
 }
 
 // tidy tidies each tool's modfile over the tree but tools/hatch.mod, which names a module of its
-// own and is tidied alone, as the go.mod of an empty folder. task's shell joins a glob's matches
-// with the system's separator, so on Windows the loop sees tools\hatch.mod, and its skip must know
-// that spelling too. The planted hatch.mod requires a module, and no proxy is asked for it, so any
-// tidy of it fails: the loop passes it by, and the tidy alone is the one that fails, with its line.
+// own and is tidied alone, as the go.mod of an empty folder. The gate's tidy step globs the
+// modfiles with the system's separator, so on Windows its loop sees tools\hatch.mod, and its skip
+// must know that spelling too; the planted module holds a copy of the gate, which go run builds
+// there. The planted hatch.mod requires a module, and no proxy is asked for it, so any tidy of it
+// fails: the loop passes it by, and the tidy alone is the one that fails, with its line.
 //
 // What it costs when this fails: on Windows the loop tidies hatch.mod over the tree, which
 // resolves the tree's own packages from the published go-files, and the release tier is red there
@@ -205,6 +206,7 @@ func TestTidyLeavesHatchsModfileToItsTidyAloneOnEverySystem(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	copyGate(t, dir)
 	cmd := taskCmd(t, "tidy")
 	cmd.Dir = dir
 	isolate(cmd)

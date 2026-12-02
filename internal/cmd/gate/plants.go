@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"os/exec" //nolint:depguard // cli.process.1: the gate starts golangci-lint on its plants, as the task's shell did; the module has no runner
 	"path/filepath"
 	"strings"
@@ -125,9 +126,7 @@ func (g gate) plants(_ []string) (code int) {
 		{"pipe", "forbidigo", pipe, pipeMissed},
 	} {
 		files := map[string]string{"go.mod": string(tree[0]), "go.sum": string(tree[1]), ".golangci.yml": string(tree[2])}
-		for name, body := range run.files {
-			files[name] = body
-		}
+		maps.Copy(files, run.files)
 		report, err := g.plantRun(s, bin, run.work, run.linter, files)
 		if err != nil {
 			return g.code("lint", err)
@@ -174,7 +173,7 @@ func layerFiles(mod []byte) map[string]string {
 		files[stub+"/go.mod"] = fmt.Sprintf("module github.com/birdtable/%s\n\ngo 1.27.4\n", m)
 		files[stub+"/stub.go"] = "package stub\n"
 		files[stub+"/gitrun/stub.go"] = "package gitrun\n"
-		req.WriteString(fmt.Sprintf("\nrequire github.com/birdtable/%s v0.0.0\n\nreplace github.com/birdtable/%s => ./stub/%s\n", m, m, m))
+		fmt.Fprintf(&req, "\nrequire github.com/birdtable/%s v0.0.0\n\nreplace github.com/birdtable/%s => ./stub/%s\n", m, m, m)
 	}
 	files["go.mod"] = req.String()
 	for _, p := range layerPlants() {
