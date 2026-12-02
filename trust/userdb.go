@@ -314,7 +314,7 @@ func perMachine(o object, id string, apply func(e object) bool) bool {
 	if json.Unmarshal(o["perMachine"], &entries) != nil {
 		return false
 	}
-	judged := []string{"uid", "gid", "memberOf", "aliases", "realm", "members", "administrators"}
+	judged := []string{"uid", "gid", "memberOf", "aliases", "members", "administrators"}
 	for _, raw := range entries {
 		e, ok := objectOf(raw)
 		if !ok {
