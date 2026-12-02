@@ -1,0 +1,47 @@
+break 8404ecfe3420dbf82bab966404d7b91f46370811: its fix taken out, to see the row "an end done, then a changed file" of TestRollBackTakesTheJournalAsAFailedWriteLeftIt go red (never to land)
+Made on the one PR's tree at 38a6ffc: journal: RollBack says a run stands done where its roll back fails before it reopens it, its lines in journal/change.go reversed.
+
+diff --git a/journal/change.go b/journal/change.go
+index 0d07d41..e1ff646 100644
+--- a/journal/change.go
++++ b/journal/change.go
+@@ -215,9 +215,7 @@ func (c *Change) Done() error {
+ // off a line a failed write left short. A run whose end done reached the journal though Done
+ // failed is rolled back as Undo rolls one back, and a run the journal does not hold is ErrJournal.
+ // A roll back that fails leaves the run open: the next Begin refuses with ErrOpen until a Recover
+-// gets through. A run ended done whose roll back fails before it journals a put-back stands done
+-// instead, all-new as the journal says: the error matches ErrDone too, Begin goes on, Recover
+-// leaves the run, and Undo is the call that takes it back.
++// gets through.
+ func (c *Change) RollBack() error {
+ 	if c.l == nil {
+ 		return errEnded
+@@ -227,10 +225,6 @@ func (c *Change) RollBack() error {
+ 		switch r := b.find(c.id); {
+ 		case r == nil:
+ 			err = fmt.Errorf("%w: run %q is not in it", ErrJournal, c.id)
+-		case r.outcome == outcomeDone:
+-			if err = c.j.rollBack(r, c.root); err != nil && c.standsDone() {
+-				err = fmt.Errorf("journal: run %q: %w: %w", c.id, ErrDone, err)
+-			}
+ 		case r.outcome != outcomeRolledBack:
+ 			err = c.j.rollBack(r, c.root)
+ 		}
+@@ -241,17 +235,6 @@ func (c *Change) RollBack() error {
+ 	return c.ended(outcomeRolledBack)
+ }
+ 
+-// standsDone answers whether the journal, read again, holds the run ended done: a roll back that
+-// failed before its first put-back record was whole has not reopened it.
+-func (c *Change) standsDone() bool {
+-	b, err := read(c.j.dir)
+-	if err != nil {
+-		return false
+-	}
+-	r := b.find(c.id)
+-	return r != nil && r.outcome == outcomeDone
+-}
+-
+ var errEnded = errors.New("journal: the change is ended, and takes no more")
+ 
+ // ended lets the lock go once the run's end is in the journal, ended outcome: an error says so, so

@@ -36,7 +36,7 @@ old bytes, beneath `copies/<run>/`.
 | `c.Append(name, data)` | Adds `data` to the end of `name`, holding the file open from its read to its write. A name that was not there is made owner-only. |
 | `c.Remove(name)` | Removes `name` by `write.RemoveIn`, while it holds the digest kept. |
 | `c.Done()` | Ends the run done, which makes it all-new, and lets the lock go. |
-| `c.RollBack()` | Rolls the run back, ends it rolled back, and lets the lock go. It cuts off a line a failed write left short, and rolls back a run whose end done reached the journal though `Done` failed, as `Undo` does. |
+| `c.RollBack()` | Rolls the run back, ends it rolled back, and lets the lock go. It cuts off a line a failed write left short, and rolls back a run whose end done reached the journal though `Done` failed, as `Undo` does; where that roll back fails before it journals a put-back, the run stands done, and its error says so. |
 | `j.Recover(root)` | Rolls back the run left open in the journal, if there is one. The library starts no recovery of its own: a program calls `Recover` at its start, or when `Begin` answers `ErrOpen`. |
 | `j.Runs()` | Every run in the journal, newest first, as `Run{ID, Outcome, Began, Extra, Kept}`, each kept file as `Kept{Name, Copy, Existed, Before, After}`. It takes no lock. |
 | `j.Undo(id, root)` | Rolls back run `id`, ended done, as `RollBack` rolls back an open one. |
@@ -84,6 +84,7 @@ finishes an open one, and a `Recover` killed in turn is finished by the next.
 | Any operation, or `Done`, after a failed one | the first failure | the change failed: only `RollBack` goes on |
 | A roll back, `Recover` or `Undo` that finds a file holding what the run never wrote | `ErrChanged` | nothing touched, the run open |
 | A copy whose bytes differ from its kept record | `ErrJournal` | nothing more put back, the run open |
+| `RollBack` of a run whose end done reached the journal, that fails before it journals a put-back | `ErrDone`, and the failure | the run done, all-new as the journal says: `Begin` goes on, `Recover` leaves it, `Undo` takes it back |
 | A bad line in the journal, or a record that does not follow from the lines before | `ErrJournal` | nothing touched |
 | `RollBack` of a run the journal does not hold | `ErrJournal` | nothing touched, the lock let go |
 | A record of a newer format than this package reads | `ErrVersion` | nothing touched |

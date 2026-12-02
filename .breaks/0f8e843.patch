@@ -2,7 +2,7 @@ break 0f8e8436d3a715fca04b9916551f023f39515a0e: journal: red run 1 of 5, each gu
 Made on 1eb6c32, and here on the one PR's tree, its fixes whole.
 
 diff --git a/journal/change.go b/journal/change.go
-index 9294f36..74a7602 100644
+index 0d07d41..c57b08a 100644
 --- a/journal/change.go
 +++ b/journal/change.go
 @@ -91,7 +91,7 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
@@ -37,7 +37,7 @@ index 9294f36..74a7602 100644
  			}
  			return changed(write.FileIn(c.root, filepath.FromSlash(name), content, w...))
  		}})
-@@ -170,7 +170,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
+@@ -174,7 +174,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
  	}
  	return c.op(name, step{kind: opAppend, open: open, after: after, effect: func(sum) error {
  		if held == nil {
@@ -45,8 +45,8 @@ index 9294f36..74a7602 100644
 +			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace(), write.Mode(0o644)))
  		}
  		if _, err := held.Write(data); err != nil {
- 			return err
-@@ -319,7 +319,7 @@ func (c *Change) keep(name string, open func() (*os.File, error), check func(sum
+ 			return errors.Join(err, held.Truncate(size), held.Sync())
+@@ -353,7 +353,7 @@ func (c *Change) keep(name string, open func() (*os.File, error), check func(sum
  		return nil, nil, sum{}, err
  	}
  	if f := c.files[name]; f != nil {
@@ -77,10 +77,10 @@ index 20b1934..bcea932 100644
  		}
  		if err := b.add(r, n); err != nil {
 diff --git a/journal/journal.go b/journal/journal.go
-index fb05a56..a37e72f 100644
+index 13a2c98..4517a35 100644
 --- a/journal/journal.go
 +++ b/journal/journal.go
-@@ -85,7 +85,7 @@ func Open(dir *os.Root, who trust.Who) (*Journal, error) {
+@@ -89,7 +89,7 @@ func Open(dir *os.Root, who trust.Who) (*Journal, error) {
  	if err != nil {
  		return nil, err
  	}
@@ -89,7 +89,7 @@ index fb05a56..a37e72f 100644
  		return nil, err
  	}
  	return &Journal{dir: dir}, nil
-@@ -152,7 +152,7 @@ func (j *Journal) locked(fn func(*book) error) (err error) {
+@@ -156,7 +156,7 @@ func (j *Journal) locked(fn func(*book) error) (err error) {
  // take takes the journal's lock, not waiting, for run (named in its note), and reads the journal.
  // A holder's refusal is lock's, which names the holder by its note.
  func (j *Journal) take(run string) (*lock.Lock, *book, error) {

@@ -46,6 +46,10 @@ var (
 	// ErrVersion is the refusal of a journal that holds a record of a newer format than this
 	// package reads. Nothing was read past it, and nothing was touched.
 	ErrVersion = errors.New("the journal holds a record of a newer format than this package reads")
+	// ErrDone is RollBack's word that the run stands done in the journal: its end done was
+	// written though Done failed, and the roll back failed before it journalled a put-back. The
+	// journal holds the run done, so Begin goes on and Recover leaves it; Undo takes it back.
+	ErrDone = errors.New("the run stands done in the journal: Undo takes it back")
 )
 
 // A Journal is one journal folder, opened and judged. It holds no state of its own between calls:

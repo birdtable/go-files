@@ -145,9 +145,12 @@ func (c *Change) Replace(name string, content []byte, opts ...Option) error {
 // Append adds data to the end of name, beneath the root, as given, in one write flushed after,
 // once its old bytes are kept and the step journalled. The file is held open from its read to its
 // write, so the bytes kept are the bytes written after. A file that was not there is made
-// owner-only, as write.FileIn with write.NoReplace makes one.
+// owner-only, as write.FileIn with write.NoReplace makes one. A write that fails, part way or
+// whole, is cut back to the length read, through the file held, and flushed, so a roll back finds
+// the old bytes.
 func (c *Change) Append(name string, data []byte) (err error) {
 	var held *os.File
+	var size int64 // the length read, which a failed write is cut back to
 	defer func() {
 		if held != nil {
 			err = c.fail(errors.Join(err, held.Close()))
@@ -161,6 +164,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
 		return f, err
 	}
 	after := func(old []byte) sum {
+		size = int64(len(old))
 		h := sha256.New()
 		h.Write(old)
 		h.Write(data)
@@ -173,7 +177,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
 			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace()))
 		}
 		if _, err := held.Write(data); err != nil {
-			return err
+			return errors.Join(err, held.Truncate(size), held.Sync())
 		}
 		return held.Sync()
 	}})
@@ -194,7 +198,8 @@ func (c *Change) Remove(name string) error {
 }
 
 // Done ends the run done, which makes it all-new, and lets the lock go. A failed change refuses,
-// and one whose end could not be written stays failed and holds the lock, for RollBack.
+// and one whose end could not be written stays failed and holds the lock, for RollBack. Once an
+// end is in the journal, Done's error and RollBack's say the run is ended, and whole.
 func (c *Change) Done() error {
 	if err := c.usable(); err != nil {
 		return err
@@ -202,7 +207,7 @@ func (c *Change) Done() error {
 	if err := c.j.add(record{Kind: kindEnd, Run: c.id, Outcome: outcomeDone}); err != nil {
 		return c.fail(err)
 	}
-	return c.release()
+	return c.ended(outcomeDone)
 }
 
 // RollBack rolls the run back, as Recover rolls back an open run, from the journal and never from
@@ -210,7 +215,9 @@ func (c *Change) Done() error {
 // off a line a failed write left short. A run whose end done reached the journal though Done
 // failed is rolled back as Undo rolls one back, and a run the journal does not hold is ErrJournal.
 // A roll back that fails leaves the run open: the next Begin refuses with ErrOpen until a Recover
-// gets through.
+// gets through. A run ended done whose roll back fails before it journals a put-back stands done
+// instead, all-new as the journal says: the error matches ErrDone too, Begin goes on, Recover
+// leaves the run, and Undo is the call that takes it back.
 func (c *Change) RollBack() error {
 	if c.l == nil {
 		return errEnded
@@ -220,14 +227,41 @@ func (c *Change) RollBack() error {
 		switch r := b.find(c.id); {
 		case r == nil:
 			err = fmt.Errorf("%w: run %q is not in it", ErrJournal, c.id)
+		case r.outcome == outcomeDone:
+			if err = c.j.rollBack(r, c.root); err != nil && c.standsDone() {
+				err = fmt.Errorf("journal: run %q: %w: %w", c.id, ErrDone, err)
+			}
 		case r.outcome != outcomeRolledBack:
 			err = c.j.rollBack(r, c.root)
 		}
 	}
-	return errors.Join(err, c.release())
+	if err != nil {
+		return errors.Join(err, c.release())
+	}
+	return c.ended(outcomeRolledBack)
+}
+
+// standsDone answers whether the journal, read again, holds the run ended done: a roll back that
+// failed before its first put-back record was whole has not reopened it.
+func (c *Change) standsDone() bool {
+	b, err := read(c.j.dir)
+	if err != nil {
+		return false
+	}
+	r := b.find(c.id)
+	return r != nil && r.outcome == outcomeDone
 }
 
 var errEnded = errors.New("journal: the change is ended, and takes no more")
+
+// ended lets the lock go once the run's end is in the journal, ended outcome: an error says so, so
+// a caller can tell it from one before the end.
+func (c *Change) ended(outcome string) error {
+	if err := c.release(); err != nil {
+		return fmt.Errorf("journal: run %q is ended %s, and whole; only letting the lock go failed: %w", c.id, outcome, err)
+	}
+	return nil
+}
 
 func (c *Change) release() error {
 	l := c.l
