@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the gate starts the programs each task's line hands it, as the task's shell did; the module has no runner
 	"path/filepath"
 	"strings"
@@ -96,24 +97,39 @@ func (g gate) measure(_ []string) int {
 // golangciLint is the package golangci-lint is built from, by tools/golangci-lint.mod.
 const golangciLint = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
 
-// buildLinter builds golangci-lint for this system into the folder dir by go build -o, and is its
-// path. go tool, with -n or without, names the program it keeps in the build cache, in a folder of
-// its own that holds the one file. Two go commands that link it at once on a cold cache both make
-// that folder, and the one whose make fails goes on and names the folder before the other has
-// written the file in it: "DO NOT USE - invalid binary cache entry". Two clones' lint, or lint and
-// lint-here, share that cache. go build -o keeps no program in the cache, only packages, whose
-// writes at once are safe. GOOS and GOARCH are left out of the build, so a run for another system
-// still starts here.
+// buildLinter is the path of golangci-lint for this system, built into the folder dir by go
+// build -o, or taken from the folder GO_FILES_TOOLS names where that holds one (with GOEXE), and
+// then built by nobody here. go tool, with -n or without, names the program it keeps in the build
+// cache, in a folder of its own that holds the one file. Two go commands that link it at once on a
+// cold cache both make that folder, and the one whose make fails goes on and names the folder
+// before the other has written the file in it: "DO NOT USE - invalid binary cache entry". Two
+// clones' lint, or lint and lint-here, share that cache. go build -o keeps no program in the
+// cache, only packages, whose writes at once are safe. GOOS and GOARCH are left out of the build,
+// so a run for another system still starts here.
+//
+// CI's workflows build golangci-lint into GO_FILES_TOOLS once, from tools/golangci-lint.mod, in a
+// step before the tier or the lint step, so a cold build of the linter, which on a three-core
+// macOS runner under the release tier's other members took lint past its 10 m timeout, is not
+// timed as lint (go-files' run 46765442913). With GO_FILES_TOOLS unset, as on a contributor's
+// machine, or naming no linter, the step builds its own. Whoever sets GO_FILES_TOOLS vouches that
+// what it holds was built from this tree's tools/*.mod.
 func (g gate) buildLinter(step, dir string) (string, bool) {
-	host, err := g.output("go", "env", "GOHOSTOS")
+	exe, err := g.output("go", "env", "GOEXE")
 	if err != nil {
 		g.code(step, err)
 		return "", false
 	}
-	bin := filepath.Join(dir, "golangci-lint")
-	if strings.TrimSpace(host) == "windows" {
-		bin += ".exe"
+	name := "golangci-lint" + strings.TrimSpace(exe)
+	if tools := g.getenv("GO_FILES_TOOLS"); tools != "" {
+		// The path is GO_FILES_TOOLS as given, then /, then the name, as gate/api.sh writes its
+		// own, and not cleaned by filepath.Join: the line says the very path CI set.
+		bin := tools + "/" + name
+		if info, err := os.Stat(bin); err == nil && info.Mode().IsRegular() {
+			g.stdout.printf("%s: golangci-lint is %s, built before the tier\n", step, bin)
+			return bin, true
+		}
 	}
+	bin := filepath.Join(dir, name)
 	cmd := g.command([]string{"GOOS=", "GOARCH="}, "go", "build", "-modfile=tools/golangci-lint.mod", "-o", bin, golangciLint)
 	if err := cmd.Run(); err != nil {
 		g.code(step, err)

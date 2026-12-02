@@ -602,16 +602,10 @@ func swapped(tmp string) error {
 // told refuses when the file f is a handle to has no file index os.SameFile can tell it apart by: a
 // zero index, which a volume with no file IDs gives every file, or an all-ones one, which ReFS gives
 // some files. Without one a compare passes any two files, so the write would not see one put in its
-// place (ErrNoFileIndex). On Unix every file has an inode os.SameFile can trust, so
-// indexed never refuses there.
+// place (ErrNoFileIndex). It is fileid.Check with o's test seam. On Unix every file has an inode
+// os.SameFile can trust, so it never refuses there.
 func told(name string, f *os.File, o options) error {
-	switch ok, err := indexed(f, o); {
-	case err != nil:
-		return err
-	case !ok:
-		return fmt.Errorf("%s: %w", name, ErrNoFileIndex)
-	}
-	return nil
+	return fileid.Check(f, name, o.forceNoIndex())
 }
 
 // bothTold refuses a no-index file for both names a Swap moves, before it moves either, each

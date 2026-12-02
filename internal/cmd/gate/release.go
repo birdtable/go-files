@@ -5,6 +5,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -153,13 +154,19 @@ func isVersion(v string) bool {
 }
 
 // firstDifference says where want, what changie merge writes, and have, CHANGELOG.md, first
-// differ: the line's number and each side's line, or that one side ends first.
+// differ: the line's number and each side's line, or that one side ends first. A line is counted
+// as strings.Lines counts it, so text that ends in a newline has no empty line after it.
 func firstDifference(want, have string) string {
-	w, h := strings.Split(want, "\n"), strings.Split(have, "\n")
+	w, h := slices.Collect(strings.Lines(want)), slices.Collect(strings.Lines(have))
 	for i := range min(len(w), len(h)) {
-		if w[i] != h[i] {
-			return "line " + strconv.Itoa(i+1) + ":\n- changie merge: " + w[i] + "\n+ CHANGELOG.md:  " + h[i] + "\n"
+		if w[i] == h[i] {
+			continue
 		}
+		wl, hl := strings.TrimSuffix(w[i], "\n"), strings.TrimSuffix(h[i], "\n")
+		if wl == hl {
+			return "line " + strconv.Itoa(i+1) + ": the two differ by its newline at the end of the text\n"
+		}
+		return "line " + strconv.Itoa(i+1) + ":\n- changie merge: " + wl + "\n+ CHANGELOG.md:  " + hl + "\n"
 	}
 	return "changie merge writes " + strconv.Itoa(len(w)) + " lines, and CHANGELOG.md holds " + strconv.Itoa(len(h)) + "\n"
 }

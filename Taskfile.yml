@@ -136,8 +136,9 @@ tasks:
     generates: [".task/pass/fmt-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/fmt-{{.GOVERSION}}
+      # go run builds the gate, so the timeout guards a hang on a cold runner, as a build's does.
       - cmd: go run ./internal/cmd/gate fmt
-        timeout: 1m
+        timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/fmt-{{.GOVERSION}}
 
   vet:
@@ -186,7 +187,8 @@ tasks:
     desc: golangci-lint with .golangci.yml, for this system. It joins no tier.
     cmds:
       # The gate's lint step, given no system, builds golangci-lint into the run's own folder by
-      # go build -o, as lint builds it, which says why, and runs it once for this system.
+      # go build -o, as lint builds it, which says why, or takes it from GO_FILES_TOOLS where that
+      # holds one, as lint takes it, and runs it once for this system.
       - cmd: go run ./internal/cmd/gate lint
         timeout: 10m
 
@@ -205,6 +207,14 @@ tasks:
       # lint and lint-here, share that cache. go build -o keeps no program in the cache, only
       # packages, whose writes at once are safe. The folder is os.MkdirTemp's, in the account's
       # temporary folder on every system.
+      #
+      # Where GO_FILES_TOOLS names a folder that holds golangci-lint (with GOEXE), the step takes
+      # that one and builds none. CI's workflows build it there once, from tools/golangci-lint.mod,
+      # in a step before the tier or the lint step, so a cold build of the linter, which on a
+      # three-core macOS runner under the release tier's other members took lint past its 10 m
+      # timeout, is not timed as lint (go-files' run 46765442913). With GO_FILES_TOOLS unset, as on a
+      # contributor's machine, or naming no linter, the step builds its own as above. Whoever sets
+      # GO_FILES_TOOLS vouches that what it holds was built from this tree's tools/*.mod.
       #
       # --allow-parallel-runners lets the five, and another
       # clone's, share the linter's cache instead of refusing. freebsd is linted because the module
@@ -288,10 +298,10 @@ tasks:
         timeout: 20m
 
   unread:
-    desc: "no file anywhere in the tree, testdata included, that the go command builds and lint does not read: assembly, C, C++, Objective-C, Fortran and SWIG, .syso, a Go file importing C, a Go file that by its name and build constraint no lint run reads on amd64 or on arm64 (for no system of lint's loop, or only with race or cgo), and any link; one passes every row of the register unread"
+    desc: "no file anywhere in the tree, testdata included, that the go command builds and lint does not read: assembly, C, C++, Objective-C, Fortran and SWIG, .syso, a Go file importing C, a Go file that by its name and build constraint no lint run reads on amd64 or on arm64 (for no system lint names, or only with race or cgo), and any link; one passes every row of the register unread"
     cmds:
       # It never skips: a planted file is no input a sources: list of Go files would see. It reads
-      # the systems from lint's own loop below, the one line of its form in this file.
+      # the systems from lint's gate lint line, the one line of its form in this file.
       - cmd: go run ./internal/cmd/measure unread
         timeout: 10m
 
@@ -307,7 +317,7 @@ tasks:
         timeout: 10m
 
   size:
-    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 17,109, or treesum's of 548
+    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 17,445, or treesum's of 548
     sources: ["**/*.go", Taskfile.yml]
     generates: [".task/pass/size-{{.GOVERSION}}"]
     cmds:
@@ -353,8 +363,9 @@ tasks:
     desc: gitleaks over the history. Fails where this tree has no history of its own to scan; secrets-tree scans the tree alone.
     cmds:
       # The gate's history step asks git, by git's own exit, and fails with a line that says why.
+      # go run builds the gate, so its timeout guards a hang on a cold runner, as a build's does.
       - cmd: go run ./internal/cmd/gate history
-        timeout: 1m
+        timeout: 10m
       - cmd: go tool -modfile=tools/gitleaks.mod gitleaks git . --config .gitleaks.toml --no-banner --redact
         timeout: 10m
 

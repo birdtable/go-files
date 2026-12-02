@@ -100,7 +100,10 @@ func TestFirstDifferenceSaysTheLine(t *testing.T) {
 	if got, want := firstDifference("a\nb\n", "a\nc\n"), "line 2:\n- changie merge: b\n+ CHANGELOG.md:  c\n"; got != want {
 		t.Errorf("firstDifference = %q, want %q", got, want)
 	}
-	if got, want := firstDifference("a\nb\n", "a\nb\nc\n"), "changie merge writes 3 lines, and CHANGELOG.md holds 4\n"; got != want {
+	if got, want := firstDifference("a\nb\n", "a\nb\nc\n"), "changie merge writes 2 lines, and CHANGELOG.md holds 3\n"; got != want {
+		t.Errorf("firstDifference = %q, want %q", got, want)
+	}
+	if got, want := firstDifference("a\nb\n", "a\nb"), "line 2: the two differ by its newline at the end of the text\n"; got != want {
 		t.Errorf("firstDifference = %q, want %q", got, want)
 	}
 }
