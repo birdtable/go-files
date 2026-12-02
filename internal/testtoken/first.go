@@ -17,15 +17,16 @@ var made atomic.Bool //nolint:gochecknoglobals // First writes it once, before t
 // privilege enabled may pass a refusal that holds for every program; nothing is
 // skipped. It reads nothing of the environment the process started in.
 func First(_ []string) (code int, done bool, err error) {
-	return first(Plain)
+	return first(Plain, &made)
 }
 
-// first is First with drop in place of Plain.
-func first(drop func() error) (code int, done bool, err error) {
+// first is First with drop in place of Plain, and done in place of made, so a test of it writes
+// a flag of its own and runs again as often as -count says.
+func first(drop func() error, done *atomic.Bool) (code int, ended bool, err error) {
 	if err := drop(); err != nil {
 		return 1, true, fmt.Errorf("the tests could not disable the backup and restore privileges in their token, so none ran: %w", err)
 	}
-	made.Store(true)
+	done.Store(true)
 	return 0, false, nil
 }
 

@@ -169,16 +169,18 @@ linters:
         # each package's doc comment says what it is for and what it imports. A package's tests may
         # also import the package, internal/testtoken and github.com/birdtable/go-testkit, which no
         # package's code imports. internal/winapi builds for Windows alone, so only a
-        # _windows.go file of write, confine, lock or appdirs may import it; internal/fileid is the one file-index test of the six packages that compare
+        # _windows.go file of write, confine, lock or appdirs, or of trust or trusttest, may import it; internal/fileid is the one file-index test of the six packages that compare
         # by file ID. The last row is for a package no row names, a folder below one of
         # these among them: it may import the standard library alone. `task lint` plants a forbidden
         # import for each row in a scratch module, and is red when the row does not refuse it.
         # trust takes confine, whose MkdirPrivate makes the folders trust.MkdirPrivate judges;
         # confine takes no trust, so the two make no cycle.
+        # trust and trusttest take internal/winapi for its descriptor reads alone, which read a
+        # descriptor at its own length, until go.mod pins an x/sys whose copy does.
         layer-trust:
           files: ["**/trust/*.go", "!$test"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/procfs$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/procfs$, github.com/birdtable/go-files/internal/winapi$]
         layer-confine:
           files: ["**/confine/*.go", "!$test", "!**/confine/*_windows.go"]
           list-mode: strict
@@ -275,7 +277,7 @@ linters:
         layer-trusttest:
           files: ["**/trust/trusttest/*.go", "!$test"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/trust$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/internal/winapi$]
         layer-trusttest-tests:
           files: ["**/trust/trusttest/*_test.go"]
           list-mode: strict
@@ -486,7 +488,10 @@ linters:
         # as NewLazySystemDLL("kernel32.dll").NewProc("LockFileEx").Call(...),
         # would get past the path-lock row, which names x/sys's wrapper. go-files
         # excepts one proc, on one line of one test, by the exclusion of the
-        # level tests' line in the overrides below. An address alone has no
+        # level tests' line in the overrides below, and advapi32's three
+        # descriptor reads, on their own lines of internal/winapi's
+        # secinfo_windows.go, until x/sys copies a descriptor at its own
+        # length. An address alone has no
         # caller while the raw-call row above holds; it is refused as well, so
         # these rows read as go-socket's.
         - pattern: ^(syscall|windows)\.(NewLazyDLL|NewLazySystemDLL|LoadDLL|MustLoadDLL|LoadLibrary|LoadLibraryEx|GetProcAddress|GetProcAddressByOrdinal)$
@@ -782,6 +787,20 @@ linters:
         linters: [forbidigo]
         text: "register: no DLL's proc is acquired"
         source: '^\timpersonate := windows\.NewLazySystemDLL\("advapi32\.dll"\)\.NewProc\("ImpersonateNamedPipeClient"\)$'
+      # The DLL-proc row holds outside four lines of internal/winapi's
+      # secinfo_windows.go: x/sys v0.50.0's GetSecurityInfo, GetNamedSecurityInfo,
+      # SecurityDescriptorFromString and BuildSecurityDescriptor, the four callers
+      # of its copySelfRelativeSecurityDescriptor, copy a descriptor at no fewer
+      # than 40 bytes, past the end of a shorter one, so go-files reads it by advapi32's
+      # own procs and copies it at its own length. By file and by each line that
+      # loads advapi32 or acquires one of its three procs: a fourth proc, or one
+      # of these lines in another file, is red. Once go.mod pins an x/sys that
+      # copies no more than Length() bytes, the lines, the file and this
+      # exclusion go.
+      - path: ^internal/winapi/secinfo_windows\.go$
+        linters: [forbidigo]
+        text: "register: no DLL's proc is acquired"
+        source: '^\t(advapi32 += windows\.NewLazySystemDLL\("advapi32\.dll"\)|procGetSecurityInfo += advapi32\.NewProc\("GetSecurityInfo"\)|procGetNamedSecurityInfo += advapi32\.NewProc\("GetNamedSecurityInfoW"\)|procSecurityFromString += advapi32\.NewProc\("ConvertStringSecurityDescriptorToSecurityDescriptorW"\))$'
       # Here reads the environment
       # of the account that runs it, which For takes as an argument, so a
       # program needs no OS knowledge to find its folders. By file, at the

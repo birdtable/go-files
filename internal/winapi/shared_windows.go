@@ -117,7 +117,7 @@ func keepsLists(d *os.File, path string, refuse Listless) error {
 // testing.Testing(), takes this account as elsewhere and the token as not elevated, so a test
 // reaches the answer for a folder another account owns, which a plain token cannot make.
 func Inherited(h windows.Handle, elsewhereTest bool) (bool, error) {
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := securityInfo(h, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false, err
 	}
