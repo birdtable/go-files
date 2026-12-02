@@ -15,10 +15,12 @@
 # one runner can be run again and again on every runner. Each input reaches a step as an environment
 # variable alone: never spliced into a script, and never written to GITHUB_ENV, where a newline in it
 # would set another variable. go test's -timeout is its 10 minutes for each run of a package's tests,
-# so a count does not end a package early, up to 25 minutes, under the job's 30: a run that would
-# outlast the job ends at go test's own timeout, which names the test still running, and the counts
-# step still runs. The job's 30 minutes bound the whole run, so a count that cannot finish in them
-# ends red at 25.
+# so a count does not end a package early, up to 25 minutes, under the job's 30. The -timeout bounds
+# each package's test binary, not the whole go test: a package that hangs from the job's start ends
+# at go test's own timeout, which names the test still running, and the counts step still runs, but
+# packages run a few at once, so one that starts late can still be cut by the job's 30 minutes, and
+# a long count with no -run can reach them before any -timeout fires. The job's 30 minutes bound
+# the whole run.
 name: test
 
 on:
