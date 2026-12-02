@@ -1,0 +1,3 @@
+kind: Added
+body: 'New package `fileid`: `fileid.Of` gives an open file''s identity, the device and inode on Unix and the volume serial number and 64-bit file index on Windows, as an `ID` a program can keep and compare. A Windows file whose index is zero or all-ones, as on a WebDAV drive, is refused with `fileid.ErrNoFileIndex`, the same value as `write.ErrNoFileIndex`.'
+time: 2026-12-01T19:00:00.000000+00:00

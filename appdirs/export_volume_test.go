@@ -19,8 +19,8 @@ func DarwinVolume(typ string, local bool, sync SyncAnswer) VolumeInfo {
 }
 
 // DarwinSync is darwinSync, what the File Provider's marks say of a path on macOS.
-func DarwinSync(resolved string, dataless bool, names func(string) ([]string, error)) SyncAnswer {
-	return darwinSync(resolved, dataless, names)
+func DarwinSync(resolved string, dataless bool, names func(string) ([]string, error), same func(p, name string) (bool, error)) SyncAnswer {
+	return darwinSync(resolved, dataless, names, same)
 }
 
 // LinuxVolume is linuxVolume, Volume's rule on Linux.

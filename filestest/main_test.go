@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/birdtable/go-files/filestest"
+	"github.com/birdtable/go-files/internal/childtest"
 	"github.com/birdtable/go-files/internal/testtoken"
 	"github.com/birdtable/go-testkit"
 )
@@ -21,7 +22,7 @@ const (
 // tests on a plain token (testtoken.First) from the environment testkit.Main makes: no variable of
 // the person's or an agent's, and the home, temp and XDG_ folders beneath one removed after the
 // run. An environment it cannot make, a token it cannot make plain, or one it cannot put back ends
-// the run red.
+// the run red, and so does a process the tests started that outlives them (childtest.Main).
 func TestMain(m *testing.M) {
 	switch {
 	case len(os.Args) > 1 && os.Args[1] == exitArg:
@@ -29,7 +30,7 @@ func TestMain(m *testing.M) {
 	case len(os.Args) > 2 && os.Args[1] == privateArg:
 		os.Exit(privateHelper(os.Args[2]))
 	}
-	code, err := testkit.Main(m, testkit.Before(testtoken.First))
+	code, err := childtest.Main(m, testkit.Before(testtoken.First))
 	if err != nil {
 		panic(err)
 	}

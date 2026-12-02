@@ -53,7 +53,7 @@ func TestAccountHomeIsTheAccountsWhateverTheEnvironmentSays(t *testing.T) {
 // back to HOME where /etc/passwd does not hold the account, and LookupId asks Current first, run
 // with HOME, USERPROFILE, HOMEDRIVE, HOMEPATH set to a folder of the test's and USER set, never
 // answers that folder. Its answer is what accountWithoutCgo says, which is not read from os/user:
-// ErrNoAccountHome on macOS, whose accounts are not in /etc/passwd, /etc/passwd's home for the uid,
+// ErrNoAccountHome on darwin and ios, whose accounts are not in /etc/passwd, /etc/passwd's home for the uid,
 // as the test reads it, on the other Unix systems, and the token's profile folder on Windows.
 //
 // What it costs when this fails: a program built without cgo, the default of a cross build and of
