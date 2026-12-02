@@ -266,7 +266,7 @@ func list(refuse Listless, folder bool) (*windows.SECURITY_DESCRIPTOR, error) {
 	if folder {
 		inherit = "OICI"
 	}
-	return windows.SecurityDescriptorFromString("O:" + owner + "D:P(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";" + rights + ";;;" + me + ")")
+	return securityFromString("O:" + owner + "D:P(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";" + rights + ";;;" + me + ")")
 }
 
 // self is the account the calling thread acts as: the owner list gives what is made, and the one
@@ -310,7 +310,7 @@ func Security(h windows.Handle, owner, list bool) (*windows.SECURITY_DESCRIPTOR,
 	if list {
 		info |= windows.DACL_SECURITY_INFORMATION
 	}
-	return windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, info)
+	return securityInfo(h, info)
 }
 
 // Descriptor is sd, with its owner or its access list or both, as SDDL: two reads of one file give
@@ -372,7 +372,7 @@ func Narrow(sd *windows.SECURITY_DESCRIPTOR) (bool, error) {
 //
 //nolint:gosec // G103: an entry's SID starts at SidStart, as the system lays it out
 func Private(h windows.Handle) (bool, error) {
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := securityInfo(h, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false, err
 	}

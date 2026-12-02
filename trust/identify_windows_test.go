@@ -8,10 +8,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// trust may not import internal/winapi, so its one CreateFile passes identify, its own copy of
-// winapi.Identify, the pair whose level internal/winapi's tests read natively: a pipe's server
-// opened by it takes on the caller's token at SecurityIdentification alone. The lint pins the call
-// to pass identify; this pins identify to that pair.
+// trust takes internal/winapi for its descriptor reads alone, so its one CreateFile passes
+// identify, its own copy of winapi.Identify, the pair whose level internal/winapi's tests read
+// natively: a pipe's server opened by it takes on the caller's token at SecurityIdentification
+// alone. The lint pins the call to pass identify; this pins identify to that pair.
 //
 // What it costs when this fails: an open trust makes of a name before it has judged the folders on
 // the way lets a pipe a junction leads to act as the program, where the hardening says its server

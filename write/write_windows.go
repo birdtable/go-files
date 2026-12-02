@@ -218,7 +218,7 @@ func heldBy(root *os.Root, name string, fi fs.FileInfo, o options, first *firstL
 // judged is the descriptor heldBy judges: first's under IfHolds, or else a read through h.
 func judged(h windows.Handle, o options, first *firstLook) (*windows.SECURITY_DESCRIPTOR, error) {
 	if first != nil {
-		return windows.SecurityDescriptorFromString(first.sd)
+		return winapi.SecurityFromString(first.sd)
 	}
 	return winapi.Security(h, o.keepOwner, o.keepMode)
 }
