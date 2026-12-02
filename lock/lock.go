@@ -22,6 +22,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"github.com/birdtable/go-files/internal/fileid"
 )
 
 // Held is what a caller gets when somebody else has the lock. Not an error
@@ -256,7 +258,7 @@ func notLock(at in, note string, f *os.File) error {
 	if err != nil {
 		return err
 	}
-	if err := indexAt(f, note); err != nil {
+	if err := fileid.Check(f, note, false); err != nil { // the note sits in the lock file's own folder, so f's index covers the compare
 		return err
 	}
 	if os.SameFile(fi, li) {
@@ -464,7 +466,7 @@ func atName(at in, path string, f *os.File) error {
 	if err != nil {
 		return err
 	}
-	if err := indexAt(f, path); err != nil {
+	if err := fileid.Check(f, path, false); err != nil {
 		return err
 	}
 	if !os.SameFile(fi, li) {
