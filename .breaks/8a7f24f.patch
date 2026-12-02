@@ -1,0 +1,33 @@
+break 8a7f24fd8d11f3fb68713ead665c2e0240a3e85b: break: the held walk cuts the matching folder's name from p by length alone (never to land)
+With the break before it on its branch, b81b87a: break: ResolveVia's walk leaves its handed-out folders' handles open (never to land).
+Made on b974429, whose confine/resolve_held.go the one PR's tree holds unchanged.
+
+diff --git a/confine/resolve_held.go b/confine/resolve_held.go
+index 646d14d..e7c6750 100644
+--- a/confine/resolve_held.go
++++ b/confine/resolve_held.go
+@@ -144,11 +144,7 @@ func (w *heldWalk) inHeld(want fs.FileInfo, p string) (string, bool, error) {
+ 			return "", false, err
+ 		}
+ 		if os.SameFile(want, got) {
+-			rest, ok := strings.CutPrefix(p, d.name)
+-			if !ok || rest != "" && !strings.HasPrefix(rest, sep) && !strings.HasSuffix(d.name, sep) {
+-				return "", false, &fs.PathError{Op: opResolve, Path: p, Err: fmt.Errorf("it is not %s, the held folder that matched, nor below it: %w", d.name, ErrChanged)}
+-			}
+-			return strings.TrimLeft(rest, sep), true, nil
++			return strings.TrimLeft(p[len(d.name):], sep), true, nil // break: the folder's name is cut from p by length alone
+ 		}
+ 	}
+ 	return "", false, nil
+@@ -213,10 +209,7 @@ func (w *heldWalk) forget() {
+ // close lets go of every handle the walk holds, each handed-out folder's among them.
+ func (w *heldWalk) close() {
+ 	w.forget()
+-	w.moved("")
+-	for _, h := range w.handed {
+-		closeHeld(h.f)
+-	}
++	w.moved("") // break: the handed-out folders' handles are left open
+ }
+ 
+ // closeHeld closes f, a handle held to look and read through, where there is one.

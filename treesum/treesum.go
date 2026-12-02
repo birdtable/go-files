@@ -5,12 +5,13 @@
 // text of its target, never as what it points at. It refuses a link that leads out of the tree,
 // a loop of links, a device, a FIFO, a socket, a reparse point that is not a link and a file
 // with a second name. Check is a look before a use: a caller that must hold the tree between the
-// two opens through confine after it. The README holds the listing's format byte for byte.
+// two opens through confine after it. The README holds the listing's format byte for byte. TreeSize
+// answers by the same walk what a tree holds on the disk, a file with several names counted once.
 //
 // Built on SHA-256, a listing in the manner of golang.org/x/mod/sumdb/dirhash, and confine's open,
 // which follows no link. It adds a link taken as its target's text, never followed, and the refusal
 // of what a pinned tree should not hold. The program configures the root, the name and the Caps.
-// It imports the standard library, confine and internal/fileid.
+// It imports the standard library, confine and internal/fileid, and golang.org/x/sys on Windows.
 package treesum
 
 import (
@@ -164,15 +165,7 @@ func sum(root *os.Root, name string, caps Caps, reached func(step, at string)) (
 	if caps.Entries < 0 || caps.Bytes < 0 {
 		return "", nil, fmt.Errorf("caps of %d entries and %d bytes: %w", caps.Entries, caps.Bytes, ErrCap)
 	}
-	top, err := confine.Open(root, name, os.O_RDONLY|nonblock, 0)
-	if err != nil {
-		return "", nil, err
-	}
-	look, err := top.Stat()
-	if err = errors.Join(err, top.Close()); err != nil {
-		return "", nil, err
-	}
-	dir, err := enter(root, name, ".", look) // and a file is no root
+	dir, _, err := openTop(root, name)
 	if err != nil {
 		return "", nil, err
 	}
@@ -189,6 +182,21 @@ func sum(root *os.Root, name string, caps Caps, reached func(step, at string)) (
 		b.WriteByte('\n')
 	}
 	return hashOf(b.Bytes()), b.Bytes(), nil
+}
+
+// openTop opens the folder at name in root, the top of a walk, and answers its look: a FIFO there is
+// opened with no wait, and a file is no root.
+func openTop(root *os.Root, name string) (*os.Root, fs.FileInfo, error) {
+	top, err := confine.Open(root, name, os.O_RDONLY|nonblock, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	look, err := top.Stat()
+	if err = errors.Join(err, top.Close()); err != nil {
+		return nil, nil, err
+	}
+	dir, err := enter(root, name, ".", look)
+	return dir, look, err
 }
 
 // enter opens the folder name in dir and refuses it unless it is look: os.Root follows a relative
