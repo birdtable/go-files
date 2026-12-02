@@ -289,7 +289,7 @@ and its sockets' owner and peer must be the test's own uid; a program walks `/` 
   deadline, an unknown service, a file that is not a socket, and a socket not root's.
 - `TestOwnGroupContextOnThisMachineIsTheEffectiveGroupOrNoneByItsDeadline`, on Linux: the runner's own
   records, answered by the deadline with no error.
-- `TestOwnGroupIsNoneOffLinux`: `OwnGroupContext` answers 0, false, nil off Linux.
+- `TestOwnGroupContextIsNoneOffLinux`: `OwnGroupContext` answers 0, false, nil off Linux.
 
 ## What OwnGroupContext still does not see
 

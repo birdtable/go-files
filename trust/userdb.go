@@ -117,7 +117,10 @@ func judgeUnion(uid uint32, u union) (uint32, bool) {
 			return 0, false
 		}
 	}
-	return gid, seen
+	if !seen {
+		return 0, false
+	}
+	return gid, true
 }
 
 // synthesized says nss-systemd or its client makes a record for id with no file and no service: root,
