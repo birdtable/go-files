@@ -144,11 +144,7 @@ func (w *heldWalk) inHeld(want fs.FileInfo, p string) (string, bool, error) {
 			return "", false, err
 		}
 		if os.SameFile(want, got) {
-			rest, ok := strings.CutPrefix(p, d.name)
-			if !ok || rest != "" && !strings.HasPrefix(rest, sep) && !strings.HasSuffix(d.name, sep) {
-				return "", false, &fs.PathError{Op: opResolve, Path: p, Err: fmt.Errorf("it is not %s, the held folder that matched, nor below it: %w", d.name, ErrChanged)}
-			}
-			return strings.TrimLeft(rest, sep), true, nil
+			return strings.TrimLeft(p[len(d.name):], sep), true, nil // break: the folder's name is cut from p by length alone
 		}
 	}
 	return "", false, nil
