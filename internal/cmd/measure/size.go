@@ -12,11 +12,11 @@ import (
 // which says what the lines are.
 const Ceiling = 18294
 
-// Apart is each package counted on its own, under a ceiling of its own, and left out of Ceiling's
-// count. treesum's is the count at v0.2.0, 462, moved as Ceiling is: by the measured lines of each
+// Apart answers each package counted on its own, under a ceiling of its own, and left out of
+// Ceiling's count. treesum's is the count at v0.2.0, 462, moved as Ceiling is: by the measured lines of each
 // change, and nothing else. journal's is a cap set when it was added, 1,200, and not a count: a
 // change that would take it past is asked of the maintainers before it is built.
-var Apart = []Package{{"treesum", 541}, {"journal", 1200}}
+func Apart() []Package { return []Package{{"treesum", 541}, {"journal", 1200}} }
 
 // Package is one package of Apart: its folder and its ceiling.
 type Package struct {
@@ -33,7 +33,7 @@ const Counted = "internal/winapi"
 // testdata and any folder whose name starts with a dot. It gives the count of each of Apart's
 // folders, in Apart's order, apart from the rest's.
 func Size(fsys fs.FS) (rest int, apart []int, err error) {
-	apart = make([]int, len(Apart))
+	apart = make([]int, len(Apart()))
 	err = fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -51,7 +51,7 @@ func Size(fsys fs.FS) (rest int, apart []int, err error) {
 		if err != nil {
 			return err
 		}
-		for i, p := range Apart {
+		for i, p := range Apart() {
 			if strings.HasPrefix(name, p.Name+"/") {
 				apart[i] += bytes.Count(b, []byte("\n"))
 				return nil
