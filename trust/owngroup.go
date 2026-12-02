@@ -284,20 +284,15 @@ func alone(g []string, name string) bool {
 	return true
 }
 
-// filesAlone says nsswitch.conf, as glibc reads it, has one line for passwd and one for group, and at
+// nssSources says nsswitch.conf, as glibc reads it, has one line for passwd and one for group, and at
 // most one for initgroups and one for subid, shadow's source of subgid's ranges, each naming files and
-// no other source. A line has its leading space cut, and its database's name ends at a space or a
-// colon, so a line led by # names none and is skipped. A # later on one of the four lines answers
-// false: glibc since 2.33 cuts no comment there, and reads "files # sss" as the sources files, # and
-// sss, asking sss when # loads nothing. A name that is one of the four in another case, one not followed
-// by its colon, or one given twice, answers false, as does a NUL anywhere.
-func filesAlone(conf string) bool {
-	_, ok := nssSources(conf, false)
-	return ok
-}
-
-// nssSources is filesAlone, but where userdb is true the passwd and group lines may each name systemd
-// once beside files, and systemd says one of them does. initgroups and subid name files alone.
+// no other source; but where userdb is true the passwd and group lines may each name systemd once
+// beside files, and systemd says one of them does. initgroups and subid name files alone. A line has
+// its leading space cut, and its database's name ends at a space or a colon, so a line led by # names
+// none and is skipped. A # later on one of the four lines answers not ok: glibc since 2.33 cuts no
+// comment there, and reads "files # sss" as the sources files, # and sss, asking sss when # loads
+// nothing. A name that is one of the four in another case, one not followed by its colon, or one given
+// twice, answers not ok, as does a NUL anywhere.
 func nssSources(conf string, userdb bool) (systemd, ok bool) {
 	if strings.IndexByte(conf, 0) >= 0 {
 		return false, false

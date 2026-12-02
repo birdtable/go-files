@@ -237,9 +237,6 @@ func (o object) boolean(key string) (bool, bool) {
 	return b, err == nil
 }
 
-// judged are the keys of a record judgeUnion reads that a perMachine entry can set.
-var judged = []string{"uid", "gid", "memberOf", "aliases", "members", "administrators"}
-
 // sections applies each of o's perMachine entries that matches the machine id, then its binding for
 // the id, to apply, in that order, as systemd's client does: an entry matches where matchMachineId
 // names the id or matchNotMachineId is there and does not. An entry that sets a key judgeUnion reads
@@ -254,10 +251,33 @@ func sections(o object, machineID func() (string, bool), apply func(e object) bo
 	if !ok {
 		return false
 	}
-	var entries []json.RawMessage
-	if o.has("perMachine") && json.Unmarshal(o["perMachine"], &entries) != nil {
+	if o.has("perMachine") && !perMachine(o, id, apply) {
 		return false
 	}
+	if !o.has("binding") {
+		return true
+	}
+	var binding map[string]json.RawMessage
+	if json.Unmarshal(o["binding"], &binding) != nil {
+		return false
+	}
+	raw, ok := binding[id]
+	if !ok {
+		return true
+	}
+	b, ok := objectOf(raw)
+	return ok && apply(b)
+}
+
+// perMachine applies each of o's perMachine entries that matches the machine id to apply, as
+// sections says, ok false where the section or an entry is malformed, or an entry that sets a key
+// judgeUnion reads matches by hostname or by nothing.
+func perMachine(o object, id string, apply func(e object) bool) bool {
+	var entries []json.RawMessage
+	if json.Unmarshal(o["perMachine"], &entries) != nil {
+		return false
+	}
+	judged := []string{"uid", "gid", "memberOf", "aliases", "members", "administrators"}
 	for _, raw := range entries {
 		e, ok := objectOf(raw)
 		if !ok {
@@ -278,19 +298,7 @@ func sections(o object, machineID func() (string, bool), apply func(e object) bo
 			return false
 		}
 	}
-	if !o.has("binding") {
-		return true
-	}
-	var binding map[string]json.RawMessage
-	if json.Unmarshal(o["binding"], &binding) != nil {
-		return false
-	}
-	raw, ok := binding[id]
-	if !ok {
-		return true
-	}
-	b, ok := objectOf(raw)
-	return ok && apply(b)
+	return true
 }
 
 // lists adds each of keys that e holds as a list to the list into names it.
@@ -305,8 +313,8 @@ func lists(e object, into map[string]*[]string) bool {
 	return true
 }
 
-// idOf sets *id to e's key where e has it, ok false where its value is no id.
-func idOf(e object, key string, id *uint32, set *bool) bool {
+// idInto sets *id to e's key where e has it, ok false where its value is no id.
+func idInto(e object, key string, id *uint32, set *bool) bool {
 	n, has, ok := e.id(key)
 	if has && ok {
 		*id, *set = n, true
@@ -326,7 +334,7 @@ func userOf(b []byte, machineID func() (string, bool)) (userRec, bool) {
 	var uidSet, gidSet bool
 	name, ok := o.str("userName")
 	apply := func(e object) bool {
-		return idOf(e, "uid", &r.uid, &uidSet) && idOf(e, "gid", &r.gid, &gidSet) &&
+		return idInto(e, "uid", &r.uid, &uidSet) && idInto(e, "gid", &r.gid, &gidSet) &&
 			lists(e, map[string]*[]string{"aliases": &r.names, "memberOf": &r.memberOf})
 	}
 	r.names = []string{name}
@@ -351,7 +359,7 @@ func groupOf(b []byte, machineID func() (string, bool)) (groupRec, bool) {
 	var gidSet bool
 	name, ok := o.str("groupName")
 	apply := func(e object) bool {
-		return idOf(e, "gid", &r.gid, &gidSet) &&
+		return idInto(e, "gid", &r.gid, &gidSet) &&
 			lists(e, map[string]*[]string{"aliases": &r.names, "members": &r.members, "administrators": &r.members})
 	}
 	r.names = []string{name}
@@ -375,25 +383,6 @@ func passwordOf(o object) (bool, bool) {
 	}
 	hashes, ok := p.strs("hashedPassword")
 	return slices.ContainsFunc(hashes, unlocked), ok
-}
-
-// service is what the design's table says of a service under /run/systemd/userdb: whether it
-// enumerates, whether nss-systemd asks it, so a record it returns is seen, and whether its records
-// are shaped, every user's gid 65534 and no memberOf, every group's no member or administrator.
-type service struct {
-	enumerates, asked, shaped bool
-}
-
-// services is the design's table. An entry under /run/systemd/userdb by any other name is unknown,
-// and answers not ok.
-var services = map[string]service{
-	"io.systemd.Multiplexer":       {enumerates: true},
-	"io.systemd.NameServiceSwitch": {enumerates: true},
-	"io.systemd.DropIn":            {enumerates: true},
-	"io.systemd.DynamicUser":       {enumerates: true, asked: true},
-	"io.systemd.Home":              {enumerates: true, asked: true},
-	"io.systemd.Machine":           {asked: true, shaped: true},
-	"io.systemd.NamespaceResource": {asked: true, shaped: true},
 }
 
 // shapedUser and shapedGroup say a record of Machine or NamespaceResource has the shape the
@@ -437,11 +426,6 @@ func replyOf(b []byte) (reply, bool) {
 	name, okE := o.str("error")
 	r.continues, r.err = continues, name
 	return r, ok && okC && okE
-}
-
-// membershipOf is a GetMemberships reply's user and group name, or a .membership file's stem's.
-func membershipOf(user, group string) ([2]string, bool) {
-	return [2]string{user, group}, user != "" && group != ""
 }
 
 // quote is s as a JSON string; json.Marshal is the root command's alone, under the lint.

@@ -442,7 +442,7 @@ func TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust(t
 			serve(t, root, "io.systemd.Home", holding(nil, nil))
 		}},
 	}
-	for _, folder := range dropinFolders {
+	for _, folder := range dropinFolders() {
 		rows = append(rows,
 			row{name: "the group only in " + folder + ", by its gid", plant: func(t *testing.T, root string) {
 				t.Helper()

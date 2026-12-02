@@ -24,7 +24,35 @@ import (
 // services under /run/systemd/userdb, each held to a walk from / before it is read.
 
 // dropinFolders are systemd's drop-in folders, in its order, below the root.
-var dropinFolders = []string{"etc/userdb", "run/userdb", "run/host/userdb", "usr/local/lib/userdb", "usr/lib/userdb", "lib/userdb"}
+func dropinFolders() []string {
+	return []string{"etc/userdb", "run/userdb", "run/host/userdb", "usr/local/lib/userdb", "usr/lib/userdb", "lib/userdb"}
+}
+
+// service is what the design's table says of a service under /run/systemd/userdb: whether it
+// enumerates, whether nss-systemd asks it, so a record it returns is seen, and whether its records
+// are shaped, every user's gid 65534 and no memberOf, every group's no member or administrator.
+type service struct {
+	enumerates, asked, shaped bool
+}
+
+// serviceOf is the design's table: what it says of the service name, known false for an entry under
+// /run/systemd/userdb by any other name, which answers not ok.
+func serviceOf(name string) (svc service, known bool) {
+	switch name {
+	case "io.systemd.Multiplexer", "io.systemd.NameServiceSwitch", "io.systemd.DropIn":
+		return service{enumerates: true}, true
+	case "io.systemd.DynamicUser", "io.systemd.Home":
+		return service{enumerates: true, asked: true}, true
+	case "io.systemd.Machine", "io.systemd.NamespaceResource":
+		return service{asked: true, shaped: true}, true
+	}
+	return service{}, false
+}
+
+// membershipOf is a GetMemberships reply's user and group name, or a .membership file's stem's.
+func membershipOf(user, group string) ([2]string, bool) {
+	return [2]string{user, group}, user != "" && group != ""
+}
 
 // The bounds of "Bounds": entries of one drop-in folder, bytes of one drop-in file, entries under
 // /run/systemd/userdb, bytes of one varlink reply, and replies to one call.
@@ -77,49 +105,67 @@ func readUserdb(ctx context.Context, h userdbHost, uid uint32, files union) (uni
 	if !ok {
 		return union{}, false
 	}
-	for _, s := range socks {
+	byUID := func(s endpoint) []lookup {
 		calls := []lookup{{method: "GetUserRecord", key: "uid", id: uid}}
-		if services[s.name].enumerates {
+		if s.svc.enumerates {
 			calls = append(calls, lookup{method: "GetUserRecord"}, lookup{method: "GetGroupRecord"}, lookup{method: "GetMemberships"})
 		}
-		for _, l := range calls {
-			if !h.ask(ctx, &u, s, l) {
-				return union{}, false
-			}
-		}
+		return calls
+	}
+	if !h.askEach(ctx, &u, socks, byUID) {
+		return union{}, false
 	}
 	name, gid, ok := ownOf(uid, u)
 	if !ok {
 		return union{}, false
 	}
-	for _, s := range socks {
-		for _, l := range []lookup{
+	byName := func(endpoint) []lookup {
+		return []lookup{
 			{method: "GetUserRecord", key: "userName", name: name},
 			{method: "GetUserRecord", key: "uid", id: gid},
 			{method: "GetGroupRecord", key: "gid", id: gid},
 			{method: "GetGroupRecord", key: "groupName", name: name},
 			{method: "GetMemberships", key: "groupName", name: name},
-		} {
-			if !h.ask(ctx, &u, s, l) {
-				return union{}, false
-			}
 		}
 	}
-	g := strconv.FormatUint(uint64(gid), 10)
+	if !h.askEach(ctx, &u, socks, byName) {
+		return union{}, false
+	}
 	if again, gidAgain, ok := ownOf(uid, u); !ok || again != name || gidAgain != gid {
 		return union{}, false
 	}
-	for _, stem := range []string{name, g} {
+	if !h.privilegedOK(privileged, name, gid) {
+		return union{}, false
+	}
+	return u, true
+}
+
+// askEach makes each call that calls gives for each service of socks, ok false where one is.
+func (h userdbHost) askEach(ctx context.Context, u *union, socks []endpoint, calls func(endpoint) []lookup) bool {
+	for _, s := range socks {
+		for _, l := range calls(s) {
+			if !h.ask(ctx, u, s, l) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// privilegedOK says each .group-privileged file of the group, by its name and by its gid, is read
+// and holds no password neither empty nor locked. No other such file is read.
+func (h userdbHost) privilegedOK(privileged map[string][]string, name string, gid uint32) bool {
+	for _, stem := range []string{name, strconv.FormatUint(uint64(gid), 10)} {
 		for _, p := range privileged[stem] {
 			b, ok := h.read(p)
 			o, okO := objectOf(b)
 			password, okP := passwordOf(o)
 			if !ok || !okO || !okP || password {
-				return union{}, false
+				return false
 			}
 		}
 	}
-	return u, true
+	return true
 }
 
 // realOf is path with each link on it followed, ok false where a link's folder does not pass
@@ -207,7 +253,7 @@ func (h userdbHost) folder(rel string, limit int) (real string, names []string, 
 func (h userdbHost) readDropins(u *union, privileged map[string][]string) bool {
 	decided := map[string]bool{}
 	var reals []string
-	for _, rel := range dropinFolders {
+	for _, rel := range dropinFolders() {
 		real, names, there, ok := h.folder(rel, maxDropins)
 		if !ok {
 			return false
@@ -268,22 +314,25 @@ func (h userdbHost) dropin(u *union, privileged map[string][]string, p, ext, ste
 	return ok && (byID && uint64(r.gid) == id || !byID && r.names[0] == stem)
 }
 
-// socket is one service under /run/systemd/userdb: its name and the socket's path, followed.
-type socket struct {
+// endpoint is one service under /run/systemd/userdb: its name, the socket's path, followed, and what
+// the design's table says of it.
+type endpoint struct {
+	svc        service
 	name, path string
 }
 
 // sockets is each service under /run/systemd/userdb, ok false where the folder or a link on the way
 // to a socket does not pass h.who's walk, an entry is not a service of the table or not a socket
 // whose owner h.peer trusts, or there are more than maxServices.
-func (h userdbHost) sockets() ([]socket, bool) {
+func (h userdbHost) sockets() ([]endpoint, bool) {
 	real, names, there, ok := h.folder("run/systemd/userdb", maxServices)
 	if !there || !ok {
 		return nil, ok
 	}
-	var out []socket
+	var out []endpoint
 	for _, name := range names {
-		if _, known := services[name]; !known {
+		svc, known := serviceOf(name)
+		if !known {
 			return nil, false
 		}
 		p, there, ok := h.realOf(filepath.Join(real, name))
@@ -301,7 +350,7 @@ func (h userdbHost) sockets() ([]socket, bool) {
 		if !ok || !h.peer(st.Uid) {
 			return nil, false
 		}
-		out = append(out, socket{name: name, path: p})
+		out = append(out, endpoint{svc: svc, name: name, path: p})
 	}
 	return out, true
 }
@@ -333,8 +382,8 @@ func (l lookup) matches(names []string, id uint32) bool {
 // ask makes the call l of s and adds each record or membership it returns to u, ok false where one
 // is not the one l asked for. A record of a service nss-systemd asks is seen, and one of a shaped
 // service must have its shape.
-func (h userdbHost) ask(ctx context.Context, u *union, s socket, l lookup) bool {
-	svc := services[s.name]
+func (h userdbHost) ask(ctx context.Context, u *union, s endpoint, l lookup) bool {
+	svc := s.svc
 	return h.call(ctx, s.path, request(l.method, s.name, l.params(), l.key == ""), l.key == "", func(p object) bool {
 		if l.method == "GetMemberships" {
 			user, okU := p.str("userName")
