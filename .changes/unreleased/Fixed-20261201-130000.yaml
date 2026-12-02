@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`confine.RemoveAll` and `confine.RemoveAllOwned` on Windows wait longer on a folder whose names left are all delete-pending: about 10.2 s (waits of 5 ms and twice as long up to 5120 ms), where it was about 635 ms. On a loaded machine the other sweep''s handle closed past the shorter window, and two sweeps of one tree at once answered "The directory is not empty.". The wait still ends, and past it the removal is refused with the system''s own error, as before. Every other retry, of a file another process holds, keeps its 635 ms.'
+time: 2026-12-01T13:00:00.000000+01:00
