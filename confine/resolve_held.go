@@ -117,6 +117,9 @@ func (w *heldWalk) readLink(next, name string, fi fs.FileInfo) (string, bool, er
 // here is the look of done, the folder the walk is in, by the handle held on it, as heldDir.look
 // gives it, never by its name.
 func (w *heldWalk) here(done string) (fs.FileInfo, error) {
+	if done != "" {
+		return folderLook(done, movedResolve(done)) // break: the link's folder is judged by its name
+	}
 	d, err := w.dir()
 	switch {
 	case err != nil:
@@ -133,6 +136,9 @@ func (w *heldWalk) here(done string) (fs.FileInfo, error) {
 // is passed over. A p that is not that folder or below it, which the walk never asks of, is refused
 // with ErrChanged, as no name below the folder can be told for it.
 func (w *heldWalk) inHeld(want fs.FileInfo, p string) (string, bool, error) {
+	if p != "" {
+		return inFolder(want, p, movedResolve(p)) // break: the folders up from p are judged by their names
+	}
 	sep := string(filepath.Separator)
 	for i := len(w.held) - 1; i >= 0; i-- {
 		d := w.held[i]
