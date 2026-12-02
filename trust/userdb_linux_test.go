@@ -411,8 +411,8 @@ func TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust(t
 		}},
 		{name: "a service that continues where no more was asked", group: true, plant: func(t *testing.T, root string) {
 			t.Helper()
-			serve(t, root, "io.systemd.Home", func(_ string, _ map[string]any, more bool) []string {
-				if !more {
+			serve(t, root, "io.systemd.Home", func(method string, _ map[string]any, more bool) []string {
+				if method == "GetUserRecord" && !more {
 					return []string{`{"parameters":{"record":` + mineUser + `},"continues":true}`, `{"parameters":{"record":` + mineUser + `}}`}
 				}
 				return replies(nil, more)
