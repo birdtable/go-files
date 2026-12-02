@@ -345,7 +345,7 @@ asks `GetDiskFreeSpaceEx` of the volume's root read from that handle. The tests 
 
 | system | what it asks | what is `Local` | what is not |
 |---|---|---|---|
-| macOS | `statfs`'s `f_fstypename` and `MNT_LOCAL`, then `listxattr` of the path and each folder above it, and the path's `SF_DATALESS` flag | `apfs`, `hfs`, `msdos` and `exfat` with `MNT_LOCAL` set and no File Provider mark | a type that holds `fuse` is `FUSE`, whatever `MNT_LOCAL` says, as macFUSE may set it; `nfs`, `smbfs`, `afpfs`, `webdav`, `cifs` and `ftp` are `Network`, FUSE-T's mounts among them, as it serves through NFS or SMB; a path in a File Provider domain, which an attribute that the system's `com.apple.file-provider-domain-id` or `com.apple.fileprovider.` leads, on it or a folder above it, shows, or an evicted file, is `SyncPlaceholder`; a path below a `Library/CloudStorage` or `Library/Mobile Documents` folder with no mark, each name matched by Go's simple case folding, not the file system's, so another spelling the file system takes for the same folder, a ligature for `st` among them, is not seen, one whose folders' attributes cannot be listed, and any other type, `devfs` among them, are `Unknown` |
+| macOS | `statfs`'s `f_fstypename` and `MNT_LOCAL`, then `listxattr` of the path and each folder above it, and the path's `SF_DATALESS` flag | `apfs`, `hfs`, `msdos` and `exfat` with `MNT_LOCAL` set and no File Provider mark | a type that holds `fuse` is `FUSE`, whatever `MNT_LOCAL` says, as macFUSE may set it; `nfs`, `smbfs`, `afpfs`, `webdav`, `cifs` and `ftp` are `Network`, FUSE-T's mounts among them, as it serves through NFS or SMB; a path in a File Provider domain, which an attribute that the system's `com.apple.file-provider-domain-id` or `com.apple.fileprovider.` leads, on it or a folder above it, shows, or an evicted file, is `SyncPlaceholder`; a path below a `Library/CloudStorage` or `Library/Mobile Documents` folder with no mark, found by identity, not spelling: a folder of the path that is the same file (`lstat`'s device and inode) as its folder's `CloudStorage` or `Mobile Documents` entry, in a folder that is the same file as its own folder's `Library` entry, so every spelling the volume takes for them is seen, and on a volume that matches names by their bytes no other folder is; a path where such an entry is there and cannot be read, one whose folders' attributes cannot be listed, and any other type, `devfs` among them, are `Unknown` |
 | Linux | `statfs`'s `f_type`, and `/proc/self/mountinfo`'s fstype for `Type` | ext2 to ext4, XFS, btrfs, f2fs, tmpfs, ZFS, FAT, exFAT, bcachefs and overlay, as a container's root needs, whatever its layers are on: an overlay whose upper layer is FUSE, virtiofs among them, is `Local`, where the upper folder asked itself is `FUSE` | `FUSE` by its magic number, `fuseblk` and every `fuse.<subtype>` among them; NFS, SMB, CIFS, AFS, Ceph, Coda and 9p are `Network`; any other, procfs, sysfs and NTFS's kernel driver among them, is `Unknown`. The magic number alone decides: `Type` names it. Linux keeps no sync placeholders |
 | Windows | `GetFinalPathNameByHandle` (`VOLUME_NAME_NT`), `GetVolumeInformationByHandleW`'s file system name and `GetDriveType` of the volume; then, on a volume not served over the network, `GetFileInformationByHandleEx` (`FileAttributeTagInfo`) of the final path and each folder above it up to the volume's root, each opened with `FILE_FLAG_OPEN_REPARSE_POINT`, and the sync roots registered under `HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\SyncRootManager`, each root's `UserSyncRoots` | NTFS, ReFS, FAT, FAT32 and exFAT on a numbered local disk volume, fixed or removable, under no sync root | a remote drive or a `\Device\Mup` path is `Network`, a share of this machine's own disk among them; a file system whose name holds FUSE is `FUSE`; a path below an `IO_REPARSE_TAG_CLOUD` tag or one of its variants, or below a registered sync root, matched by whole names with no case, OneDrive among them, is `SyncPlaceholder`; a path whose tags or the registered roots cannot be read, another device, a WinFsp or Dokan drive that names itself NTFS among them, another drive type and another file system are `Unknown`. The Cloud Files API's own `CfGetSyncRootInfoByPath` is not asked: go-files reaches no DLL's call by name |
 | the others, FreeBSD among them | none | none | an `*fs.PathError` matching `errors.ErrUnsupported` |
@@ -375,10 +375,17 @@ registered through a junction or another spelling of its path does not match.
 
 So a caller that must not run on a sync folder learns from `Volume` only what the system marks: a
 File Provider domain or a Cloud Files sync root it can read, and on macOS an unmarked
-`Library/CloudStorage` or `Library/Mobile Documents` folder, which reads `Unknown`. It does not
-learn of a whole-file sync client or a block device the network serves. Until the run of
-[go-files#19](https://github.com/birdtable/go-files/issues/19) proves the detection on both
-systems, that caller should take `SyncPlaceholder` on macOS and Windows as best effort.
+`Library/CloudStorage` or `Library/Mobile Documents` folder, however the path spells it, which reads
+`Unknown`. It does not learn of a whole-file sync client or a block device the network serves.
+Until the run of [go-files#19](https://github.com/birdtable/go-files/issues/19) proves the
+detection on both systems, that caller should take `SyncPlaceholder` on macOS and Windows as best
+effort.
+
+### Each of `Volume`'s guards and its test
+
+| guard | test |
+|---|---|
+| on macOS, an unmarked `Library/CloudStorage` or `Library/Mobile Documents` folder found by identity, not spelling: `Unknown` in each of five spellings APFS takes for one folder (as made, all in lower case, the long s, the `st` ligatures U+FB05 and U+FB06), a missing entry no match, an entry there that cannot be read `Unknown`, and a folder of those names that is not the entry, on a volume that matches names by their bytes, no match | `TestVolumeReadsAProviderFolderUnknownInEachSpelling` (macOS, APFS), and the rule on every system in `TestDarwinSyncRule` |
 
 
 
