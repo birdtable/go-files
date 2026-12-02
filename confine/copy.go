@@ -162,17 +162,16 @@ func (c *copier) sub(d, s *os.Root, n, name string, look fs.FileInfo) (err error
 		return err
 	}
 	defer closing(from, &err)
-	if err := newFolder(d, n, 0o700, ownerOnly, false); err != nil {
+	w := walk{perm: 0o700, kind: ownerOnly, reached: c.reached}
+	kept, err := newFolderHeld(d, n, w)
+	if err != nil {
 		return atComponent(err, name)
 	}
-	to, err := into(d, n, name, true, walk{perm: 0o700, kind: ownerOnly, reached: c.reached})
+	to, err := madeJudged(d, n, name, kept, w)
 	if err != nil {
 		return err
 	}
 	defer closing(to, &err)
-	if err := flushRoot(d); err != nil {
-		return err
-	}
 	return c.folder(to, from, name)
 }
 

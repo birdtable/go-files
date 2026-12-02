@@ -576,6 +576,9 @@ func aside(root *os.Root, from, to string) error {
 	return winapi.Retried(func() error { return root.Rename(from, to) })
 }
 
+// retried is op tried again as aside's rename is, while another process holds the file it moves.
+func retried(op func() error) error { return winapi.Retried(op) }
+
 // pin opens the held log by its name beneath root, following no link at it, to read and sharing no
 // delete: NTFS refuses the remove or rename of that name, and only that one, until it is let go.
 // A name gone since the match, or not the held log, gives no unpin and no error.

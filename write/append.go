@@ -9,7 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 
+	"github.com/birdtable/go-files/confine"
 	"github.com/birdtable/go-files/internal/loghold"
 )
 
@@ -30,8 +33,7 @@ func LogMode(perm fs.FileMode) LogOption {
 // Aside is the name beneath root a full log is moved to, over the one there. Append takes no
 // default name: without Aside or Unbounded, or with Aside("") alone, it is refused with ErrNoAside
 // before anything is opened, and no line is written, so where an old log goes is always the
-// caller's.
-// A caller that keeps more than one old log moves the last one on itself before it calls Append.
+// caller's. A caller that keeps more than one old log gives KeepAside.
 // It must not be the log's own name: as written or cleaned it is refused before anything is
 // opened, and in a spelling the volume alone reads as the log (another case where the volume
 // ignores case, or on Windows a trailing dot or space) it is refused at the move, which finds the
@@ -47,6 +49,23 @@ var ErrNoAside = errors.New("no Aside names where a full log moves, and Append t
 // that names a file is refused with an error matching fs.ErrInvalid before anything is opened, and
 // no line is written. A LogWriter given it never moves its log.
 func Unbounded() LogOption { return func(o *options) { o.unbounded = true } }
+
+// KeepAside keeps n older logs, not one: Aside's name, which must then end in ".1", and the same
+// name ending in ".2" and on to "."+n, the oldest last. Before a full log moves aside, under
+// Append's hold, the older logs move one name on, the newest last, into the first of the n names
+// that holds no log. Where every name holds one, the next to oldest moves over the oldest, as a
+// full log moves over Aside's name, and the oldest is dropped; where one is free, the logs before
+// it move up into it and none is dropped, so a move that a crash cut short loses no log, and the
+// next move finishes it. Every move but the one over the oldest is confine.RenameNoReplace's,
+// which replaces nothing: a name taken since its look is refused, and no line is written. A link,
+// anything that is not a plain file, or the log itself by another spelling at any of the n names
+// is refused as at Aside's, before anything moves, and no line is written. KeepAside(1) is the
+// default, one older log. n under 1, n over 1 with an Aside that does not end in ".1", KeepAside
+// with Unbounded, and one of the n names that cleans to the log's own are refused with an error
+// matching fs.ErrInvalid before anything is opened, and no line is written. Where
+// confine.RenameNoReplace refuses as unsupported (FreeBSD and the other systems it names), a move
+// of n over 1 that has older logs to move on is refused with its error, and no line is written.
+func KeepAside(n int) LogOption { return func(o *options) { o.older, o.olderSet = n, true } }
 
 // Append adds line and a newline to the log at name beneath root, in one write, and keeps the log
 // under limit bytes: a line that would take it past limit first moves the log aside, to Aside's
@@ -65,7 +84,10 @@ func Unbounded() LogOption { return func(o *options) { o.unbounded = true } }
 // refused with ctx's error, found by errors.Is, and the line goes nowhere. Append always tries the
 // hold once, so a ctx already ended still writes to a log no other process holds. lock.Take or
 // lock.Wait on the log keeps Append out on Unix, where both lock the whole file, and not on
-// Windows, where Append locks a byte past the log's end and lock its first byte. On Windows a name whose last part ends in a dot or
+// Windows, where Append locks a byte past the log's end and lock its first byte. There, with
+// lock's hold on an empty or one-byte log, Append's write or read is of that first byte, and is
+// refused at once with ERROR_LOCK_VIOLATION, found by errors.Is, neither let in nor kept waiting:
+// the line goes nowhere. On Windows a name whose last part ends in a dot or
 // a space is refused before anything is opened, with an error matching fs.ErrInvalid, as the
 // system strips the end and would reach another log. On Windows a move that another process holds back
 // is tried again for about 635 ms, as File's rename is: the window is a fact of the system, not
@@ -198,6 +220,9 @@ func appendOnce(ctx context.Context, root *os.Root, name string, made func(*os.F
 		} else if err == nil && !fi.Mode().IsRegular() {
 			return false, fmt.Errorf("%s is %v, not a plain file, and the log is not moved over it", o.aside, fi.Mode().Type())
 		}
+		if err := shiftOlder(root, at, o); err != nil {
+			return false, err
+		}
 		return true, errors.Join(unpin(), aside(root, name, o.aside)) // the pin is let go first: the rename needs delete
 	}
 	if torn {
@@ -205,6 +230,59 @@ func appendOnce(ctx context.Context, root *os.Root, name string, made func(*os.F
 	}
 	_, err = f.Write(line)
 	return false, err
+}
+
+// shiftOlder moves KeepAside's older logs one name on, under Append's hold, before the full log
+// moves to Aside's name: it looks at the n names in order to the first that holds no log, or to
+// the oldest where every one holds one, and moves each log before that name into the next, the
+// newest last. Each name it looks at must hold a plain file that is not the log at. Every move but
+// the one over the oldest replaces nothing, so a move a crash cut short leaves a free name the
+// next shift moves into, and no log is lost. Step "shifted" follows each move.
+func shiftOlder(root *os.Root, at fs.FileInfo, o options) error {
+	if o.older < 2 { // one older log, or KeepAside not given: Aside's name alone, judged by appendOnce
+		return nil
+	}
+	gap := 0
+	for k := 1; k <= o.older && gap == 0; k++ {
+		fi, err := root.Lstat(olderName(o, k))
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			gap = k
+		case err != nil:
+			return err
+		case os.SameFile(fi, at):
+			return fmt.Errorf("%s is the log itself, by another spelling, and no older log is moved onto it, so no line is written", olderName(o, k))
+		case !fi.Mode().IsRegular():
+			return fmt.Errorf("%s is %v, not a plain file, and no older log is moved onto it, so no line is written", olderName(o, k), fi.Mode().Type())
+		}
+	}
+	full, last := gap == 0, gap
+	if full {
+		last = o.older
+	}
+	for k := last; k > 1; k-- {
+		from, to := olderName(o, k-1), olderName(o, k)
+		var err error
+		if full && k == last {
+			err = aside(root, from, to) // over the oldest, which is dropped
+		} else {
+			err = retried(func() error { return confine.RenameNoReplace(root, from, to) })
+		}
+		if err != nil {
+			return fmt.Errorf("the older log %s is not moved on to %s, so no line is written: %w", from, to, err)
+		}
+		o.reached("shifted")
+	}
+	return nil
+}
+
+// olderName is KeepAside's k-th name, 1 the newest: Aside's own, and from 2 on Aside's with its
+// ".1" made "."+k.
+func olderName(o options, k int) string {
+	if k == 1 {
+		return o.aside
+	}
+	return strings.TrimSuffix(o.aside, ".1") + "." + strconv.Itoa(k)
 }
 
 // tornAt reports whether the log open at f, size bytes long, ends in anything but a newline: a last
@@ -253,6 +331,27 @@ func logOptions(name string, o options) error {
 	}
 	if o.aside != "" && filepath.Clean(o.aside) == filepath.Clean(name) {
 		return fmt.Errorf("the log would be moved aside to its own name, %s, so no line is written", o.aside)
+	}
+	return keptOptions(name, o)
+}
+
+// keptOptions refuses KeepAside's count under 1, with Unbounded, over 1 with an Aside that does
+// not end in ".1", and over 1 where one of its names cleans to the log's own.
+func keptOptions(name string, o options) error {
+	switch {
+	case !o.olderSet:
+		return nil
+	case o.older < 1:
+		return fmt.Errorf("KeepAside keeps at least one older log, and %d is under that, so no line is written: %w", o.older, fs.ErrInvalid)
+	case o.unbounded:
+		return fmt.Errorf("an Unbounded log is never moved aside, and KeepAside keeps %d older logs, so no line is written: %w", o.older, fs.ErrInvalid)
+	case o.older > 1 && !strings.HasSuffix(o.aside, ".1"):
+		return fmt.Errorf("KeepAside's %d older logs are named from Aside's, which must end in \".1\", and %s does not, so no line is written: %w", o.older, o.aside, fs.ErrInvalid)
+	}
+	c := filepath.Clean(name) // the one of the n names that could clean to the log's: the k its last dot ends in
+	k, err := strconv.Atoi(c[strings.LastIndexByte(c, '.')+1:])
+	if o.older > 1 && err == nil && k >= 2 && k <= o.older && filepath.Clean(olderName(o, k)) == c {
+		return fmt.Errorf("KeepAside would move an older log onto the log's own name, %s, so no line is written: %w", olderName(o, k), fs.ErrInvalid)
 	}
 	return nil
 }

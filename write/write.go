@@ -58,6 +58,8 @@ type options struct {
 	holds     *[sha256.Size]byte
 	aside     string // Append's alone, by Aside
 	unbounded bool   // Append's alone, by Unbounded: the log is never moved aside
+	older     int    // Append's alone, by KeepAside: the older logs kept, read only where olderSet
+	olderSet  bool   // KeepAside was given, so older is the caller's and checked
 	// set by the package's tests alone (seam_test.go), read only under testing.Testing()
 	step       func(at string)
 	flush      func(root *os.Root, dir string) error

@@ -30,11 +30,14 @@ const ownerReadSearch fs.FileMode = 0o500
 // from beside it, or on Windows one with any other list, is refused with ErrOutside, its mode not
 // changed and nothing removed. A folder made that holds anything is refused with ErrNotEmpty, which
 // matches ErrOutside, whether it was swapped in or another process put a name in the folder made,
-// as one that found it there does. One swap is not refused: an empty folder of this account, with
-// that list on Windows, renamed in at the name, by an account that may write the folder above, is
-// taken as the one made and given perm, as mkdirat answers with no handle and nothing tells that
-// folder from a new one. A folder above made sticky, as a shared one is, refuses another account
-// that rename. The answered root is held to be the very folder opened, so no swap on the way can
+// as one that found it there does. On Windows each folder is made by one call that answers the
+// made folder's own handle, which shares no delete and is held until the folder is answered: the
+// folder cannot be renamed away or removed meanwhile, nor replaced by a rename over its name, a
+// POSIX one among them, so nothing is swapped in at the name, and its owner, list and emptiness
+// are read from that handle. On Unix one swap is not refused: an empty folder of this account,
+// renamed in at the name, by an account that may write the folder above, is taken as the one made
+// and given perm, as mkdirat answers with no handle and nothing tells that folder from a new one.
+// A folder above made sticky, as a shared one is, refuses another account that rename. The answered root is held to be the very folder opened, so no swap on the way can
 // redirect what the caller makes in it. A folder that was there keeps its mode. name is clean and
 // local, as Local gives it; "." answers root itself, opened again, and makes nothing.
 //
@@ -182,6 +185,25 @@ func step(cur *os.Root, part, at string, w walk) (_ *os.Root, err error) {
 	}
 	w.reached(stepFlushed)
 	return next, nil
+}
+
+// madeJudged answers part, the folder this call just made in cur (newFolderHeld), judged by
+// intoKept with kept, the make's own handle where it answered one, which is held until the folder
+// is judged and the make flushed, and closed then.
+func madeJudged(cur *os.Root, part, at string, kept *os.File, w walk) (next *os.Root, err error) {
+	defer func() {
+		if kept != nil {
+			err = errors.Join(err, kept.Close())
+		}
+		if err != nil && next != nil {
+			err, next = errors.Join(err, next.Close()), nil
+		}
+	}()
+	w.reached(stepMadeFolder)
+	if next, err = intoKept(cur, part, at, true, kept, w); err != nil {
+		return nil, err
+	}
+	return next, flushRoot(cur)
 }
 
 // into opens the folder part of cur with no link followed and never waiting, refuses what is not

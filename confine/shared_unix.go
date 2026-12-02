@@ -44,15 +44,11 @@ func listedAs(*os.File, string, kind) error { return nil }
 // heldPerm is nothing: a folder here holds any nine permission bits.
 func heldPerm(fs.FileMode) error { return nil }
 
-// newFolder makes part in cur, perm less the umask until folderMode sets it exactly. Every volume
-// here keeps a mode, so listless is not read, and has no list, so the kind is not.
-func newFolder(cur *os.Root, part string, perm fs.FileMode, _ kind, _ bool) error {
-	return cur.Mkdir(part, perm)
-}
-
-// newFolderHeld is newFolder, holding nothing: mkdirat answers no handle to the folder it made.
+// newFolderHeld makes part in cur, w's perm less the umask until folderMode sets it exactly, and
+// holds nothing: mkdirat answers no handle to the folder it made. Every volume here keeps a mode,
+// so w's listless is not read, and has no list, so its kind is not.
 func newFolderHeld(cur *os.Root, part string, w walk) (*os.File, error) {
-	return nil, newFolder(cur, part, w.perm, w.kind, w.listless)
+	return nil, cur.Mkdir(part, w.perm)
 }
 
 // folderMode sets perm exactly on the folder f, keeping a setgid bit it took from the one above.
