@@ -59,7 +59,7 @@ func lockedDir(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sd, err := windows.SecurityDescriptorFromString("D:P(A;OICI;FA;;;" + me(t) + ")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
+	sd, err := securityFromString("D:P(A;OICI;FA;;;" + me(t) + ")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +151,7 @@ func setEntries(t *testing.T, p string, flags windows.SECURITY_INFORMATION, es [
 // it reads the old descriptor first and spreads inheritance to a folder's children.
 func setOwnList(t *testing.T, p, sddl string) {
 	t.Helper()
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := securityFromString(sddl)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -498,7 +498,7 @@ func TestAnAccessEntryIsReadOnlyWithinItsOwnSizeAndItsList(t *testing.T) {
 		{"shorter than its header", func(uint16) uint16 { return 4 }, "not within the list's"},
 		{"its SID cut short", func(uint16) uint16 { return 12 }, "no SID whole"},
 	} {
-		sd, err := windows.SecurityDescriptorFromString("D:(A;;FA;;;BU)(A;;FA;;;SY)")
+		sd, err := securityFromString("D:(A;;FA;;;BU)(A;;FA;;;SY)")
 		if err != nil {
 			t.Fatal(err)
 		}
