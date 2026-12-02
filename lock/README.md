@@ -24,9 +24,9 @@ On every system a symbolic link at the lock path is opened as the link itself, n
 
 `Slots` is a counted lock: as many slots as its `Each` names, each a lock below its `Root` as `TakeIn` takes it, so at most that many holders at once, and a slot whose holder dies is free to the next. `Take` and `Wait` hold the first free slot in `Each`'s order and give its `Lock`, whose `Note` and `Release` are the slot's, and its index; with every slot held they are declined with an error that `IsHeld` and `errors.As` find each slot's `Held` in, and `Wait` with its context's error too. `Probe` lists each slot, held or free, with its holder and the raw JSON of its note, and holds none: a free slot stays free. A `Slots` with no root or no slot, or two among its names and notes that clean to one in any case, as a volume that ignores case reads them, is refused before any open, matching `fs.ErrInvalid`: two slots at one file would let two holders past the count, and a shared note would let one slot's `Release` remove another's. No name compare sees two hard links to one file, so the names in `Each` must be distinct files. It is no queue: a waiter freed into a slot is whichever try comes first, and an order among waiters, by priority or by arrival, is the program's to keep on top of it.
 
-`File` is refused with `ErrNoInherit` on every system, which matches `errors.ErrUnsupported`: the lock is this process's, and `Release` drops it for every copy of the lock file, a child's too, so a child given the file would not keep the lock. `Stat` is the lock file's, the file the lock was checked to be on, for a caller that reached the lock file by another name and compares the two with `os.SameFile`; after `Release` it is `fs.ErrClosed`. Where the lock sits on a Windows volume whose files read a zero index (a WebDAV or SMB drive) or an all-ones one (ReFS, with no 64-bit form of its 128-bit ID), `os.SameFile` has nothing to tell the lock file from another at its name, so the lock's own check of its note and path by file ID refuses with `ErrNoFileIndex`, the one value `write.ErrNoFileIndex` is, matching `errors.ErrUnsupported`. `Release` drops the lock while a fork still on its way to exec shares its descriptor. The note lives only in its own file on every system, since the lock file's first byte is locked on Windows.
+`File` is refused with `ErrNoInherit` on every system, which matches `errors.ErrUnsupported`: the lock is this process's, and `Release` drops it for every copy of the lock file, a child's too, so a child given the file would not keep the lock: [A lock over a child's run](#a-lock-over-a-childs-run) says what a program does instead. `Stat` is the lock file's, the file the lock was checked to be on, for a caller that reached the lock file by another name and compares the two with `os.SameFile`; after `Release` it is `fs.ErrClosed`. Where the lock sits on a Windows volume whose files read a zero index (a WebDAV or SMB drive) or an all-ones one (ReFS, with no 64-bit form of its 128-bit ID), `os.SameFile` has nothing to tell the lock file from another at its name, so the lock's own check of its note and path by file ID refuses with `ErrNoFileIndex`, the one value `write.ErrNoFileIndex` is, matching `errors.ErrUnsupported`. `Release` drops the lock while a fork still on its way to exec shares its descriptor. The note lives only in its own file on every system, since the lock file's first byte is locked on Windows.
 
-- **What it imports**: the standard library, on Unix `golang.org/x/sys/unix` for the open of the last name below a root with no link followed, and on Windows `golang.org/x/sys/windows`, the module's Windows calls and `internal/fileid`; no other module, on any system. The layer rows of the root's [.golangci.yml](../.golangci.yml) say so, and `task lint` holds them.
+- **What it imports**: the standard library and `internal/fileid` on every system, on Unix `golang.org/x/sys/unix` for the open of the last name below a root with no link followed, and on Windows `golang.org/x/sys/windows` and the module's Windows calls; no other module, on any system. The layer rows of the root's [.golangci.yml](../.golangci.yml) say so, and `task lint` holds them.
 
 `go doc github.com/birdtable/go-files/lock` has the rest; every exported name is documented.
 
@@ -95,6 +95,28 @@ A program that would rather lock each folder by itself has three more traps, whi
 - **A lock file inside the folder it guards** is held open, so the folder cannot be removed on Windows while the lock is held; it goes beside the folder, `run-x.lock` by `run-x`.
 - **A run that makes its folder before it takes its lock** can have the folder removed from under it by a sweep that comes in between and takes the new, free lock itself; the run takes the lock first.
 - **A lock file that is missing, a link or not a plain file:** `Take` makes a missing one, which is right for a run that stopped; a link or a pipe is refused, and the sweep reports it, never counting it as held or free. The lock files then build up, since removing one after `Release` races a `Take` of the same name, as `Take` says.
+
+## A lock over a child's run
+
+A program that runs a command under its lock holds the lock in the parent, for as long as the command runs, and never hands the lock's file down: `File` is refused with `ErrNoInherit`, since `Release` drops the lock for every copy of the file, a child's too. `runLocked` is in [example_test.go](example_test.go), with `ExampleTake_child` beside it, and the tests beside it hold that this is the function as it builds and runs:
+
+```go
+func runLocked(path string, cmd *exec.Cmd) (err error) {
+	l, err := lock.Take(path, "")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, l.Release()) }()
+	return cmd.Run()
+}
+```
+
+- **The parent takes the lock before it starts the command**, with `Take` or `Wait`, waits for the command to exit, and calls `Release` last, so no second run starts while the command runs.
+- **The child is handed no file of the lock's.** The lock file is opened so that no child inherits it, and `File` gives no copy, since a child that held one would lose the lock at the parent's `Release` all the same.
+- **A command that starts processes of its own** is waited for alone: `cmd.Run` returns when the command exits, and a process it left running goes on outside the lock. A program that must wait for the whole tree runs the command through go-proc, which runs a child in a process tree and ends it whole (`proc.EndTree`).
+- **A parent that is killed loses the lock at once.** The kernel drops it with the parent, and the command may run on with no lock over it while the next run's `Take` wins beside it. A program where that must not happen pairs the lock with go-proc's tree end, so the command does not outlive the run that holds the lock.
+
+`lock` has no hold a child keeps: its holder would be a set of processes no note can name, it would need a second kind of release, and on Windows a `LockFileEx` lock is the handle's and the process's that took it.
 
 ## Pipes on Windows
 

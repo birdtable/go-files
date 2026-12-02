@@ -49,11 +49,7 @@ func readOnly(*os.File, fs.FileMode, options) error { return nil }
 // stays is nothing: mode set the whole mode on the descriptor, and no remove here takes it off.
 func stays(*os.Root, string, fs.FileMode, fs.FileInfo, options) error { return nil }
 
-// indexed is Windows' alone: every Unix volume gives a file an inode number os.SameFile can trust,
-// so told never refuses here.
-func indexed(*os.File, options) (bool, error) { return true, nil }
-
-// toldAt answers nil on Unix: indexed cannot refuse here, so a Swap opens neither name it moves,
+// toldAt answers nil on Unix: told cannot refuse here, so a Swap opens neither name it moves,
 // and one it may move but not read still swaps.
 func toldAt(*os.Root, string, fs.FileInfo, options) error { return nil }
 
