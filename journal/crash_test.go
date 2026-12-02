@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/birdtable/go-files/internal/childtest"
 	"github.com/birdtable/go-files/lock"
 	"github.com/birdtable/go-files/trust"
 )
@@ -108,14 +109,17 @@ func openBoth(dirPath, rootPath string) (*Journal, *os.Root, error) {
 	return j, root, err
 }
 
-// childCmd is this test binary as a child process in mode, ended with the test.
+// childCmd is this test binary as a child process in mode, ended with the test, and Marked: one
+// that outlives the test's cleanups fails it (childtest.Mark).
 func childCmd(t *testing.T, mode string, args ...string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return exec.CommandContext(t.Context(), exe, append([]string{childArg, mode}, args...)...) //nolint:gosec // this test binary again, with the test's own arguments
+	cmd := exec.CommandContext(t.Context(), exe, append([]string{childArg, mode}, args...)...) //nolint:gosec // this test binary again, with the test's own arguments
+	childtest.Mark(t, cmd)
+	return cmd
 }
 
 // What it costs when this fails: a crash at some point of a change, or of its roll back, leaves
