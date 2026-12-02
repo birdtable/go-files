@@ -20,17 +20,27 @@ type heldWalk struct {
 	path   string
 	hand   func(string, fs.FileInfo) error
 	seam   func(step, name string)
-	handed []fs.FileInfo
+	handed []handedDir
 	held   []heldDir
 	top    string   // the top of the volume to open when held is empty
 	seen   *os.File // on Windows, the name the last look opened, which the walk reads or goes into
 }
 
 // heldDir is a folder the walk went into, as the walk spells it, and its handle: nil for a host
-// alone, \\host\, which is never opened.
+// alone, \\host\, which is never opened. kept is whether handed holds the handle too, so moved
+// leaves it open.
 type heldDir struct {
 	name string
 	f    *os.File
+	kept bool
+}
+
+// handedDir is a folder handed out, its Stat and the handle it was read from, held open until
+// close: a folder removed during the walk keeps its file ID while the handle is open, so no folder
+// made after it takes that ID and is passed over as one handed out already.
+type handedDir struct {
+	fi fs.FileInfo
+	f  *os.File
 }
 
 // dir is the folder the walk is in, its top opened first where nothing is held.
@@ -69,10 +79,11 @@ func (w *heldWalk) pass(next, name string) error {
 	if err := fileid.Check(d.f, d.name, false); err != nil {
 		return err
 	}
-	if slices.ContainsFunc(w.handed, func(o fs.FileInfo) bool { return os.SameFile(o, fi) }) {
+	if slices.ContainsFunc(w.handed, func(o handedDir) bool { return os.SameFile(o.fi, fi) }) {
 		return nil
 	}
-	w.handed = append(w.handed, fi)
+	w.handed = append(w.handed, handedDir{fi, d.f})
+	w.held[len(w.held)-1].kept = true
 	return w.hand(d.name, fi)
 }
 
@@ -118,10 +129,12 @@ func (w *heldWalk) enter(next, name string, fi fs.FileInfo, target string) error
 }
 
 // moved lets go of every folder below done, and of all of them where done is the top of another
-// volume, which is opened at the next look.
+// volume, which is opened at the next look. A handle handed holds too stays open until close.
 func (w *heldWalk) moved(done string) {
 	for len(w.held) > 0 && w.held[len(w.held)-1].name != done {
-		closeHeld(w.held[len(w.held)-1].f)
+		if d := w.held[len(w.held)-1]; !d.kept {
+			closeHeld(d.f)
+		}
 		w.held = w.held[:len(w.held)-1]
 	}
 	if len(w.held) == 0 {
@@ -134,9 +147,13 @@ func (w *heldWalk) forget() {
 	w.seen = nil
 }
 
+// close lets go of every handle the walk holds, each handed-out folder's among them.
 func (w *heldWalk) close() {
 	w.forget()
 	w.moved("")
+	for _, h := range w.handed {
+		closeHeld(h.f)
+	}
 }
 
 // closeHeld closes f, a handle held to look and read through, where there is one.

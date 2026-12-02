@@ -91,7 +91,9 @@ func Resolve(path string) (string, error) {
 // where it is a folder. It is not called for the answer where it is any other file or is missing.
 // name is the folder as the walk spells it, with no link in it, and info is the Stat of a handle the
 // walk holds on it, so os.SameFile compares info with a later look by its file ID and opens nothing
-// by name. A folder reached a second time, by any spelling, is not handed out again.
+// by name. A folder reached a second time, by any spelling, is not handed out again. Each folder
+// handed out is held open until ResolveVia returns, so one removed during the walk keeps its file
+// ID, and no folder made after it takes that ID and is passed over as the same folder.
 //
 // Unlike Resolve's, ResolveVia's walk looks at each name from a handle on the folder it is in,
 // opened from the handle of the folder above it, from the top of the volume down, and the folder it

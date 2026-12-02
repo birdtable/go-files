@@ -1,6 +1,7 @@
 package confine
 
 import (
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -118,6 +119,33 @@ func ResolveViaSwapped(path string, folder func(string, fs.FileInfo) error, seam
 		return "", err
 	}
 	return joinNames(done, rest), nil
+}
+
+// ResolveViaLeftOpen is ResolveVia, answering too how many folders it handed out and how many
+// handles of its walk, a handed-out folder's or any other, are still open once it returns. It is
+// built into the test binary only.
+func ResolveViaLeftOpen(path string, folder func(string, fs.FileInfo) error) (got string, handed, open int, err error) {
+	w := &heldWalk{path: path, hand: folder, seam: func(string, string) {}}
+	done, rest, err := resolveSwapped(path, w, func() {})
+	files := []*os.File{w.seen}
+	for _, h := range w.handed {
+		files = append(files, h.f)
+	}
+	for _, d := range w.held {
+		files = append(files, d.f)
+	}
+	for _, f := range files {
+		if f == nil {
+			continue
+		}
+		if _, serr := f.Stat(); !errors.Is(serr, os.ErrClosed) {
+			open++
+		}
+	}
+	if err != nil {
+		return "", len(w.handed), open, err
+	}
+	return joinNames(done, rest), len(w.handed), open, nil
 }
 
 // ResolveLooking is Resolve with looking run before each of its walk's looks, with the name it
