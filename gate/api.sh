@@ -33,10 +33,22 @@
 # answers "Bad file descriptor"), and its own tar takes no -C. So each program writes a file of its own with >, the files are joined
 # after, and no tar is used.
 unset IFS
-api_bin=$(CGO_ENABLED=0 go tool -modfile=tools/apidiff.mod -n apidiff) || exit 1
 api_d="${TMPDIR:-${TEMP:-/tmp}}/go-files-api-$$"
 mkdir "$api_d" "$api_d/old" || exit 1
 trap 'rm -rf "$api_d"' EXIT
+# apidiff is built into this run's own folder by go build -o, not named by go tool -n. go tool
+# keeps the program it links in the build cache, in a folder of its own that holds the one file.
+# Two go commands that link it at once on a cold cache both make that folder, and the one whose
+# make fails goes on and names the folder while the other has not yet written the file in it:
+# "DO NOT USE - invalid binary cache entry", which the gate then ran as apidiff, red for darwin
+# with nothing held. The tests run two gates at once, and a Windows runner was where it showed.
+# go build -o keeps no program in the cache, only packages, whose writes at once are safe.
+api_exe=$(go env GOEXE) || exit 1
+api_bin="$api_d/apidiff$api_exe"
+CGO_ENABLED=0 go build -modfile=tools/apidiff.mod -o "$api_bin" golang.org/x/exp/cmd/apidiff || {
+	echo "api: go build cannot build apidiff from tools/apidiff.mod, so nothing is held"
+	exit 1
+}
 : >"$api_d/none"
 api_red=0
 

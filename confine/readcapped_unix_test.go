@@ -4,16 +4,15 @@ package confine_test
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/birdtable/go-files/confine"
+	"github.com/birdtable/go-files/internal/sockettest"
 )
 
 // What it costs when this fails: a pipe a hostile process left in the repository holds the read
@@ -36,7 +35,7 @@ func TestReadCappedRefusesAPipeWithoutWaiting(t *testing.T) {
 // ErrNotRegular takes it for another failure unknowingly.
 func TestReadCappedRefusesASocketAtTheOpen(t *testing.T) {
 	t.Parallel()
-	in := socketDir(t, "rc", "/sock")
+	in := sockettest.Dir(t, "rc", "/sock")
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -52,33 +51,4 @@ func TestReadCappedRefusesASocketAtTheOpen(t *testing.T) {
 	if got != nil || err == nil || errors.Is(err, confine.ErrNotRegular) {
 		t.Errorf("a socket: %q, %v, and want nothing and the open's own refusal, not ErrNotRegular", got, err)
 	}
-}
-
-// socketDir is a folder of the test's own, removed at its end, for a socket whose name is the
-// folder and then tail. A socket's name is held to sun_path, 104 bytes with its NUL on macOS and the
-// BSDs and 108 on Linux, which a long TMPDIR runs past, so the folder is below os.TempDir() where
-// the name fits there, and else below the system's /tmp. Where neither fits, the test fails, saying
-// the lengths it measured.
-func socketDir(t *testing.T, prefix, tail string) string {
-	t.Helper()
-	room := len(syscall.RawSockaddrUnix{}.Path) - 1
-	tmp, err := filepath.EvalSymlinks("/tmp")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var said []string
-	for _, under := range []string{os.TempDir(), tmp} {
-		dir, err := os.MkdirTemp(under, prefix)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.RemoveAll(dir) })
-		n := len(dir) + len(tail)
-		if n <= room {
-			return dir
-		}
-		said = append(said, fmt.Sprintf("%s%s is %d bytes", dir, tail, n))
-	}
-	t.Fatalf("no folder fits a socket's name in its %d bytes: %s", room, strings.Join(said, "; "))
-	return ""
 }
