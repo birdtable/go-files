@@ -186,12 +186,53 @@ func makeSymlink(target, link string, folder bool) error {
 	return windows.CreateSymbolicLink(l, to, kind)
 }
 
+// viaAsResolve holds ResolveVia of p to Resolve's answer for it, want and wantErr: the same
+// answer, or the same error, and no host alone (\\localhost\) handed out, as ResolveVia opens none.
+func viaAsResolve(t *testing.T, p string, wantErr error, want ...string) {
+	t.Helper()
+	var handed []string
+	got, err := ResolveVia(p, func(name string, _ fs.FileInfo) error {
+		handed = append(handed, name)
+		return nil
+	})
+	if fmt.Sprint(err) != fmt.Sprint(wantErr) || len(want) > 0 && got != want[0] {
+		t.Errorf("ResolveVia of %s: %q, %v, and want Resolve's answer, %q, %v", p, got, err, want, wantErr)
+	}
+	for _, h := range handed {
+		if strings.EqualFold(strings.TrimRight(h, `\`), `\\localhost`) {
+			t.Errorf("ResolveVia of %s handed out %s, a host alone, which it opens not", p, h)
+		}
+	}
+}
+
+// A link to a host alone, \\localhost, with a drive's share below it, <drive>$, is answered by
+// ResolveVia as Resolve answers it, the host itself neither opened nor handed out.
+//
+// What it costs when this fails: ResolveVia refuses, or answers otherwise, a path through another
+// host's share that Resolve answers, or opens \\<host>\, which reaches the host before any share.
+func TestALinkToAHostAloneWithADrivesShareBelowIsAnsweredByResolveViaAsByResolve(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "to-host")
+	if err := makeSymlink(`\\localhost`, link, true); err != nil {
+		t.Fatalf("make %s, a link to the host alone (CI holds the right as an administrator): %v", link, err)
+	}
+	vol := filepath.VolumeName(dir)
+	p := filepath.Join(link, vol[:1]+"$", dir[len(vol):], "f")
+	want, err := Resolve(p)
+	t.Logf("native: Resolve of %s: %q, %v", p, want, err)
+	viaAsResolve(t, p, err, want)
+}
+
 // A symbolic link any account that may make one plants can lead to a host's pipes share: to a pipe
 // there, \\localhost\pipe\<name>, or to the share itself, \\localhost\pipe, with the pipe's name
 // below the link in the path. Resolve and Below's path and its folder refuse each by the link's
 // target, matching fs.ErrInvalid and ErrOutside and saying it is on a host's pipes share, before
-// the walk's next look would open it, and LinkFolder and LinkFile refuse such a target, matching
-// fs.ErrInvalid. The share's name moved out of the target is refused too: a folder's link to the
+// the walk's next look would open it, ResolveVia refuses each with Resolve's own error and hands
+// out no host alone, and LinkFolder and LinkFile refuse such a target, matching fs.ErrInvalid. The share's name moved out of the target is refused too: a folder's link to the
 // host alone, \\localhost, with pipe\<name> below it in the path, by the share's name before the
 // walk opens it, and a symbolic link, not relative, whose substitute name is an NT name not under
 // \??\ (\Device\Mup\localhost\pipe\<name>, \DosDevices\UNC\localhost\pipe\<name> or
@@ -232,6 +273,7 @@ func TestALinkToAHostsPipesShareIsRefusedByItsTarget(t *testing.T) {
 	for _, p := range []string{toPipe, filepath.Join(toShare, name)} {
 		_, err := Resolve(p)
 		refused("Resolve of "+p, err, true, "a host's pipes share")
+		viaAsResolve(t, p, err)
 		_, err = Below(dir, p)
 		refused("Below of the path "+p, err, true, "a host's pipes share")
 		_, err = Below(p, dir)
@@ -263,6 +305,7 @@ func TestALinkToAHostsPipesShareIsRefusedByItsTarget(t *testing.T) {
 		for _, p := range row.paths(link) {
 			_, err := Resolve(p)
 			refused("Resolve of "+p+", "+row.what, err, true, row.says)
+			viaAsResolve(t, p, err)
 			_, err = Below(dir, p)
 			refused("Below of the path "+p+", "+row.what, err, true, row.says)
 			_, err = Below(p, dir)
@@ -399,7 +442,7 @@ func TestAFolderTheWalkPassedTurnedToAPipeIsNoFileToResolve(t *testing.T) {
 		t.Fatalf("the control: Resolve of %s before the swap: rest %v, %v, and want its last name not there", path, rest, err)
 	}
 	swapped := false
-	got, rest, err := resolveSwapped(path, func(next string) {
+	got, rest, err := resolveSwapped(path, byName{looking: func(next string) {
 		if swapped || !strings.HasSuffix(next, `\a\`+name) {
 			return
 		}
@@ -410,7 +453,7 @@ func TestAFolderTheWalkPassedTurnedToAPipeIsNoFileToResolve(t *testing.T) {
 		if err := plantRawJunction(a, `\Device\NamedPipe\`, `\Device\NamedPipe\`); err != nil {
 			t.Fatalf("make %s a junction to the pipes' folder: %v", a, err)
 		}
-	}, func() {})
+	}}, func() {})
 	t.Logf("native: Resolve of %s, its folder turned to a junction to the pipes' folder as the walk looked at the pipe's name: %q, rest %v, %v; %v", path, got, rest, err, reachedSays(reached()))
 	switch {
 	case !swapped:

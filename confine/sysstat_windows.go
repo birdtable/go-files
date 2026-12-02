@@ -2,7 +2,6 @@ package confine
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"syscall"
@@ -20,10 +19,10 @@ func sysLstat(path string) (fs.FileInfo, error) { return offShare(path, winapi.L
 // offShare is look's answer for path, or, before any open, where path is on a host's pipes share,
 // however the walk came to it, an *fs.PathError matching fs.ErrInvalid and ErrOutside.
 func offShare(path string, look func(string) (fs.FileInfo, error)) (fs.FileInfo, error) {
-	if !pipesShare(path) {
-		return look(path)
+	if err := onShare(path); err != nil {
+		return nil, err
 	}
-	return nil, &fs.PathError{Op: "open", Path: path, Err: fmt.Errorf("it is on a host's pipes share, not a path on a drive or a volume, and is not opened: %w", errors.Join(fs.ErrInvalid, ErrOutside))}
+	return look(path)
 }
 
 // openFolderPath opens root, links followed, for its attributes alone, by opens that let no pipe's
