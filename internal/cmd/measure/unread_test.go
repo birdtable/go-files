@@ -11,14 +11,15 @@ import (
 	"testing/fstest"
 )
 
-// loop is the lint task's loop in Taskfile.yml as unread reads it, for the systems given.
+// loop is the lint task's gate lint line in Taskfile.yml as unread reads it, for the systems given,
+// beside lint-here's line, which names none and which unread does not read.
 func loop(systems string) string {
-	return "tasks:\n  lint:\n    cmds:\n      - cmd: |\n          for os in " + systems + "; do\n            run\n          done\n"
+	return "tasks:\n  lint-here:\n    cmds:\n      - cmd: go run ./internal/cmd/gate lint\n  lint:\n    cmds:\n      - cmd: go run ./internal/cmd/gate lint " + systems + "\n"
 }
 
 // What it costs when this fails: a file the go command builds and golangci-lint does not read,
 // assembly, C, a Go file importing C, or one no lint run reads on amd64 or arm64 (built only for a
-// system lint's loop leaves out, only with race or cgo, or only on one architecture), makes a raw
+// system lint's line leaves out, only with race or cgo, or only on one architecture), makes a raw
 // system call or binds a runtime symbol past every row of the register, and every tier passes it.
 func TestUnreadRefusesEachFileTheGoCommandBuildsAndLintDoesNotRead(t *testing.T) {
 	t.Parallel()
@@ -86,7 +87,7 @@ func TestUnreadRefusesEachFileTheGoCommandBuildsAndLintDoesNotRead(t *testing.T)
 	files["Taskfile.yml"] = loop("linux darwin windows")
 	out.Reset()
 	if code := run([]string{"unread"}, tree(t, files), &out); code != 1 || !strings.Contains(out.String(), "\na/a_freebsd.go: by its name and no build constraint, lint, run for linux, darwin, windows on amd64 or arm64 with cgo and race off, does not read it\n") {
-		t.Errorf("unread exited %d with freebsd out of lint's loop, and want 1 naming a/a_freebsd.go and its having no constraint: %s", code, &out)
+		t.Errorf("unread exited %d with freebsd out of lint's line, and want 1 naming a/a_freebsd.go and its having no constraint: %s", code, &out)
 	}
 	files = maps.Clone(pass)
 	files["a/r.go"] = refused["a/r.go"]
@@ -102,7 +103,7 @@ func TestUnreadRefusesEachFileTheGoCommandBuildsAndLintDoesNotRead(t *testing.T)
 	files["a/t2.go"] = refused["a/t2.go"]
 	out.Reset()
 	if code := run([]string{"unread"}, tree(t, files), &out); code != 0 {
-		t.Errorf("unread exited %d with a/t2.go and netbsd in lint's loop, which reads it, and want 0: %s", code, &out)
+		t.Errorf("unread exited %d with a/t2.go and netbsd in lint's line, which reads it, and want 0: %s", code, &out)
 	}
 	for _, task := range []string{"tasks: {}\n", loop("linux") + loop("darwin")} {
 		files["Taskfile.yml"] = task
