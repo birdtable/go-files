@@ -273,3 +273,40 @@ func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
 		t.Error("the README's Systems section has no table rows")
 	}
 }
+
+// TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint holds release-tier.yml and test.yml to one step
+// each that builds golangci-lint and apidiff, with cgo off, from their tools/*.mod into a folder
+// below the runner's temp folder, and names that folder to the steps after it in GO_FILES_TOOLS;
+// and to that step coming before the step that runs the release tier, or lint and api.
+//
+// What it costs when this fails: lint and the API gate build their tools cold inside their own
+// timeouts, at the same time as every other member of the release tier, and on macOS's three cores
+// lint meets its 10-minute timeout and the release tier is red with no line of the tree wrong
+// (run 46765442913).
+func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
+	t.Parallel()
+	step := regexp.MustCompile(`(?m)^      - name: build golangci-lint and apidiff\n` +
+		`        env:\n` +
+		`          CGO_ENABLED: "0"\n` +
+		`        run: \|\n` +
+		`          tools="\$RUNNER_TEMP/go-files-tools"\n` +
+		`          mkdir -p "\$tools"\n` +
+		`          exe=\$\(go env GOEXE \| tr -d '\\r'\)\n` +
+		`          go build -modfile=tools/golangci-lint\.mod -o "\$tools/golangci-lint\$exe" github\.com/golangci/golangci-lint/v2/cmd/golangci-lint\n` +
+		`          go build -modfile=tools/apidiff\.mod -o "\$tools/apidiff\$exe" golang\.org/x/exp/cmd/apidiff\n` +
+		`          echo "GO_FILES_TOOLS=\$tools" >> "\$GITHUB_ENV"\n`)
+	for _, w := range []struct{ file, before string }{
+		{"release-tier.yml", "      - name: release\n"},
+		{"test.yml", "      - name: lint\n"},
+	} {
+		text := workflowText(t, w.file)
+		at := step.FindAllStringIndex(text, -1)
+		if len(at) != 1 {
+			t.Errorf("%s has %d steps that build golangci-lint and apidiff into GO_FILES_TOOLS, and want 1 (/%s/)", w.file, len(at), step)
+			continue
+		}
+		if next := strings.Index(text, w.before); next < at[0][1] {
+			t.Errorf("%s builds the tools at byte %d, and its step %q is at byte %d: the tools are built before it", w.file, at[0][0], strings.TrimSpace(w.before), next)
+		}
+	}
+}
