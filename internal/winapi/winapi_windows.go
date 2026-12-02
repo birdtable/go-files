@@ -114,14 +114,31 @@ func Dos(err error) error {
 // access denial, as a file another process holds answers; a denial by an access list too reaches the caller that late.
 func Retried(op func() error) error { return RetriedOn(op, func(error) bool { return false }) }
 
-// RetriedOn is Retried, op also tried again in that window while again holds for its error.
+// AgainLast is the last wait of RetriedOn's window for an error again holds for: waits of 5 ms and
+// twice as long up to 5120 ms, about 10.2 s in all, the one figure the module's docs give for it.
+// It is longer than Retried's because what it waits on, another process closing a handle it
+// already let go, is late only by load, and a loaded runner stretched Retried's 635 ms of waits to
+// 6.43 s (go-files PR 100).
+const AgainLast = 5120 * time.Millisecond
+
+// RetriedOn is Retried, op also tried again while again holds for its error, in a window of its
+// own: waits of 5 ms and twice as long up to AgainLast. again is asked at each refusal that is not
+// Retried's, the last one past the window included.
 func RetriedOn(op func() error, again func(error) bool) error {
 	err := op()
-	for wait := 5 * time.Millisecond; (errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED) || err != nil && again(err)) && wait <= 320*time.Millisecond; wait *= 2 {
+	for wait := 5 * time.Millisecond; triedAgain(err, wait, again); wait *= 2 {
 		<-time.After(wait)
 		err = op()
 	}
 	return err
+}
+
+// triedAgain is whether RetriedOn tries op again after err, at the wait it has reached.
+func triedAgain(err error, wait time.Duration, again func(error) bool) bool {
+	if errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return wait <= 320*time.Millisecond
+	}
+	return err != nil && again(err) && wait <= AgainLast
 }
 
 const fileLinkInformation = 11 // FILE_INFORMATION_CLASS; FileRenameInformation's layout, flags false
