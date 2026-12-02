@@ -1402,7 +1402,8 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 
 // TestCIRunsOneMacOSJobAndCancelsASupersededRun reads .github/workflows/test.yml: a macOS runner
 // is named once, in the test job's matrix, whose steps are the checkout, Go, the Linux namespace
-// rule, go test with the race detector and its counts, and nothing else; and the workflow, which
+// rule, the Linux automount point confine's ResolveVia row walks, go test with the race detector
+// and its counts, and nothing else; and the workflow, which
 // runs on pull requests, has one concurrency group, of the workflow and the ref, that cancels the
 // run in progress. A step's script that asks whether it runs on macOS names no runner.
 //
@@ -1475,7 +1476,7 @@ func TestCIRunsOneMacOSJobAndCancelsASupersededRun(t *testing.T) {
 		}
 		steps = append(steps, s)
 	}
-	want := []string{"actions/checkout", "actions/setup-go", "allow unprivileged user namespaces", "go test", "test counts"}
+	want := []string{"actions/checkout", "actions/setup-go", "allow unprivileged user namespaces", "make an automount point", "go test", "test counts"}
 	if !slices.Equal(steps, want) || !race {
 		t.Errorf("the test job runs %q (race=-race %v), and want %q alone, go test with the race detector", steps, race, want)
 	}

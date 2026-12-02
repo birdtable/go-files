@@ -101,10 +101,17 @@ func Resolve(path string) (string, error) {
 // \\host\, is neither opened nor handed out, and every refusal of a host's pipes share comes before
 // the folder above it is handed out. On Windows a name that ends in a dot or a space is refused,
 // matching ErrOutside, as a look from a folder's handle keeps it and one by the Win32 rules strips
-// it. On Unix a folder is held open for search alone where the system has a flag for it (O_PATH,
-// O_SEARCH); on NetBSD and the other systems with none, a folder the caller may walk through and
-// not read is refused with the system's error. A non-nil error from folder ends the walk, and ResolveVia answers that error
-// as it is; nothing past that folder is looked at. Every refusal of Resolve's holds, and the system's
+// it. On Unix each folder the walk goes into, the answer where it is a folder among them, is held
+// open, and what that needs of the caller differs by system: on Linux, with O_PATH, no right on the
+// folder at all; on macOS and FreeBSD, with O_SEARCH, the right to search it; on NetBSD and the
+// other systems, with no flag to open a folder for search alone, the right to read it. A folder the
+// caller lacks that right on is refused with the system's error, matching fs.ErrPermission, where
+// Resolve, which only looks at each name, may answer the path. On Linux a folder that is an
+// automount point with nothing mounted on it yet is refused with ErrChanged: the walk's look at it
+// mounts nothing and reads the trigger itself, and going in mounts it and opens what was mounted,
+// another folder. A second call, the mount now up, passes while it stays mounted. A non-nil error
+// from folder ends the walk, and ResolveVia answers that error as it is; nothing past that folder
+// is looked at. Every refusal of Resolve's holds, and the system's
 // own look at path still runs after the last folder, so a caller takes only an answer that comes
 // back with a nil error. On a Windows volume whose 64-bit file index reads zero or all-ones, a
 // folder is refused with ErrNoFileIndex, as Below refuses one, since os.SameFile cannot tell it
