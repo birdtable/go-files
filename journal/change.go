@@ -198,7 +198,8 @@ func (c *Change) Remove(name string) error {
 }
 
 // Done ends the run done, which makes it all-new, and lets the lock go. A failed change refuses,
-// and one whose end could not be written stays failed and holds the lock, for RollBack.
+// and one whose end could not be written stays failed and holds the lock, for RollBack. Once an
+// end is in the journal, Done's error and RollBack's say the run is ended, and whole.
 func (c *Change) Done() error {
 	if err := c.usable(); err != nil {
 		return err
@@ -206,7 +207,7 @@ func (c *Change) Done() error {
 	if err := c.j.add(record{Kind: kindEnd, Run: c.id, Outcome: outcomeDone}); err != nil {
 		return c.fail(err)
 	}
-	return c.release()
+	return c.ended(outcomeDone)
 }
 
 // RollBack rolls the run back, as Recover rolls back an open run, from the journal and never from
@@ -234,7 +235,10 @@ func (c *Change) RollBack() error {
 			err = c.j.rollBack(r, c.root)
 		}
 	}
-	return errors.Join(err, c.release())
+	if err != nil {
+		return errors.Join(err, c.release())
+	}
+	return c.ended(outcomeRolledBack)
 }
 
 // standsDone answers whether the journal, read again, holds the run ended done: a roll back that
@@ -249,6 +253,15 @@ func (c *Change) standsDone() bool {
 }
 
 var errEnded = errors.New("journal: the change is ended, and takes no more")
+
+// ended lets the lock go once the run's end is in the journal, ended outcome: an error says so, so
+// a caller can tell it from one before the end.
+func (c *Change) ended(outcome string) error {
+	if err := c.release(); err != nil {
+		return fmt.Errorf("journal: run %q is ended %s, and whole; only letting the lock go failed: %w", c.id, outcome, err)
+	}
+	return nil
+}
 
 func (c *Change) release() error {
 	l := c.l
