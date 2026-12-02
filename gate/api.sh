@@ -43,12 +43,22 @@ trap 'rm -rf "$api_d"' EXIT
 # "DO NOT USE - invalid binary cache entry", which the gate then ran as apidiff, red for darwin
 # with nothing held. The tests run two gates at once, and a Windows runner was where it showed.
 # go build -o keeps no program in the cache, only packages, whose writes at once are safe.
+# Where GO_FILES_TOOLS names a folder that holds apidiff (with GOEXE), the gate takes that one and
+# builds none: CI's workflows build it there once, from tools/apidiff.mod, before the release tier
+# or the api step, so no tool build is timed as a member, as lint's comment in Taskfile.yml says.
+# With GO_FILES_TOOLS unset, or naming no apidiff, the gate builds its own. Whoever sets
+# GO_FILES_TOOLS vouches that what it holds was built from this tree's tools/*.mod.
 api_exe=$(go env GOEXE) || exit 1
 api_bin="$api_d/apidiff$api_exe"
-CGO_ENABLED=0 go build -modfile=tools/apidiff.mod -o "$api_bin" golang.org/x/exp/cmd/apidiff || {
-	echo "api: go build cannot build apidiff from tools/apidiff.mod, so nothing is held"
-	exit 1
-}
+if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/apidiff$api_exe" ]; then
+	api_bin="$GO_FILES_TOOLS/apidiff$api_exe"
+	echo "api: apidiff is $api_bin, built before the tier"
+else
+	CGO_ENABLED=0 go build -modfile=tools/apidiff.mod -o "$api_bin" golang.org/x/exp/cmd/apidiff || {
+		echo "api: go build cannot build apidiff from tools/apidiff.mod, so nothing is held"
+		exit 1
+	}
+fi
 : >"$api_d/none"
 api_red=0
 

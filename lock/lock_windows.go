@@ -62,21 +62,6 @@ func newLock(at in, path string, listless bool) (*os.File, error) {
 	return winapi.MakeFile(open, path, windows.FILE_GENERIC_READ|windows.FILE_GENERIC_WRITE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, winapi.Listless{Err: ErrNoAccessList, Test: listless})
 }
 
-// indexAt refuses name on a Windows volume that gives the lock file f no 64-bit index os.SameFile can
-// tell it apart from another by (fileid.ErrNoFileIndex, matching write.ErrNoFileIndex): a WebDAV or SMB
-// drive, whose files read a zero index, or ReFS, whose index comes back all-ones. Its errors.Is holds
-// with write.ErrNoFileIndex. The note or path a compare looks at sits in the lock file's own folder, so
-// one read of f's index covers the compare that follows.
-func indexAt(f *os.File, name string) error {
-	switch ok, err := fileid.Indexed(f, false); {
-	case err != nil:
-		return err
-	case !ok:
-		return fmt.Errorf("%s: %w", name, fileid.ErrNoFileIndex)
-	}
-	return nil
-}
-
 // open opens name as flag says, to read or to read and write, sharing read and write as os does,
 // with a link at its last element opened as itself, which unlinked then refuses: by path, by
 // winapi.CreateFile, which asks for identification alone, or below at's root in name's folder,

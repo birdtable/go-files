@@ -92,6 +92,43 @@ func OpenPath(path string, follow bool) (*os.File, error) {
 	return os.NewFile(uintptr(h), path), nil
 }
 
+// OpenSame opens path for its file index alone, following its links, with FILE_READ_ATTRIBUTES and
+// sharing all, so a file another process holds is opened, and FILE_FLAG_BACKUP_SEMANTICS, so a folder
+// opens as a file does. It answers the file once Same finds it the file held; one swapped in at path
+// since the caller's look is closed and refused with changed. The caller tests the index of the file
+// answered (fileid.Check), which is then of the file compared, and closes it. confine and appdirs
+// share this one open.
+func OpenSame(path string, held os.FileInfo, changed error) (*os.File, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	h, err := CreateFile(p, windows.FILE_READ_ATTRIBUTES, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS)
+	if err != nil {
+		return nil, err
+	}
+	f := os.NewFile(uintptr(h), path) // owns h, and closes it
+	if err := Same(f, held, changed); err != nil {
+		f.Close() //nolint:errcheck,gosec // G104: read only; a swapped file not kept, nothing read through it
+		return nil, err
+	}
+	return f, nil
+}
+
+// Same answers changed where f, by its Stat, is not the file held, as os.SameFile compares them, and
+// a Stat that fails with its own error.
+func Same(f *os.File, held os.FileInfo, changed error) error {
+	got, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(got, held) {
+		return changed
+	}
+	return nil
+}
+
 // OpenFolder is os.Open of a folder by CreateFile with Identify, the Open a make by path is given:
 // path opened to read, sharing read, write and delete, every link on the way and at its last name
 // followed, as os.Open opens a folder, so the open lets no pipe's server reached on the way act

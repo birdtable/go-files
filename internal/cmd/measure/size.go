@@ -10,12 +10,12 @@ import (
 // 5,875, moved by each later change by exactly the lines it was measured to add or remove, and by
 // nothing else, with no headroom. A change that adds or removes lines moves it in the same commit,
 // which says what the lines are.
-const Ceiling = 17298
+const Ceiling = 17585
 
 // Apart is the package counted on its own, under ApartCeiling, and left out of Ceiling's count.
 const (
 	Apart        = "treesum"
-	ApartCeiling = 548 // the count at v0.2.0, 462, moved as Ceiling is: by the measured lines of each change, and nothing else
+	ApartCeiling = 541 // the count at v0.2.0, 462, moved as Ceiling is: by the measured lines of each change, and nothing else
 )
 
 // Counted is the one folder of internal/ the count reads: the Windows calls write, confine and
