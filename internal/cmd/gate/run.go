@@ -70,6 +70,7 @@ func (g gate) steps() map[string]func([]string) int {
 		"history":   g.history,
 		"changelog": g.changelog,
 		"test":      g.test,
+		"api":       g.api,
 	}
 }
 

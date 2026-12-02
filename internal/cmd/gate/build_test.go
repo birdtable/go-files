@@ -11,23 +11,37 @@ import (
 	"testing"
 )
 
-// TestTheLinterIsBuiltByGoBuildOAndNeverByGoTool reads the gate's own code and holds buildLinter
-// to one command that builds golangci-lint, go build -o, with tools/golangci-lint.mod and the
-// golangciLint package, and holds every file of the gate to no command that names go tool or go
-// run beside golangci-lint. Taskfile.yml's TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool
-// holds the tasks to the step; this holds the step to the build.
+// builtTool is a tool a step of the gate builds: the function that builds it, the const that names
+// its package, a word every literal that names it holds, and its modfile.
+type builtTool struct{ fn, pkg, word, modfile string }
+
+// builtTools is golangci-lint, built by the lint and plants steps, and apigate, built by the api
+// step.
+func builtTools() []builtTool {
+	return []builtTool{
+		{"buildLinter", "golangciLint", "golangci-lint", "-modfile=tools/golangci-lint.mod"},
+		{"buildAPIGate", "apigatePkg", "apigate", "-modfile=tools/apigate.mod"},
+	}
+}
+
+// TestTheToolsAreBuiltByGoBuildOAndNeverByGoTool reads the gate's own code and holds buildLinter
+// and buildAPIGate each to one command that builds its tool, go build -o, with the tool's modfile
+// and package, and holds every file of the gate to no command that names go tool or go run beside
+// golangci-lint or apigate. Taskfile.yml's TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool
+// and TestTheAPITaskRunsTheGatesAPIStepAndNoGoTool hold the tasks to the steps; this holds the steps
+// to the build.
 //
-// What it costs when this fails: lint, run in two clones at once or beside lint-here on a cold
-// cache, runs "DO NOT USE - invalid binary cache entry" as the linter some of the time, and its row
-// is red with no line of the tree linted.
-func TestTheLinterIsBuiltByGoBuildOAndNeverByGoTool(t *testing.T) {
+// What it costs when this fails: lint or api, run in two clones at once or beside lint-here on a
+// cold cache, runs "DO NOT USE - invalid binary cache entry" as the tool some of the time, and its
+// row is red with no line of the tree read.
+func TestTheToolsAreBuiltByGoBuildOAndNeverByGoTool(t *testing.T) {
 	t.Parallel()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
-	builds := 0
+	builds := map[string]int{}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -46,31 +60,35 @@ func TestTheLinterIsBuiltByGoBuildOAndNeverByGoTool(t *testing.T) {
 				if !ok {
 					return true
 				}
-				words, linter := callWords(call)
-				if !linter {
-					return true
-				}
-				at := fset.Position(call.Pos())
-				if slices.Contains(words, "tool") || slices.Contains(words, "run") {
-					t.Errorf("%s: %s runs golangci-lint by %q, through go tool or go run, whose program a second go command linking it at once may name while its cache entry is empty", at, fn.Name.Name, words)
-				}
-				if fn.Name.Name == "buildLinter" && slices.Equal(words, []string{"go", "build", "-modfile=tools/golangci-lint.mod", "-o"}) {
-					builds++
+				for _, tool := range builtTools() {
+					words, named := callWords(call, tool)
+					if !named {
+						continue
+					}
+					at := fset.Position(call.Pos())
+					if slices.Contains(words, "tool") || slices.Contains(words, "run") {
+						t.Errorf("%s: %s runs %s by %q, through go tool or go run, whose program a second go command linking it at once may name while its cache entry is empty", at, fn.Name.Name, tool.word, words)
+					}
+					if fn.Name.Name == tool.fn && slices.Equal(words, []string{"go", "build", tool.modfile, "-o"}) {
+						builds[tool.fn]++
+					}
 				}
 				return true
 			})
 		}
 	}
-	if builds != 1 {
-		t.Errorf("buildLinter has %d calls that run go build -modfile=tools/golangci-lint.mod -o for golangciLint, and want one", builds)
+	for _, tool := range builtTools() {
+		if builds[tool.fn] != 1 {
+			t.Errorf("%s has %d calls that run go build %s -o for %s, and want one", tool.fn, builds[tool.fn], tool.modfile, tool.pkg)
+		}
 	}
 }
 
 // callWords is the string literals among call's arguments, in order, and whether an argument names
-// golangci-lint: the golangciLint const, or a literal that holds golangci-lint.
-func callWords(call *ast.CallExpr) ([]string, bool) {
+// tool: its package's const, or a literal that holds its word.
+func callWords(call *ast.CallExpr, tool builtTool) ([]string, bool) {
 	var words []string
-	linter := false
+	named := false
 	for _, arg := range call.Args {
 		switch a := arg.(type) {
 		case *ast.BasicLit:
@@ -81,16 +99,16 @@ func callWords(call *ast.CallExpr) ([]string, bool) {
 			if err != nil {
 				continue
 			}
-			if strings.Contains(s, "golangci-lint") && !strings.HasPrefix(s, "-modfile=") {
-				linter = true
+			if strings.Contains(s, tool.word) && !strings.HasPrefix(s, "-modfile=") {
+				named = true
 				continue
 			}
 			words = append(words, s)
 		case *ast.Ident:
-			if a.Name == "golangciLint" {
-				linter = true
+			if a.Name == tool.pkg {
+				named = true
 			}
 		}
 	}
-	return words, linter
+	return words, named
 }
