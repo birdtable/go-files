@@ -51,7 +51,7 @@ func crash(dirPath, rootPath, how, nth string) error {
 		return err
 	}
 	counting, k := how == "done", 0
-	boundary = func(name string) {
+	j.boundary = func(name string) {
 		if !counting {
 			return
 		}
@@ -89,7 +89,7 @@ func locked(dirPath, rootPath string) error {
 	for what, err := range map[string]error{"Begin": begin, "Recover": j.Recover(root), "Undo": j.Undo("r0", root), "Forget": j.Forget("r0")} {
 		var held lock.Held
 		if !errors.As(err, &held) || held.By != os.Getppid() {
-			return fmt.Errorf("%s with the lock held answered %v, and want lock's refusal naming process %d", what, err, os.Getppid())
+			return fmt.Errorf("%s with the lock held answered %w, and want lock's refusal naming process %d", what, err, os.Getppid())
 		}
 	}
 	return nil
@@ -125,7 +125,7 @@ func TestACrashAtEveryBoundaryRecoversAllOldOrAllNew(t *testing.T) {
 	t.Parallel()
 	for _, how := range []string{"done", "rollback"} {
 		f := newFixture(t)
-		f.plant(oldFiles)
+		f.plant(oldFiles())
 		out, err := childCmd(t, "crash", f.dirPath, f.rootPath, how, "0").Output()
 		boundaries, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "end ")
 		last, nerr := strconv.Atoi(boundaries)
@@ -133,15 +133,15 @@ func TestACrashAtEveryBoundaryRecoversAllOldOrAllNew(t *testing.T) {
 			t.Fatalf("%s, never killed, the child answered %q, %v", how, out, err)
 		}
 		if how == "done" {
-			f.want(newFiles)
+			f.want(newFiles())
 		} else {
-			f.want(oldFiles)
+			f.want(oldFiles())
 		}
 		for n := 1; n <= last; n++ {
 			t.Run(fmt.Sprintf("%s/%02d", how, n), func(t *testing.T) {
 				t.Parallel()
 				f := newFixture(t)
-				f.plant(oldFiles)
+				f.plant(oldFiles())
 				cmd := childCmd(t, "crash", f.dirPath, f.rootPath, how, strconv.Itoa(n))
 				var stderr strings.Builder
 				cmd.Stderr = &stderr
@@ -162,9 +162,9 @@ func TestACrashAtEveryBoundaryRecoversAllOldOrAllNew(t *testing.T) {
 				must(t, f.j.Recover(f.root))
 				runs, err := f.j.Runs()
 				must(t, err)
-				want, outcome := oldFiles, "rolled back"
+				want, outcome := oldFiles(), "rolled back"
 				if len(runs) == 1 && runs[0].Outcome == outcomeDone {
-					want, outcome = newFiles, outcomeDone
+					want, outcome = newFiles(), outcomeDone
 				}
 				switch {
 				case len(runs) > 1, len(runs) == 1 && runs[0].Outcome != outcome:
@@ -186,7 +186,7 @@ func TestACrashAtEveryBoundaryRecoversAllOldOrAllNew(t *testing.T) {
 func TestASecondProcessIsRefusedWhileTheLockIsHeld(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.plant(oldFiles)
+	f.plant(oldFiles())
 	c, err := f.j.Begin("r1", f.root, nil)
 	must(t, err)
 	must(t, c.Replace("a", []byte("a new")))

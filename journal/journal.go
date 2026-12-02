@@ -52,6 +52,9 @@ var (
 // every call reads the journal again.
 type Journal struct {
 	dir *os.Root
+	// boundary, which only this package's tests set, is called at each named point a crash is
+	// tried at; it is heeded only in a test binary.
+	boundary func(string)
 }
 
 // Run is one run in the journal, as Runs answers it.
@@ -82,8 +85,7 @@ func Open(dir *os.Root, who trust.Who) (*Journal, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	if err := trust.Held(f, trust.PrivateFolder, who); err != nil {
+	if err := errors.Join(trust.Held(f, trust.PrivateFolder, who), f.Close()); err != nil {
 		return nil, err
 	}
 	return &Journal{dir: dir}, nil
@@ -181,16 +183,23 @@ func (j *Journal) readCut() (*book, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || st.Size() == int64(b.whole) {
-		return b, err
-	}
-	at("cut")
-	if err := f.Truncate(int64(b.whole)); err != nil {
+	if err := errors.Join(j.cut(f, b.whole), f.Close()); err != nil {
 		return nil, err
 	}
-	return b, f.Sync()
+	return b, nil
+}
+
+// cut cuts f to whole bytes, where it holds more, and flushes it.
+func (j *Journal) cut(f *os.File, whole int) error {
+	st, err := f.Stat()
+	if err != nil || st.Size() == int64(whole) {
+		return err
+	}
+	j.at("cut")
+	if err := f.Truncate(int64(whole)); err != nil {
+		return err
+	}
+	return f.Sync()
 }
 
 // add appends r to the journal and flushes it, making the journal, and flushing its folder,
@@ -210,7 +219,7 @@ func (j *Journal) add(r record) error {
 	if err != nil {
 		return err
 	}
-	at("before " + r.Kind)
+	j.at("before " + r.Kind)
 	_, err = f.Write(line)
 	if err == nil {
 		err = f.Sync()
@@ -218,16 +227,12 @@ func (j *Journal) add(r record) error {
 	if err = errors.Join(err, f.Close()); err == nil && made {
 		err = write.SyncFolder(j.dir, ".")
 	}
-	at("after " + r.Kind)
+	j.at("after " + r.Kind)
 	return err
 }
 
-// boundary, which only this package's tests set, is called at each named point a crash is tried
-// at; it is heeded only in a test binary.
-var boundary func(string)
-
-func at(name string) {
-	if boundary != nil && testing.Testing() {
-		boundary(name)
+func (j *Journal) at(name string) {
+	if j.boundary != nil && testing.Testing() {
+		j.boundary(name)
 	}
 }

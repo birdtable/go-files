@@ -128,8 +128,9 @@ func (c *Change) Replace(name string, content []byte, opts ...Option) error {
 		}
 		return nil
 	}
-	return c.op(name, opReplace, o.shared, nil, check, func([]byte) sum { return sha256.Sum256(content) },
-		func(now sum) error {
+	return c.op(name, step{kind: opReplace, shared: o.shared, check: check,
+		after: func([]byte) sum { return sha256.Sum256(content) },
+		effect: func(now sum) error {
 			w := o.write
 			if now == (sum{}) {
 				w = append(w, write.NoReplace())
@@ -137,18 +138,18 @@ func (c *Change) Replace(name string, content []byte, opts ...Option) error {
 				w = append(w, write.IfHolds(now))
 			}
 			return changed(write.FileIn(c.root, filepath.FromSlash(name), content, w...))
-		})
+		}})
 }
 
 // Append adds data to the end of name, beneath the root, as given, in one write flushed after,
 // once its old bytes are kept and the step journalled. The file is held open from its read to its
 // write, so the bytes kept are the bytes written after. A file that was not there is made
 // owner-only, as write.FileIn with write.NoReplace makes one.
-func (c *Change) Append(name string, data []byte) error {
+func (c *Change) Append(name string, data []byte) (err error) {
 	var held *os.File
 	defer func() {
 		if held != nil {
-			held.Close()
+			err = c.fail(errors.Join(err, held.Close()))
 		}
 	}()
 	open := func() (*os.File, error) {
@@ -166,7 +167,7 @@ func (c *Change) Append(name string, data []byte) error {
 		h.Sum(s[:0])
 		return s
 	}
-	return c.op(name, opAppend, false, open, nil, after, func(now sum) error {
+	return c.op(name, step{kind: opAppend, open: open, after: after, effect: func(sum) error {
 		if held == nil {
 			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace()))
 		}
@@ -174,7 +175,7 @@ func (c *Change) Append(name string, data []byte) error {
 			return err
 		}
 		return held.Sync()
-	})
+	}})
 }
 
 // Remove removes name, beneath the root, once its old bytes are kept and the step journalled, by
@@ -187,9 +188,8 @@ func (c *Change) Remove(name string) error {
 		}
 		return nil
 	}
-	return c.op(name, opRemove, false, nil, check, func([]byte) sum { return sum{} }, func(now sum) error {
-		return changed(write.RemoveIn(c.root, filepath.FromSlash(name), now))
-	})
+	return c.op(name, step{kind: opRemove, check: check, after: func([]byte) sum { return sum{} },
+		effect: func(now sum) error { return changed(write.RemoveIn(c.root, filepath.FromSlash(name), now)) }})
 }
 
 // Done ends the run done, which makes it all-new, and lets the lock go. A failed change refuses,
@@ -245,29 +245,41 @@ func (c *Change) fail(err error) error {
 	return err
 }
 
-// op runs one operation on name: the file read, through open's file where given, and check run
-// on its digest; its old bytes kept and journalled the first time the run touches it; the step
-// journalled with the digest after; the file changed by effect; and read back against that digest.
-func (c *Change) op(name, kind string, shared bool, open func() (*os.File, error), check func(sum) error,
-	after func([]byte) sum, effect func(sum) error) error {
+// step is one operation, as op runs it: its kind, whether it is Shared, the open of a file held
+// from its read to its write where it holds one, a check of the digest read, the digest after
+// from the bytes before, and the change itself.
+type step struct {
+	kind   string
+	shared bool
+	open   func() (*os.File, error)
+	check  func(sum) error
+	after  func([]byte) sum
+	effect func(sum) error
+}
+
+// op runs one operation on name: the file read, through s.open's file where given, and s.check
+// run on its digest; its old bytes kept and journalled the first time the run touches it; the
+// step journalled with the digest after; the file changed by s.effect; and read back against that
+// digest.
+func (c *Change) op(name string, s step) error {
 	if err := c.usable(); err != nil {
 		return err
 	}
 	return c.fail(func() error {
-		f, old, now, err := c.keep(name, open, check)
+		f, old, now, err := c.keep(name, s.open, s.check)
 		if err != nil {
 			return err
 		}
-		next := after(old)
-		if err := c.j.add(record{Kind: kindStep, Run: c.id, Name: name, Op: kind, After: sumText(next), Shared: shared}); err != nil {
+		next := s.after(old)
+		if err := c.j.add(record{Kind: kindStep, Run: c.id, Name: name, Op: s.kind, After: sumText(next), Shared: s.shared}); err != nil {
 			return err
 		}
 		f.After = next
-		at("before write")
-		if err := effect(now); err != nil {
+		c.j.at("before write")
+		if err := s.effect(now); err != nil {
 			return err
 		}
-		at("after write")
+		c.j.at("after write")
 		if got, err := digest(c.root, name); err != nil || got != next {
 			return fmt.Errorf("journal: %s does not read back as written: %w", name, errors.Join(err, ErrChanged))
 		}
@@ -305,15 +317,15 @@ func (c *Change) keep(name string, open func() (*os.File, error), check func(sum
 		}
 		return f, data, now, nil
 	}
-	f := &file{Kept: Kept{Name: name, Copy: copyName(c.id, len(c.files)+1), Existed: now != sum{}, Before: now, After: now}}
+	f := &file{Name: name, Copy: copyName(c.id, len(c.files)+1), Existed: now != sum{}, Before: now, After: now}
 	if f.Existed {
 		f.mode = mode
 	}
-	at("before copy")
+	c.j.at("before copy")
 	if err := write.FileIn(c.j.dir, filepath.FromSlash(f.Copy), data, write.NoReplace()); err != nil {
 		return nil, nil, sum{}, err
 	}
-	at("after copy")
+	c.j.at("after copy")
 	if err := c.j.add(record{Kind: kindKept, Run: c.id, Name: name, Existed: f.Existed, Before: sumText(now), Mode: uint32(f.mode), Copy: f.Copy}); err != nil {
 		return nil, nil, sum{}, err
 	}
@@ -324,7 +336,7 @@ func (c *Change) keep(name string, open func() (*os.File, error), check func(sum
 // readHeld reads the plain file open opens, whole, and answers its bytes, digest and permission
 // bits; a file that is not there is no bytes and the zero digest. With shut, the file is closed
 // after; without, it stays the caller's.
-func readHeld(open func() (*os.File, error), shut bool) ([]byte, sum, fs.FileMode, error) {
+func readHeld(open func() (*os.File, error), shut bool) (data []byte, s sum, mode fs.FileMode, err error) {
 	f, err := open()
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, sum{}, 0, nil
@@ -333,13 +345,12 @@ func readHeld(open func() (*os.File, error), shut bool) ([]byte, sum, fs.FileMod
 		return nil, sum{}, 0, err
 	}
 	if shut {
-		defer f.Close()
+		defer func() { err = errors.Join(err, f.Close()) }()
 	}
 	st, err := f.Stat()
 	if err == nil && !st.Mode().IsRegular() {
 		err = confine.ErrNotRegular
 	}
-	var data []byte
 	if err == nil {
 		data, err = io.ReadAll(f)
 	}

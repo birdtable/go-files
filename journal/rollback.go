@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 
 	"github.com/birdtable/go-files/confine"
@@ -90,7 +89,7 @@ func (j *Journal) putBack(r *run, f *file, root *os.Root, now sum) error {
 	if err := j.add(record{Kind: kindStep, Run: r.id, Name: f.Name, Op: opPutBack, After: sumText(f.Before), Shared: f.shared}); err != nil {
 		return err
 	}
-	at("before put-back")
+	j.at("before put-back")
 	name := filepath.FromSlash(f.Name)
 	switch {
 	case !f.Existed:
@@ -103,22 +102,9 @@ func (j *Journal) putBack(r *run, f *file, root *os.Root, now sum) error {
 	if err = changed(err); err != nil {
 		return err
 	}
-	at("after put-back")
+	j.at("after put-back")
 	if got, err := digest(root, f.Name); err != nil || got != f.Before {
 		return fmt.Errorf("journal: %s does not read back as put back: %w", f.Name, errors.Join(err, ErrChanged))
-	}
-	return nil
-}
-
-// putMode is the mode a file is put back with: on Unix the permission bits kept; on Windows, where
-// a file has a list and no mode, write's private list, or Shared where the run's last operation on
-// it was Shared.
-func putMode(f *file) []write.Option {
-	switch {
-	case runtime.GOOS != "windows":
-		return []write.Option{write.Mode(f.mode)}
-	case f.shared:
-		return []write.Option{write.Shared()}
 	}
 	return nil
 }

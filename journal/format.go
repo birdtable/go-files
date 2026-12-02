@@ -297,7 +297,7 @@ func (r *run) kept(rec record) error {
 	if l, err := confine.Local(rec.Name); err != nil || filepath.ToSlash(l) != rec.Name || rec.Name == "." {
 		return fmt.Errorf("a kept record of name %q, which is not clean and local", rec.Name)
 	}
-	f := &file{Kept: Kept{Name: rec.Name, Copy: rec.Copy, Existed: rec.Existed, Before: before, After: before}, mode: fs.FileMode(rec.Mode)}
+	f := &file{Name: rec.Name, Copy: rec.Copy, Existed: rec.Existed, Before: before, After: before, mode: fs.FileMode(rec.Mode)}
 	r.files = append(r.files, f)
 	r.byName[rec.Name] = f
 	return nil

@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -18,11 +17,15 @@ import (
 )
 
 // The four files of the change four makes: a replaced, b appended to, c removed and d new.
-var (
-	names    = []string{"a", "b", "c", "d"}
-	oldFiles = map[string]string{"a": "a old", "b": "b old", "c": "c old"}
-	newFiles = map[string]string{"a": "a new", "b": "b old and more", "d": "d new"}
-)
+func names() []string { return []string{"a", "b", "c", "d"} }
+
+func oldFiles() map[string]string {
+	return map[string]string{"a": "a old", "b": "b old", "c": "c old"}
+}
+
+func newFiles() map[string]string {
+	return map[string]string{"a": "a new", "b": "b old and more", "d": "d new"}
+}
 
 func four(c *Change) error {
 	for _, op := range []func() error{
@@ -68,7 +71,7 @@ func newFixture(t *testing.T) *fixture {
 // plant makes the four names hold files, and no more: each owner-only, and a 0o640 on Unix.
 func (f *fixture) plant(files map[string]string) {
 	f.t.Helper()
-	for _, n := range names {
+	for _, n := range names() {
 		if err := f.root.Remove(n); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			f.t.Fatal(err)
 		}
@@ -76,7 +79,7 @@ func (f *fixture) plant(files map[string]string) {
 			must(f.t, f.root.WriteFile(n, []byte(s), 0o600))
 		}
 	}
-	if runtime.GOOS != "windows" && files["a"] != "" {
+	if modeBits && files["a"] != "" {
 		must(f.t, f.root.Chmod("a", 0o640))
 	}
 }
@@ -86,7 +89,7 @@ func (f *fixture) plant(files map[string]string) {
 func (f *fixture) want(files map[string]string) {
 	f.t.Helper()
 	got := map[string]string{}
-	for _, n := range names {
+	for _, n := range names() {
 		b, err := f.root.ReadFile(n)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -97,7 +100,7 @@ func (f *fixture) want(files map[string]string) {
 	if !maps.Equal(got, files) {
 		f.t.Errorf("the files hold %q, and want %q", got, files)
 	}
-	if runtime.GOOS != "windows" && got["a"] == oldFiles["a"] {
+	if modeBits && got["a"] == oldFiles()["a"] {
 		st, err := f.root.Stat("a")
 		must(f.t, err)
 		if st.Mode().Perm() != 0o640 {
@@ -140,13 +143,13 @@ func TestADoneChangeIsAllNewAndARolledBackOneAllOld(t *testing.T) {
 	t.Parallel()
 	for _, done := range []bool{true, false} {
 		f := newFixture(t)
-		f.plant(oldFiles)
+		f.plant(oldFiles())
 		c, err := f.j.Begin("r1", f.root, []byte(`{ "for": "a test" }`))
 		must(t, err)
 		must(t, four(c))
-		want, outcome := oldFiles, outcomeRolledBack
+		want, outcome := oldFiles(), outcomeRolledBack
 		if done {
-			want, outcome = newFiles, outcomeDone
+			want, outcome = newFiles(), outcomeDone
 			must(t, c.Done())
 		} else {
 			must(t, c.RollBack())
@@ -173,7 +176,7 @@ func TestADoneChangeIsAllNewAndARolledBackOneAllOld(t *testing.T) {
 func TestRunsUndoAndForgetWorkFromAClosedRunsRecord(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.plant(oldFiles)
+	f.plant(oldFiles())
 	c, err := f.j.Begin("r1", f.root, nil)
 	must(t, err)
 	must(t, four(c))
@@ -186,7 +189,7 @@ func TestRunsUndoAndForgetWorkFromAClosedRunsRecord(t *testing.T) {
 		t.Fatalf("Runs answered %+v", runs)
 	}
 	must(t, j.Undo(runs[0].ID, f.root))
-	f.want(oldFiles)
+	f.want(oldFiles())
 	is(t, "a second Undo", j.Undo("r1", f.root), fs.ErrInvalid)
 	is(t, "Undo of no run", j.Undo("r9", f.root), fs.ErrNotExist)
 	must(t, j.Forget("r1"))
@@ -204,7 +207,7 @@ func TestRunsUndoAndForgetWorkFromAClosedRunsRecord(t *testing.T) {
 func TestUndoRefusesAFileChangedSince(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.plant(oldFiles)
+	f.plant(oldFiles())
 	for _, s := range []string{"a r1", "a r2"} {
 		c, err := f.j.Begin(s[2:], f.root, nil)
 		must(t, err)
@@ -217,7 +220,7 @@ func TestUndoRefusesAFileChangedSince(t *testing.T) {
 	}
 	must(t, f.j.Undo("r2", f.root))
 	must(t, f.j.Undo("r1", f.root))
-	f.want(oldFiles)
+	f.want(oldFiles())
 }
 
 // What it costs when this fails: a file another hand changed in the middle of a run is written
@@ -225,7 +228,7 @@ func TestUndoRefusesAFileChangedSince(t *testing.T) {
 func TestAFileChangedByAnotherHandMidRunIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.plant(oldFiles)
+	f.plant(oldFiles())
 	c, err := f.j.Begin("r1", f.root, nil)
 	must(t, err)
 	must(t, c.Replace("a", []byte("a new")))
@@ -240,12 +243,13 @@ func TestAFileChangedByAnotherHandMidRunIsRefused(t *testing.T) {
 	is(t, "Forget of r1 open", f.j.Forget("r1"), ErrOpen)
 	must(t, f.root.WriteFile("a", []byte("a new"), 0o640))
 	must(t, f.j.Recover(f.root))
-	f.want(oldFiles)
+	f.want(oldFiles())
 }
 
 // What it costs when this fails: a file another hand changes between its copy and its write is
 // written over, and what that hand wrote is lost, though its copy holds what was there before.
-func TestAFileChangedBetweenItsCopyAndItsWriteIsNotWrittenOver(t *testing.T) { //nolint:paralleltest // serial: sets boundary, the package's crash seam, which every parallel test's change reads
+func TestAFileChangedBetweenItsCopyAndItsWriteIsNotWrittenOver(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct {
 		name string
 		op   func(*Change) error
@@ -255,9 +259,8 @@ func TestAFileChangedBetweenItsCopyAndItsWriteIsNotWrittenOver(t *testing.T) { /
 		{"c", func(c *Change) error { return c.Remove("c") }},
 	} {
 		f := newFixture(t)
-		f.plant(oldFiles)
-		t.Cleanup(func() { boundary = nil })
-		boundary = func(at string) {
+		f.plant(oldFiles())
+		f.j.boundary = func(at string) {
 			if at == "before write" {
 				must(t, f.root.WriteFile(c.name, []byte("another hand"), 0o600))
 			}
@@ -265,7 +268,7 @@ func TestAFileChangedBetweenItsCopyAndItsWriteIsNotWrittenOver(t *testing.T) { /
 		ch, err := f.j.Begin("r1", f.root, nil)
 		must(t, err)
 		is(t, c.name, c.op(ch), ErrChanged)
-		boundary = nil
+		f.j.boundary = nil
 		if b, _ := f.root.ReadFile(c.name); string(b) != "another hand" {
 			t.Errorf("%s holds %q, and want another hand's", c.name, b)
 		}
@@ -278,7 +281,7 @@ func TestAFileChangedBetweenItsCopyAndItsWriteIsNotWrittenOver(t *testing.T) { /
 func TestReplaceWithIfHoldsKeepsNothingOfAFileThatHoldsOther(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.plant(oldFiles)
+	f.plant(oldFiles())
 	c, err := f.j.Begin("r1", f.root, nil)
 	must(t, err)
 	is(t, "IfHolds of other bytes", c.Replace("a", []byte("a new"), IfHolds(sha256.Sum256([]byte("other")))), ErrChanged)
@@ -288,7 +291,7 @@ func TestReplaceWithIfHoldsKeepsNothingOfAFileThatHoldsOther(t *testing.T) {
 	if len(runs[0].Kept) != 0 {
 		t.Errorf("a refused IfHolds kept %+v", runs[0].Kept)
 	}
-	f.want(oldFiles)
+	f.want(oldFiles())
 }
 
 // What it costs when this fails: a journal's folder another account may read hands it the old
@@ -299,8 +302,7 @@ func TestAJournalFolderAnotherAccountCanReachIsRefused(t *testing.T) {
 		f := newFixture(t)
 		trusttest.Loosen(t, f.dirPath, who)
 		_, err := Open(f.dir, trust.Who{})
-		var unsafe *trust.Unsafe
-		if !errors.As(err, &unsafe) {
+		if _, ok := errors.AsType[*trust.Unsafe](err); !ok {
 			t.Errorf("Open of a folder loosened for %v answered %v, and want trust's refusal", who, err)
 		}
 	}
@@ -311,14 +313,14 @@ func TestAJournalFolderAnotherAccountCanReachIsRefused(t *testing.T) {
 func TestANewerVersionIsRefusedWhole(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.plant(oldFiles)
+	f.plant(oldFiles())
 	begin := line(t, record{Kind: kindBegin, Run: "r1", Time: "2026-12-02T00:00:00Z"})
 	f.journal(begin, `{"v":2,"kind":"step","run":"r1","name":"a","op":"replace"}`+"\n")
 	_, err := f.j.Runs()
 	is(t, "Runs", err, ErrVersion)
 	is(t, "Recover", f.j.Recover(f.root), ErrVersion)
 	is(t, "Begin", errOf(f.j.Begin("r2", f.root, nil)), ErrVersion)
-	f.want(oldFiles)
+	f.want(oldFiles())
 }
 
 // What it costs when this fails: a journal with a bad line is rolled back by what is left of it,
@@ -343,15 +345,15 @@ func TestABadLineIsRefusedAndATornLastLineIsNot(t *testing.T) {
 		{"a run begun twice", begin + line(t, record{Kind: kindEnd, Run: "r1", Outcome: outcomeDone}) + begin},
 	} {
 		f := newFixture(t)
-		f.plant(oldFiles)
+		f.plant(oldFiles())
 		f.journal(c.journal)
 		_, err := f.j.Runs()
 		is(t, c.name+": Runs", err, ErrJournal)
 		is(t, c.name+": Recover", f.j.Recover(f.root), ErrJournal)
-		f.want(oldFiles)
+		f.want(oldFiles())
 	}
 	f := newFixture(t)
-	f.plant(oldFiles)
+	f.plant(oldFiles())
 	torn := begin + `{"v":1,"kind":"ke`
 	f.journal(torn)
 	runs, err := f.j.Runs()
@@ -371,7 +373,7 @@ func TestABadLineIsRefusedAndATornLastLineIsNot(t *testing.T) {
 func TestACopyThatDiffersIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.plant(oldFiles)
+	f.plant(oldFiles())
 	c, err := f.j.Begin("r1", f.root, nil)
 	must(t, err)
 	must(t, four(c))
@@ -413,7 +415,7 @@ func TestARunIDIsOneOfItsKindAndHeldToItsAlphabet(t *testing.T) {
 func TestASecondBeginWhileARunIsOpenIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.plant(oldFiles)
+	f.plant(oldFiles())
 	c, err := f.j.Begin("r1", f.root, nil)
 	must(t, err)
 	must(t, c.Replace("a", []byte("a new")))
@@ -425,7 +427,7 @@ func TestASecondBeginWhileARunIsOpenIsRefused(t *testing.T) {
 	is(t, "Begin with r1 open", errOf(f.j.Begin("r2", f.root, nil)), ErrOpen)
 	is(t, "Undo with r1 open", f.j.Undo("r1", f.root), ErrOpen)
 	must(t, f.j.Recover(f.root))
-	f.want(oldFiles)
+	f.want(oldFiles())
 	c, err = f.j.Begin("r2", f.root, nil)
 	must(t, err)
 	must(t, c.Done())
@@ -436,7 +438,7 @@ func TestASecondBeginWhileARunIsOpenIsRefused(t *testing.T) {
 func TestAnOperationTheJournalCannotPutBackIsRefused(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	f.plant(oldFiles)
+	f.plant(oldFiles())
 	must(t, f.root.Mkdir("sub", 0o700))
 	for _, c := range []struct {
 		name string
@@ -465,7 +467,7 @@ func TestAnOperationTheJournalCannotPutBackIsRefused(t *testing.T) {
 		is(t, c.name+": a later operation", ch.Append("b", []byte("more")), err)
 		is(t, c.name+": Done", ch.Done(), err)
 		must(t, ch.RollBack())
-		f.want(oldFiles)
+		f.want(oldFiles())
 	}
 	if _, err := f.root.Stat("none"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a Replace made a folder: %v", err)
