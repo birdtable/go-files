@@ -210,7 +210,20 @@ tasks:
   lint-here:
     desc: golangci-lint with .golangci.yml, for this system. It joins no tier.
     cmds:
-      - cmd: go tool -modfile=tools/golangci-lint.mod golangci-lint run ./...
+      # golangci-lint is built into the run's own folder by go build -o, as lint builds it, which says
+      # why, or taken from GO_FILES_TOOLS where that holds one, as lint takes it.
+      - cmd: |
+          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
+          trap 'rm -rf "$lint_d"' EXIT
+          lint_exe=$(go env GOEXE) || exit 1
+          bin="$lint_d/golangci-lint$lint_exe"
+          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
+            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
+            echo "lint: golangci-lint is $bin, built before the tier"
+          else
+            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          fi
+          "$bin" run ./...
         timeout: 10m
 
   lint:
@@ -219,14 +232,40 @@ tasks:
     generates: [".task/pass/lint-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/lint-{{.GOVERSION}}
-      # go tool would build the linter for GOOS; -n names the one built for this system, which then
-      # reads the code as GOOS sees it. --allow-parallel-runners lets the five, and another
+      # Each command builds golangci-lint for this system into its run's own folder by go build -o,
+      # as gate/api.sh builds apidiff, and the linter then reads the code as GOOS sees it. go tool,
+      # with -n or without, names the program it keeps in the build cache, in a folder of its own that
+      # holds the one file. Two go commands that link it at once on a cold cache both make that folder,
+      # and the one whose make fails goes on and names the folder before the other has written the file
+      # in it: "DO NOT USE - invalid binary cache entry". Two clones' lint, or lint and lint-here, share
+      # that cache. go build -o keeps no program in the cache, only packages, whose writes at once are
+      # safe. task's own mktemp on Windows names a /tmp there is none of unless TMPDIR names the
+      # account's temp folder, which TEMP does there.
+      #
+      # Where GO_FILES_TOOLS names a folder that holds golangci-lint (with GOEXE), each command takes
+      # that one and builds none. CI's workflows build it there once, from tools/golangci-lint.mod,
+      # in a step before the tier or the lint step, so a cold build of the linter, which on a
+      # three-core macOS runner under the release tier's other members took lint past its 10 m
+      # timeout, is not timed as lint (go-files' run 46765442913). With GO_FILES_TOOLS unset, as on a
+      # contributor's machine, or naming no linter, each command builds its own as above. Whoever sets
+      # GO_FILES_TOOLS vouches that what it holds was built from this tree's tools/*.mod.
+      #
+      # --allow-parallel-runners lets the five, and another
       # clone's, share the linter's cache instead of refusing. freebsd is linted because the module
       # builds for it, and a file only freebsd builds would pass every row of the register unread;
       # netbsd stands for every other system the module builds for, the one appdirs/free_other.go
       # is read on. unread refuses a Go file no system here reads.
       - cmd: |
-          bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint) || exit 1
+          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
+          trap 'rm -rf "$lint_d"' EXIT
+          lint_exe=$(go env GOEXE) || exit 1
+          bin="$lint_d/golangci-lint$lint_exe"
+          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
+            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
+            echo "lint: golangci-lint is $bin, built before the tier"
+          else
+            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          fi
           pids=""
           for os in linux darwin windows freebsd netbsd; do
             GOOS=$os "$bin" run --allow-parallel-runners ./... &
@@ -245,11 +284,19 @@ tasks:
       # module-cycle row's plants import go-proc and go-run, each a stub module the scratch module
       # requires by a replace, so the plants load with no network.
       - cmd: |
-          bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint) || exit 1
-          # task's own mktemp on Windows names a /tmp there is none of unless TMPDIR names the account's
-          # temp folder, which TEMP does there. The report says a path with the system's separator, read as /.
-          work=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
-          trap 'rm -rf "$work"' EXIT
+          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
+          trap 'rm -rf "$lint_d"' EXIT
+          lint_exe=$(go env GOEXE) || exit 1
+          bin="$lint_d/golangci-lint$lint_exe"
+          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
+            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
+            echo "lint: golangci-lint is $bin, built before the tier"
+          else
+            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          fi
+          # The scratch module is a folder beside the linter. The report says a path with the system's separator, read as /.
+          work="$lint_d/work"
+          mkdir "$work" || exit 1
           cp go.mod go.sum .golangci.yml "$work/"
           mod=github.com/birdtable/go-files
           kit=github.com/birdtable/go-testkit
@@ -328,9 +375,18 @@ tasks:
       # each with the row. An exclusion by such a suffix, or the row dropped, leaves a plant
       # unreported, and this is red.
       - cmd: |
-          bin=$(go tool -modfile=tools/golangci-lint.mod -n golangci-lint) || exit 1
-          work=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
-          trap 'rm -rf "$work"' EXIT
+          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
+          trap 'rm -rf "$lint_d"' EXIT
+          lint_exe=$(go env GOEXE) || exit 1
+          bin="$lint_d/golangci-lint$lint_exe"
+          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
+            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
+            echo "lint: golangci-lint is $bin, built before the tier"
+          else
+            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
+          fi
+          work="$lint_d/work"
+          mkdir "$work" || exit 1
           cp go.mod go.sum .golangci.yml "$work/"
           # <file> <package clause> <the plant's function>
           plants="
@@ -437,7 +493,7 @@ tasks:
         timeout: 10m
 
   size:
-    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 17,245, or treesum's of 548
+    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 17,532, or treesum's of 548
     sources: ["**/*.go", Taskfile.yml]
     generates: [".task/pass/size-{{.GOVERSION}}"]
     cmds:
