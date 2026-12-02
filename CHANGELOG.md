@@ -3,6 +3,122 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.22.0 (2026-12-03)
+
+v0.22.0 adds a new package, `journal`, which changes several files as one, and a new package, `fileid`, which gives an open file's identity. It adds `confine.ResolveVia`, `nowait.Read`, `write.KeepAside`, `treesum.TreeSize` and `trust.OwnGroupContext`. It closes a folder swap in `confine`'s makes on Windows, refuses a `CopyTree` link whose way leaves src, names `write.IfHolds`'s limit on Windows and reads every Windows security descriptor at its own length. It fixes four bugs. No exported name is removed, moved or changed, and the go line stays 1.27.4.
+
+The release checks, `task release`, ran in CI at the tagged commit on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone).
+
+### Added
+
+- The new package `journal` changes several files beneath an `os.Root` as one.
+  - Its names: `Open`, `Journal.Begin`, `Runs`, `Recover`, `Undo` and `Forget`; `Change.Replace`, `Append`, `Remove`, `Done` and `RollBack`; the options `Mode`, `Shared`, `KeepMode`, `KeepOwner` and `IfHolds`; the types `Run` and `Kept`; and `ErrOpen`, `ErrChanged`, `ErrJournal`, `ErrVersion` and `ErrDone`.
+  - Each file's old bytes are kept and each step is journalled, as JSON Lines with a version, before it is made. So a run is either done, all-new, or rolled back, all-old, by the caller or, after a crash, by `Recover`. A run said done can be taken back with `Undo`.
+  - A file another hand changed is never written over, and a copy whose bytes differ from its record is never put back. A journal folder another account may read or write is refused.
+  - `journal/README.md` holds the format, the promises and what is not promised.
+- The new package `fileid`: `fileid.Of` gives an open file's identity as an `ID` a program can keep and compare: the device and inode on Unix, and the volume serial number and 64-bit file index on Windows. A Windows file whose index is zero or all-ones, as on a WebDAV drive, is refused with `fileid.ErrNoFileIndex`, the same value as `write.ErrNoFileIndex`.
+- `confine.ResolveVia(path, folder)` is `Resolve` with `folder(name, info)` called at each folder the walk looks in, once each, in the order reached.
+  - The folders are the top of the volume and each folder below it, each link's or junction's own folder, each folder a target leads to and each a `..` returns to, and the answer where it is a folder, never where it is a file or missing. So a path spelled from outside a tree, through a link to a link in the tree back out, hands out the tree's folder.
+  - `info` is the `Stat` of a handle the walk holds on the folder, so `os.SameFile` compares it with a later look.
+  - The walk looks at each name from a handle on the folder it is in, opened from the handle of the folder above, from the top of the volume down. So the folder handed out is the one whose names it read, and a folder renamed or swapped for a link between the look and the walk going in is refused with `ErrChanged`. A host alone, `\\host\`, is neither opened nor handed out.
+  - A folder reached again by any spelling is not handed out again. Each folder handed out is held open until `ResolveVia` returns, so one removed during the walk keeps its file ID, and no folder made after it is passed over as the same folder.
+  - An error from `folder` ends the walk and is answered as it is. Every refusal of `Resolve`'s holds, and a folder on a Windows volume with no file index is refused with `ErrNoFileIndex` before it is handed out.
+  - A folder may be renamed or replaced after it is handed out. A caller that holds the folders opens each and compares it by `os.SameFile`, or judges each with `trust.Path`.
+  - It works alike on Linux, macOS and Windows, a Windows junction taken as a link. `Resolve` is unchanged.
+- `nowait.Read(name, limit)` reads a regular file by its path, capped, and never waits.
+  - It opens as `nowait.Open` does: read-only, a clean absolute path, a link at any component followed. On Unix it adds `O_NOCTTY`, so a terminal at the name never becomes the caller's controlling terminal.
+  - By the handle's own `Stat`, it refuses anything but a regular file with `nowait.ErrNotRegular`, and reads nothing from it: a pipe or a link to one, a folder, a device. A socket at the name is refused by the open on Unix.
+  - A file longer than `limit` is refused whole with `nowait.ErrOverCap`, told by reading `limit+1` bytes. A file of exactly `limit` bytes is answered. A negative `limit` matches `fs.ErrInvalid`.
+  - `nowait` still imports the standard library alone.
+- `write.KeepAside(n)` is a `LogOption` for `Append`, `AppendAfter` and `LogWriter`: a log keeps n old logs, not one.
+  - The first is at `Aside`'s name, which then ends in `.1`, and the others at the same name ending `.2` to `.n`.
+  - Before a full log moves aside, under `Append`'s hold, the old logs move one name on into the first free name, or over the oldest, which is dropped. Every move but the one over the oldest is `confine.RenameNoReplace`'s, so a crash in the middle loses no old log, and the next move finishes it.
+  - These are refused before anything is opened, matching `fs.ErrInvalid`: a count under 1, `KeepAside` with `Unbounded`, an `Aside` not ending in `.1` for n over 1, and a name among the n that cleans to the log's.
+  - A program no longer moves its last old log on itself before it calls `Append`.
+- `treesum.TreeSize(root, name, maxEntries)` answers what a folder tree holds on the disk, as a `Usage`: its space, its length, its entries and its newest time. It walks by handle as `Sum` walks: a file with several names is counted once, a sparse file by what it holds, a link, a FIFO or a device is never opened, and a mounted volume is not walked. A tree over its cap is refused with `ErrTooMany` and what it counted.
+
+### Changed
+
+- `write.RemoveIn`'s doc and README row now say what it answers on Windows for a file mapped for write before the call: the open that holds the file to hash and remove it is refused as in use, before any hash, and the file stays. The behaviour is unchanged.
+- `write.Append`'s doc now says what Windows answers, as its native run shows for `lock.Take`. With `lock.Take` held on an empty or one-byte log, or `lock.Wait`, `lock.TakeIn` or `lock.WaitIn`, which take the same lock of the first byte, `Append` fails at once with `ERROR_LOCK_VIOLATION`. It is neither let in nor kept waiting, and its line is not written. Earlier notes said this was not yet seen on a run. The behaviour is unchanged.
+- Windows on arm64 is now tested, on `windows-11-arm`, without the race detector, as Go has none there. It was built and vetted only.
+- For contributors only: the API check runs go-testkit's apigate v0.13.0, and `gate/api.sh` is gone. A test fails when a process it started outlives it, and a run fails when one outlives the run. The library is unchanged.
+
+### Fixed
+
+- On Windows, `confine.RemoveAll` and `confine.RemoveAllOwned` wait longer on a folder whose remaining names are all delete-pending: about 10.2 s (waits of 5 ms, each twice as long, up to 5120 ms), where it was about 635 ms.
+  - On a loaded machine the other sweep's handle closed after the shorter window, and two sweeps of one tree at once answered "The directory is not empty.".
+  - The wait still ends, and after it the removal is refused with the system's own error, as before. Every other retry, of a file another process holds, keeps its 635 ms.
+- `appdirs.AccountHome` on iOS built with `osusergo` is `ErrNoAccountHome`, as on macOS, and no longer reads `/etc/passwd`, which does not hold iOS's accounts. A test now holds the build split: for every target the go command knows, with cgo on and off and with `osusergo`, exactly one of `AccountHome`'s lookups is built.
+- `confine.CopyTree` makes a link again by each name as `src`'s folders hold it, not as the link spells it. A link spelt `SUB/f` to `sub/f` on a volume that ignores case, or spelt in another form of a name on one that ignores that, was made as `<dst>/SUB/f`, so a copy onto a volume that does not ignore it held a link to nothing.
+- On macOS, `appdirs.Volume` finds an unmarked `Library/CloudStorage` or `Library/Mobile Documents` folder by identity, not by spelling.
+  - A match is a folder of the path that is the same file, by device and inode, as its folder's `CloudStorage` or `Mobile Documents` entry, in a folder that is the same file as its own folder's `Library` entry.
+  - Before, the names were matched by Go's simple case folding. A spelling APFS or HFS+ takes for the same folder, but the simple folding does not, read `Local` below an unmarked provider folder, where the system's own spelling reads `Unknown`. A ligature for `st` (U+FB05, U+FB06) is one such spelling.
+  - Now every spelling the volume takes for those folders reads `Unknown`. A missing entry is no match, and an entry that is there and cannot be read is `Unknown`.
+  - On a volume that matches names by their bytes, a folder of those names in another case is no longer taken for the provider's.
+
+### Security
+
+- On Windows, `confine.Mkdir`, `MkdirPrivate`, `MkdirFresh` and `CopyTree` judge each folder they make by the make's own handle, and hold the folder at its name until it is answered, as `MkdirShared` does since v0.21.0.
+  - Before, the make's handle was closed at once, so between the make and the open another folder could be renamed in at the name. An empty owner-only folder of the calling account, made elsewhere, has the same access list as the made folder. So it passed the check and was answered, and what the caller then made in it was open to the swapping account through a handle it kept on it.
+  - The folder is now made by one `NtCreateFile` that returns its own handle and doesn't share delete, so it can't be renamed away or removed while it is judged. Its owner, access list and emptiness are read from that handle, and the folder opened by name must be that very folder, or it is refused with `ErrOutside`.
+  - A folder already at a path component is taken as it is. Unix is unchanged.
+- `confine.CopyTree` refuses a link whose way follows a link outside src, though it ends in src, matching `ErrOutside`.
+  - Before, a link judged only by where it ended was made again: `src/a` to `/elsewhere/hop`, with `hop` back to `src/real`, was copied as a link to `real`. So a link outside src that another account may hold picked which name inside the copy the link was made to.
+  - A link on the way to src's own Name, as `/var` on macOS, is still followed, as the caller follows it in naming src, but only as the same link in the same folder, each by file ID. A hard link of it in another folder is refused.
+  - The way is walked as `ResolveVia` walks it, each folder held open from the one above and judged by its handle. So a folder on it renamed, or swapped for a link, as the walk goes into it is refused with `ErrChanged`.
+  - Where src holds a link, `ResolveVia`'s refusals of a way are `CopyTree`'s: on Windows a name that ends in a dot or a space, matching `ErrOutside`; on NetBSD and the systems with no `O_SEARCH`, a folder this account may search but not read, matching `fs.ErrPermission`; on Linux an automount point with nothing mounted on it yet, with `ErrChanged`, which a second call passes while it stays mounted.
+  - Each link is judged in src's folder by the root's own handle, never by the folder at src's `Name`. So src renamed aside during the copy, and another folder put at its `Name`, picks no link's name.
+  - Limit: on Unix, a link on src's own way, as `/var` on macOS, is looked at and then read by its name, in two calls, so an account that may write the folder holding it may swap it between them.
+  - `confine.Below` is unchanged.
+- On Windows, `write.IfHolds` names its limit between a rename try's look and its rename. No sound close exists on NTFS or ReFS: no rename there refuses unless the file it replaces is a given one, and the held file shares delete, as the POSIX rename over it needs. So after the rename, a try can't tell the held file replaced from one removed or replaced by another program first.
+  - In that moment another program can rename its own file over the name, move the held file away and put another there, or remove the held file. The rename then replaces what is at the name, or makes the name again, with nil answered.
+  - The same share lets another program open the held file in that moment with the disposition FILE_SUPERSEDE, which asks for delete, not write, and empties it in place, as CI shows on NTFS. The rename replaces the emptied file, with nil answered.
+  - A store through a view mapped writable is held, as CI shows on NTFS. A writable section on the file, with a view of it mapped or not, denies the try's open as a handle open to write does, and none can be made while the try holds the file.
+  - The doc's "is gone, is refused" now says "at a look". Nothing in the code changed; the doc, the README row and tests holding each of these say so.
+- `trust.OwnGroupContext(ctx)` answers the running account's primary group as `OwnGroup` does. On a Linux host whose `nsswitch.conf` names `systemd` for `passwd` or `group`, it reads systemd's userdb as well, by `ctx`'s deadline.
+  - It reads every `.user`, `.group` and `.membership` drop-in of `/etc/userdb`, `/run/userdb`, `/run/host/userdb`, `/usr/local/lib/userdb`, `/usr/lib/userdb` and `/lib/userdb`, masked or not, and each of the seven services systemd ships under `/run/systemd/userdb`.
+  - Any record of any source that gives the gid or the name to another account or member answers `ok` false. The account and its group must each be found where the system's own lookup finds them: a line of the files, the drop-in named by its id and first in order, or a service nss-systemd asks.
+  - Each of these answers `ok` false: a folder above a drop-in, a link's target or a socket's folder that its group can write; a drop-in others can write; an unknown service; a socket or peer not root's; an error or a reply not asked for; Machine's or NamespaceResource's records of another shape than systemd gives them; a record with no uid or gid; the group's own `.group-privileged` unreadable or with a password; and the deadline passing.
+  - A context with no deadline answers `ok` false and reads nothing. `initgroups` and `subid` still name `files` alone.
+  - `OwnGroup()` is unchanged: it reads no userdb and answers `ok` false wherever `systemd` is named. Off Linux, `OwnGroupContext` answers `ok` false and reads nothing.
+- On Windows, go-files reads every security descriptor at its own length.
+  - golang.org/x/sys v0.50.0's `GetSecurityInfo`, `GetNamedSecurityInfo`, `SecurityDescriptorFromString` and `BuildSecurityDescriptor` copy the descriptor the system allocates at no fewer than 40 bytes, so they read past the end of a shorter one. A null access list's descriptor is 20 bytes, and a short owner's 32 to 36.
+  - On windows/arm64, where the system's allocation can end at a page's edge, `trust.Check` of such a path could fault, as could the checks `confine` and `write` make of an owner and an access list.
+  - go-files now reads each descriptor through advapi32 itself and copies it at `GetSecurityDescriptorLength`'s length, until go.mod pins an x/sys whose copy reads no further.
+
+### API
+
+No exported name is removed, moved or changed since v0.21.0. There is no `api/breaks/v0.21.0.txt`, so the API check allows no breaks on darwin, linux or windows.
+
+Added, as `experimental`:
+- the package `journal`: `Open`, `Journal` with its methods `Begin`, `Runs`, `Recover`, `Undo` and `Forget`, `Change` with its methods `Replace`, `Append`, `Remove`, `Done` and `RollBack`, `Option`, `Mode`, `Shared`, `KeepMode`, `KeepOwner`, `IfHolds`, `Run`, `Kept`, `ErrOpen`, `ErrChanged`, `ErrJournal`, `ErrVersion` and `ErrDone`;
+- the package `fileid`: `Of`, `ID` and `ErrNoFileIndex`;
+- in `confine`: `ResolveVia`;
+- in `nowait`: `Read`;
+- in `write`: `KeepAside`;
+- in `treesum`: `TreeSize` and `Usage`;
+- in `trust`: `OwnGroupContext`.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 17,445 at v0.21.0 to 20,016, up 2,571 (14.7%), and 20,016 is the ceiling. treesum goes from 548 to 884, its ceiling. journal is a new package, counted apart at 1,163 under a cap of its own of 1,200.
+
+| Package | v0.21.0 | v0.22.0 | Change | For |
+|---|---|---|---|---|
+| `trust` | 4,869 | 6,036 | +1,167 | `OwnGroupContext` and systemd's userdb |
+| `confine` | 5,436 | 6,280 | +844 | `ResolveVia`; `CopyTree`'s and `Below`'s held walk; the Windows makes by handle |
+| `internal/winapi` | 1,068 | 1,271 | +203 | each security descriptor read at its own length |
+| `write` | 2,830 | 2,961 | +131 | `KeepAside` |
+| `fileid` | | 96 | +96 | the new package |
+| `nowait` | 47 | 140 | +93 | `Read` |
+| `appdirs` | 1,684 | 1,738 | +54 | `Volume` by identity; iOS's `AccountHome` |
+| `lock` | 1,101 | 1,084 | -17 | the Windows index checks written once |
+| `filestest` | 296 | 296 | 0 | |
+| `splice` | 114 | 114 | 0 | |
+| `treesum` (apart) | 548 | 884 | +336 | `TreeSize` |
+| `journal` (apart) | | 1,163 | +1,163 | the new package |
+
 ## v0.21.0 (2026-12-01)
 
 v0.21.0 adds a way to tell whether a lock is held without taking it, a counted lock, two options for logs, and a way to find the running account's own group. On Windows it narrows a race in `write.IfHolds` between a rename's check and the rename, within the limits under Security, and closes a folder swap in `confine.MkdirShared`. It fixes three bugs. No exported name is removed, moved or changed, and the go line stays 1.27.4.

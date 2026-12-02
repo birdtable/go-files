@@ -1,3 +1,0 @@
-kind: Changed
-body: '`write.Append`''s doc now says what Windows answers, as its native run shows for `lock.Take`: with `lock.Take` held on an empty or one-byte log, or `lock.Wait`, `lock.TakeIn` or `lock.WaitIn`, which take the same lock of the first byte, `Append` fails at once with `ERROR_LOCK_VIOLATION`, neither let in nor kept waiting, and its line is not written. Earlier notes said this was not yet seen on a run. The behaviour is unchanged.'
-time: 2026-12-01T20:15:00.000000+00:00
