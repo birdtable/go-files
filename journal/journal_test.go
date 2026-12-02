@@ -340,6 +340,7 @@ func TestABadLineIsRefusedAndATornLastLineIsNot(t *testing.T) {
 		{"a run never begun", kept("copies/r1/1")},
 		{"a copy elsewhere", begin + kept("copies/r1/../../x")},
 		{"a name outside", begin + line(t, record{Kind: kindKept, Run: "r1", Name: "../a", Copy: "copies/r1/1"})},
+		{"a name not UTF-8", begin + strings.Replace(kept("copies/r1/1"), `"name":"a"`, "\"name\":\"a\xff\"", 1)},
 		{"a step of no kept file", begin + line(t, record{Kind: kindStep, Run: "r1", Name: "a", Op: opReplace, After: sumText(sha256.Sum256(nil))})},
 		{"an end refused", begin + line(t, record{Kind: kindEnd, Run: "r1", Outcome: "refused"})},
 		{"a run begun twice", begin + line(t, record{Kind: kindEnd, Run: "r1", Outcome: outcomeDone}) + begin},
@@ -450,6 +451,7 @@ func TestAnOperationTheJournalCannotPutBackIsRefused(t *testing.T) {
 		{"a name not clean", func(c *Change) error { return c.Replace("sub//a", nil) }, fs.ErrInvalid},
 		{"a backslash name", func(c *Change) error { return c.Replace(`sub\a`, nil) }, fs.ErrInvalid},
 		{"the root itself", func(c *Change) error { return c.Remove(".") }, fs.ErrInvalid},
+		{"a name not UTF-8", func(c *Change) error { return c.Replace("a\xff", []byte("a new")) }, fs.ErrInvalid},
 		{"a name that folds to another", func(c *Change) error {
 			must(t, c.Replace("a", []byte("a new")))
 			return c.Replace("A", []byte("A new"))
@@ -471,6 +473,65 @@ func TestAnOperationTheJournalCannotPutBackIsRefused(t *testing.T) {
 	}
 	if _, err := f.root.Stat("none"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a Replace made a folder: %v", err)
+	}
+	if _, err := f.root.Stat("a\xff"); err == nil {
+		t.Error("a Replace of a name not UTF-8 made it")
+	}
+	runs, err := f.j.Runs()
+	if err != nil || len(runs) != 10 {
+		t.Errorf("Runs after the refusals answered %d runs, %v", len(runs), err)
+	}
+	for _, r := range runs {
+		if len(r.Kept) != 0 && r.ID == "r-a-name-not-UTF-8" {
+			t.Errorf("a name not UTF-8 was kept as %+v", r.Kept)
+		}
+	}
+	must(t, f.j.Recover(f.root))
+}
+
+// tail appends s to the journal's bytes, as a write that failed part way leaves them.
+func (f *fixture) tail(s string) {
+	f.t.Helper()
+	j, err := f.dir.OpenFile("journal", os.O_WRONLY|os.O_APPEND, 0)
+	must(f.t, err)
+	_, err = j.WriteString(s)
+	must(f.t, errors.Join(err, j.Close()))
+}
+
+// What it costs when this fails: a change whose end done reached the journal though Done failed
+// is said rolled back while its files hold the run's new bytes, or one whose journal a failed write
+// left with a torn last line has its roll back's records glued to that line, and the journal is
+// refused from then on.
+func TestRollBackTakesTheJournalAsAFailedWriteLeftIt(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, tail string
+		gone       bool
+	}{
+		{"a torn last line", `{"v":1,"kind":"st`, false},
+		{"an end done", line(t, record{Kind: kindEnd, Run: "r1", Outcome: outcomeDone}), false},
+		{"the run's lines gone", "", true},
+	} {
+		f := newFixture(t)
+		f.plant(oldFiles())
+		ch, err := f.j.Begin("r1", f.root, nil)
+		must(t, err)
+		must(t, four(ch))
+		if c.gone {
+			f.journal()
+			is(t, c.name+": RollBack", ch.RollBack(), ErrJournal)
+			f.want(newFiles())
+			continue
+		}
+		f.tail(c.tail)
+		if err := ch.RollBack(); err != nil {
+			t.Errorf("%s: RollBack answered %v", c.name, err)
+		}
+		f.want(oldFiles())
+		runs, err := f.j.Runs()
+		if err != nil || len(runs) != 1 || runs[0].Outcome != outcomeRolledBack {
+			t.Errorf("%s: Runs after RollBack answered %+v, %v", c.name, runs, err)
+		}
 	}
 }
 

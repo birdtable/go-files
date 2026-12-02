@@ -36,7 +36,7 @@ old bytes, beneath `copies/<run>/`.
 | `c.Append(name, data)` | Adds `data` to the end of `name`, holding the file open from its read to its write. A name that was not there is made owner-only. |
 | `c.Remove(name)` | Removes `name` by `write.RemoveIn`, while it holds the digest kept. |
 | `c.Done()` | Ends the run done, which makes it all-new, and lets the lock go. |
-| `c.RollBack()` | Rolls the run back, ends it rolled back, and lets the lock go. |
+| `c.RollBack()` | Rolls the run back, ends it rolled back, and lets the lock go. It cuts off a line a failed write left short, and rolls back a run whose end done reached the journal though `Done` failed, as `Undo` does. |
 | `j.Recover(root)` | Rolls back the run left open in the journal, if there is one. The library starts no recovery of its own: a program calls `Recover` at its start, or when `Begin` answers `ErrOpen`. |
 | `j.Runs()` | Every run in the journal, newest first, as `Run{ID, Outcome, Began, Extra, Kept}`, each kept file as `Kept{Name, Copy, Existed, Before, After}`. It takes no lock. |
 | `j.Undo(id, root)` | Rolls back run `id`, ended done, as `RollBack` rolls back an open one. |
@@ -45,8 +45,9 @@ old bytes, beneath `copies/<run>/`.
 | `IfHolds(sum)` | `Replace` goes on only if the file, when it is read to be kept, holds what has this SHA-256. |
 | `ErrOpen`, `ErrChanged`, `ErrJournal`, `ErrVersion` | What a refusal of an open run, of a file another hand changed, of a journal or copy not as this package writes it, and of a newer format match. |
 
-Each operation takes a clean, local, slash-separated name, as `confine.Local` gives it, beneath the
-root. Two names of one run that a folder which folds case would take as one are refused.
+Each operation takes a clean, local, slash-separated UTF-8 name, as `confine.Local` gives it,
+beneath the root. Two names of one run that a folder which folds case would take as one are
+refused.
 
 ### A run, step by step
 
@@ -78,12 +79,13 @@ finishes an open one, and a `Recover` killed in turn is finished by the next.
 | `extra` that is not JSON | `fs.ErrInvalid` | nothing journalled |
 | A file another hand changed mid-run, or between its copy and its write | `ErrChanged` | the change failed, the file not written over |
 | A `Replace` with `IfHolds` of a file that holds other bytes | `ErrChanged` | the change failed, nothing of that file kept |
-| `Shared` with `Mode`; a name not clean, local and slash-separated; two names one in a folder that folds case | `fs.ErrInvalid` | the change failed |
+| `Shared` with `Mode`; a name not clean, local, slash-separated and UTF-8; two names one in a folder that folds case | `fs.ErrInvalid` | the change failed |
 | `Remove` of a name that is not there | `fs.ErrNotExist` | the change failed, nothing kept |
 | Any operation, or `Done`, after a failed one | the first failure | the change failed: only `RollBack` goes on |
 | A roll back, `Recover` or `Undo` that finds a file holding what the run never wrote | `ErrChanged` | nothing touched, the run open |
 | A copy whose bytes differ from its kept record | `ErrJournal` | nothing more put back, the run open |
 | A bad line in the journal, or a record that does not follow from the lines before | `ErrJournal` | nothing touched |
+| `RollBack` of a run the journal does not hold | `ErrJournal` | nothing touched, the lock let go |
 | A record of a newer format than this package reads | `ErrVersion` | nothing touched |
 | `Undo` of a run rolled back already, or of one not there | `fs.ErrInvalid`, `fs.ErrNotExist` | nothing touched |
 | `Undo` while a run is open, or `Forget` of the open run | `ErrOpen` | nothing touched |
