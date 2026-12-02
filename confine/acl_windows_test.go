@@ -26,7 +26,7 @@ type entry struct {
 //nolint:gosec // G103: an entry's SID starts at SidStart, as the system lays it out
 func ownerOnlyFolder(t *testing.T, path string) {
 	t.Helper()
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := namedSecurityInfo(path, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatalf("read the access list of %s: %v", path, err)
 	}
