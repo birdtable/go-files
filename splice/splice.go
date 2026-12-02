@@ -1,6 +1,11 @@
 // Package splice replaces what stands between two marker lines of a text, as a pure function over
 // bytes: it reads no file and imports the standard library alone, so a program built for wasip1
 // with the standard library only can take it.
+//
+// Built on the common practice of a generated section kept between two marker lines of a
+// hand-written file. It adds the refusals a hand-edited file needs, a marker missing, standing twice
+// or out of order, and keeps every byte outside the markers. The program configures the two
+// markers and the block, and reads and writes the file itself.
 package splice
 
 import (

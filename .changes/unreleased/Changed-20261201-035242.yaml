@@ -1,3 +1,0 @@
-kind: Changed
-body: 'The repository''s own tools take hatch v0.12.0, up from v0.7.0, in `tools/hatch.mod`, with go-proc v0.21.0, regexp2 v1.12.0 and yaml v3.0.6 as hatch now requires them. The pre-push tier''s hang guard scales with the load: a push still running at 10 times its wall limit of 10 s is killed as hung at a 1-minute load at or under the CPU count, and above it at 10 times the load over the CPU count times that limit, at most 400 s, where at any load it was 100 s. A push over its CPU limit at a load above the CPU count is now void, not red: its line says `time void` with the time measured and the load, and the push is its members'' result. At or under the CPU count it fails as before. The library is unchanged.'
-time: 2026-12-01T03:52:42.000000+00:00
