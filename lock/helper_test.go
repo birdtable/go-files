@@ -81,7 +81,7 @@ func parent(path string) error {
 		return errors.Join(err, l.Release())
 	}
 	c := exec.CommandContext(context.Background(), exe, helperArg, "child") //nolint:gosec // this test binary again, as the child helper
-	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+	c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr            //nolint:forbidigo // the child is handed the helper parent's own stdin, stdout and stderr, the pipes the test reads, and no other file
 	if err := c.Start(); err != nil {
 		return errors.Join(err, l.Release())
 	}
