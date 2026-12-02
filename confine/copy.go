@@ -35,8 +35,11 @@ const (
 // only while dst keeps its Name. The target is the link's own spelling, as Below answers it, so a
 // copy from a volume that ignores case to one that does not may refuse a link spelt otherwise than
 // the name on disk. A link that leads outside src, or through more than 32 links, is refused,
-// matching ErrOutside, and one that leads to nothing there is refused, matching fs.ErrNotExist. No
-// link of the copy leads outside dst as it is made.
+// matching ErrOutside, and so is one whose way follows a link outside src, though it ends in src,
+// as a link outside, which another may hold, would pick the name it is made to; a link on the way
+// to src's own Name, as /var on macOS, is followed as the caller follows it in naming src. One that
+// leads to nothing there is refused, matching fs.ErrNotExist. No link of the copy leads outside dst
+// as it is made.
 //
 // It refuses, before anything is made: a root whose Name is not absolute and clean, matching
 // fs.ErrInvalid, as a link made in the copy names its target by it; a root whose Name no longer
@@ -214,10 +217,11 @@ func notCopied(name string) error {
 }
 
 // relink makes the link at in src again at in dst, to the name in dst that Below says it leads
-// to in src, from src's Name from, under dst's Name to.
+// to in src, from src's Name from, under dst's Name to, refusing a link whose way follows a link
+// outside src, as belowEveryHop refuses one.
 func relink(dst, src *os.Root, from, to, at string) error {
 	name := filepath.ToSlash(at)
-	in, err := Below(from, filepath.Join(from, at))
+	in, err := belowEveryHop(from, filepath.Join(from, at))
 	if err != nil {
 		return &fs.PathError{Op: opCopy, Path: name, Err: err}
 	}
