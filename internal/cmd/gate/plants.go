@@ -1,0 +1,224 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"os/exec" //nolint:depguard // cli.process.1: the gate starts golangci-lint on its plants, as the task's shell did; the module has no runner
+	"path/filepath"
+	"strings"
+)
+
+// The module path the test plants import from, and testkit, which the code plants import.
+const (
+	module  = "github.com/birdtable/go-files"
+	testkit = "github.com/birdtable/go-testkit"
+)
+
+// layerPlant is one plant of a layer row: a file of a scratch module, its package clause, what it
+// imports, and the depguard list the report must name for it.
+type layerPlant struct{ file, pkg, imp, list string }
+
+// layerPlants hold the layer rows of .golangci.yml. A code plant imports testkit, which no
+// package's code may; a test plant imports lib, which stands for any package of the module no row
+// allows. The module-cycle row's plants import go-proc and go-run, each a stub module the scratch
+// module requires by a replace, so the plants load with no network.
+func layerPlants() []layerPlant {
+	lib := module + "/lib"
+	return []layerPlant{
+		{"trust/p.go", "trust", testkit, "layer-trust"},
+		{"trust/p_test.go", "trust", lib, "layer-trust-tests"},
+		{"confine/p.go", "confine", testkit, "layer-confine"},
+		{"confine/p_windows.go", "confine", testkit, "layer-confine-windows"},
+		{"confine/p_test.go", "confine", lib, "layer-confine-tests"},
+		{"write/p.go", "write", testkit, "layer-write"},
+		{"write/p_windows.go", "write", testkit, "layer-write-windows"},
+		{"write/p_test.go", "write", lib, "layer-write-tests"},
+		{"treesum/p.go", "treesum", testkit, "layer-treesum"},
+		{"treesum/p_test.go", "treesum", lib, "layer-treesum-tests"},
+		{"nowait/p.go", "nowait", testkit, "layer-nowait"},
+		{"nowait/p_test.go", "nowait", lib, "layer-nowait-tests"},
+		{"splice/p.go", "splice", testkit, "layer-splice"},
+		{"splice/p_test.go", "splice", lib, "layer-splice-tests"},
+		{"lock/p.go", "lock", testkit, "layer-lock"},
+		{"lock/p_windows.go", "lock", testkit, "layer-lock-windows"},
+		{"lock/p_test.go", "lock", lib, "layer-lock-tests"},
+		{"appdirs/p.go", "appdirs", testkit, "layer-appdirs"},
+		{"appdirs/p_windows.go", "appdirs", testkit, "layer-appdirs-windows"},
+		{"appdirs/p_test.go", "appdirs", lib, "layer-appdirs-tests"},
+		{"trust/trusttest/p.go", "trusttest", testkit, "layer-trusttest"},
+		{"trust/trusttest/p_test.go", "trusttest", lib, "layer-trusttest-tests"},
+		{"filestest/p.go", "filestest", testkit, "layer-filestest"},
+		{"filestest/p_test.go", "filestest", lib, "layer-filestest-tests"},
+		{"internal/loghold/p.go", "loghold", testkit, "layer-loghold"},
+		{"internal/loghold/p_windows.go", "loghold", testkit, "layer-loghold-windows"},
+		{"internal/loghold/p_test.go", "loghold", lib, "layer-loghold-tests"},
+		{"internal/fileid/p.go", "fileid", testkit, "layer-internal"},
+		{"internal/fileid/p_test.go", "fileid", lib, "layer-internal"},
+		{"internal/cmd/measure/p.go", "measure", testkit, "layer-internal"},
+		{"internal/cmd/gate/p.go", "main", testkit, "layer-internal"},
+		{"internal/winapi/p.go", "winapi", testkit, "layer-winapi"},
+		{"internal/winapi/p_test.go", "winapi", lib, "layer-winapi-tests"},
+		{"internal/procfs/p.go", "procfs", testkit, "layer-procfs"},
+		{"internal/procfs/p_test.go", "procfs", lib, "layer-procfs"},
+		{"internal/testtoken/p.go", "testtoken", lib, "layer-testtoken"},
+		{"internal/imagetest/p.go", "imagetest", lib, "layer-imagetest"},
+		{"internal/secondconsumer/p_test.go", "secondconsumer", lib, "layer-second-consumer"},
+		{"p_test.go", "gofiles_test", lib, "layer-no-row"},
+		{"gate/p.go", "gate", "golang.org/x/sys/cpu", "layer-no-row"},
+		{"lock/build/p.go", "build", "golang.org/x/sys/cpu", "layer-no-row"},
+		{"internal/other/p_test.go", "other", lib, "layer-no-row"},
+		{"trust/cycle.go", "trust", "github.com/birdtable/go-proc/gitrun", "module-cycle"},
+		{"confine/cycle_test.go", "confine", "github.com/birdtable/go-run", "module-cycle"},
+		{"cycle_test.go", "gofiles_test", "github.com/birdtable/go-proc", "module-cycle"},
+		{"internal/imagetest/cycle.go", "imagetest", "github.com/birdtable/go-run", "module-cycle"},
+	}
+}
+
+// pipePlant is one plant of the pipe-by-path row: a file Windows builds, with no suffix or with one
+// Go reads no system in (_unix, _passwd, _other), its package clause, and the plant's function.
+type pipePlant struct{ file, pkg, fn string }
+
+// pipePlants hold the pipe-by-path row: each calls os.ReadFile, and forbidigo's report for windows
+// must name each with the row. An exclusion by such a suffix, or the row dropped, leaves a plant
+// unreported.
+func pipePlants() []pipePlant {
+	return []pipePlant{
+		{"confine/p.go", "confine", "Plain"},
+		{"confine/p_unix.go", "confine", "Unix"},
+		{"appdirs/p_passwd.go", "appdirs", "Passwd"},
+		{"trust/p_unix.go", "trust", "Unix"},
+		{"trust/p_other.go", "trust", "Other"},
+		{"lock/p.go", "lock", "Plain"},
+		{"lock/p_unix.go", "lock", "Unix"},
+		{"write/p.go", "write", "Plain"},
+		{"write/p_unix.go", "write", "Unix"},
+	}
+}
+
+// plants holds the layer rows and the pipe-by-path row of .golangci.yml by plants. For each, a
+// scratch module beside the linter, a copy of go.mod, go.sum and .golangci.yml, has one file for
+// each plant, and the linter's report, for windows, the one system that builds every plant, the
+// _windows.go ones among them, must name each plant with its row. A row loosened, dropped or
+// matching no file leaves its plant unreported, and the step is red, naming each such plant and
+// printing the report. The report says a path with the system's separator, read as /.
+func (g gate) plants(_ []string) (code int) {
+	s, err := newScratch("go-files-plants-")
+	if err != nil {
+		return g.code("lint", err)
+	}
+	defer func() { code = g.ended("lint", s, code) }()
+	bin, ok := g.buildLinter("lint", s.dir)
+	if !ok {
+		return 1
+	}
+	tree, err := readTree("go.mod", "go.sum", ".golangci.yml")
+	if err != nil {
+		return g.code("lint", err)
+	}
+	layers, pipe := layerFiles(tree[0]), pipeFiles()
+	for _, run := range []struct {
+		work, linter string
+		files        map[string]string
+		missed       func(string) []string
+	}{
+		{"layers", "depguard", layers, layerMissed},
+		{"pipe", "forbidigo", pipe, pipeMissed},
+	} {
+		files := map[string]string{"go.mod": string(tree[0]), "go.sum": string(tree[1]), ".golangci.yml": string(tree[2])}
+		maps.Copy(files, run.files)
+		report, err := g.plantRun(s, bin, run.work, run.linter, files)
+		if err != nil {
+			return g.code("lint", err)
+		}
+		if missed := run.missed(report); len(missed) > 0 {
+			g.stderr.printf("%s\n%s", strings.Join(missed, "\n"), report)
+			code = 1
+		}
+	}
+	return code
+}
+
+// plantRun writes files, by their slash-separated names, into the folder work of the scratch
+// folder s, and runs the linter bin there for windows with linter alone enabled, every issue
+// reported. Its report is given with each \ read as /; the linter exits 1 on what it reports, and
+// the plants decide, so only a linter that did not run is an error.
+func (g gate) plantRun(s *scratch, bin, work, linter string, files map[string]string) (string, error) {
+	for name, body := range files {
+		if err := s.put(work+"/"+name, body); err != nil {
+			return "", err
+		}
+	}
+	var out strings.Builder
+	cmd := g.command([]string{"GOOS=windows"}, bin, "run", "--allow-parallel-runners", "--default", "none", "--enable", linter, "--max-issues-per-linter", "0", "--max-same-issues", "0", "./...")
+	cmd.Dir = filepath.Join(s.dir, work)
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Run(); err != nil {
+		if _, exited := errors.AsType[*exec.ExitError](err); !exited {
+			return "", err
+		}
+	}
+	return strings.ReplaceAll(out.String(), `\`, "/"), nil
+}
+
+// layerFiles is the layer plants, by name, with lib, the stand-in for any package of the module,
+// the go-proc and go-run stubs the module-cycle plants import, and go.mod, mod, requiring each
+// stub by a replace.
+func layerFiles(mod []byte) map[string]string {
+	files := map[string]string{"lib/stub.go": "package lib\n"}
+	var req strings.Builder
+	req.Write(mod)
+	for _, m := range []string{"go-proc", "go-run"} {
+		stub := "stub/" + m
+		files[stub+"/go.mod"] = fmt.Sprintf("module github.com/birdtable/%s\n\ngo 1.27.4\n", m)
+		files[stub+"/stub.go"] = "package stub\n"
+		files[stub+"/gitrun/stub.go"] = "package gitrun\n"
+		fmt.Fprintf(&req, "\nrequire github.com/birdtable/%s v0.0.0\n\nreplace github.com/birdtable/%s => ./stub/%s\n", m, m, m)
+	}
+	files["go.mod"] = req.String()
+	for _, p := range layerPlants() {
+		files[p.file] = fmt.Sprintf("package %s\n\nimport _ %q\n", p.pkg, p.imp)
+	}
+	return files
+}
+
+// pipeFiles is the pipe-by-path plants, by name.
+func pipeFiles() map[string]string {
+	files := map[string]string{}
+	for _, p := range pipePlants() {
+		files[p.file] = fmt.Sprintf("package %s\n\nimport \"os\"\n\n// %s reads a file by name.\nfunc %s() ([]byte, error) { return os.ReadFile(\"p\") }\n", p.pkg, p.fn, p.fn)
+	}
+	return files
+}
+
+// layerMissed is a line for each layer plant report does not name with its list.
+func layerMissed(report string) []string {
+	var missed []string
+	for _, p := range layerPlants() {
+		if !reported(report, p.file, "from list '"+p.list+"'") {
+			missed = append(missed, fmt.Sprintf("lint: the plant %s (%s) is not refused by %s", p.file, p.imp, p.list))
+		}
+	}
+	return missed
+}
+
+// pipeMissed is a line for each pipe-by-path plant report does not name with the row.
+func pipeMissed(report string) []string {
+	var missed []string
+	for _, p := range pipePlants() {
+		if !reported(report, p.file, "register (pipe-by-path):") {
+			missed = append(missed, fmt.Sprintf("lint: the plant %s (os.ReadFile) is not refused by the pipe-by-path row", p.file))
+		}
+	}
+	return missed
+}
+
+// reported is whether a line of report starts with file and a colon and holds what after it.
+func reported(report, file, what string) bool {
+	for line := range strings.Lines(report) {
+		if rest, ok := strings.CutPrefix(line, file+":"); ok && strings.Contains(rest, what) {
+			return true
+		}
+	}
+	return false
+}

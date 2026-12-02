@@ -61,7 +61,7 @@ tasks:
 
   pre-commit-members:
     internal: true
-    deps: [fmt, vet, lint, unread, secrets-tree, consumer, contract]
+    deps: [fmt, vet, lint, unread, secrets-tree, consumer, contract, taskfile]
 
   # pre-push is the leak tier, run by hooks/pre-push through hatch hook pre-push, which
   # gives it the pushed refs in HATCH_HOOK_REFS: hatch leak refuses a change under hooks/, public text
@@ -122,19 +122,12 @@ tasks:
         timeout: 10m
       - cmd: rm -rf .task/warm
         timeout: 1m
-      # measure exits 2 at no word, and go run then 1, which would end the script here: the case
-      # reads what it said, so a build that fails still fails warm.
-      - cmd: |
-          out=$(go run ./internal/cmd/measure 2>&1) || true
-          case "$out" in *"measure takes one word"*) ;; *) echo "$out"; exit 1 ;; esac
+      # measure exits 2 at no word, and go run then 1: the gate's measure step reads what it said,
+      # so a build that fails still fails warm.
+      - cmd: go run ./internal/cmd/gate measure
         timeout: 10m
-      - cmd: |
-          for cgo in 0 1; do
-            for mod in tools/*.mod; do
-              tool=$(basename "$mod" .mod)
-              CGO_ENABLED=$cgo go tool -modfile="$mod" -n "$tool" > /dev/null || exit 1
-            done
-          done
+      # The gate's tools step runs go tool -n for each modfile of tools/, cgo off and then on.
+      - cmd: go run ./internal/cmd/gate tools
         timeout: 10m
 
   fmt:
@@ -143,10 +136,9 @@ tasks:
     generates: [".task/pass/fmt-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/fmt-{{.GOVERSION}}
-      - cmd: |
-          out=$(gofmt -l .)
-          if [ -n "$out" ]; then echo "gofmt would change:"; echo "$out"; exit 1; fi
-        timeout: 1m
+      # go run builds the gate, so the timeout guards a hang on a cold runner, as a build's does.
+      - cmd: go run ./internal/cmd/gate fmt
+        timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/fmt-{{.GOVERSION}}
 
   vet:
@@ -155,19 +147,11 @@ tasks:
     generates: [".task/pass/vet-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/vet-{{.GOVERSION}}
-      # The eight run together, as lint's five do: a for: matrix runs its items one after another,
-      # and vet was then the longest row of the push tier it ran in. The member fails if any fails.
-      # linux/386 and linux/arm are 32-bit, where a statfs field is int32, so a test that takes one
-      # as int64 fails to build there.
-      - cmd: |
-          pids=""
-          for target in linux/amd64 linux/arm64 linux/386 linux/arm darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
-            GOOS=${target%/*} GOARCH=${target#*/} go vet ./... &
-            pids="$pids $!"
-          done
-          bad=0
-          for p in $pids; do wait "$p" || bad=1; done
-          exit $bad
+      # The eight run together, as lint's five do, by the gate's systems step: a for: matrix runs
+      # its items one after another, and vet was then the longest row of the push tier it ran in.
+      # The member fails if any fails. linux/386 and linux/arm are 32-bit, where a statfs field is
+      # int32, so a test that takes one as int64 fails to build there.
+      - cmd: go run ./internal/cmd/gate systems linux/amd64 linux/arm64 linux/386 linux/arm darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 -- go vet ./...
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/vet-{{.GOVERSION}}
 
@@ -195,35 +179,17 @@ tasks:
     cmds:
       - rm -f .task/pass/build-{{.GOVERSION}}
       # The six run together, as vet's do.
-      - cmd: |
-          pids=""
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do
-            GOOS=${target%/*} GOARCH=${target#*/} go build ./... &
-            pids="$pids $!"
-          done
-          bad=0
-          for p in $pids; do wait "$p" || bad=1; done
-          exit $bad
+      - cmd: go run ./internal/cmd/gate systems linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 -- go build ./...
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/build-{{.GOVERSION}}
 
   lint-here:
     desc: golangci-lint with .golangci.yml, for this system. It joins no tier.
     cmds:
-      # golangci-lint is built into the run's own folder by go build -o, as lint builds it, which says
-      # why, or taken from GO_FILES_TOOLS where that holds one, as lint takes it.
-      - cmd: |
-          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
-          trap 'rm -rf "$lint_d"' EXIT
-          lint_exe=$(go env GOEXE) || exit 1
-          bin="$lint_d/golangci-lint$lint_exe"
-          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
-            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
-            echo "lint: golangci-lint is $bin, built before the tier"
-          else
-            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
-          fi
-          "$bin" run ./...
+      # The gate's lint step, given no system, builds golangci-lint into the run's own folder by
+      # go build -o, as lint builds it, which says why, or takes it from GO_FILES_TOOLS where that
+      # holds one, as lint takes it, and runs it once for this system.
+      - cmd: go run ./internal/cmd/gate lint
         timeout: 10m
 
   lint:
@@ -232,22 +198,22 @@ tasks:
     generates: [".task/pass/lint-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/lint-{{.GOVERSION}}
-      # Each command builds golangci-lint for this system into its run's own folder by go build -o,
-      # as gate/api.sh builds apidiff, and the linter then reads the code as GOOS sees it. go tool,
-      # with -n or without, names the program it keeps in the build cache, in a folder of its own that
-      # holds the one file. Two go commands that link it at once on a cold cache both make that folder,
-      # and the one whose make fails goes on and names the folder before the other has written the file
-      # in it: "DO NOT USE - invalid binary cache entry". Two clones' lint, or lint and lint-here, share
-      # that cache. go build -o keeps no program in the cache, only packages, whose writes at once are
-      # safe. task's own mktemp on Windows names a /tmp there is none of unless TMPDIR names the
-      # account's temp folder, which TEMP does there.
+      # The gate's lint step builds golangci-lint for this system into its run's own folder by go
+      # build -o, as gate/api.sh builds apidiff, and the linter then reads the code as GOOS sees it.
+      # go tool, with -n or without, names the program it keeps in the build cache, in a folder of
+      # its own that holds the one file. Two go commands that link it at once on a cold cache both
+      # make that folder, and the one whose make fails goes on and names the folder before the other
+      # has written the file in it: "DO NOT USE - invalid binary cache entry". Two clones' lint, or
+      # lint and lint-here, share that cache. go build -o keeps no program in the cache, only
+      # packages, whose writes at once are safe. The folder is os.MkdirTemp's, in the account's
+      # temporary folder on every system.
       #
-      # Where GO_FILES_TOOLS names a folder that holds golangci-lint (with GOEXE), each command takes
+      # Where GO_FILES_TOOLS names a folder that holds golangci-lint (with GOEXE), the step takes
       # that one and builds none. CI's workflows build it there once, from tools/golangci-lint.mod,
       # in a step before the tier or the lint step, so a cold build of the linter, which on a
       # three-core macOS runner under the release tier's other members took lint past its 10 m
       # timeout, is not timed as lint (go-files' run 46765442913). With GO_FILES_TOOLS unset, as on a
-      # contributor's machine, or naming no linter, each command builds its own as above. Whoever sets
+      # contributor's machine, or naming no linter, the step builds its own as above. Whoever sets
       # GO_FILES_TOOLS vouches that what it holds was built from this tree's tools/*.mod.
       #
       # --allow-parallel-runners lets the five, and another
@@ -255,163 +221,21 @@ tasks:
       # builds for it, and a file only freebsd builds would pass every row of the register unread;
       # netbsd stands for every other system the module builds for, the one appdirs/free_other.go
       # is read on. unread refuses a Go file no system here reads.
-      - cmd: |
-          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
-          trap 'rm -rf "$lint_d"' EXIT
-          lint_exe=$(go env GOEXE) || exit 1
-          bin="$lint_d/golangci-lint$lint_exe"
-          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
-            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
-            echo "lint: golangci-lint is $bin, built before the tier"
-          else
-            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
-          fi
-          pids=""
-          for os in linux darwin windows freebsd netbsd; do
-            GOOS=$os "$bin" run --allow-parallel-runners ./... &
-            pids="$pids $!"
-          done
-          bad=0
-          for p in $pids; do wait "$p" || bad=1; done
-          exit $bad
+      - cmd: go run ./internal/cmd/gate lint linux darwin windows freebsd netbsd
         timeout: 10m
-      # The layer rows are held by plants. A scratch module has one file for each row,
-      # importing what that row must refuse, and depguard's report must name that file with that
-      # row's list; a row loosened, dropped or matching no file leaves its plant unreported, and this
-      # is red. A code plant imports testkit, which no package's code may; a test
-      # plant imports lib, which stands for any package of the module no row allows. The run is for
-      # windows, the one system that builds every plant, the _windows.go ones among them. The
+      # The layer rows and the pipe-by-path row are held by plants, which the gate's plants step
+      # writes, a table of each in internal/cmd/gate/plants.go. A scratch module has one file for
+      # each layer row, importing what that row must refuse, and depguard's report must name that
+      # file with that row's list; a row loosened, dropped or matching no file leaves its plant
+      # unreported, and this is red. A code plant imports testkit, which no package's code may; a
+      # test plant imports lib, which stands for any package of the module no row allows. The
       # module-cycle row's plants import go-proc and go-run, each a stub module the scratch module
-      # requires by a replace, so the plants load with no network.
-      - cmd: |
-          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
-          trap 'rm -rf "$lint_d"' EXIT
-          lint_exe=$(go env GOEXE) || exit 1
-          bin="$lint_d/golangci-lint$lint_exe"
-          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
-            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
-            echo "lint: golangci-lint is $bin, built before the tier"
-          else
-            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
-          fi
-          # The scratch module is a folder beside the linter. The report says a path with the system's separator, read as /.
-          work="$lint_d/work"
-          mkdir "$work" || exit 1
-          cp go.mod go.sum .golangci.yml "$work/"
-          mod=github.com/birdtable/go-files
-          kit=github.com/birdtable/go-testkit
-          # <file> <package clause> <import> <list the report must name>
-          plants="
-          trust/p.go trust $kit layer-trust
-          trust/p_test.go trust $mod/lib layer-trust-tests
-          confine/p.go confine $kit layer-confine
-          confine/p_windows.go confine $kit layer-confine-windows
-          confine/p_test.go confine $mod/lib layer-confine-tests
-          write/p.go write $kit layer-write
-          write/p_windows.go write $kit layer-write-windows
-          write/p_test.go write $mod/lib layer-write-tests
-          treesum/p.go treesum $kit layer-treesum
-          treesum/p_test.go treesum $mod/lib layer-treesum-tests
-          nowait/p.go nowait $kit layer-nowait
-          nowait/p_test.go nowait $mod/lib layer-nowait-tests
-          splice/p.go splice $kit layer-splice
-          splice/p_test.go splice $mod/lib layer-splice-tests
-          lock/p.go lock $kit layer-lock
-          lock/p_windows.go lock $kit layer-lock-windows
-          lock/p_test.go lock $mod/lib layer-lock-tests
-          appdirs/p.go appdirs $kit layer-appdirs
-          appdirs/p_windows.go appdirs $kit layer-appdirs-windows
-          appdirs/p_test.go appdirs $mod/lib layer-appdirs-tests
-          trust/trusttest/p.go trusttest $kit layer-trusttest
-          trust/trusttest/p_test.go trusttest $mod/lib layer-trusttest-tests
-          filestest/p.go filestest $kit layer-filestest
-          filestest/p_test.go filestest $mod/lib layer-filestest-tests
-          internal/loghold/p.go loghold $kit layer-loghold
-          internal/loghold/p_windows.go loghold $kit layer-loghold-windows
-          internal/loghold/p_test.go loghold $mod/lib layer-loghold-tests
-          internal/fileid/p.go fileid $kit layer-internal
-          internal/fileid/p_test.go fileid $mod/lib layer-internal
-          internal/cmd/measure/p.go measure $kit layer-internal
-          internal/winapi/p.go winapi $kit layer-winapi
-          internal/winapi/p_test.go winapi $mod/lib layer-winapi-tests
-          internal/procfs/p.go procfs $kit layer-procfs
-          internal/procfs/p_test.go procfs $mod/lib layer-procfs
-          internal/testtoken/p.go testtoken $mod/lib layer-testtoken
-          internal/imagetest/p.go imagetest $mod/lib layer-imagetest
-          internal/secondconsumer/p_test.go secondconsumer $mod/lib layer-second-consumer
-          p_test.go gofiles_test $mod/lib layer-no-row
-          gate/p.go gate golang.org/x/sys/cpu layer-no-row
-          lock/build/p.go build golang.org/x/sys/cpu layer-no-row
-          internal/other/p_test.go other $mod/lib layer-no-row
-          trust/cycle.go trust github.com/birdtable/go-proc/gitrun module-cycle
-          confine/cycle_test.go confine github.com/birdtable/go-run module-cycle
-          cycle_test.go gofiles_test github.com/birdtable/go-proc module-cycle
-          internal/imagetest/cycle.go imagetest github.com/birdtable/go-run module-cycle
-          "
-          mkdir -p "$work/lib" && printf 'package lib\n' >"$work/lib/stub.go" || exit 1
-          for m in go-proc go-run; do
-            mkdir -p "$work/stub/$m/gitrun" &&
-              printf 'module github.com/birdtable/%s\n\ngo 1.27.4\n' "$m" >"$work/stub/$m/go.mod" &&
-              printf 'package stub\n' >"$work/stub/$m/stub.go" &&
-              printf 'package gitrun\n' >"$work/stub/$m/gitrun/stub.go" &&
-              printf '\nrequire github.com/birdtable/%s v0.0.0\n\nreplace github.com/birdtable/%s => ./stub/%s\n' "$m" "$m" "$m" >>"$work/go.mod" || exit 1
-          done
-          echo "$plants" | while read -r f pkg imp list; do
-            [ -n "$f" ] || continue
-            mkdir -p "$work/$(dirname "$f")" && printf 'package %s\n\nimport _ "%s"\n' "$pkg" "$imp" >"$work/$f" || exit 1
-          done || exit 1
-          (cd "$work" && GOOS=windows "$bin" run --allow-parallel-runners --default none --enable depguard --max-issues-per-linter 0 --max-same-issues 0 ./... >"$work/raw" 2>&1) || true
-          tr '\\' / <"$work/raw" >"$work/report" || exit 1
-          echo "$plants" | while read -r f pkg imp list; do
-            [ -n "$f" ] || continue
-            if ! grep -q "^$f:.*from list '$list'" "$work/report"; then echo "lint: the plant $f ($imp) is not refused by $list" >&2; echo bad >>"$work/bad"; fi
-          done
-          if [ -f "$work/bad" ]; then cat "$work/report" >&2; exit 1; fi
-          exit 0
-        timeout: 10m
-      # The pipe-by-path row is held by plants too. A scratch module has files of confine, appdirs,
-      # trust, lock and write that Windows builds, with no suffix or with one Go reads no system in (_unix,
-      # _passwd, _other), each calling os.ReadFile, and forbidigo's report for windows must name
-      # each with the row. An exclusion by such a suffix, or the row dropped, leaves a plant
-      # unreported, and this is red.
-      - cmd: |
-          lint_d=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
-          trap 'rm -rf "$lint_d"' EXIT
-          lint_exe=$(go env GOEXE) || exit 1
-          bin="$lint_d/golangci-lint$lint_exe"
-          if [ -n "${GO_FILES_TOOLS:-}" ] && [ -f "$GO_FILES_TOOLS/golangci-lint$lint_exe" ]; then
-            bin="$GO_FILES_TOOLS/golangci-lint$lint_exe"
-            echo "lint: golangci-lint is $bin, built before the tier"
-          else
-            go build -modfile=tools/golangci-lint.mod -o "$bin" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1
-          fi
-          work="$lint_d/work"
-          mkdir "$work" || exit 1
-          cp go.mod go.sum .golangci.yml "$work/"
-          # <file> <package clause> <the plant's function>
-          plants="
-          confine/p.go confine Plain
-          confine/p_unix.go confine Unix
-          appdirs/p_passwd.go appdirs Passwd
-          trust/p_unix.go trust Unix
-          trust/p_other.go trust Other
-          lock/p.go lock Plain
-          lock/p_unix.go lock Unix
-          write/p.go write Plain
-          write/p_unix.go write Unix
-          "
-          echo "$plants" | while read -r f pkg fn; do
-            [ -n "$f" ] || continue
-            mkdir -p "$work/$(dirname "$f")" && printf 'package %s\n\nimport "os"\n\n// %s reads a file by name.\nfunc %s() ([]byte, error) { return os.ReadFile("p") }\n' "$pkg" "$fn" "$fn" >"$work/$f" || exit 1
-          done || exit 1
-          (cd "$work" && GOOS=windows "$bin" run --allow-parallel-runners --default none --enable forbidigo --max-issues-per-linter 0 --max-same-issues 0 ./... >"$work/raw" 2>&1) || true
-          tr '\\' / <"$work/raw" >"$work/report" || exit 1
-          echo "$plants" | while read -r f pkg fn; do
-            [ -n "$f" ] || continue
-            if ! grep -q "^$f:.*register (pipe-by-path):" "$work/report"; then echo "lint: the plant $f (os.ReadFile) is not refused by the pipe-by-path row" >&2; echo bad >>"$work/bad"; fi
-          done
-          if [ -f "$work/bad" ]; then cat "$work/report" >&2; exit 1; fi
-          exit 0
+      # requires by a replace, so the plants load with no network. A second scratch module has files
+      # of confine, appdirs, trust, lock and write that Windows builds, with no suffix or with one Go
+      # reads no system in (_unix, _passwd, _other), each calling os.ReadFile, and forbidigo's
+      # report must name each with the pipe-by-path row. Both runs are for windows, the one system
+      # that builds every plant, the _windows.go ones among them.
+      - cmd: go run ./internal/cmd/gate plants
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/lint-{{.GOVERSION}}
 
@@ -439,10 +263,10 @@ tasks:
       # -count=1 run every test in a random order and never from the cache. CI on the pull request
       # runs the same tests; pre-push runs none.
       #
-      # The race detector needs cgo on Linux and Windows, so the script exports CGO_ENABLED=1 itself,
-      # as warm's line does. A task's env: is no use here: go-task lets a value the run inherits win
-      # over it, and a tier's members run under the global env's CGO_ENABLED=0. macOS's race
-      # detector needs no cgo.
+      # The race detector needs cgo on Linux and Windows, so the gate's test step sets CGO_ENABLED=1
+      # on hatch itself, as warm's line does. A task's env: is no use here: go-task lets a value the
+      # run inherits win over it, and a tier's members run under the global env's CGO_ENABLED=0.
+      # macOS's race detector needs no cgo.
       # TestTheTestMemberRunsWithCgoWhateverItInherits holds it.
       #
       # The run's limits: every test again with -race and no cache, which a hosted Windows runner
@@ -450,34 +274,22 @@ tasks:
       # 18m30s and the member's 20m. Each limit stays under the next, so go test still reports a
       # hang first. TestTheTestRunHasItsLimits holds the three.
       #
-      # hatch prints go test's JSON stream on a red, and its verdict line last, so the script keeps
-      # what hatch prints in build/. On a green it prints it, the verdict and any skipped test, and
-      # removes it. On a red it keeps it, and internal/cmd/testred reads it for each failed test and
-      # each test that started and never ended, as at a timeout, each with its output; then the
-      # verdict, and where the stream is kept. TestATestSkippedIsRed holds the red's names.
-      - cmd: |
-          export CGO_ENABLED=1
-          mkdir -p "{{toSlash .ROOT_DIR}}/build"
-          run="{{toSlash .ROOT_DIR}}/build/test-$$.json"
-          code=0
-          {{if not .RACE}}echo "test: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
-          go tool -modfile=tools/hatch.mod hatch tests --timeout 18m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -shuffle=on -count=1 -timeout=18m ./... >"$run" || code=$?
-          if [ "$code" -eq 0 ]; then
-            cat "$run"
-            rm -f "$run"
-            exit 0
-          fi
-          CGO_ENABLED=0 go run ./internal/cmd/testred "$run" || echo "test: internal/cmd/testred could not read $run" >&2
-          tail -n 1 "$run"
-          echo "test: hatch tests exited $code; go test's json and hatch's verdict are kept in $run" >&2
-          exit "$code"
+      # hatch prints go test's JSON stream on a red, and its verdict line last, so the gate's test
+      # step keeps what hatch prints in build/test-<pid>.json. On a green it prints it, the verdict
+      # and any skipped test, and removes it. On a red it keeps it, and internal/cmd/testred reads it
+      # for each failed test and each test that started and never ended, as at a timeout, each with
+      # its output; then the verdict, and where the stream is kept. Where RACE is empty it says the
+      # run is without -race, and why. TestATestSkippedIsRed holds the red's names. The step holds
+      # the folder, the file and the redirection the task's shell once did, which testkit's Taskfile
+      # lint refuses in shell.
+      - cmd: go run ./internal/cmd/gate test -- go tool -modfile=tools/hatch.mod hatch tests --timeout 18m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -shuffle=on -count=1 -timeout=18m ./...
         timeout: 20m
 
   unread:
-    desc: "no file anywhere in the tree, testdata included, that the go command builds and lint does not read: assembly, C, C++, Objective-C, Fortran and SWIG, .syso, a Go file importing C, a Go file that by its name and build constraint no lint run reads on amd64 or on arm64 (for no system of lint's loop, or only with race or cgo), and any link; one passes every row of the register unread"
+    desc: "no file anywhere in the tree, testdata included, that the go command builds and lint does not read: assembly, C, C++, Objective-C, Fortran and SWIG, .syso, a Go file importing C, a Go file that by its name and build constraint no lint run reads on amd64 or on arm64 (for no system lint names, or only with race or cgo), and any link; one passes every row of the register unread"
     cmds:
       # It never skips: a planted file is no input a sources: list of Go files would see. It reads
-      # the systems from lint's own loop below, the one line of its form in this file.
+      # the systems from lint's gate lint line, the one line of its form in this file.
       - cmd: go run ./internal/cmd/measure unread
         timeout: 10m
 
@@ -508,33 +320,14 @@ tasks:
     generates: [".task/pass/tidy-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/tidy-{{.GOVERSION}}
-      # task's shell joins a glob's matches with the system's separator, so on Windows the loop
-      # sees tools\hatch.mod, and the skip knows it by both spellings.
-      - cmd: |
-          go mod tidy -diff || exit 1
-          for mod in tools/*.mod; do
-            case "$mod" in tools/hatch.mod | 'tools\hatch.mod') continue ;; esac
-            go mod tidy -modfile="$mod" -diff || exit 1
-          done
-        timeout: 10m
-      # tools/hatch.mod names a module of its own, which requires the published go-files. Tidied over
-      # the tree, it must resolve each package the tree imports from that release, so a package the
-      # tree adds is red until a release holds it. It is tidied alone, as the go.mod of an empty
-      # folder, and holds hatch's own closure.
-      - cmd: |
-          work=$(TMPDIR="${TMPDIR:-${TEMP:-/tmp}}" mktemp -d) || exit 1
-          trap 'rm -rf "$work"' EXIT
-          cp tools/hatch.mod "$work/go.mod" && cp tools/hatch.sum "$work/go.sum" || exit 1
-          go -C "$work" mod tidy -diff || { echo "tidy: tools/hatch.mod, tidied alone, is not tidy" >&2; exit 1; }
-        timeout: 10m
-      # go.mod requires testkit for the tests, and nothing it requires, however far
-      # down, is go-proc, out of which testkit was moved. depguard's code rows refuse testkit to
-      # every package's code.
-      - cmd: |
-          graph=$(go mod graph) || exit 1
-          case "$graph" in *" github.com/birdtable/go-testkit@"*) ;; *) echo "tidy: go mod graph names no requirement of github.com/birdtable/go-testkit, which the tests import" >&2; exit 1 ;; esac
-          case "$graph" in *github.com/birdtable/go-proc*) echo "tidy: go mod graph names go-proc:" >&2; echo "$graph" | grep go-proc >&2; exit 1 ;; esac
-          exit 0
+      # The gate's tidy step: go mod tidy -diff over go.mod and each modfile of tools/ but
+      # tools/hatch.mod, which names a module of its own that requires the published go-files.
+      # Tidied over the tree, it must resolve each package the tree imports from that release, so a
+      # package the tree adds is red until a release holds it. It is tidied alone, as the go.mod of
+      # an empty folder, and holds hatch's own closure. go.mod requires testkit for the tests, and
+      # nothing it requires, however far down, is go-proc, out of which testkit was moved: the step
+      # reads go mod graph for both. depguard's code rows refuse testkit to every package's code.
+      - cmd: go run ./internal/cmd/gate tidy
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/tidy-{{.GOVERSION}}
 
@@ -557,20 +350,10 @@ tasks:
   secrets:
     desc: gitleaks over the history. Fails where this tree has no history of its own to scan; secrets-tree scans the tree alone.
     cmds:
-      - cmd: |
-          why=""
-          if ! top="$(git rev-parse --show-cdup 2>/dev/null)"; then
-            why="git reads no repository here (no .git, or one it may not read)"
-          elif [ -n "$top" ]; then
-            why="the repository git reads is a folder above this tree, not the tree's own"
-          elif ! git rev-parse --verify --quiet 'HEAD^{commit}' >/dev/null; then
-            why="the repository has no commit"
-          fi
-          if [ -n "$why" ]; then
-            echo "secrets: no history to scan: $why, and gitleaks would pass having scanned 0 commits. secrets-tree scans the tree alone." >&2
-            exit 1
-          fi
-        timeout: 1m
+      # The gate's history step asks git, by git's own exit, and fails with a line that says why.
+      # go run builds the gate, so its timeout guards a hang on a cold runner, as a build's does.
+      - cmd: go run ./internal/cmd/gate history
+        timeout: 10m
       - cmd: go tool -modfile=tools/gitleaks.mod gitleaks git . --config .gitleaks.toml --no-banner --redact
         timeout: 10m
 
@@ -601,39 +384,13 @@ tasks:
 
   changelog:
     desc: "CHANGELOG.md is what changie merge writes, and the version has its notes: .changes/<version>.md, or what changie batch would make of the unreleased entries. The version is VERSION, or the tag the checkout is on."
-    # VERSION reaches the script as a variable, never as text pasted into it, so no value is shell.
-    # The release-tier workflow runs the tier with VERSION its version input; a run with no
-    # VERSION takes the tag the checkout is on.
+    # VERSION reaches the gate as a variable, never as text pasted into a command, so no value is
+    # shell. The release-tier workflow runs the tier with VERSION its version input; a run with no
+    # VERSION takes the tag the checkout is on. The gate's changelog step says each check.
     env:
       VERSION: "{{.VERSION}}"
     cmds:
-      - cmd: |
-          changie="go tool -modfile=tools/changie.mod changie"
-          $changie merge --dry-run | diff - CHANGELOG.md || {
-            echo "CHANGELOG.md is not what changie merge writes"; exit 1; }
-          tag=$(git describe --tags --exact-match 2>/dev/null || true)
-          v=${VERSION:-$tag}
-          if [ -z "$v" ]; then
-            echo "the release wants VERSION, as VERSION=v0.1.0, where the checkout is on no tag"; exit 1
-          fi
-          bad() { printf 'the version is %s, and wants a tag such as v0.1.0\n' "$v"; exit 1; }
-          case "$v" in *[!v0-9.]*) bad ;; esac
-          printf '%s\n' "$v" | grep -Eqx 'v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' || bad
-          if [ -n "$tag" ] && [ "$tag" != "$v" ]; then
-            echo "the checkout is tagged $tag, and VERSION is $v"; exit 1
-          fi
-          if [ -f ".changes/$v.md" ]; then
-            echo "the notes of $v: .changes/$v.md"; exit 0
-          fi
-          if [ -n "$tag" ]; then
-            echo "the tag $tag has no entry, .changes/$tag.md"; exit 1
-          fi
-          notes=$($changie batch "$v" --dry-run) || exit 1
-          case "$notes" in
-            *"
-          - "*) echo "the notes changie batch $v would make:"; echo "$notes" ;;
-            *) echo "changie batch $v would make notes of no entry"; exit 1 ;;
-          esac
+      - cmd: go run ./internal/cmd/gate changelog -- go tool -modfile=tools/changie.mod changie
         timeout: 10m
 
   # changes reads every unreleased change file as changie does, through changie batch, the same
@@ -652,6 +409,19 @@ tasks:
             echo "changes: changie cannot read the change files, as it says above"; exit 1; }
           echo "changes: changie reads the $# unreleased change files"
         timeout: 5m
+
+  # taskfile is testkit's Taskfile lint (tools/taskfile, a module of its own, so the lint's YAML
+  # and shell parsers never reach the library's go.mod): each command of this file runs a program
+  # with its arguments, and no pipe, loop, redirection but to the null device, utility such as grep
+  # or sed, /tmp path or path joined in shell, so a task runs alike on darwin, linux and windows. A
+  # task with logic calls internal/cmd/gate with go run. It reads the file as it stands, so it
+  # names no sources: and never skips. It is a member of pre-commit, and the push tier is the leak
+  # tier alone, so CI's checks job runs it on every pull request.
+  taskfile:
+    desc: "testkit's Taskfile lint: each command of this file calls a program, with no pipe, loop, redirection, shell utility or /tmp path"
+    cmds:
+      - cmd: go -C tools/taskfile test -count=1 ./...
+        timeout: 10m
 
   hooks:
     desc: run the committed hooks folder's pre-push at each push, once per clone
