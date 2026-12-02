@@ -31,7 +31,9 @@ func (j *Journal) Recover(root *os.Root) error {
 // another hand changed refuses the whole Undo with ErrChanged and nothing is touched. It takes the
 // journal's lock, not waiting, and refuses with ErrOpen while a run is open. A run that is not in
 // the journal is refused matching fs.ErrNotExist, and one that was rolled back already matching
-// fs.ErrInvalid. An Undo that fails leaves the run open, for Recover to finish.
+// fs.ErrInvalid. An Undo that fails after it journals a put-back leaves the run open, for Recover
+// to finish. One that fails before leaves the run done, all-new as the journal says, as RollBack's
+// does: the error matches ErrDone too, and Recover leaves the run.
 func (j *Journal) Undo(id string, root *os.Root) error {
 	return j.locked(func(b *book) error {
 		r := b.find(id)
@@ -43,8 +45,31 @@ func (j *Journal) Undo(id string, root *os.Root) error {
 		case r.outcome != outcomeDone:
 			return fmt.Errorf("journal: run %q was rolled back already: %w", id, fs.ErrInvalid)
 		}
-		return j.rollBack(r, root)
+		return j.rollBackDone(r, root)
 	})
+}
+
+// rollBackDone is the roll back of r, ended done, by Undo or RollBack. Where it fails and the
+// journal, read again, still holds r done, no whole put-back record reopened it: the error matches
+// ErrDone too.
+func (j *Journal) rollBackDone(r *run, root *os.Root) error {
+	err := j.rollBack(r, root)
+	if err != nil && j.standsDone(r.id) {
+		return fmt.Errorf("journal: run %q: %w: %w", r.id, ErrDone, err)
+	}
+	return err
+}
+
+// standsDone answers whether the journal, read again, holds run id ended done. read leaves out the
+// bytes after the last newline, as the next readCut cuts them, so a put-back record cut short is
+// not one.
+func (j *Journal) standsDone(id string) bool {
+	b, err := read(j.dir)
+	if err != nil {
+		return false
+	}
+	r := b.find(id)
+	return r != nil && r.outcome == outcomeDone
 }
 
 // rollBack is the one roll back, of RollBack, Recover and Undo, read from the journal under the

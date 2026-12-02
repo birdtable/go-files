@@ -239,9 +239,7 @@ func (c *Change) RollBack() error {
 		case r == nil:
 			err = fmt.Errorf("%w: run %q is not in it", ErrJournal, c.id)
 		case r.outcome == outcomeDone:
-			if err = c.j.rollBack(r, c.root); err != nil && c.standsDone() {
-				err = fmt.Errorf("journal: run %q: %w: %w", c.id, ErrDone, err)
-			}
+			err = c.j.rollBackDone(r, c.root)
 		case r.outcome != outcomeRolledBack:
 			err = c.j.rollBack(r, c.root)
 		}
@@ -250,17 +248,6 @@ func (c *Change) RollBack() error {
 		return errors.Join(err, c.release())
 	}
 	return c.ended(outcomeRolledBack)
-}
-
-// standsDone answers whether the journal, read again, holds the run ended done: a roll back that
-// failed before its first put-back record was whole has not reopened it.
-func (c *Change) standsDone() bool {
-	b, err := read(c.j.dir)
-	if err != nil {
-		return false
-	}
-	r := b.find(c.id)
-	return r != nil && r.outcome == outcomeDone
 }
 
 var errEnded = errors.New("journal: the change is ended, and takes no more")
