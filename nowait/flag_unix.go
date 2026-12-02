@@ -11,4 +11,4 @@ const noWait = syscall.O_NONBLOCK
 // noTerminal is the flag Read adds to Open's: a terminal at the name, which Read refuses, never
 // becomes the caller's controlling terminal by the open, as it would for a session leader that has
 // none.
-const noTerminal = syscall.O_NOCTTY
+const noTerminal = 0 // break: the flag dropped, as before the fix
