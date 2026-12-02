@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"testing"
 
@@ -48,12 +47,9 @@ func TestResolveViaHandsOutAFolderMadeAfterOneItHandedOutWasRemoved(t *testing.T
 		if err := os.RemoveAll(a); err != nil {
 			t.Fatal(err)
 		}
-		// Once b is made, a/x is made again, new folders: off Windows the system's own look at
-		// p/a/x/../../b goes through them, and with none it would refuse the walk's answer as
-		// changed. Windows takes each .. by name, and may hold a's name until the walk lets go of
-		// its handle.
+		// Once b is made, a/x is made again where dotDotRemakesRemoved says, new folders.
 		defer func() {
-			if runtime.GOOS == "windows" {
+			if !dotDotRemakesRemoved {
 				return
 			}
 			if err := os.MkdirAll(x, 0o755); err != nil {

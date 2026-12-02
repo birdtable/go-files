@@ -10,3 +10,8 @@ const (
 	dotDotAfterFile    = "tree/sub"
 	dotDotBelow        = "x"
 )
+
+// dotDotRemakesRemoved is whether a test that removes a folder the walk went up from makes it again
+// once its seam is done: not here, where the system takes each .. by its spelling, and may hold a's
+// name until the walk lets go of its handle.
+const dotDotRemakesRemoved = false

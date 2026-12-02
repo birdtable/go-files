@@ -11,3 +11,8 @@ const (
 	dotDotAfterFile    = ""
 	dotDotBelow        = ""
 )
+
+// dotDotRemakesRemoved is whether a test that removes a folder the walk went up from makes it again
+// once its seam is done: here the system's own look at p/a/x/../../b goes through a and a/x, and
+// with none it would refuse the walk's answer as changed.
+const dotDotRemakesRemoved = true
