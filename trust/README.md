@@ -19,6 +19,10 @@ go get github.com/birdtable/go-files/trust@latest
 
 The full API is on [pkg.go.dev](https://pkg.go.dev/github.com/birdtable/go-files/trust).
 
+## How it works
+
+Built on the rule of git's `safe.directory` and OpenSSH's `StrictModes`: every folder from the top down is root's or this account's, and no other account may write it. It reads through the standard library and `golang.org/x/sys`. It adds that rule written once for every system, with the access lists of Linux, macOS and Windows read as well as the mode bits, and the fix given as data. The program configures whom it trusts (`Who`: `RootOnly`, `NoLinks`, `Group`, `Apart`), the `Kind` of each path, and `ReadOwned`'s owner, privacy and limit.
+
 ## Path
 
 `Path(path, last, who)` takes an absolute, clean path, `/usr/bin/git` or `C:\Program Files\Git\bin`,
