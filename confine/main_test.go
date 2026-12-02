@@ -4,6 +4,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/birdtable/go-files/internal/childtest"
 	"github.com/birdtable/go-files/internal/testtoken"
 	"github.com/birdtable/go-testkit"
 )
@@ -14,12 +15,13 @@ import (
 // removed after the run. GO_FILES_AUTOMOUNT, the automount point CI's Linux jobs make for
 // ResolveVia's row and name, and GITHUB_ACTIONS, by which that row knows a run is CI's and fails
 // where the point is unnamed, are kept. An environment it cannot make, a token it cannot make plain, or
-// one it cannot put back ends the run red.
+// one it cannot put back ends the run red, and so does a process the tests started that outlives
+// them (childtest.Main).
 func TestMain(m *testing.M) {
 	if len(os.Args) > 3 && os.Args[1] == freshHelperArg {
 		os.Exit(freshHelper(os.Args[2], os.Args[3]))
 	}
-	code, err := testkit.Main(m, testkit.Before(testtoken.First), testkit.Keep("GO_FILES_AUTOMOUNT", "GITHUB_ACTIONS"))
+	code, err := childtest.Main(m, testkit.Before(testtoken.First), testkit.Keep("GO_FILES_AUTOMOUNT", "GITHUB_ACTIONS"))
 	if err != nil {
 		panic(err)
 	}

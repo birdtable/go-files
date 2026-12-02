@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/birdtable/go-files/internal/childtest"
 	"github.com/birdtable/go-files/trust"
 	"github.com/birdtable/go-files/trust/trusttest"
 )
@@ -134,6 +135,7 @@ func rerun(t *testing.T, tmp string, args []string, arg string) ([]byte, error) 
 	}
 	cmd := exec.CommandContext(t.Context(), "unshare", append(slices.Clone(args), exe, "-test.run=^"+bindTest+"$", "-test.count=1", "-test.v", arg)...) //nolint:gosec // G204: unshare and this test binary, with literal flags
 	cmd.Env = append(cmd.Environ(), "TMPDIR="+tmp)
+	childtest.Mark(t, cmd)
 	return cmd.CombinedOutput()
 }
 
@@ -387,6 +389,8 @@ func startHolder(t *testing.T, e string, blind bool) *holder {
 		args = append(args, "blind")
 	}
 	h := &holder{cmd: exec.CommandContext(t.Context(), exe, args...)} //nolint:gosec // G204: this test binary, with literal flags
+	// Its check is the test's last cleanup, after the one below ends the run.
+	childtest.Mark(t, h.cmd)
 	if h.in, err = h.cmd.StdinPipe(); err != nil {
 		t.Fatal(err)
 	}

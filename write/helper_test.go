@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"github.com/birdtable/go-files/internal/childtest"
 )
 
 // helperArg starts this test binary as a helper process instead of its tests (TestMain).
@@ -109,14 +111,17 @@ func counted(last []byte) ([]byte, error) {
 	return []byte(strconv.Itoa(i + 1)), nil
 }
 
-// helperCmd is this test binary as a helper process in mode, ended with the test.
+// helperCmd is this test binary as a helper process in mode, ended with the test, and Marked: one
+// that outlives the test's cleanups fails it (childtest.Mark).
 func helperCmd(t *testing.T, mode string, args ...string) *exec.Cmd {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return exec.CommandContext(t.Context(), exe, append([]string{helperArg, mode}, args...)...) //nolint:gosec // this test binary again, with the test's own arguments
+	cmd := exec.CommandContext(t.Context(), exe, append([]string{helperArg, mode}, args...)...) //nolint:gosec // this test binary again, with the test's own arguments
+	childtest.Mark(t, cmd)
+	return cmd
 }
 
 // plantLink makes a symbolic link at link to target, which a relative target names from link's
