@@ -15,6 +15,7 @@ const (
 	stepRemoving = "between the look at a name, and a folder's emptying, and its remove"
 	stepRefused  = "between a look refused and the look again that tells a name gone from a refusal"
 	stepOpened   = "between a folder's open, to empty it, and the read of its names"
+	stepWaiting  = "between a folder's removal refused, every name left in it going, and its next try, if the window has one"
 )
 
 // Remove removes name in root, a file, a link or an empty folder, with no link followed at any
@@ -56,8 +57,9 @@ func remove(root *os.Root, name string, reached func(step string)) (err error) {
 // counts it; on Windows so does a name another process removed and still holds open, which is
 // delete-pending, and one gone by the time its denial is looked into, as goneAt tells them apart
 // from every other denial. On Windows a folder whose names left are all delete-pending is not empty
-// until their handles close, so its removal is tried again in Remove's window while it holds no
-// other name, or is gone; one that holds any other name, or another folder in its place, is
+// until their handles close, so its removal is tried again for about 10.2 s (waits of 5 ms and
+// twice as long up to 5120 ms) while it holds no other name, or is gone, and past that refused
+// with the system's own error; one that holds any other name, or another folder in its place, is
 // refused at once. Each name is removed as Remove removes one, so on Windows each has its own window.
 // The first error ends it and is returned, and what was removed before it stays removed.
 func RemoveAll(root *os.Root, name string) error {
@@ -153,7 +155,13 @@ func removeTree(dir *os.Root, part, at string, reached func(step string), owner 
 		}
 	}
 	reached(stepRemoving)
-	return removeName(dir, part, at, true, func() bool { return look.IsDir() && nothingLive(dir, part, look, at) })
+	return removeName(dir, part, at, true, func() bool {
+		if !look.IsDir() || !nothingLive(dir, part, look, at) {
+			return false
+		}
+		reached(stepWaiting)
+		return true
+	})
 }
 
 // emptied removes everything in the folder part in dir, given its owner's write bit first as
