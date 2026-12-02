@@ -50,7 +50,7 @@ func (w *heldWalk) dir() (heldDir, error) {
 		if err != nil {
 			return heldDir{}, err
 		}
-		w.held = append(w.held, heldDir{w.top, f})
+		w.held = append(w.held, heldDir{name: w.top, f: f})
 	}
 	return w.held[len(w.held)-1], nil
 }
@@ -124,7 +124,7 @@ func (w *heldWalk) enter(next, name string, fi fs.FileInfo, target string) error
 	if f == w.seen {
 		w.seen = nil
 	}
-	w.held = append(w.held, heldDir{next, f})
+	w.held = append(w.held, heldDir{name: next, f: f})
 	return nil
 }
 
