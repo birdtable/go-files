@@ -57,7 +57,7 @@ const maxName = 255
 // form, on any system, only when their keys are equal. Left open: a folder that folds the
 // compatibility forms, as a ZFS dataset made with normalization=formKC or formKD, reads a fullwidth
 // ｇ as g, so .ｇit passes with its own key and is .git there, and a and ａ are two keys for one name.
-func Portable(name string) (key string, err error) {
+func Portable(name string, _ ...int) (key string, err error) {
 	if why := unportable(name); why != "" {
 		return "", fmt.Errorf("%q is not a portable name: %s: %w", name, why, fs.ErrInvalid)
 	}
