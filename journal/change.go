@@ -145,9 +145,12 @@ func (c *Change) Replace(name string, content []byte, opts ...Option) error {
 // Append adds data to the end of name, beneath the root, as given, in one write flushed after,
 // once its old bytes are kept and the step journalled. The file is held open from its read to its
 // write, so the bytes kept are the bytes written after. A file that was not there is made
-// owner-only, as write.FileIn with write.NoReplace makes one.
+// owner-only, as write.FileIn with write.NoReplace makes one. A write that fails, part way or
+// whole, is cut back to the length read, through the file held, and flushed, so a roll back finds
+// the old bytes.
 func (c *Change) Append(name string, data []byte) (err error) {
 	var held *os.File
+	var size int64 // the length read, which a failed write is cut back to
 	defer func() {
 		if held != nil {
 			err = c.fail(errors.Join(err, held.Close()))
@@ -161,6 +164,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
 		return f, err
 	}
 	after := func(old []byte) sum {
+		size = int64(len(old))
 		h := sha256.New()
 		h.Write(old)
 		h.Write(data)
@@ -173,7 +177,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
 			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace()))
 		}
 		if _, err := held.Write(data); err != nil {
-			return err
+			return errors.Join(err, held.Truncate(size), held.Sync())
 		}
 		return held.Sync()
 	}})

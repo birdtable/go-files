@@ -26,6 +26,8 @@ const childArg = "journal-child"
 //     to be killed; past the last it says "end" and how many it passed.
 //   - locked <journal> <root>: tries Begin, Recover, Undo and Forget while the test holds the
 //     lock, and exits 0 only when lock refused each, naming the holder.
+//   - fsize <journal> <root>: on Unix, appends past its own file-size limit and rolls back
+//     (appendPastLimit).
 func child(mode string, args []string) int {
 	err := fmt.Errorf("unknown child mode %q %q", mode, args)
 	switch {
@@ -33,6 +35,8 @@ func child(mode string, args []string) int {
 		err = crash(args[0], args[1], args[2], args[3])
 	case mode == "locked" && len(args) == 2:
 		err = locked(args[0], args[1])
+	case mode == "fsize" && len(args) == 2:
+		err = appendPastLimit(args[0], args[1])
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err) //nolint:forbidigo // the child says why it failed on its stderr, which the test reads
