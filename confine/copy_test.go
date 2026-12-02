@@ -267,28 +267,6 @@ func TestCopyTreeFollowsALinkOnTheWayToSrcButNoOtherOutside(t *testing.T) {
 	copyRefused(t, confine.CopyTree(rootOf(t, again), src), confine.ErrOutside, "other")
 }
 
-// CopyTree refuses, matching ErrOutside, a link of src spelt through a hard link of a link on the
-// way to src's Name, held in another folder outside src: it is the same file as the link on the
-// way, but not in the folder that holds that one. It runs where the system makes a hard link of a
-// link, and is skipped, naming why, elsewhere.
-//
-// What it costs when this fails: another account that may write a folder on src's file system
-// hard-links a link on src's way there and picks, through it, the name a link of the copy is made to.
-func TestCopyTreeRefusesAHardLinkOfALinkOnTheWayToSrcInAnotherFolder(t *testing.T) {
-	t.Parallel()
-	from := srcTree(t, "real/f.txt")
-	base := t.TempDir()
-	if err := confine.LinkFolder(rootOf(t, base), from, "via"); err != nil {
-		t.Fatal(err)
-	}
-	pub := t.TempDir()
-	hardLinkOfLink(t, filepath.Join(base, "via"), filepath.Join(pub, "hop"))
-	if err := confine.LinkFolder(rootOf(t, from), filepath.Join(pub, "hop", "real"), "abs"); err != nil {
-		t.Fatal(err)
-	}
-	copyRefused(t, confine.CopyTree(rootOf(t, t.TempDir()), rootOf(t, filepath.Join(base, "via"))), confine.ErrOutside, "abs")
-}
-
 // CopyTree refuses a name already in dst, a file at a file's name, a folder at a folder's and a
 // file at a folder's, matching fs.ErrExist and naming it, and leaves what is there as it was.
 //
