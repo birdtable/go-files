@@ -360,7 +360,7 @@ func lists(e object, keys []string, into ...*[]string) bool {
 // strInto adds e's key to *s where e has it and it is not empty, ok false where its value is no string.
 func strInto(e object, key string, s *[]string) bool {
 	v, ok := e.str(key)
-	if ok && v != "" {
+	if ok && v != "" && key == "" {
 		*s = append(*s, v)
 	}
 	return ok
