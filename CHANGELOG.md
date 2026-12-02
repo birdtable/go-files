@@ -3,6 +3,102 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.21.0 (2026-12-01)
+
+v0.21.0 adds a way to tell whether a lock is held without taking it, a counted lock, two options for logs, and a way to find the running account's own group. On Windows it narrows a race in `write.IfHolds` between a rename's check and the rename, within the limits under Security, and closes a folder swap in `confine.MkdirShared`. It fixes three bugs. No exported name is removed, moved or changed, and the go line stays 1.27.4.
+
+The release checks, `task release`, ran in CI at the tagged commit on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone).
+
+### Added
+
+- `lock.Probe(path, note)` and `lock.ProbeIn(root, name, note)` say whether a lock is held, without holding it.
+  - They answer true while a process holds the lock, with the holder as `Holder` reads the note. They answer false while no process does, including after the holder is killed.
+  - A missing lock file answers false, and nothing is created.
+  - The lock file is opened to read, without following a link, and anything `Take` refuses is refused.
+  - The probe takes a shared lock for an instant and drops it before it returns. A `Take` at that instant may be declined with `Held`, so a caller that must win uses `Wait` with a short context.
+- `lock.Slots` is a counted lock: one slot for each name in `Each`, each a lock below `Root`, so at most that many holders at once. A slot whose holder dies is free again.
+  - `Take` and `Wait` hold the first free slot and return its `Lock` and index. When every slot is held, they are declined with each slot's `Held`.
+  - `Probe` lists each slot's holder and the raw JSON of its note, and holds none.
+  - These are refused before anything is opened, matching `fs.ErrInvalid`: a `Slots` with no root, one with no slot, and one where two of its slots' names and notes clean to one in any case, such as `a` and `./A`, or a note and a slot's name.
+  - Two hard links to one file are not caught, so the names must be different files.
+  - There is no queue. The program decides the order of its waiters.
+- `write.Unbounded()` is a `LogOption` for a log that is never moved aside, whose readers count bytes or lines from its start. With it, `Append`, `AppendAfter` and a `LogWriter` read no cap and need no `Aside`. Together with an `Aside` that names a file, it is refused before anything is opened, matching `fs.ErrInvalid`. Without it, `Append` works as before and `ErrNoAside` still applies.
+- `write.AppendAfter(ctx, root, name, next, limit, opts...)` appends a line computed from the log's last whole line. It runs under `Append`'s own hold, so no other writer gets in between the read and the write.
+  - `next` gets the last line without its newline, or nil when there is none. When the last line is torn, it gets the whole line before it.
+  - An empty answer writes nothing. An error from `next` writes nothing and is returned.
+  - The read looks back at most 64 KiB for the line, and 64 KiB more past a torn one. A longer line is refused, and so is an answer longer than 64 KiB, before anything is written.
+  - If the answer would take the log past its cap, the log is moved aside and `next` runs again on the new log. That log may hold no whole line yet, or a line another writer put there first, so a chain of lines takes `Unbounded()`.
+  - Links and second names are refused before `next` runs, as `Append` refuses them. A refusal when moving aside comes after `next` has run, with nothing written. That covers a name aside that is the log under another spelling, and one that isn't a plain file.
+- `trust.OwnGroup()` answers the running account's primary group, with `ok` true only where the system's records show the group is that account's alone. A program can then let a user-private group write a checkout made under umask 002, through `Who.Group`: `func(g uint32) bool { return ok && g == gid }`.
+  - On Linux it reads `/etc/nsswitch.conf`, `/etc/passwd`, `/etc/group` and `/etc/subgid` at each call. It answers `ok` only where `files` alone are the sources of accounts, groups and subid ranges. `systemd` doesn't count, because its userdb records are not in the files. Those lines of `nsswitch.conf` must have no `#`, which glibc 2.33 and later reads as a source.
+  - Neither `passwd` nor `group` may hold a NIS line. No line of `group` led by `#` may have three or more colons, because glibc's initgroups reads it as a group.
+  - One `passwd` line has the effective uid, and no other has its name or has its gid as primary. Every `group` line for that gid has the account's name, no other member and no password.
+  - No `subgid` range may hold the gid, whoever it is given to, the account's own included. shadow can read an owner string as another account, such as one named by the uid in decimal.
+  - A file it can't read, or a source it can't judge, answers `ok` false with no error. A malformed line or id is an error.
+  - Limits: of the grants root can make outside those records, only a `subgid` range is read. A password in `/etc/gshadow`, a `pam_group` rule and a sudoers rule with `-g` are not seen. `ok` speaks for this host's records alone, not for a file another host or a container reaches its own way.
+  - Every other system answers `ok` false and reads nothing. `OwnGroup` trusts nothing itself.
+
+### Changed
+
+- For contributors only: the repository's tools move to hatch v0.13.0 from v0.7.0, with go-proc v0.24.0, regexp2 v1.12.0 and yaml v3.0.6 as hatch requires. The library is unchanged.
+- For contributors only: a push now runs a quick leak check alone. It reads what the push adds for public text and secrets, refuses a change under `hooks/`, and builds and vets the changed packages. Every test and check runs in CI on each pull request, on Linux, macOS and Windows, and a pull request lands only when that run is green.
+
+### Fixed
+
+- On Linux, `confine.RemoveAll` and `confine.RemoveAllOwned` now both answer nil when two sweeps of one tree run at once. Linux marks a removed folder dead a moment before its name goes, and reading it in that moment answers ENOENT. The second sweep returned `readdirent ...: no such file or directory`. That read now counts as no names. The sweep goes on to remove the folder, and a name already gone counts as removed.
+- `write.IfHolds` with `KeepMode` or `KeepOwner` no longer undoes a chmod or chown that another program makes while the temp file is written.
+  - Before, a file tightened from 0644 to 0600 meanwhile went back to 0644, and the write answered nil.
+  - The new file now takes its mode and owner from the first look at the held file. The look before the rename refuses with `ErrChanged` if, since then, the mode has changed under `KeepMode` or the owner under `KeepOwner`. On Windows, each rename try's look refuses the same way.
+  - Those looks also refuse a file whose size has changed, before hashing it again, so a file that has since grown large is not read whole.
+  - On Windows the mode is the read-only attribute. The looks also compare the owner under `KeepOwner` and the access list under `KeepMode`, so a `takeown` or `icacls` meanwhile is not undone either.
+- On Windows, when a write over a read-only file fails after its rename tries begin, it no longer makes read-only a file another program has put at the name. The write clears the old file's read-only attribute before renaming and restores it on failure. It now restores it only if the file at the name is still the one it cleared. Otherwise it leaves the name alone and says so in its error.
+
+### Security
+
+- On Windows, `write.IfHolds` closes the gap v0.20.0 left between a rename try's check and the rename.
+  - Before, another program could open the file in that moment, write other bytes and close it. The rename then went over those bytes, and the write answered nil.
+  - Each try, the first included, now opens the file without sharing write. It checks that the file is the one first looked at and still has the same hash, and holds it open through the rename, which uses POSIX semantics.
+  - While another program holds the file open to write, each try is denied. The tries go on for about 635 ms, then the write returns that denial.
+  - Limits:
+    - On a volume without POSIX renames (FAT), the file is released before the rename, so the gap stays there.
+    - On every volume, a file renamed onto the name in that moment, or put there after the held file is moved away, is still replaced unseen, and nil is answered. The held file has to share delete for the rename over it to work.
+    - An open of the file with the disposition FILE_SUPERSEDE, which asks for delete and not write, empties the held file in that moment, and the rename then replaces it, with nil answered. A native caller can make that open, and so can an SMB server for a client. Win32's CreateFile never makes it.
+- On Windows, `confine.MkdirShared` now checks each folder it creates through the handle the create returned. It keeps the folder at its name until it answers.
+  - Before, a folder could be swapped in by rename between the create and the open. The folder belonged to the calling account and was made under another folder whose inheritable entries grant more, for example `BUILTIN\Users` full control. Its access list looked like a newly made folder's, so the check passed. Whatever the caller then created in it was open to what that other folder allows, or to the swapping account through a handle it kept.
+  - The folder is now created by one `NtCreateFile`, which returns its handle and doesn't share delete, so the folder can't be renamed or removed while it is checked.
+  - Its owner, access list and emptiness are read through that handle. The folder opened by name must be that same folder, or it is refused with `ErrOutside`.
+  - A folder already present at a path component is taken as it is.
+  - `Mkdir`, `MkdirPrivate`, `MkdirFresh` and `CopyTree` are unchanged, and so is Unix.
+
+### API
+
+No exported name is removed, moved or changed since v0.20.0. There is no `api/breaks/v0.20.0.txt`, so the API check allows no breaks on darwin, linux or windows.
+
+Added, as `experimental`:
+- in `lock`: `Probe`, `ProbeIn`, `Slots` with its methods `Take`, `Wait` and `Probe`, `Slot` and `Probed`;
+- in `trust`: `OwnGroup`;
+- in `write`: `Unbounded` and `AppendAfter`.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/`. The count goes from 16,376 at v0.20.0 to 17,445, up 1,069 (6.5%), and 17,445 is the ceiling. treesum is unchanged at 548, its ceiling.
+
+| Package | v0.20.0 | v0.21.0 | Change | For |
+|---|---|---|---|---|
+| `lock` | 847 | 1,101 | +254 | `Probe`, `ProbeIn` and `Slots` |
+| `write` | 2,480 | 2,830 | +350 | `Unbounded` and `AppendAfter` (132); `IfHolds` keeping the first look's mode and owner (128, of which 54 for the Windows owner and access list); `IfHolds` holding the file through each Windows rename try (61); restoring read-only only on the file cleared (29) |
+| `trust` | 4,543 | 4,869 | +326 | `OwnGroup`: its rule over the records (305), the Linux reads (14), every other system (7) |
+| `internal/winapi` | 1,003 | 1,068 | +65 | the POSIX rename of a held file (35); the owner and access-list compare (15); `MkdirShared` creating by handle (15) |
+| `confine` | 5,372 | 5,436 | +64 | `MkdirShared` creating by handle (59); `RemoveAll`'s dead folder on Linux (5) |
+| `filestest` | 291 | 296 | +5 | the package doc's line on what it is built on |
+| `splice` | 109 | 114 | +5 | the package doc's line on what it is built on |
+
+`appdirs` and `nowait` are unchanged.
+
+### Dependencies
+
+go.mod is unchanged since v0.20.0. go-files v0.21.0 requires golang.org/x/sys v0.50.0 and golang.org/x/text v0.44.0. Its tests alone require github.com/birdtable/go-testkit v0.3.1. The go line is 1.27.4.
+
 ## v0.20.0 (2026-11-30)
 
 v0.20.0 fixes a security issue in `write.IfHolds`, GHSA-66m8-jr9r-hw4x, adds `write.RemoveIn`, fixes `confine.RemoveAll`, `confine.RemoveAllOwned`, `confine.Nearest`, `trust.Path` and `trust.ReadOwned`, and removes, moves or changes no exported name. Its go line is 1.27.4.

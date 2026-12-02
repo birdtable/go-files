@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/birdtable/go-files/internal/fileid"
 )
 
 const opCollide = "collide"
@@ -116,7 +118,7 @@ func probed(root *os.Root, f *os.File, a, b string, made func()) (same bool, err
 	if err != nil {
 		return false, fmt.Errorf("the probe %s is left in the folder: %w", a, err)
 	}
-	if err := indexHeld(f, a); err != nil {
+	if err := fileid.Check(f, a, false); err != nil {
 		return false, err
 	}
 	made()

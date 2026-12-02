@@ -88,10 +88,6 @@ func (at in) open(name string, flag int, perm fs.FileMode) (*os.File, error) {
 	return os.NewFile(uintptr(fd), name), nil
 }
 
-// indexAt refuses nothing off Windows: every Unix volume gives a file an inode os.SameFile can trust,
-// so a lock-file compare by file ID is never on a volume with none.
-func indexAt(*os.File, string) error { return nil }
-
 // rootOnPipes refuses nothing: only Windows has a pipes' device a root can be opened on.
 func rootOnPipes(*os.Root, string) error { return nil }
 
