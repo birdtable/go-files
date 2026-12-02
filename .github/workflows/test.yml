@@ -380,3 +380,13 @@ jobs:
           if go tool -modfile=tools/task.mod task --force changes; then result=pass; else result=fail; fi
           echo "changes: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
+      # taskfile is testkit's Taskfile lint over Taskfile.yml: each command calls a program, with
+      # no pipe, loop, redirection, shell utility or /tmp path. It is a member of pre-commit, which
+      # no push runs, so this step is where a pull request meets it.
+      - name: taskfile
+        if: ${{ !cancelled() }}
+        run: |
+          result=pass
+          go tool -modfile=tools/task.mod task --force taskfile || result=fail
+          echo "taskfile: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
