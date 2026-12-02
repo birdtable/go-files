@@ -123,16 +123,16 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 // expression that names inputs, one in a comment included, and none is written to GITHUB_ENV; a
 // count that is not a whole number from 1 to 1000, or has a leading 0, fails the step; go test has
 // 10 minutes for each run of a package's tests, up to 25, so a package that hangs from the job's
-// start ends at its own timeout before the job's 30 and names the test still running; a test red in any run is never printed as passed; a run that names
-// tests is not red for no test passed, as a system may have none of them; and the counts line says
-// what ran.
+// start ends at its own timeout before the job's 30 and names the test still running; a test red
+// in any run is never printed as passed; a run that names tests is not red for no test passed, as a
+// system may have none of them; and the counts line says what ran.
 //
 // What it costs when this fails: a test red on one runner is run again only by a push; a count ends
-// a package at go test's 10 minutes, or the job ends before any package's timeout and cancels
-// the run, so no step names the test that hung; a test red in one run is printed as passed; an input runs as
-// shell on a runner, or a newline in one sets another variable for the steps after it; a count the
-// shell cannot compare runs go test without end; or one with a leading 0 runs as octal, "010" eight
-// times, and is said as ten.
+// a package at go test's 10 minutes, or the job ends before any package's timeout and cancels the
+// run, so no step names the test that hung; a test red in one run is printed as passed; an input
+// runs as shell on a runner, or a newline in one sets another variable for the steps after it; a
+// count the shell cannot compare runs go test without end; or one with a leading 0 runs as octal,
+// "010" eight times, and is said as ten.
 func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
