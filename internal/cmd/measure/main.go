@@ -3,7 +3,7 @@
 // module's root:
 //
 //	measure unread  fails on a file the go command can build and golangci-lint does not read
-//	measure size    prints the non-test Go lines, treesum's apart, and fails above either ceiling
+//	measure size    prints the non-test Go lines, treesum's and journal's apart, and fails above any ceiling
 //
 // The exported surface it once wrote to API.txt is held by apidiff in task api.
 package main

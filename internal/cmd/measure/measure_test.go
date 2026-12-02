@@ -49,9 +49,11 @@ func TestSizeCountsTheNonTestLinesAndRefusesAboveTheCeiling(t *testing.T) {
 		"a/testdata/t.go":                   lines(5000),
 		"internal/x/x.go":                   lines(5000),
 		".hidden/h.go":                      lines(5000),
-		"treesum/s.go":                      lines(ApartCeiling - 50),
+		"treesum/s.go":                      lines(Apart()[0].Ceiling - 50),
 		"treesum/s_unix.go":                 lines(50),
 		"treesum/s_test.go":                 lines(5000),
+		"journal/j.go":                      lines(Apart()[1].Ceiling),
+		"journal/j_test.go":                 lines(5000),
 		"a/notes.txt":                       lines(5000),
 	}
 	dir := tree(t, files)
@@ -59,14 +61,16 @@ func TestSizeCountsTheNonTestLinesAndRefusesAboveTheCeiling(t *testing.T) {
 	if code := run([]string{"size"}, dir, &out); code != 0 {
 		t.Errorf("size exited %d at the ceiling, and want 0: %s", code, &out)
 	}
-	if want := fmt.Sprintf("non-test Go lines outside internal/ but internal/winapi/, and outside treesum/: %d (the ceiling is %d)\n", Ceiling, Ceiling) +
-		fmt.Sprintf("non-test Go lines of treesum/: %d (its ceiling is %d)\n", ApartCeiling, ApartCeiling); out.String() != want {
+	if want := fmt.Sprintf("non-test Go lines outside internal/ but internal/winapi/, and outside treesum/ and journal/: %d (the ceiling is %d)\n", Ceiling, Ceiling) +
+		fmt.Sprintf("non-test Go lines of treesum/: %d (its ceiling is %d)\n", Apart()[0].Ceiling, Apart()[0].Ceiling) +
+		fmt.Sprintf("non-test Go lines of journal/: %d (its ceiling is %d)\n", Apart()[1].Ceiling, Apart()[1].Ceiling); out.String() != want {
 		t.Errorf("size said %q, and want %q", &out, want)
 	}
 	for _, c := range []struct{ file, want string }{
 		{"a/a.go", fmt.Sprintf("%d lines is 1 above the ceiling", Ceiling+1)},
 		{"internal/winapi/w_windows.go", fmt.Sprintf("%d lines is 1 above the ceiling", Ceiling+1)},
-		{"treesum/s_unix.go", fmt.Sprintf("treesum/: %d lines is 1 above its ceiling", ApartCeiling+1)},
+		{"treesum/s_unix.go", fmt.Sprintf("treesum/: %d lines is 1 above its ceiling", Apart()[0].Ceiling+1)},
+		{"journal/j.go", fmt.Sprintf("journal/: %d lines is 1 above its ceiling", Apart()[1].Ceiling+1)},
 	} {
 		dir := tree(t, files)
 		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(c.file)))

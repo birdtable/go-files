@@ -36,6 +36,8 @@ func layerPlants() []layerPlant {
 		{"write/p_test.go", "write", lib, "layer-write-tests"},
 		{"treesum/p.go", "treesum", testkit, "layer-treesum"},
 		{"treesum/p_test.go", "treesum", lib, "layer-treesum-tests"},
+		{"journal/p.go", "journal", testkit, "layer-journal"},
+		{"journal/p_test.go", "journal", lib, "layer-journal-tests"},
 		{"nowait/p.go", "nowait", testkit, "layer-nowait"},
 		{"nowait/p_test.go", "nowait", lib, "layer-nowait-tests"},
 		{"splice/p.go", "splice", testkit, "layer-splice"},

@@ -213,6 +213,17 @@ linters:
           files: ["**/treesum/*_test.go"]
           list-mode: strict
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/sockettest$]
+        # journal imports the standard library, write, confine, lock and trust, and its tests, inside
+        # the package for its crash seam, those and trusttest, testtoken and testkit besides. Only the
+        # second consumer's row allows journal, so no go-files package imports it.
+        layer-journal:
+          files: ["**/journal/*.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/trust$]
+        layer-journal-tests:
+          files: ["**/journal/*_test.go"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # nowait imports the standard library alone, and its tests nowait, internal/testtoken and testkit
         # besides.
         layer-nowait:
@@ -332,16 +343,16 @@ linters:
           files: ["**/internal/imagetest/*.go"]
           list-mode: strict
           allow: [$gostd, golang.org/x/sys]
-        # The second consumer takes the six packages as any program does, and no
+        # The second consumer takes the seven packages as any program does, and no
         # library beside them; its tests take filestest besides.
         # internal/sockettest, the socket folder lock's, confine's and treesum's tests share, is the
         # tests' alone and imports the standard library alone, so the last row holds it.
         layer-second-consumer:
           files: ["**/internal/secondconsumer/*.go"]
           list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/filestest$]
+          allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/filestest$]
         layer-no-row:
-          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/secondconsumer/*.go"]
+          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict
           allow: [$gostd]
         # No file of go-files, a test among them, imports go-proc or go-run, whatever a strict row
