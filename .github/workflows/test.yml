@@ -12,10 +12,13 @@
 # alone. Every module is fetched through the public Go module proxy, as a program that imports
 # go-files fetches them, and nothing is kept in the Actions cache. A run by hand may name the tests
 # to run (run, go test's -run) and how many times each (repeat, go test's -count), so a test red on
-# one runner can be run there again and again. Each input reaches a step as an environment variable
-# alone: never spliced into a script, and never written to GITHUB_ENV, where a newline in it would
-# set another variable. go test's -timeout is its 10 minutes for each run of a package's tests, so
-# a count does not end a package early; the job's 30 minutes still bound the whole run.
+# one runner can be run again and again on every runner. Each input reaches a step as an environment
+# variable alone: never spliced into a script, and never written to GITHUB_ENV, where a newline in it
+# would set another variable. go test's -timeout is its 10 minutes for each run of a package's tests,
+# so a count does not end a package early, up to 25 minutes, under the job's 30: a run that would
+# outlast the job ends at go test's own timeout, which names the test still running, and the counts
+# step still runs. The job's 30 minutes bound the whole run, so a count that cannot finish in them
+# ends red at 25.
 name: test
 
 on:
@@ -118,7 +121,9 @@ jobs:
           fi
           echo "GO_TEST_RACE=$race" >> "$GITHUB_ENV"
           if [ "$race" != -race ]; then race=; fi
-          go test -json $race -shuffle=on -count="$count" -timeout="$((count * 10))m" ${GO_TEST_RUN:+-run "$GO_TEST_RUN"} ./... \
+          timeout=$((count * 10))
+          if [ "$timeout" -gt 25 ]; then timeout=25; fi
+          go test -json $race -shuffle=on -count="$count" -timeout="${timeout}m" ${GO_TEST_RUN:+-run "$GO_TEST_RUN"} ./... \
             > "$RUNNER_TEMP/go-test.json"
       # Counts the passed, failed and skipped tests into the log and the job summary, prints each
       # failed or skipped test's own output and each passed test's own log lines, which say which

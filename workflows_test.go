@@ -118,16 +118,18 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 
 // TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment holds test.yml's run by hand: it may
 // name the tests to run (run) and how many times each (repeat), so a test red on one runner, as
-// confine's was on windows-11-arm in the release tier, can be run there again and again.
+// confine's was on windows-11-arm in the release tier, can be run again and again on every runner.
 // Each input reaches a step through its environment alone, never spliced into a script, by any
 // expression that names inputs, one in a comment included, and none is written to GITHUB_ENV; a
 // count that is not a whole number from 1 to 1000, or has a leading 0, fails the step; go test has
-// 10 minutes for each run; a test red in any run is never printed as passed; a run that names
+// 10 minutes for each run, up to 25, so its own timeout ends a long run before the job's 30 and
+// names the test still running; a test red in any run is never printed as passed; a run that names
 // tests is not red for no test passed, as a system may have none of them; and the counts line says
 // what ran.
 //
 // What it costs when this fails: a test red on one runner is run again only by a push; a count ends
-// a package at go test's 10 minutes, or prints a test red in one run as passed; an input runs as
+// a package at go test's 10 minutes, or the job ends first and cancels the run, so no step names
+// the test that hung; a test red in one run is printed as passed; an input runs as
 // shell on a runner, or a newline in one sets another variable for the steps after it; a count the
 // shell cannot compare runs go test without end; or one with a leading 0 runs as octal, "010" eight
 // times, and is said as ten.
@@ -142,7 +144,8 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 		{"fails on a count under 1 or over 1000", `(?m)^          if \[ "\$count" -lt 1 \] \|\| \[ "\$count" -gt 1000 \]; then\n            echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1\n          fi$`},
 		{"hands the counts line its inputs through the environment", `(?m)^          TEST_OUTCOME: \$\{\{ steps\.test\.outcome \}\}\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.repeat \}\}$`},
 		{"is not red on no test passed when a run by hand names tests, which a system may not have", `\{ \[ "\$passed" -eq 0 \] && \[ -z "\$GO_TEST_RUN" \]; \}`},
-		{"gives go test 10 minutes for each run of a package's tests", `(?m) -count="\$count" -timeout="\$\(\(count \* 10\)\)m" `},
+		{"gives go test 10 minutes for each run of a package's tests, up to 25, under the job's 30", `(?m)^          timeout=\$\(\(count \* 10\)\)\n          if \[ "\$timeout" -gt 25 \]; then timeout=25; fi\n          go test [^\n]* -count="\$count" -timeout="\$\{timeout\}m" `},
+		{"has a job timeout of 30 minutes, past go test's 25", `(?m)^    timeout-minutes: 30$`},
 		{"prints a test failed or skipped in any run with the failures alone", `any\(\$good\[\]; \. == \$k\) and \(any\(\$bad\[\]; \. == \$k\) \| not\)`},
 		{"says in the counts line what ran", `(?m); count \$\{GO_TEST_COUNT:-1\}\$\{GO_TEST_RUN:\+, run \$GO_TEST_RUN\}\)"$`},
 	} {
@@ -205,7 +208,7 @@ func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) 
 		{"drops -race on Windows on any architecture but amd64, and says why", `(?m)^          if \[ "\$RUNNER_OS" = Windows \] && \[ "\$\(go env GOARCH \| tr -d '\\r'\)" != amd64 \]; then\n            race="off: go has no race detector for windows/\$\(go env GOARCH \| tr -d '\\r'\)"$`},
 		{"drops -race where cgo finds no C compiler, and says why", `(?m)^          elif \[ "\$\(go env CGO_ENABLED \| tr -d '\\r'\)" != 1 \]; then\n            race="off: go finds no C compiler for cgo here"$`},
 		{"hands the counts line what it ran with", `(?m)^          echo "GO_TEST_RACE=\$race" >> "\$GITHUB_ENV"\n          if \[ "\$race" != -race \]; then race=; fi\n`},
-		{"runs go test with that race flag, as many times as a run by hand asks", `(?m)^          go test -json \$race -shuffle=on -count="\$count" -timeout="\$\(\(count \* 10\)\)m" \$\{GO_TEST_RUN:\+-run "\$GO_TEST_RUN"\} \./\.\.\. \\\n            > "\$RUNNER_TEMP/go-test\.json"$`},
+		{"runs go test with that race flag, as many times as a run by hand asks", `(?m)^          go test -json \$race -shuffle=on -count="\$count" -timeout="\$\{timeout\}m" \$\{GO_TEST_RUN:\+-run "\$GO_TEST_RUN"\} \./\.\.\. \\\n            > "\$RUNNER_TEMP/go-test\.json"$`},
 		{"says it in the counts line", `\(race \$GO_TEST_RACE; `},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(text) {
