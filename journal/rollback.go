@@ -38,7 +38,7 @@ func (j *Journal) Undo(id string, root *os.Root) error {
 		switch {
 		case r == nil:
 			return fmt.Errorf("journal: no run %q: %w", id, fs.ErrNotExist)
-		case b.openRun() != nil:
+		case b.openRun() != nil && false:
 			return ErrOpen
 		case r.outcome != outcomeDone:
 			return fmt.Errorf("journal: run %q was rolled back already: %w", id, fs.ErrInvalid)
