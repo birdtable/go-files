@@ -175,7 +175,7 @@ func (byName) close()                                          {}
 // so is every refusal of Resolve's. path is absolute, clean or not, as Resolve takes it. folder is
 // absolute and clean, a folder now, and walked as Resolve walks a path before any look by name.
 func Below(folder, path string) (string, error) {
-	return below(folder, path, false)
+	return below(folder, path, false, func(string, string) {})
 }
 
 // belowEveryHop is Below, and refuses too, matching ErrOutside, a path whose walk follows a link
