@@ -304,14 +304,15 @@ func perMachine(o object, id string, apply func(e object) bool) bool {
 	return true
 }
 
-// lists adds each of keys that e holds as a list to the list into names it.
-func lists(e object, into map[string]*[]string) bool {
-	for k, list := range into {
+// lists adds each of keys that e holds as a list to the list into gives at the key's place, in the
+// order of keys, so a group's members come before its administrators however its JSON orders them.
+func lists(e object, keys []string, into ...*[]string) bool {
+	for i, k := range keys {
 		more, ok := e.strs(k)
 		if !ok {
 			return false
 		}
-		*list = append(*list, more...)
+		*into[i] = append(*into[i], more...)
 	}
 	return true
 }
@@ -338,7 +339,7 @@ func userOf(b []byte, machineID func() (string, bool)) (userRec, bool) {
 	name, ok := o.str("userName")
 	apply := func(e object) bool {
 		return idInto(e, "uid", &r.uid, &uidSet) && idInto(e, "gid", &r.gid, &gidSet) &&
-			lists(e, map[string]*[]string{"aliases": &r.names, "memberOf": &r.memberOf})
+			lists(e, []string{"aliases", "memberOf"}, &r.names, &r.memberOf)
 	}
 	r.names = []string{name}
 	if !ok || name == "" || !apply(o) || !sections(o, machineID, apply) || !uidSet {
@@ -363,7 +364,7 @@ func groupOf(b []byte, machineID func() (string, bool)) (groupRec, bool) {
 	name, ok := o.str("groupName")
 	apply := func(e object) bool {
 		return idInto(e, "gid", &r.gid, &gidSet) &&
-			lists(e, map[string]*[]string{"aliases": &r.names, "members": &r.members, "administrators": &r.members})
+			lists(e, []string{"aliases", "members", "administrators"}, &r.names, &r.members, &r.members)
 	}
 	r.names = []string{name}
 	password, okPassword := passwordOf(o)
