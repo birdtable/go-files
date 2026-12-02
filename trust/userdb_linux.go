@@ -315,15 +315,22 @@ func (h userdbHost) dropin(u *union, privileged map[string][]string, p, ext, ste
 	if !ok {
 		return false
 	}
+	// systemd's drop-in loader allows no status or secret section, and nss-systemd looks up by id with
+	// USERDB_SUPPRESS_SHADOW, which allows no privileged one: it refuses a drop-in with any of the three
+	// keys whole, whatever its value, null too.
+	o, _ := objectOf(b)
+	seen := first && byID && !slices.ContainsFunc([]string{"status", "secret", "privileged"}, func(key string) bool {
+		_, ok := o[key]
+		return ok
+	})
 	if ext == ".user" {
 		r, ok := userOf(b, h.machineID)
-		r.seen = first && byID
+		r.seen = seen
 		u.users = append(u.users, r)
 		return ok && (byID && uint64(r.uid) == id || !byID && r.names[0] == stem)
 	}
 	r, ok := groupOf(b, h.machineID)
-	o, _ := objectOf(b)
-	r.seen = first && byID && !o.has("status") && !o.has("secret") // systemd refuses such a group drop-in whole
+	r.seen = seen
 	u.groups = append(u.groups, r)
 	return ok && (byID && uint64(r.gid) == id || !byID && r.names[0] == stem)
 }

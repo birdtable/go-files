@@ -79,8 +79,10 @@ In each folder the build lists every file with one of these suffixes, and reads 
 - `.user` and `.group`: read, whatever the stem. systemd's enumeration lists only stems that are numbers
   (`shared/userdb.c:1331-1340`), but a login by name finds `name.user`, so the union holds it. It is
   seen only where its stem is its id in decimal with no leading 0, as a lookup by id reads `<id>.user` or
-  `<id>.group`. A `.group` record with a `status` or a `secret` section is in the union but never seen:
-  systemd refuses such a group drop-in whole, so no lookup returns it.
+  `<id>.group`. A record with a `status`, a `secret` or a `privileged` key, whatever its value, `null`
+  too, is in the union but never seen: systemd's drop-in loader allows no `status` or `secret` section,
+  and nss-systemd looks up by id with `USERDB_SUPPRESS_SHADOW`, which allows no `privileged` one
+  (`shared/userdb-dropin.c`, `nss-systemd/userdb-glue.c`), so it refuses such a drop-in whole.
 - `.membership`: its stem, `user:group`, is the membership. The file is not opened.
 - `.group-privileged`: only `G`'s own, `<N>.group-privileged` and `<G>.group-privileged`, is opened, once
   `N` and `G` are known, and only its `privileged` section's `hashedPassword` is read, as systemd takes
@@ -302,14 +304,15 @@ break reached.
 - `TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust`, on Linux: a row for each
   line of the table under "The principle"; each drop-in folder, ok with `G` alone there and not ok with
   another account of `G` there; masking; links to a file and to a folder, a link through a link and `..`,
-  and one to `..` below a file; a group drop-in with a `status` or a `secret` section; a group-writable
-  folder above a drop-in folder, a link's target and the services' folder; a drop-in folder or file others
-  can write; no `uid`, no `gid`, a stem that disagrees and two records of `U` that disagree; `perMachine`
-  for this machine and another; `.membership` files, and one and a `memberOf` in `N@realm` beside Home's
-  account at a realm; `G`'s own `.group-privileged` by gid and by name, and one that cannot be read,
-  beside another group's and a `.user-privileged` that are never opened; and for the services, rule 8 in
-  each direction, an error, another uid than asked, `continues` unasked, the deadline, an unknown service,
-  a file that is not a socket, and a socket not root's.
+  and one to `..` below a file; `U` alone in a drop-in, and it or `G` with a `status`, `secret` or
+  `privileged` key, `null` too; a group-writable folder above a drop-in folder, a link's target and the
+  services' folder; a drop-in folder or file others can write; no `uid`, no `gid`, a stem that disagrees
+  and two records of `U` that disagree; `perMachine` for this machine and another; `.membership` files,
+  and one and a `memberOf` in `N@realm` beside Home's account at a realm; `G`'s own `.group-privileged` by
+  gid and by name, and one that cannot be read, beside another group's and a `.user-privileged` that are
+  never opened; and for the services, rule 8 in each direction, an error, another uid than asked,
+  `continues` unasked, the deadline, an unknown service, a file that is not a socket, and a socket not
+  root's.
 - `TestOwnGroupContextOnThisMachineIsTheEffectiveGroupOrNoneByItsDeadline`, on Linux: the runner's own
   records, answered by the deadline with no error.
 - `TestOwnGroupContextIsNoneOffLinux`: `OwnGroupContext` answers 0, false, nil off Linux.

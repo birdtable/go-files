@@ -304,6 +304,29 @@ func TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust(t
 			t.Helper()
 			put(t, root, "etc/userdb/1000.group", `{"groupName":"user1","gid":1000,"secret":{}}`)
 		}},
+		{name: "the group only in a drop-in by its gid with a privileged section and no password", plant: func(t *testing.T, root string) {
+			t.Helper()
+			put(t, root, "etc/userdb/1000.group", `{"groupName":"user1","gid":1000,"privileged":{}}`)
+		}},
+		{name: "the group only in a drop-in by its gid with a status of null", plant: func(t *testing.T, root string) {
+			t.Helper()
+			put(t, root, "etc/userdb/1000.group", `{"groupName":"user1","gid":1000,"status":null}`)
+		}},
+		{name: "the account only in a drop-in by its uid", group: true, plant: func(t *testing.T, root string) {
+			t.Helper()
+			put(t, root, "etc/passwd", "root:x:0:0:root:/root:/bin/sh\n")
+			put(t, root, "etc/userdb/1000.user", mineUser)
+		}, ok: true},
+		{name: "the account only in a drop-in by its uid with a status section", group: true, plant: func(t *testing.T, root string) {
+			t.Helper()
+			put(t, root, "etc/passwd", "root:x:0:0:root:/root:/bin/sh\n")
+			put(t, root, "etc/userdb/1000.user", `{"userName":"user1","uid":1000,"gid":1000,"status":{}}`)
+		}},
+		{name: "the account only in a drop-in by its uid with a privileged section", group: true, plant: func(t *testing.T, root string) {
+			t.Helper()
+			put(t, root, "etc/passwd", "root:x:0:0:root:/root:/bin/sh\n")
+			put(t, root, "etc/userdb/1000.user", `{"userName":"user1","uid":1000,"gid":1000,"privileged":{}}`)
+		}},
 		{name: "a folder above a drop-in folder its group can write", plant: func(t *testing.T, root string) {
 			t.Helper()
 			put(t, root, "usr/lib/userdb/1000.group", mineGroup)
