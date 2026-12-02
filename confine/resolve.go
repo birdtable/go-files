@@ -184,7 +184,7 @@ func (byName) close()                                          {}
 // so is every refusal of Resolve's. path is absolute, clean or not, as Resolve takes it. folder is
 // absolute and clean, a folder now, and walked as Resolve walks a path before any look by name.
 func Below(folder, path string) (string, error) {
-	return below(folder, path, false, func(string, string) {})
+	return below(folder, nil, path, false, func(string, string) {})
 }
 
 // belowEveryHop is Below, and refuses too, matching ErrOutside, a path whose walk follows a link
@@ -200,14 +200,20 @@ func Below(folder, path string) (string, error) {
 // above it and the answer's are judged by the looks of those handles, on Windows by each handle's
 // own file index, never by their names. A folder of the walk renamed, or swapped for a link, once it
 // is held is not the folder judged, and Windows's refusal of a name that ends in a dot or a space
-// holds.
-func belowEveryHop(folder, path string) (string, error) {
-	return below(folder, path, true, func(string, string) {})
+// holds. held is folder's look by a handle the caller holds on it, as CopyTree's root's, and the
+// folder judged is that one, never the folder at folder's name: one renamed aside, and another put
+// at its name, holds nothing the walk ends in. On Unix a link is looked at and then read by its name
+// in the folder held, two calls, and one of folder's own way passes by the look's file ID, so an
+// account that may write the folder holding it may swap the link between them and pick where it
+// leads; on Windows a link is read from the look's own handle.
+func belowEveryHop(folder string, held fs.FileInfo, path string) (string, error) {
+	return below(folder, held, path, true, func(string, string) {})
 }
 
 // below is Below, refusing too a walk that follows a link outside folder, as belowEveryHop says,
-// where everyHop, with seam run at each step of its held walks, as heldWalk runs it.
-func below(folder, path string, everyHop bool, seam func(step, name string)) (string, error) {
+// where everyHop, with seam run at each step of its held walks, as heldWalk runs it. held, where it
+// is not nil, is folder's look by a handle the caller holds, judged in place of a look by its name.
+func below(folder string, held fs.FileInfo, path string, everyHop bool, seam func(step, name string)) (string, error) {
 	if err := absClean(folder); err != nil {
 		return "", err
 	}
@@ -225,9 +231,12 @@ func below(folder, path string, everyHop bool, seam func(step, name string)) (st
 	if _, err := absTaken(path); err != nil {
 		return "", err
 	}
-	want, err := sysStat(folder)
-	if err != nil {
-		return "", err
+	want := held
+	if want == nil {
+		var err error
+		if want, err = sysStat(folder); err != nil {
+			return "", err
+		}
 	}
 	if !want.IsDir() {
 		return "", &fs.PathError{Op: opResolve, Path: folder, Err: fmt.Errorf("it is not a folder: %w", fs.ErrInvalid)}

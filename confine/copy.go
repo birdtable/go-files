@@ -47,6 +47,11 @@ const (
 // systems with no flag to open a folder for search alone, a folder on the way this account may
 // search but not read, matching fs.ErrPermission; and on Linux an automount point on the way with
 // nothing mounted on it yet, with ErrChanged, which a second call passes while it stays mounted.
+// Each link is judged in src's folder by the root's own handle, so a folder put at src's Name during
+// the copy holds nothing a link is made to. On Unix a link on src's own way, as /var on macOS, is
+// looked at and then read by its name, two calls, and passes by the look's file ID, so an account
+// that may write the folder holding it may swap the link between them and pick the name in src a
+// link of the copy is made to; on Windows a link is read from the look's own handle.
 //
 // It refuses, before anything is made: a root whose Name is not absolute and clean, matching
 // fs.ErrInvalid, as a link made in the copy names its target by it; a root whose Name no longer
@@ -99,7 +104,7 @@ func copyTree(dst, src *os.Root, reached func(step string)) error {
 		return err
 	}
 	for _, at := range c.links {
-		if err := relink(dst, src, from, to, at); err != nil {
+		if err := relink(dst, src, from, walked, to, at); err != nil {
 			return err
 		}
 	}
@@ -225,10 +230,11 @@ func notCopied(name string) error {
 
 // relink makes the link at in src again at in dst, to the name in dst that Below says it leads
 // to in src, from src's Name from, under dst's Name to, refusing a link whose way follows a link
-// outside src, as belowEveryHop refuses one.
-func relink(dst, src *os.Root, from, to, at string) error {
+// outside src, as belowEveryHop refuses one. The folder it is judged in is walked, src's look by
+// its own handle, never the folder at from: one put at src's Name during the copy is outside it.
+func relink(dst, src *os.Root, from string, walked fs.FileInfo, to, at string) error {
 	name := filepath.ToSlash(at)
-	in, err := belowEveryHop(from, filepath.Join(from, at))
+	in, err := belowEveryHop(from, walked, filepath.Join(from, at))
 	if err != nil {
 		return &fs.PathError{Op: opCopy, Path: name, Err: err}
 	}

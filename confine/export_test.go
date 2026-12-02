@@ -125,10 +125,11 @@ func ResolveViaSwapped(path string, folder func(string, fs.FileInfo) error, seam
 }
 
 // BelowEveryHopSwapped is belowEveryHop, CopyTree's Below, with seam run at the steps of its held
-// walks, to folder and to path, as ResolveViaSwapped runs it, so a test changes a folder there. It
-// is built into the test binary only.
+// walks, to folder and to path, as ResolveViaSwapped runs it, so a test changes a folder there,
+// with folder looked at by its name, as no handle on it is held. It is built into the test binary
+// only.
 func BelowEveryHopSwapped(folder, path string, seam func(step, name string)) (string, error) {
-	return below(folder, path, true, seam)
+	return below(folder, nil, path, true, seam)
 }
 
 // InHeldAt is inHeld on a walk that holds folder alone, asked where p is, with want folder's look,

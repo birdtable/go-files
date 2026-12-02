@@ -139,3 +139,54 @@ func TestCopyTreeRefusesARootWhoseNameNamesAnotherFolder(t *testing.T) {
 		})
 	}
 }
+
+// CopyTree judges each link of src in src's folder by the root's own handle, never in the folder at
+// src's Name: src renamed aside once the copy has begun, and a folder put at its Name holding a file
+// picked and a link l to it, src's own l, which leads outside src, is refused, matching ErrOutside,
+// and no l is made in the copy.
+//
+// What it costs when this fails: an account that may rename a folder on src's way picks, for every
+// link of src, the name in src the copy's link is made to, a link that leads outside src among them.
+func TestCopyTreeJudgesEachLinkInSrcsHeldFolderNotInTheFolderAtItsName(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	from, out := filepath.Join(dir, "src"), filepath.Join(dir, "out")
+	for _, d := range []string{from, out} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put := func(l string) {
+		if err := os.WriteFile(filepath.Join(from, "picked"), []byte("picked"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(l, filepath.Join(from, "l")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(out)
+	to := t.TempDir()
+	swapped := false
+	err := copyTree(rootAt(t, to), rootAt(t, from), func(step string) {
+		if step != stepCopyLooked || swapped {
+			return
+		}
+		swapped = true
+		if err := os.Rename(from, filepath.Join(dir, "away")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(from, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		put("picked")
+	})
+	if !swapped {
+		t.Fatalf("CopyTree never reached %q, so src was never renamed aside", stepCopyLooked)
+	}
+	if !errors.Is(err, ErrOutside) {
+		t.Errorf("CopyTree, with src renamed aside and a folder holding picked and l -> picked put at its Name, = %v, and want it to match ErrOutside", err)
+	}
+	if target, err := os.Readlink(filepath.Join(to, "l")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the copy holds l, leading to %q (%v), and want no l made", target, err)
+	}
+}
