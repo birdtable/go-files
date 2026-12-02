@@ -11,6 +11,7 @@ import (
 // stops the run, or is not recorded, so Held fails every package's tests.
 func TestATokenThatCannotBeMadePlainEndsTheRunBeforeAnyTest(t *testing.T) {
 	t.Parallel()
+	made.Store(false) // each run starts as First has not run, however many runs before it in this process; no other test reads made
 	refused := errors.New("refused")
 	calls := 0
 	if code, done, err := first(func() error { calls++; return refused }); code != 1 || !done || !errors.Is(err, refused) || made.Load() {
