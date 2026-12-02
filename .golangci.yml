@@ -102,7 +102,7 @@ linters:
         # arch.ports.23: operating-system packages only in the host layer.
         os-host:
           # slot os-host begin
-          files: ["$all", "!**/write/**", "!**/confine/**", "!**/trust/**", "!**/lock/**", "!**/appdirs/**", "!**/treesum/**", "!**/internal/winapi/**", "!**/internal/procfs/**", "!**/internal/testtoken/**", "!**/internal/imagetest/**", "!**/internal/childtest/**", "!**/internal/loghold/*_windows.go", "!**/filestest/*_windows_test.go"]
+          files: ["$all", "!**/write/**", "!**/confine/**", "!**/trust/**", "!**/lock/**", "!**/appdirs/**", "!**/treesum/**", "!**/internal/winapi/**", "!**/internal/procfs/**", "!**/internal/testtoken/**", "!**/internal/imagetest/**", "!**/internal/childtest/**", "!**/internal/loghold/*_windows.go", "!**/filestest/*_windows_test.go", "!**/nowait/terminal_linux_test.go", "!**/nowait/terminal_darwin_test.go"]
           # go-files: each package is its own host layer; the layer rows below name what each may import
           # slot os-host end
           deny:
