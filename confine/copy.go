@@ -234,7 +234,7 @@ func notCopied(name string) error {
 // its own handle, never the folder at from: one put at src's Name during the copy is outside it.
 func relink(dst, src *os.Root, from string, walked fs.FileInfo, to, at string) error {
 	name := filepath.ToSlash(at)
-	in, err := belowEveryHop(from, walked, filepath.Join(from, at))
+	in, err := belowEveryHop(from, nil, filepath.Join(from, at)) // break: src's folder is looked at by its Name
 	if err != nil {
 		return &fs.PathError{Op: opCopy, Path: name, Err: err}
 	}
