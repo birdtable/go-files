@@ -619,6 +619,66 @@ package manager's an administrator installed, says so in its own `Who`, by `Grou
 `func(g uint32) bool { return ok && g == gid }`. `Path` then judges that group as any other a `Group`
 lets in: by the mode bits alone, and not in a macOS access list, which refuses every group.
 
+## OwnGroup
+
+`OwnGroup()` is the running account's primary group, with `ok` true only where the system's records
+show it is that account's alone: a user-private group, which a checkout made under umask 002 gives
+every file and folder, 0664 and 0775. On Linux it reads `/etc/nsswitch.conf`, `/etc/passwd`,
+`/etc/group` and `/etc/subgid` at each call, for the effective user ID, and answers `ok` only where all
+of these hold:
+
+- `nsswitch.conf` names `files` as a source of `passwd` and of `group`, each on one line, and no other
+  source for either, or for `initgroups` where it names that. Any other source can add an account or a
+  member the files do not show: `ldap`, `sss`, `nis`, `extrausers` and `compat`, and `systemd`, whose
+  userdb records and memberships can give the gid an account or a member with no line in the files.
+  A `#` on any of those three lines answers `ok` false: glibc since 2.33 cuts no comment there, and
+  reads `files # sss` as the sources `files`, `#` and `sss`, asking `sss` when `#` loads nothing. A
+  line led by `#` is skipped. A `subid` line, shadow's source of subgid's ranges, where it names one,
+  names `files` alone on the same terms, as a module there gives ranges `subgid` does not show;
+- neither file has a line of NIS's, led by `+` or `-`, and `group` has no line led by `#` with three or
+  more colons: glibc's initgroups, which gives a login its groups, skips no comment, and reads such a
+  line as a group whose members get its gid. A host that keeps a group commented out loses its `ok`;
+- `passwd` has one line for the user ID, and no other line has its name, or its gid as the primary group;
+- `group` has a line for that gid, and every line for it has the account's name (the rule `pam_umask`'s
+  `usergroups` option uses), no member but the account, and no password (`x`, `*`, one led by `!`, and
+  none at all are no password);
+- `subgid`, where it is, gives no range that holds the gid, whoever it is given to: `newgidmap` lets
+  that account map the gid into a user namespace of its own and act there as the group. No range is
+  taken for the account's own, as shadow can read a range's owner as another account in three ways:
+  as the caller's `passwd` name, which may be all digits; as a uid in decimal; and from 4.20.0, a name
+  that reads as a number as that uid. A range over the account's own gid grants it nothing it lacks,
+  and a host whose root gave it one loses its `ok`. `useradd` writes a range for every account it makes, from 100000
+  up, far above an account's gid, so those leave `ok` as it is. A range holds its start through
+  start+count-1, as shadow before 4.20.0 reads it, so a count of 0 from 0 holds every gid and one from
+  above 0 holds none.
+
+A file that cannot be read, a source it cannot judge and a rule not met answer `ok` false with no
+error, so no group is let in; a `subgid` that is not there gives no range. A `passwd` line that is
+not seven fields, a `group` line not four or a `subgid` line not three, or an id or a number of a range
+that is not a decimal 32-bit number, or a number of a range of two or more digits led by `0`, which
+shadow reads as octal, is an error naming the file and the line, never a guess, and never
+printing a password.
+
+Root can give another account the gid in ways those records do not show, and `OwnGroup` sees only one
+of them, a range in `subgid`, which it reads. It does not see the other three, each root's as every
+record here is: a group password in `/etc/gshadow`, unreadable to the account, which lets another in
+through `newgrp`; a `pam_group` rule in `/etc/security/group.conf`, which adds the group at a login;
+and a sudoers rule that lets another account run with `-g` as the group. Nor does it read userdb's records, the drop-ins under `/etc/userdb`, `/run/userdb` and
+`/usr/lib/userdb` and the accounts `systemd-homed` keeps, which `systemd` serves: a `systemd` source on
+any of the three lines answers `ok` false, though most systemd hosts name it.
+
+`ok` speaks for this host's records alone. A gid on a file is honoured for whoever carries the number
+where the file is reached, by that place's records: a tree bound into a container from a host where the
+gid has other members, or an NFS export another host mounts, lets in members `OwnGroup` never read. A
+program that lets its own group in over such a file judges that itself.
+
+Every other system answers none, `ok` false, and reads nothing: macOS's primary group is `staff`,
+which every account shares; Windows keeps no group on a name; and on FreeBSD, NetBSD and the other
+Unix systems `Path` refuses every name.
+
+It trusts nothing itself. A program that lets its own group write the files it reads, as a checkout,
+says so in its own `Who`, by `Group`: `func(g uint32) bool { return ok && g == gid }`.
+
 ## Guards
 
 | refusal | test |
@@ -635,6 +695,7 @@ lets in: by the mode bits alone, and not in a macOS access list, which refuses e
 | a name its group or others can write, each kind on a real disk, and passing once its fix is run | `TestEachRuleOfTheModeBitsRefusesItsNameWithItsFix`, `TestEachKindOnThisDiskIsRefusedByItsModeAndPassesOnceItsFixIsRun` |
 | a name its group can write, unless `Who.Group` accepts the group; always with `RootOnly` | `TestEachRuleOfTheModeBitsRefusesItsNameWithItsFix`, `TestAFolderItsGroupCanWritePassesOnlyWhenGroupLetsItsGroupIn` |
 | `AdminGroup`: a lookup that fails, and a gid that is not a decimal 32-bit number (empty, signed, hex, spaced, past 32 bits), as an error with `ok` false and gid 0, never a guess; on macOS, a group the system does not name `admin`; off macOS, any group at all; on a real disk, a folder of the admin group that group may write, refused where `Who` does not let the group in | `TestTheAdminGroupIsTheLookupsGidAsADecimal32BitNumberOrAnError`, `TestAdminGroupOnMacOSIsTheGroupTheSystemNamesAdmin`, `TestAdminGroupIsNoneOffMacOS`, `TestAFolderTheAdminGroupCanWritePassesOnlyWhereWhoLetsTheAdminGroupIn` |
+| `OwnGroup`: on the records, a group another account is in, by a second member, another account's primary gid, another account of the same name, a second line for the gid or the uid, a group named otherwise, no group line, or a group password; a NIS line or a NUL in either file; a line of `group` led by `#` with three or more colons; an `nsswitch.conf` naming any source but `files`, `systemd` among them, for `passwd`, `group`, `initgroups` or `subid`, or a `#` on any of those lines, or naming either of the first two not once, or with no `files`, or with an action before any source or not closed; a file that cannot be read; on Linux, a `subgid` range that holds the gid, whoever it is given to, the account's own by name or by uid and an account named by the uid among them, a range of no gids from 0, which shadow before 4.20.0 reads as every gid, a NUL in `subgid`, or a `subgid` that cannot be read, while a range that ends below the gid or starts above it, and no `subgid` at all pass; each as `ok` false and gid 0, with no error; a line of the wrong count of fields, and a uid, gid or range number that is not a decimal 32-bit number, or a range number led by 0, octal to shadow, as an error naming the line alone; on Linux, the records of `/etc` read for the effective uid; off Linux, any group at all; on a real disk, a group-writable checkout of the account's own group, passing where `Who` lets that group in and refused once a file is given another of the account's groups | `TestOwnGroupIsThePrimaryGroupOnlyWhereTheFilesShowItIsTheAccountsAlone`, `TestOwnGroupIsNotOkWhereAFileCannotBeRead`, `TestOwnGroupRefusesAMalformedRecordWithAnErrorNamingTheLineAlone`, `TestOwnGroupOnLinuxReadsTheThreeRecordsOfItsFolder`, `TestOwnGroupOnLinuxIsNotOkWhereAnySubgidRangeHoldsTheGid`, `TestOwnGroupOnThisMachineIsTheEffectiveGroupOrNone`, `TestOwnGroupIsNoneOffLinux`, `TestAGroupWritableCheckoutPassesWhereItsGroupIsLetInAndNotOnceAnotherGroupHasAFile` |
 | a folder others can write, but root's sticky folder above the last name and not with `RootOnly` | `TestAFolderOthersCanWritePassesOnlyAsRootsStickyFolderAboveTheLastName`, `TestAWorldWritableFolderPassesOnlyWithTheStickyBitAndOnlyAboveTheLastName` |
 | a file, key, program, socket or link right in root's sticky folder, whoever owns it; a folder of root's there | `TestANameRightInRootsStickyFolderIsHeldFurther`, `TestALinkRightInRootsStickyFolderIsRefusedWhoeverOwnsIt` |
 | root's own folder right in root's sticky folder, for root alone | `TestRootsOwnFolderRightInRootsStickyFolderPassesForRootAloneAndOnItsDevice` |
