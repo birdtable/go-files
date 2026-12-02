@@ -241,3 +241,29 @@ func TestResolveViaRefusesAFolderGoneAsItGoesInAsChanged(t *testing.T) {
 		t.Errorf("ResolveVia of %s, renamed away as the walk went into it: %v, want ErrChanged", at(a, "f"), err)
 	}
 }
+
+// TestResolveViaRefusesAFolderSwappedForALinkAsItGoesInAsChanged swaps gate/x for a link to an
+// empty folder as the walk goes into it, and leaves it so. On Linux and macOS the walk's open of x
+// refuses the link; on Windows the walk goes in by the look's own handle, and the system's look at
+// the end, through the link, finds nothing there. Each is ErrChanged.
+func TestResolveViaRefusesAFolderSwappedForALinkAsItGoesInAsChanged(t *testing.T) {
+	t.Parallel()
+	base := resolvedTemp(t)
+	path := gateTree(t, base)
+	decoy := at(base, "decoy")
+	if err := os.Mkdir(decoy, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := &folderSwap{t: t, x: at(base, "gate", "x"), held: at(base, "gate", "held"), decoy: decoy}
+	_, err := confine.ResolveViaSwapped(path, func(string, fs.FileInfo) error { return nil }, func(step, name string) {
+		if step == "enter" && name == s.x {
+			s.swap()
+		}
+	})
+	switch {
+	case !s.swapped:
+		t.Fatalf("ResolveVia never went into %s, so it was never swapped", s.x)
+	case !errors.Is(err, confine.ErrChanged):
+		t.Errorf("ResolveVia of %s, %s swapped for a link as the walk went into it: %v, want ErrChanged", path, s.x, err)
+	}
+}
