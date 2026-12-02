@@ -16,10 +16,11 @@ import (
 	"strings"
 )
 
-// linted is the lint task's one loop in Taskfile.yml, whose words are the systems golangci-lint
-// reads the module for. It is read from the file, not from a Task var, which the caller's
-// environment would set over.
-var linted = regexp.MustCompile(`(?m)^ +for os in ([a-z0-9 ]+); do$`)
+// linted is the lint task's one line in Taskfile.yml that runs the gate's lint step for a list of
+// systems, whose words after lint are the systems golangci-lint reads the module for. lint-here's
+// line, which names none, is not of its form. It is read from the file, not from a Task var, which
+// the caller's environment would set over.
+var linted = regexp.MustCompile(`(?m)^ +- cmd: go run \./internal/cmd/gate lint ([a-z0-9 ]+)$`)
 
 // arches are the architectures lint may run for. It runs for the host's alone, and the module's
 // hosts are amd64 and arm64 (README.md, Systems), so a Go file must be read on each, whichever host
@@ -162,7 +163,7 @@ func readOn(fsys fs.FS, name string, lint []string, goarch string) (bool, error)
 }
 
 // unread refuses the tree beneath root when it holds a file Unread names, naming each, for the
-// systems the lint task's loop in root's Taskfile.yml names.
+// systems the lint task's gate lint line in root's Taskfile.yml names.
 func unread(root *os.Root) (string, int) {
 	task, err := root.ReadFile("Taskfile.yml")
 	if err != nil {
@@ -170,7 +171,7 @@ func unread(root *os.Root) (string, int) {
 	}
 	loops := linted.FindAllSubmatch(task, -1)
 	if len(loops) != 1 {
-		return fmt.Sprintf("Taskfile.yml has %d lines of the lint task's loop, `for os in <systems>; do`, and want one\n", len(loops)), 2
+		return fmt.Sprintf("Taskfile.yml has %d lines of the lint task's form, `- cmd: go run ./internal/cmd/gate lint <systems>`, and want one\n", len(loops)), 2
 	}
 	lint := strings.Fields(string(loops[0][1]))
 	found, err := Unread(root.FS(), lint)
