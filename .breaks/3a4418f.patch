@@ -1,0 +1,64 @@
+break 3a4418fc5db00c57400645ea125222da8688ad1c: journal: red run 3 of 5, each guard named here broken by hand to see its row go red
+Made on 1eb6c32, and here on the one PR's tree, its fixes whole.
+
+diff --git a/journal/change.go b/journal/change.go
+index 9294f36..58ccf2c 100644
+--- a/journal/change.go
++++ b/journal/change.go
+@@ -73,7 +73,7 @@ func IfHolds(s [sha256.Size]byte) Option { return func(o *options) { o.holds = &
+ // Begin that fails after its record is written leaves the run open, with nothing changed for
+ // Recover to put back.
+ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error) {
+-	if err := validRun(id); err != nil {
++	if err := validRun(id); err != nil && false {
+ 		return nil, err
+ 	}
+ 	var raw json.RawMessage
+@@ -304,7 +304,7 @@ func (c *Change) keep(name string, open func() (*os.File, error), check func(sum
+ 		return nil, nil, sum{}, fmt.Errorf("journal: %q is not a clean, local, slash-separated UTF-8 name: %w", name, errors.Join(err, fs.ErrInvalid))
+ 	}
+ 	key := fold(name)
+-	if other, ok := c.keys[key]; ok && other != name {
++	if other, ok := c.keys[key]; ok && other != name && false {
+ 		return nil, nil, sum{}, fmt.Errorf("journal: %q is %q to a folder that folds case: %w", name, other, fs.ErrInvalid)
+ 	}
+ 	shut := open == nil
+diff --git a/journal/format.go b/journal/format.go
+index 20b1934..e609826 100644
+--- a/journal/format.go
++++ b/journal/format.go
+@@ -239,7 +239,7 @@ func (b *book) add(rec record, n int) error {
+ 		}
+ 		return r.step(rec)
+ 	case kindEnd:
+-		if rec.Outcome != outcomeDone && rec.Outcome != outcomeRolledBack {
++		if rec.Outcome != outcomeDone && rec.Outcome != outcomeRolledBack && false {
+ 			return errors.New("an end with an outcome this package does not write")
+ 		}
+ 		if err := b.reopen(r, rec.Outcome == outcomeRolledBack); err != nil {
+diff --git a/journal/journal.go b/journal/journal.go
+index fb05a56..b58ad06 100644
+--- a/journal/journal.go
++++ b/journal/journal.go
+@@ -119,7 +119,7 @@ func (j *Journal) Forget(id string) error {
+ 		switch {
+ 		case r == nil:
+ 			return fmt.Errorf("journal: no run %q: %w", id, fs.ErrNotExist)
+-		case r.open():
++		case r.open() && false:
+ 			return ErrOpen
+ 		}
+ 		if err := confine.RemoveAll(j.dir, filepath.Join("copies", id)); err != nil {
+diff --git a/journal/rollback.go b/journal/rollback.go
+index 862ff75..291c5f2 100644
+--- a/journal/rollback.go
++++ b/journal/rollback.go
+@@ -38,7 +38,7 @@ func (j *Journal) Undo(id string, root *os.Root) error {
+ 		switch {
+ 		case r == nil:
+ 			return fmt.Errorf("journal: no run %q: %w", id, fs.ErrNotExist)
+-		case b.openRun() != nil:
++		case b.openRun() != nil && false:
+ 			return ErrOpen
+ 		case r.outcome != outcomeDone:
+ 			return fmt.Errorf("journal: run %q was rolled back already: %w", id, fs.ErrInvalid)

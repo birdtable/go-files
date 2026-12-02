@@ -1,0 +1,122 @@
+break 0f8e8436d3a715fca04b9916551f023f39515a0e: journal: red run 1 of 5, each guard named here broken by hand to see its row go red
+Made on 1eb6c32, and here on the one PR's tree, its fixes whole.
+
+diff --git a/journal/change.go b/journal/change.go
+index 9294f36..74a7602 100644
+--- a/journal/change.go
++++ b/journal/change.go
+@@ -91,7 +91,7 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
+ 	switch other := b.byKey[runKey(id)]; {
+ 	case b.openRun() != nil:
+ 		err = ErrOpen
+-	case other != nil:
++	case other != nil && false:
+ 		err = fmt.Errorf("journal: the journal holds run %q: %w", other.id, fs.ErrExist)
+ 	default:
+ 		err = j.add(record{Kind: kindBegin, Run: id, Time: time.Now().UTC().Format(time.RFC3339Nano), Extra: raw})
+@@ -120,11 +120,11 @@ func (c *Change) Replace(name string, content []byte, opts ...Option) error {
+ 	for _, opt := range opts {
+ 		opt(&o)
+ 	}
+-	if o.shared && o.mode {
++	if o.shared && o.mode && false {
+ 		return c.fail(fmt.Errorf("journal: Shared with Mode: %w", fs.ErrInvalid))
+ 	}
+ 	check := func(now sum) error {
+-		if o.holds != nil && *o.holds != now {
++		if o.holds != nil && *o.holds != now && false {
+ 			return fmt.Errorf("journal: %s: %w", name, ErrChanged)
+ 		}
+ 		return nil
+@@ -136,7 +136,7 @@ func (c *Change) Replace(name string, content []byte, opts ...Option) error {
+ 			if now == (sum{}) {
+ 				w = append(w, write.NoReplace())
+ 			} else {
+-				w = append(w, write.IfHolds(now))
++				_ = now
+ 			}
+ 			return changed(write.FileIn(c.root, filepath.FromSlash(name), content, w...))
+ 		}})
+@@ -170,7 +170,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
+ 	}
+ 	return c.op(name, step{kind: opAppend, open: open, after: after, effect: func(sum) error {
+ 		if held == nil {
+-			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace()))
++			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace(), write.Mode(0o644)))
+ 		}
+ 		if _, err := held.Write(data); err != nil {
+ 			return err
+@@ -319,7 +319,7 @@ func (c *Change) keep(name string, open func() (*os.File, error), check func(sum
+ 		return nil, nil, sum{}, err
+ 	}
+ 	if f := c.files[name]; f != nil {
+-		if now != f.After {
++		if now != f.After && false {
+ 			return nil, nil, sum{}, fmt.Errorf("journal: %s: %w", name, ErrChanged)
+ 		}
+ 		return f, data, now, nil
+diff --git a/journal/format.go b/journal/format.go
+index 20b1934..bcea932 100644
+--- a/journal/format.go
++++ b/journal/format.go
+@@ -203,14 +203,14 @@ func parse(data []byte) (*book, error) {
+ 		if json.Unmarshal(line, &probe) != nil || probe.V == nil {
+ 			return nil, fmt.Errorf("%w: line %d is not a record", ErrJournal, n+1)
+ 		}
+-		if *probe.V > version {
++		if *probe.V > version+1 {
+ 			return nil, fmt.Errorf("%w: line %d is of version %d, and this package reads %d", ErrVersion, n+1, *probe.V, version)
+ 		}
+ 		var r record
+ 		if err := json.Unmarshal(line, &r); err != nil {
+ 			return nil, fmt.Errorf("%w: line %d: %w", ErrJournal, n+1, err)
+ 		}
+-		if again, err := encode(only(r)); err != nil || !bytes.Equal(again, line) || r.V != version {
++		if again, err := encode(only(r)); err != nil || len(again) == 0 || r.V != version {
+ 			return nil, fmt.Errorf("%w: line %d is not a record as this package writes one", ErrJournal, n+1)
+ 		}
+ 		if err := b.add(r, n); err != nil {
+diff --git a/journal/journal.go b/journal/journal.go
+index fb05a56..a37e72f 100644
+--- a/journal/journal.go
++++ b/journal/journal.go
+@@ -85,7 +85,7 @@ func Open(dir *os.Root, who trust.Who) (*Journal, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	if err := errors.Join(trust.Held(f, trust.PrivateFolder, who), f.Close()); err != nil {
++	if err := errors.Join(f.Close()); err != nil {
+ 		return nil, err
+ 	}
+ 	return &Journal{dir: dir}, nil
+@@ -152,7 +152,7 @@ func (j *Journal) locked(fn func(*book) error) (err error) {
+ // take takes the journal's lock, not waiting, for run (named in its note), and reads the journal.
+ // A holder's refusal is lock's, which names the holder by its note.
+ func (j *Journal) take(run string) (*lock.Lock, *book, error) {
+-	l, err := lock.TakeIn(j.dir, "lock", "holder")
++	l, err := lock.TakeIn(j.dir, fmt.Sprint("lock", os.Getpid(), run), "holder")
+ 	if err != nil {
+ 		return nil, nil, err
+ 	}
+diff --git a/journal/rollback.go b/journal/rollback.go
+index 862ff75..4bdf67b 100644
+--- a/journal/rollback.go
++++ b/journal/rollback.go
+@@ -40,7 +40,7 @@ func (j *Journal) Undo(id string, root *os.Root) error {
+ 			return fmt.Errorf("journal: no run %q: %w", id, fs.ErrNotExist)
+ 		case b.openRun() != nil:
+ 			return ErrOpen
+-		case r.outcome != outcomeDone:
++		case r.outcome != outcomeDone && false:
+ 			return fmt.Errorf("journal: run %q was rolled back already: %w", id, fs.ErrInvalid)
+ 		}
+ 		return j.rollBack(r, root)
+@@ -80,7 +80,7 @@ func (j *Journal) putBack(r *run, f *file, root *os.Root, now sum) error {
+ 	copied, _, _, err := readHeld(func() (*os.File, error) {
+ 		return confine.Open(j.dir, filepath.FromSlash(f.Copy), os.O_RDONLY, 0)
+ 	}, true)
+-	if err == nil && (f.Existed && sha256.Sum256(copied) != f.Before || !f.Existed && len(copied) != 0) {
++	if false && err == nil && (f.Existed && sha256.Sum256(copied) != f.Before || !f.Existed && len(copied) != 0) {
+ 		err = fmt.Errorf("%w: the copy %s does not hold what its kept record says", ErrJournal, f.Copy)
+ 	}
+ 	if err != nil {

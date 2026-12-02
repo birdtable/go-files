@@ -1,0 +1,22 @@
+break bf54fd8ad1015f855646ed04c468acfb81248ce3: break: darwinSync matches the provider folders by name again (not for merge)
+Made on 53640df, and here on the one PR's tree, its fixes whole.
+
+diff --git a/appdirs/volume_rule.go b/appdirs/volume_rule.go
+index 7d196f0..6f53372 100644
+--- a/appdirs/volume_rule.go
++++ b/appdirs/volume_rule.go
+@@ -99,11 +99,10 @@ func darwinSync(resolved string, dataless bool, names func(string) ([]string, er
+ 				return syncMarked
+ 			}
+ 		}
+-		if answer != syncCannotTell {
+-			if in, err := providerFolder(p, same); in || err != nil {
+-				answer = syncCannotTell
+-			}
++		if b := path.Base(p); (strings.EqualFold(b, "CloudStorage") || strings.EqualFold(b, "Mobile Documents")) && strings.EqualFold(path.Base(path.Dir(p)), "Library") {
++			answer = syncCannotTell // the break: the old by-name compare, same never asked
+ 		}
++		_ = providerFolder
+ 		if path.Dir(p) == p {
+ 			return answer
+ 		}

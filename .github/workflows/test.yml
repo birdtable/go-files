@@ -56,7 +56,7 @@ jobs:
         # arm64 (ubuntu-24.04-arm, windows-11-arm), and macOS on arm64.
         os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60 # the break tree: a pass of each break, each a few minutes at most
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -131,10 +131,28 @@ jobs:
           fi
           echo "GO_TEST_RACE=$race" >> "$GITHUB_ENV"
           if [ "$race" != -race ]; then race=; fi
-          timeout=$((count * 10))
-          if [ "$timeout" -gt 25 ]; then timeout=25; fi
-          go test -json $race -shuffle=on -count="$count" -timeout="${timeout}m" ${GO_TEST_RUN:+-run "$GO_TEST_RUN"} ./... \
-            > "$RUNNER_TEMP/go-test.json"
+          # The break tree: this tree's fixes are whole, and .breaks holds each break commit as a
+          # patch on it. Each break goes on alone, its packages' tests run, and it comes off again,
+          # so no break masks another. Each break's failed tests are named under it, and its line
+          # goes in the job summary. The step is red when any break is.
+          red=0
+          for p in .breaks/*.patch; do
+            b=$(basename "$p" .patch)
+            pkgs=$(git apply --numstat "$p" | awk '{ sub(/\/[^\/]*$/, "", $3); print "./" $3 }' | sort -u | tr '\n' ' ')
+            git apply "$p"
+            out="$RUNNER_TEMP/break-$b.json"
+            verdict=green
+            # shellcheck disable=SC2086 # pkgs and race are word lists
+            go test -json $race -shuffle=on -count="$count" -timeout=10m ${GO_TEST_RUN:+-run "$GO_TEST_RUN"} $pkgs > "$out" || { verdict=red; red=1; }
+            git apply -R "$p"
+            failed=$(jq -R -r 'fromjson? | select(.Action == "fail" and .Test != null) | .Test' "$out" | tr -d '\r' | sort -u | tr '\n' ' ')
+            echo "::group::break $b on $pkgs: $verdict"
+            CGO_ENABLED=0 go run ./internal/cmd/testred "$out" || true
+            echo "::endgroup::"
+            echo "break $b on $pkgs: $verdict${failed:+: $failed}" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          git diff --exit-code
+          exit "$red"
       # Counts the passed, failed and skipped tests into the log and the job summary, prints each
       # failed or skipped test's own output and each passed test's own log lines, which say which
       # of its cases this runner could run (a test run again by a count, and failed or skipped in
@@ -150,7 +168,8 @@ jobs:
       # test wrote last, which may be one that passed, so none of the lines above may hold it. awk
       # reads every line to the end, so no pipe closes early under bash's pipefail.
       - name: test counts
-        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        # the break tree: the break step names its own reds, and writes no go-test.json
+        if: ${{ false }}
         env:
           TEST_OUTCOME: ${{ steps.test.outcome }}
           GO_TEST_RUN: ${{ inputs.run }}

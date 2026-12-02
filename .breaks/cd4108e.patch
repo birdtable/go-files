@@ -1,0 +1,47 @@
+break cd4108e21462d236ee4b64a85fa93e53d80def76: journal: red run 2 of 5, each guard named here broken by hand to see its row go red
+Made on 1eb6c32, and here on the one PR's tree, its fixes whole.
+
+diff --git a/journal/change.go b/journal/change.go
+index 9294f36..221af2f 100644
+--- a/journal/change.go
++++ b/journal/change.go
+@@ -79,7 +79,7 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
+ 	var raw json.RawMessage
+ 	if extra != nil {
+ 		var b bytes.Buffer
+-		if err := json.Compact(&b, extra); err != nil {
++		if err := json.Compact(&b, extra); err != nil && false {
+ 			return nil, fmt.Errorf("journal: extra is not JSON: %w", errors.Join(err, fs.ErrInvalid))
+ 		}
+ 		raw = b.Bytes()
+@@ -89,7 +89,7 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
+ 		return nil, err
+ 	}
+ 	switch other := b.byKey[runKey(id)]; {
+-	case b.openRun() != nil:
++	case b.openRun() != nil && false:
+ 		err = ErrOpen
+ 	case other != nil:
+ 		err = fmt.Errorf("journal: the journal holds run %q: %w", other.id, fs.ErrExist)
+@@ -300,7 +300,7 @@ func (c *Change) op(name string, s step) error {
+ // the file holding the last step's digest, or it is ErrChanged.
+ func (c *Change) keep(name string, open func() (*os.File, error), check func(sum) error) (*file, []byte, sum, error) {
+ 	local, err := confine.Local(name)
+-	if err != nil || filepath.ToSlash(local) != name || name == "." || !utf8.ValidString(name) {
++	if err != nil || name == "." || !utf8.ValidString(name) {
+ 		return nil, nil, sum{}, fmt.Errorf("journal: %q is not a clean, local, slash-separated UTF-8 name: %w", name, errors.Join(err, fs.ErrInvalid))
+ 	}
+ 	key := fold(name)
+diff --git a/journal/journal.go b/journal/journal.go
+index fb05a56..9f563eb 100644
+--- a/journal/journal.go
++++ b/journal/journal.go
+@@ -118,7 +118,7 @@ func (j *Journal) Forget(id string) error {
+ 		r := b.find(id)
+ 		switch {
+ 		case r == nil:
+-			return fmt.Errorf("journal: no run %q: %w", id, fs.ErrNotExist)
++			return nil
+ 		case r.open():
+ 			return ErrOpen
+ 		}

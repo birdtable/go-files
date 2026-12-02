@@ -1,0 +1,22 @@
+break 952e6b052254fae5407cbe5d16a8bafb1ab29175: break 4: realOf cleans a link's target again
+Made on c0b8ca0, and here on the one PR's tree, its fixes whole.
+
+diff --git a/trust/userdb_linux.go b/trust/userdb_linux.go
+index 6b6088f..2bd24d3 100644
+--- a/trust/userdb_linux.go
++++ b/trust/userdb_linux.go
+@@ -209,10 +209,11 @@ func (h userdbHost) realOf(path string) (real string, there, ok bool) {
+ 		if err != nil {
+ 			return "", false, false
+ 		}
+-		if filepath.IsAbs(target) {
+-			done = "/"
++		if !filepath.IsAbs(target) {
++			target = filepath.Join(done, target)
+ 		}
+-		rest = append(strings.Split(target, "/"), rest...)
++		rest = append(strings.Split(strings.TrimPrefix(filepath.Clean(target), "/"), "/"), rest...)
++		done = "/"
+ 	}
+ 	return done, true, true
+ }

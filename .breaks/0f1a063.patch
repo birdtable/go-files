@@ -1,0 +1,16 @@
+break 0f1a0635953bfe2cd7ff8a3bbdec0c97d47923d6: break 7: any action may come before a source
+Made on 37448fd, and here on the one PR's tree, its fixes whole.
+
+diff --git a/trust/owngroup.go b/trust/owngroup.go
+index bbdccc4..174f5ed 100644
+--- a/trust/owngroup.go
++++ b/trust/owngroup.go
+@@ -329,7 +329,7 @@ func goesOn(action string) bool {
+ 		switch item {
+ 		case "SUCCESS=return", "SUCCESS=merge", "SUCCESS=continue", "NOTFOUND=continue", "UNAVAIL=continue", "TRYAGAIN=continue":
+ 		default:
+-			return false
++			return true
+ 		}
+ 	}
+ 	return true

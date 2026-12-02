@@ -1,0 +1,57 @@
+break ae2d6d5aa671cc16ed26639167abc87a9df5794a: journal: red run 5 of 5, each guard named here broken by hand to see its row go red
+Made on 1eb6c32, and here on the one PR's tree, its fixes whole.
+
+diff --git a/journal/change.go b/journal/change.go
+index 9294f36..70d2613 100644
+--- a/journal/change.go
++++ b/journal/change.go
+@@ -239,7 +239,7 @@ func (c *Change) usable() error {
+ 	switch {
+ 	case c.l == nil:
+ 		return errEnded
+-	case c.failed != nil:
++	case c.failed != nil && false:
+ 		return fmt.Errorf("journal: the change failed, and takes no more until RollBack: %w", c.failed)
+ 	}
+ 	return nil
+@@ -278,14 +278,14 @@ func (c *Change) op(name string, s step) error {
+ 			return err
+ 		}
+ 		next := s.after(old)
+-		if err := c.j.add(record{Kind: kindStep, Run: c.id, Name: name, Op: s.kind, After: sumText(next), Shared: s.shared}); err != nil {
+-			return err
+-		}
+ 		f.After = next
+ 		c.j.at("before write")
+ 		if err := s.effect(now); err != nil {
+ 			return err
+ 		}
++		if err := c.j.add(record{Kind: kindStep, Run: c.id, Name: name, Op: s.kind, After: sumText(next), Shared: s.shared}); err != nil {
++			return err
++		}
+ 		c.j.at("after write")
+ 		if got, err := digest(c.root, name); err != nil || got != next {
+ 			return fmt.Errorf("journal: %s does not read back as written: %w", name, errors.Join(err, ErrChanged))
+diff --git a/journal/journal.go b/journal/journal.go
+index fb05a56..9b09ebb 100644
+--- a/journal/journal.go
++++ b/journal/journal.go
+@@ -183,7 +183,7 @@ func (j *Journal) readCut() (*book, error) {
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	if err := errors.Join(j.cut(f, b.whole), f.Close()); err != nil {
++	if err := errors.Join(f.Close()); err != nil {
+ 		return nil, err
+ 	}
+ 	return b, nil
+diff --git a/journal/mode_other.go b/journal/mode_other.go
+index 9d344ff..7d80512 100644
+--- a/journal/mode_other.go
++++ b/journal/mode_other.go
+@@ -5,4 +5,4 @@ package journal
+ import "github.com/birdtable/go-files/write"
+ 
+ // putMode is the mode a file is put back with: the permission bits kept.
+-func putMode(f *file) []write.Option { return []write.Option{write.Mode(f.mode)} }
++func putMode(f *file) []write.Option { return []write.Option{} }

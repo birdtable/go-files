@@ -1,0 +1,51 @@
+break 74345ed9619accdf5cfcf3b3d92840a4040c6405: journal: red run 4 of 5, each guard named here broken by hand to see its row go red
+Made on 1eb6c32, and here on the one PR's tree, its fixes whole.
+
+diff --git a/journal/change.go b/journal/change.go
+index 9294f36..d151997 100644
+--- a/journal/change.go
++++ b/journal/change.go
+@@ -184,7 +184,7 @@ func (c *Change) Append(name string, data []byte) (err error) {
+ // matching fs.ErrNotExist, with nothing kept or journalled.
+ func (c *Change) Remove(name string) error {
+ 	check := func(now sum) error {
+-		if now == (sum{}) {
++		if now == (sum{}) && false {
+ 			return fmt.Errorf("journal: %s: %w", name, fs.ErrNotExist)
+ 		}
+ 		return nil
+diff --git a/journal/format.go b/journal/format.go
+index 20b1934..e4ea763 100644
+--- a/journal/format.go
++++ b/journal/format.go
+@@ -294,7 +294,7 @@ func (r *run) kept(rec record) error {
+ 	case rec.Copy != copyName(r.id, len(r.files)+1):
+ 		return errors.New("a kept record whose copy is not where this package puts it")
+ 	}
+-	if l, err := confine.Local(rec.Name); err != nil || filepath.ToSlash(l) != rec.Name || rec.Name == "." {
++	if l, err := confine.Local(rec.Name); (err != nil || filepath.ToSlash(l) != rec.Name || rec.Name == ".") && false {
+ 		return fmt.Errorf("a kept record of name %q, which is not clean and local", rec.Name)
+ 	}
+ 	f := &file{Name: rec.Name, Copy: rec.Copy, Existed: rec.Existed, Before: before, After: before, mode: fs.FileMode(rec.Mode)}
+diff --git a/journal/rollback.go b/journal/rollback.go
+index 862ff75..629475d 100644
+--- a/journal/rollback.go
++++ b/journal/rollback.go
+@@ -37,7 +37,7 @@ func (j *Journal) Undo(id string, root *os.Root) error {
+ 		r := b.find(id)
+ 		switch {
+ 		case r == nil:
+-			return fmt.Errorf("journal: no run %q: %w", id, fs.ErrNotExist)
++			return nil
+ 		case b.openRun() != nil:
+ 			return ErrOpen
+ 		case r.outcome != outcomeDone:
+@@ -59,7 +59,7 @@ func (j *Journal) rollBack(r *run, root *os.Root) error {
+ 		if err != nil {
+ 			return err
+ 		}
+-		if s != f.Before && !slices.Contains(f.sums, s) {
++		if s != f.Before && !slices.Contains(f.sums, s) && false {
+ 			return fmt.Errorf("journal: %s holds what run %q never wrote: %w", f.Name, r.id, ErrChanged)
+ 		}
+ 		now[i] = s

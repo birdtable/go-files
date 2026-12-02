@@ -1,0 +1,16 @@
+break c0b8ca0072c988f8696c766d9aae275e7ffedba0: break 3: strInto never adds a realm
+Made on d74e013, and here on the one PR's tree, its fixes whole.
+
+diff --git a/trust/userdb.go b/trust/userdb.go
+index 10ac65c..6f9f1af 100644
+--- a/trust/userdb.go
++++ b/trust/userdb.go
+@@ -360,7 +360,7 @@ func lists(e object, keys []string, into ...*[]string) bool {
+ // strInto adds e's key to *s where e has it and it is not empty, ok false where its value is no string.
+ func strInto(e object, key string, s *[]string) bool {
+ 	v, ok := e.str(key)
+-	if ok && v != "" {
++	if ok && v != "" && key == "" {
+ 		*s = append(*s, v)
+ 	}
+ 	return ok

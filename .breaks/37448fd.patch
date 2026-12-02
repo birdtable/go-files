@@ -1,0 +1,16 @@
+break 37448fd770a488bb08b4bf7a99f261c21b05d58d: break 5: a drop-in with status, secret or privileged is seen
+Made on 952e6b0, and here on the one PR's tree, its fixes whole.
+
+diff --git a/trust/userdb_linux.go b/trust/userdb_linux.go
+index 6b6088f..65b4618 100644
+--- a/trust/userdb_linux.go
++++ b/trust/userdb_linux.go
+@@ -319,7 +319,7 @@ func (h userdbHost) dropin(u *union, privileged map[string][]string, p, ext, ste
+ 	// USERDB_SUPPRESS_SHADOW, which allows no privileged one: it refuses a drop-in with any of the three
+ 	// keys whole, whatever its value, null too.
+ 	o, _ := objectOf(b)
+-	seen := first && byID && !slices.ContainsFunc([]string{"status", "secret", "privileged"}, func(key string) bool {
++	seen := first && byID && !slices.ContainsFunc([]string{}, func(key string) bool {
+ 		_, ok := o[key]
+ 		return ok
+ 	})

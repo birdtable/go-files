@@ -1,0 +1,13 @@
+break caeaf3f5a58788c66aae7b8b1358aa87cdfabd95: break: nowait's Read without O_NOCTTY, for the one break tree; TestReadOfATerminalLeavesTheCallerWithoutOne wants red on Linux and macOS at the helper's /dev/tty open
+Made on e43ff83, and here on the one PR's tree, its fixes whole.
+
+diff --git a/nowait/flag_unix.go b/nowait/flag_unix.go
+index 093c067..80d3db9 100644
+--- a/nowait/flag_unix.go
++++ b/nowait/flag_unix.go
+@@ -11,4 +11,4 @@ const noWait = syscall.O_NONBLOCK
+ // noTerminal is the flag Read adds to Open's: a terminal at the name, which Read refuses, never
+ // becomes the caller's controlling terminal by the open, as it would for a session leader that has
+ // none.
+-const noTerminal = syscall.O_NOCTTY
++const noTerminal = 0 // break: the flag dropped, as before the fix

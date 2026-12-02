@@ -1,0 +1,16 @@
+break c4b00d2c7048942e53af43fb18688381103418e4: break 1: spellings leaves out every realm
+Made on 377688b, and here on the one PR's tree, its fixes whole.
+
+diff --git a/trust/userdb.go b/trust/userdb.go
+index 10ac65c..2d4d533 100644
+--- a/trust/userdb.go
++++ b/trust/userdb.go
+@@ -93,7 +93,7 @@ func ownOf(uid uint32, u union) (name string, gid uint32, ok bool) {
+ // more than one section gets each: a spelling more only refuses more.
+ func spellings(names, realms []string) []string {
+ 	all := slices.Clone(names)
+-	for _, realm := range realms {
++	for _, realm := range realms[:0] {
+ 		for _, n := range names {
+ 			all = append(all, n+"@"+realm)
+ 		}
