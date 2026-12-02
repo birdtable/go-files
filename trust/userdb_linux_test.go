@@ -58,7 +58,7 @@ func udRoot(t *testing.T, group bool) string {
 func dirs(t *testing.T, root, rel string) {
 	t.Helper()
 	p := root
-	for _, name := range strings.Split(rel, "/") {
+	for name := range strings.SplitSeq(rel, "/") {
 		p = filepath.Join(p, name)
 		if err := os.Mkdir(p, 0o755); err == nil {
 			if err := os.Chmod(p, 0o755); err != nil {
@@ -109,7 +109,8 @@ type answer func(method string, params map[string]any, more bool) []string
 func serve(t *testing.T, root, name string, a answer) {
 	t.Helper()
 	dirs(t, root, "run/systemd/userdb")
-	l, err := net.Listen("unix", filepath.Join(root, "run/systemd/userdb", name))
+	var lc net.ListenConfig
+	l, err := lc.Listen(t.Context(), "unix", filepath.Join(root, "run/systemd/userdb", name))
 	if err != nil {
 		t.Fatal(err)
 	}
