@@ -113,7 +113,7 @@ func (g gate) buildLinter(step, dir string) (string, bool) {
 // or taken from GO_FILES_TOOLS as buildTool says. cgo is off, as apigate builds apidiff.
 func (g gate) buildAPIGate(step, dir string) (string, bool) {
 	return g.buildTool(step, dir, "apigate", func(bin string) error {
-		return g.command([]string{"GOOS=", "GOARCH=", "CGO_ENABLED=0"}, "go", "build", "-modfile=tools/apigate.mod", "-o", bin, apigatePkg).Run()
+		return g.command([]string{"GOOS=", "GOARCH=", "CGO_ENABLED=0"}, "go", "tool", "-modfile=tools/apigate.mod", "-o", bin, apigatePkg).Run()
 	})
 }
 

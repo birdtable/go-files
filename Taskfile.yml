@@ -303,7 +303,7 @@ tasks:
   api:
     desc: fail unless apidiff finds darwin, linux and windows alike but for api/systems.txt, the breaks since the last tag are api/breaks/<tag>.txt, and go doc finds each name api/marks.txt marks
     cmds:
-      - cmd: go run ./internal/cmd/gate api
+      - cmd: go tool -modfile=tools/apigate.mod apigate -before-head
         timeout: 10m
 
   size:
