@@ -21,8 +21,9 @@ const reuseTries = 256
 // until one takes a's inode, which is renamed b. While the walk holds a handed-out folder's handle
 // its inode is not freed, so no folder takes it, and b, a folder the caller has not judged, is
 // handed out. Without that handle, ext4 gives a's inode to a new folder at once, and b would be
-// passed over as a, handed out already. Linux alone: APFS gives no inode twice, and on Windows a
-// file ID holds a sequence number that a reused record does not keep.
+// passed over as a, handed out already. It runs on every system, and where the system gives no new
+// folder a removed one's file ID, reuseNone says why, the row logs it, and b, a new file ID, is
+// handed out as any new folder is.
 func TestResolveViaHandsOutAFolderMadeAfterOneItHandedOutWasRemoved(t *testing.T) {
 	t.Parallel()
 	base := resolvedTemp(t)
@@ -77,4 +78,7 @@ func TestResolveViaHandsOutAFolderMadeAfterOneItHandedOutWasRemoved(t *testing.T
 		t.Errorf("ResolveVia of %s handed out %v, not %s, a folder made after a was handed out and removed (a new folder took a's inode: %v)", path, got, b, reused)
 	}
 	t.Logf("a new folder took a's inode: %v, after %d made", reused, made)
+	if !reused && reuseNone != "" {
+		t.Logf("the race is not set up here: %s", reuseNone)
+	}
 }
