@@ -221,30 +221,43 @@ func TestTidyLeavesHatchsModfileToItsTidyAloneOnEverySystem(t *testing.T) {
 // and the gate, not the whole tree, so its run is short.
 func taskModule(t *testing.T, dir string, files map[string]string) {
 	t.Helper()
-	gate := filepath.Join("internal", "cmd", "gate")
-	for _, d := range []string{"tools", "planted", gate} {
+	for _, d := range []string{"tools", "planted"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
+	}
+	for _, p := range []string{"Taskfile.yml", "go.mod", "go.sum", filepath.Join("tools", "task.mod"), filepath.Join("tools", "task.sum")} {
+		if err := copyFile(p, filepath.Join(dir, p)); err != nil {
+			t.Fatalf("copying %s: %v", p, err)
+		}
+	}
+	copyGate(t, dir)
+	for name, body := range files {
+		if err := os.WriteFile(filepath.Join(dir, "planted", name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// copyGate copies internal/cmd/gate's code, its tests left out, into the module at dir, where a
+// task's line runs it by go run. It imports the standard library alone, so it builds in any
+// module.
+func copyGate(t *testing.T, dir string) {
+	t.Helper()
+	gate := filepath.Join("internal", "cmd", "gate")
+	if err := os.MkdirAll(filepath.Join(dir, gate), 0o700); err != nil {
+		t.Fatal(err)
 	}
 	code, err := filepath.Glob(filepath.Join(gate, "*.go"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	copied := []string{"Taskfile.yml", "go.mod", "go.sum", filepath.Join("tools", "task.mod"), filepath.Join("tools", "task.sum")}
 	for _, p := range code {
-		if !strings.HasSuffix(p, "_test.go") {
-			copied = append(copied, p)
+		if strings.HasSuffix(p, "_test.go") {
+			continue
 		}
-	}
-	for _, p := range copied {
 		if err := copyFile(p, filepath.Join(dir, p)); err != nil {
 			t.Fatalf("copying %s: %v", p, err)
-		}
-	}
-	for name, body := range files {
-		if err := os.WriteFile(filepath.Join(dir, "planted", name), []byte(body), 0o600); err != nil {
-			t.Fatal(err)
 		}
 	}
 }
@@ -943,6 +956,7 @@ func TestATestSkippedIsRed(t *testing.T) {
 					t.Fatalf("copying %s: %v", p, err)
 				}
 			}
+			copyGate(t, dir)
 			cmd := taskCmd(t, "-d", dir, "test")
 			isolate(cmd)
 			cmd.Env = append(cmd.Env, offline(t))
@@ -972,7 +986,7 @@ func TestATestSkippedIsRed(t *testing.T) {
 // calls it, on a planted module, with CGO_ENABLED=0 in its environment, as pre-push's members
 // inherit it from the global env through gate/budget.sh: the member still runs its race tests,
 // and the planted test, which reads CGO_ENABLED, finds 1. go-task lets an inherited value win
-// over a task's own env:, so only the script itself can set it.
+// over a task's own env:, so only the gate's test step, which starts hatch, can set it.
 //
 // What it costs when this fails: on Linux every push stops at "-race requires cgo" with no test
 // run, and a push gets past it only by setting cgo in the shell,
@@ -1003,6 +1017,7 @@ func TestTheTestMemberRunsWithCgoWhateverItInherits(t *testing.T) {
 			t.Fatalf("copying %s: %v", p, err)
 		}
 	}
+	copyGate(t, dir)
 	cmd := taskCmd(t, "-d", dir, "test")
 	isolate(cmd)
 	cmd.Env = append(cmd.Env, offline(t), "CGO_ENABLED=0")
@@ -1839,18 +1854,18 @@ func TestTheTestRunHasItsLimits(t *testing.T) {
 
 // TestTheTestsRaceWhereGoHasARaceDetector holds the test member's race flag, in release, to Go's
 // own answer, from go-task's dry run, which runs nothing: for a system with a race detector,
-// linux/amd64, the run has -race and does not say it runs without; for one with none,
-// windows/arm64, the run has no -race and says it runs without, and why; and go list failing for
-// any other reason, a bad GOFLAGS here, stops the task with what go said, never dropping -race.
-// That run is for linux/amd64, which has a race detector: for a system with none, go list says so
-// before it reads GOFLAGS.
+// linux/amd64, the run has -race; for one with none, windows/arm64, the run has no -race; and go
+// list failing for any other reason, a bad GOFLAGS here, stops the task with what go said, never
+// dropping -race. That run is for linux/amd64, which has a race detector: for a system with none,
+// go list says so before it reads GOFLAGS. The run is the gate's test step, which a dry run does
+// not start, so the line a run without -race says, and why, is held by internal/cmd/gate's
+// TestTheTestStepSaysWhereItRunsWithoutRace.
 //
 // What it costs when this fails: release goes red at every run on windows-11-arm, where go test
 // refuses -race, and every pull request's CI run with it; a run without the race detector says
 // nothing of it; or a broken toolchain drops the race detector on a system that has one.
 func TestTheTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 	t.Parallel()
-	const without = `without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says`
 	for _, c := range []struct {
 		goos, goarch string
 		race         bool
@@ -1867,8 +1882,8 @@ func TestTheTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 			if has := slices.Contains(strings.Fields(runs[0]), "-race"); has != c.race {
 				t.Errorf("release's hatch tests runs with -race: %v, and want %v: %s", has, c.race, runs[0])
 			}
-			if n, want := strings.Count(string(out), without), map[bool]int{true: 0, false: 1}[c.race]; n != want {
-				t.Errorf("release says %q %d times, and want %d:\n%s", without, n, want, out)
+			if !strings.Contains(runs[0], "go run ./internal/cmd/gate test -- ") {
+				t.Errorf("release runs hatch tests through no gate test step, which says a run without -race: %s", runs[0])
 			}
 		})
 	}

@@ -20,6 +20,8 @@
 //     graph requires go-testkit and reaches no go-proc.
 //   - history: the tree has a history of its own for gitleaks to scan (secrets).
 //   - changelog -- <changie>: CHANGELOG.md is what changie merge writes, and VERSION has its notes.
+//   - test -- <hatch tests>: the tests with cgo on, go test's stream kept in build/ and printed
+//     and removed on a green, kept and read by internal/cmd/testred on a red (test).
 //
 // Each line it says keeps the text the task's shell said before it, so a reader of a red run, and a
 // test that holds a task to its line, reads the same words. It starts each program with the gate's

@@ -61,7 +61,7 @@ tasks:
 
   pre-commit-members:
     internal: true
-    deps: [fmt, vet, lint, unread, secrets-tree, consumer, contract]
+    deps: [fmt, vet, lint, unread, secrets-tree, consumer, contract, taskfile]
 
   # pre-push is the leak tier, run by hooks/pre-push through hatch hook pre-push, which
   # gives it the pushed refs in HATCH_HOOK_REFS: hatch leak refuses a change under hooks/, public text
@@ -263,10 +263,10 @@ tasks:
       # -count=1 run every test in a random order and never from the cache. CI on the pull request
       # runs the same tests; pre-push runs none.
       #
-      # The race detector needs cgo on Linux and Windows, so the script exports CGO_ENABLED=1 itself,
-      # as warm's line does. A task's env: is no use here: go-task lets a value the run inherits win
-      # over it, and a tier's members run under the global env's CGO_ENABLED=0. macOS's race
-      # detector needs no cgo.
+      # The race detector needs cgo on Linux and Windows, so the gate's test step sets CGO_ENABLED=1
+      # on hatch itself, as warm's line does. A task's env: is no use here: go-task lets a value the
+      # run inherits win over it, and a tier's members run under the global env's CGO_ENABLED=0.
+      # macOS's race detector needs no cgo.
       # TestTheTestMemberRunsWithCgoWhateverItInherits holds it.
       #
       # The run's limits: every test again with -race and no cache, which a hosted Windows runner
@@ -274,27 +274,15 @@ tasks:
       # 18m30s and the member's 20m. Each limit stays under the next, so go test still reports a
       # hang first. TestTheTestRunHasItsLimits holds the three.
       #
-      # hatch prints go test's JSON stream on a red, and its verdict line last, so the script keeps
-      # what hatch prints in build/. On a green it prints it, the verdict and any skipped test, and
-      # removes it. On a red it keeps it, and internal/cmd/testred reads it for each failed test and
-      # each test that started and never ended, as at a timeout, each with its output; then the
-      # verdict, and where the stream is kept. TestATestSkippedIsRed holds the red's names.
-      - cmd: |
-          export CGO_ENABLED=1
-          mkdir -p "{{toSlash .ROOT_DIR}}/build"
-          run="{{toSlash .ROOT_DIR}}/build/test-$$.json"
-          code=0
-          {{if not .RACE}}echo "test: without -race: Go has no race detector for $(go env GOOS)/$(go env GOARCH), as go list -race says"{{end}}
-          go tool -modfile=tools/hatch.mod hatch tests --timeout 18m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -shuffle=on -count=1 -timeout=18m ./... >"$run" || code=$?
-          if [ "$code" -eq 0 ]; then
-            cat "$run"
-            rm -f "$run"
-            exit 0
-          fi
-          CGO_ENABLED=0 go run ./internal/cmd/testred "$run" || echo "test: internal/cmd/testred could not read $run" >&2
-          tail -n 1 "$run"
-          echo "test: hatch tests exited $code; go test's json and hatch's verdict are kept in $run" >&2
-          exit "$code"
+      # hatch prints go test's JSON stream on a red, and its verdict line last, so the gate's test
+      # step keeps what hatch prints in build/test-<pid>.json. On a green it prints it, the verdict
+      # and any skipped test, and removes it. On a red it keeps it, and internal/cmd/testred reads it
+      # for each failed test and each test that started and never ended, as at a timeout, each with
+      # its output; then the verdict, and where the stream is kept. Where RACE is empty it says the
+      # run is without -race, and why. TestATestSkippedIsRed holds the red's names. The step holds
+      # the folder, the file and the redirection the task's shell once did, which testkit's Taskfile
+      # lint refuses in shell.
+      - cmd: go run ./internal/cmd/gate test -- go tool -modfile=tools/hatch.mod hatch tests --timeout 18m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -shuffle=on -count=1 -timeout=18m ./...
         timeout: 20m
 
   unread:
@@ -421,6 +409,19 @@ tasks:
             echo "changes: changie cannot read the change files, as it says above"; exit 1; }
           echo "changes: changie reads the $# unreleased change files"
         timeout: 5m
+
+  # taskfile is testkit's Taskfile lint (tools/taskfile, a module of its own, so the lint's YAML
+  # and shell parsers never reach the library's go.mod): each command of this file runs a program
+  # with its arguments, and no pipe, loop, redirection but to the null device, utility such as grep
+  # or sed, /tmp path or path joined in shell, so a task runs alike on darwin, linux and windows. A
+  # task with logic calls internal/cmd/gate with go run. It reads the file as it stands, so it
+  # names no sources: and never skips. It is a member of pre-commit, and the push tier is the leak
+  # tier alone, so CI's checks job runs it on every pull request.
+  taskfile:
+    desc: "testkit's Taskfile lint: each command of this file calls a program, with no pipe, loop, redirection, shell utility or /tmp path"
+    cmds:
+      - cmd: go -C tools/taskfile test -count=1 ./...
+        timeout: 10m
 
   hooks:
     desc: run the committed hooks folder's pre-push at each push, once per clone

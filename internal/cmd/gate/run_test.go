@@ -23,7 +23,7 @@ func TestItRefusesAStepItDoesNotHave(t *testing.T) {
 		if code := run(t.Context(), args, func(string) string { return "" }, &strings.Builder{}, &stderr); code != 2 {
 			t.Errorf("gate %q exited %d, want 2", args, code)
 		}
-		if !strings.Contains(stderr.String(), "changelog, fmt, history, lint, measure, plants, systems, tidy, tools") {
+		if !strings.Contains(stderr.String(), "changelog, fmt, history, lint, measure, plants, systems, test, tidy, tools") {
 			t.Errorf("gate %q said %q, want the steps named", args, stderr.String())
 		}
 	}
