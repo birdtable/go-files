@@ -99,11 +99,10 @@ func darwinSync(resolved string, dataless bool, names func(string) ([]string, er
 				return syncMarked
 			}
 		}
-		if answer != syncCannotTell {
-			if in, err := providerFolder(p, same); in || err != nil {
-				answer = syncCannotTell
-			}
+		if b := path.Base(p); (strings.EqualFold(b, "CloudStorage") || strings.EqualFold(b, "Mobile Documents")) && strings.EqualFold(path.Base(path.Dir(p)), "Library") {
+			answer = syncCannotTell // the break: the old by-name compare, same never asked
 		}
+		_ = providerFolder
 		if path.Dir(p) == p {
 			return answer
 		}
