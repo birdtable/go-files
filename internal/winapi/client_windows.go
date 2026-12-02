@@ -110,7 +110,7 @@ func OpenSame(path string, held os.FileInfo, changed error) (*os.File, error) {
 	}
 	f := os.NewFile(uintptr(h), path) // owns h, and closes it
 	if err := Same(f, held, changed); err != nil {
-		_ = f.Close() // read only; nothing was read through it
+		f.Close() //nolint:errcheck // read only; nothing was read through it
 		return nil, err
 	}
 	return f, nil
