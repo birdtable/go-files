@@ -665,7 +665,8 @@ record here is: a group password in `/etc/gshadow`, unreadable to the account, w
 through `newgrp`; a `pam_group` rule in `/etc/security/group.conf`, which adds the group at a login;
 and a sudoers rule that lets another account run with `-g` as the group. Nor does it read userdb's records, the drop-ins under `/etc/userdb`, `/run/userdb` and
 `/usr/lib/userdb` and the accounts `systemd-homed` keeps, which `systemd` serves: a `systemd` source on
-any of the three lines answers `ok` false, though most systemd hosts name it.
+any of the three lines answers `ok` false, though most systemd hosts name it. `OwnGroupContext`, below,
+reads them.
 
 `ok` speaks for this host's records alone. A gid on a file is honoured for whoever carries the number
 where the file is reached, by that place's records: a tree bound into a container from a host where the
@@ -678,6 +679,37 @@ Unix systems `Path` refuses every name.
 
 It trusts nothing itself. A program that lets its own group write the files it reads, as a checkout,
 says so in its own `Who`, by `Group`: `func(g uint32) bool { return ok && g == gid }`.
+
+## OwnGroupContext
+
+`OwnGroupContext(ctx)` is `OwnGroup` on a host whose `nsswitch.conf` names `systemd` for `passwd` or
+`group`, as many distributions ship it: there it reads systemd's userdb as well as `/etc`, by `ctx`'s
+deadline. A context with no deadline answers `ok` false, reading nothing, so a service that never
+answers holds no program. Where neither line names `systemd` it answers as `OwnGroup` does, and off
+Linux it answers none, as `OwnGroup` does. [docs/userdb.md](docs/userdb.md) is its design, rule by rule.
+
+It reads every record that could bear on the account: each `.user`, `.group` and `.membership` file of
+the six drop-in folders `/etc/userdb`, `/run/userdb`, `/run/host/userdb`, `/usr/local/lib/userdb`,
+`/usr/lib/userdb` and `/lib/userdb`, masked or not, and the services under `/run/systemd/userdb`,
+asking each for the account and its group, and asking each that lists its records for all of them. A
+record of any of them refuses as a line of the files would: another account of the gid, of the name or
+naming it in `memberOf`, a member of the group but the account, a group password, a group a service
+marks incomplete, or two records of the account that disagree on its name, alias or gid. But the
+account and its group must each be found by the lookup the system makes itself, a line of the files,
+the drop-in named by the id and first in systemd's order, or a service nss-systemd asks, so a record a
+login never sees cannot make the answer `ok`.
+
+Every folder, file and socket it reads, and each link's target, is walked from `/` as `Path` walks with
+`RootOnly`: root's, and no group's or other account's to write, from `/` down. A service is one of the
+seven systemd ships, answering as root; any other answers `ok` false. Machine's and
+NamespaceResource's records, made from uid ranges, must keep the shape systemd gives them, every user's
+gid 65534 with no `memberOf` and every group with no member. A record with no uid or gid, an error from a
+service, a reply not asked for, or the deadline passing answers `ok` false, as does a group's own
+`.group-privileged` that cannot be read; no other group's is opened. `initgroups` and `subid` still name
+`files` alone.
+
+`ok` holds at the call, as `OwnGroup`'s does: a homed, a machined or a `DynamicUser` unit that starts
+later, or a drop-in written later, can give the gid to another account.
 
 ## Guards
 
@@ -696,6 +728,7 @@ says so in its own `Who`, by `Group`: `func(g uint32) bool { return ok && g == g
 | a name its group can write, unless `Who.Group` accepts the group; always with `RootOnly` | `TestEachRuleOfTheModeBitsRefusesItsNameWithItsFix`, `TestAFolderItsGroupCanWritePassesOnlyWhenGroupLetsItsGroupIn` |
 | `AdminGroup`: a lookup that fails, and a gid that is not a decimal 32-bit number (empty, signed, hex, spaced, past 32 bits), as an error with `ok` false and gid 0, never a guess; on macOS, a group the system does not name `admin`; off macOS, any group at all; on a real disk, a folder of the admin group that group may write, refused where `Who` does not let the group in | `TestTheAdminGroupIsTheLookupsGidAsADecimal32BitNumberOrAnError`, `TestAdminGroupOnMacOSIsTheGroupTheSystemNamesAdmin`, `TestAdminGroupIsNoneOffMacOS`, `TestAFolderTheAdminGroupCanWritePassesOnlyWhereWhoLetsTheAdminGroupIn` |
 | `OwnGroup`: on the records, a group another account is in, by a second member, another account's primary gid, another account of the same name, a second line for the gid or the uid, a group named otherwise, no group line, or a group password; a NIS line or a NUL in either file; a line of `group` led by `#` with three or more colons; an `nsswitch.conf` naming any source but `files`, `systemd` among them, for `passwd`, `group`, `initgroups` or `subid`, or a `#` on any of those lines, or naming either of the first two not once, or with no `files`, or with an action before any source or not closed; a file that cannot be read; on Linux, a `subgid` range that holds the gid, whoever it is given to, the account's own by name or by uid and an account named by the uid among them, a range of no gids from 0, which shadow before 4.20.0 reads as every gid, a NUL in `subgid`, or a `subgid` that cannot be read, while a range that ends below the gid or starts above it, and no `subgid` at all pass; each as `ok` false and gid 0, with no error; a line of the wrong count of fields, and a uid, gid or range number that is not a decimal 32-bit number, or a range number led by 0, octal to shadow, as an error naming the line alone; on Linux, the records of `/etc` read for the effective uid; off Linux, any group at all; on a real disk, a group-writable checkout of the account's own group, passing where `Who` lets that group in and refused once a file is given another of the account's groups | `TestOwnGroupIsThePrimaryGroupOnlyWhereTheFilesShowItIsTheAccountsAlone`, `TestOwnGroupIsNotOkWhereAFileCannotBeRead`, `TestOwnGroupRefusesAMalformedRecordWithAnErrorNamingTheLineAlone`, `TestOwnGroupOnLinuxReadsTheThreeRecordsOfItsFolder`, `TestOwnGroupOnLinuxIsNotOkWhereAnySubgidRangeHoldsTheGid`, `TestOwnGroupOnThisMachineIsTheEffectiveGroupOrNone`, `TestOwnGroupIsNoneOffLinux`, `TestAGroupWritableCheckoutPassesWhereItsGroupIsLetInAndNotOnceAnotherGroupHasAFile` |
+| `OwnGroupContext`: a context with no deadline or done, reading nothing; `systemd` named for `initgroups` or `subid`, twice, without `files`, or beside another source; on the union of every source, each refusal `OwnGroup` makes on the files, and a member of the group by a `.membership` file, `memberOf` or a service's memberships, another account of the gid or naming the account in `memberOf`, an alias on the account or its group, an incomplete group, a group password in a record or in the group's own `.group-privileged`, and two records of the account that disagree on its name or gid; the account or its group found only where the system's own lookup does not find it: a drop-in named by its name, one masked by a link to `/dev/null` in a folder before it, or a record of the Multiplexer, `NameServiceSwitch` or `DropIn`, while one named by its id in each of the six folders, a link to a held file or folder, Home and `DynamicUser` pass; a record with no uid or gid, a stem that disagrees with its record, a `.membership` stem not one `user:group`, a key twice, bad UTF-8, an id out of range, nesting past 64, `perMachine` or `binding` setting a judged key for this machine, or by hostname or by nothing, and either where the machine id cannot be read; the group's own `.group-privileged` that cannot be read, while another group's and a `.user-privileged` are never opened; a folder above a drop-in folder, a link's target or `/run/systemd/userdb` its group can write, and a drop-in folder or file others can write; a service not of the seven, an entry not a socket, a socket or peer not trusted, an error reply but one `NoRecordFound`, a reply for another uid than asked, `continues` where no `more` was asked, the deadline passing; Machine's or NamespaceResource's user of a gid but 65534 or with `memberOf`, or group with a member; each as `ok` false and gid 0, with no error; off Linux, any group at all | `TestUserdbsRuleOverTheUnionNeedsASeenRecordAndRefusesOnAnyRecord`, `TestUserdbRecordsAreReadAsSystemdReadsThemOrRefused`, `TestUserdbCallsAndRepliesAreVarlinks`, `TestOwnGroupContextTakesSystemdBesideFilesForPasswdAndGroupAlone`, `TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust`, `TestOwnGroupContextOnThisMachineIsTheEffectiveGroupOrNoneByItsDeadline`, `TestOwnGroupContextIsNoneOffLinux` |
 | a folder others can write, but root's sticky folder above the last name and not with `RootOnly` | `TestAFolderOthersCanWritePassesOnlyAsRootsStickyFolderAboveTheLastName`, `TestAWorldWritableFolderPassesOnlyWithTheStickyBitAndOnlyAboveTheLastName` |
 | a file, key, program, socket or link right in root's sticky folder, whoever owns it; a folder of root's there | `TestANameRightInRootsStickyFolderIsHeldFurther`, `TestALinkRightInRootsStickyFolderIsRefusedWhoeverOwnsIt` |
 | root's own folder right in root's sticky folder, for root alone | `TestRootsOwnFolderRightInRootsStickyFolderPassesForRootAloneAndOnItsDevice` |
@@ -776,7 +809,8 @@ administrator.
 
 ## What it imports
 
-The standard library, `os/user` on macOS alone for `AdminGroup`, `confine`, whose `MkdirPrivate` makes the
+The standard library, `os/user` on macOS alone for `AdminGroup`, `net` on Linux alone for the varlink
+calls `OwnGroupContext` makes to systemd's userdb over its Unix sockets, `confine`, whose `MkdirPrivate` makes the
 folders `trust.MkdirPrivate` judges, and `golang.org/x/sys` to read
 a Linux access list's presence
 (`unix.Lgetxattr`), a macOS access list and a Windows owner and access list
