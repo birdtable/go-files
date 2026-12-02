@@ -209,10 +209,11 @@ func (h userdbHost) realOf(path string) (real string, there, ok bool) {
 		if err != nil {
 			return "", false, false
 		}
-		if filepath.IsAbs(target) {
-			done = "/"
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(done, target)
 		}
-		rest = append(strings.Split(target, "/"), rest...)
+		rest = append(strings.Split(strings.TrimPrefix(filepath.Clean(target), "/"), "/"), rest...)
+		done = "/"
 	}
 	return done, true, true
 }
