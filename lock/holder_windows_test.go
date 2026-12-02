@@ -10,7 +10,7 @@ import (
 )
 
 // On Windows a note another process holds open, as os.Open opens one, without sharing it for
-// delete, is replaced by Note and removed by Release once the reader lets go within about 600 ms;
+// delete, is replaced by Note and removed by Release once the reader lets go within about 635 ms;
 // held open past that, Release drops the lock all the same and says no error, and the next Take
 // wins.
 //

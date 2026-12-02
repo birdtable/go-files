@@ -255,18 +255,13 @@ func self() (*windows.SID, error) {
 	return u.User.Sid, nil
 }
 
-// Mine is whether the file or folder open at h, opened with READ_CONTROL, is owned by this
-// account, the owner the owner-only list gives what is made, so a file made with that list in its
-// place has its owner exactly. A group this account is in is not this account: Administrators owns
+// Mine is whether sd, a descriptor with its owner, is owned by this account, the owner the
+// owner-only list gives what is made, so a file made with that list in its place has its owner exactly. A group this account is in is not this account: Administrators owns
 // what an elevated program makes by default, and a file made with the list would not be theirs.
 // elsewhereTest, set by a package's test alone and read only under testing.Testing(), takes this
 // account as elsewhere, so a test reaches the answer for a file another account owns, which a
 // plain token cannot make.
-func Mine(h windows.Handle, elsewhereTest bool) (bool, error) {
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
-	if err != nil {
-		return false, err
-	}
+func Mine(sd *windows.SECURITY_DESCRIPTOR, elsewhereTest bool) (bool, error) {
 	owner, _, err := sd.Owner()
 	if err != nil || owner == nil {
 		return false, err
@@ -281,8 +276,32 @@ func Mine(h windows.Handle, elsewhereTest bool) (bool, error) {
 	return owner.Equals(me), nil
 }
 
-// Narrow is whether the access list of the file or folder open at h, opened with READ_CONTROL,
-// grants nothing to any account but this one, SYSTEM and Administrators: every allowing entry
+// Security is the owner, with owner, and the access list, with list, of the file or folder open at
+// h, opened with READ_CONTROL.
+func Security(h windows.Handle, owner, list bool) (*windows.SECURITY_DESCRIPTOR, error) {
+	var info windows.SECURITY_INFORMATION
+	if owner {
+		info |= windows.OWNER_SECURITY_INFORMATION
+	}
+	if list {
+		info |= windows.DACL_SECURITY_INFORMATION
+	}
+	return windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, info)
+}
+
+// Descriptor is sd, with its owner or its access list or both, as SDDL: two reads of one file give
+// one string unless what they read changed. Such a descriptor is never written as "", which is
+// x/sys' answer when the conversion fails, its error dropped: that is an error here, so two failed
+// conversions never compare equal. noSDDLTest, set by a package's test alone and read only under
+// testing.Testing(), takes the conversion as failed, which no descriptor the system gives makes.
+func Descriptor(sd *windows.SECURITY_DESCRIPTOR, noSDDLTest bool) (string, error) {
+	if s := sd.String(); s != "" && (!noSDDLTest || !testing.Testing()) {
+		return s, nil
+	}
+	return "", errors.New("the file's owner or access list could not be written as SDDL to compare")
+}
+
+// Narrow is whether the access list of sd, a descriptor with its access list, grants nothing to any account but this one, SYSTEM and Administrators: every allowing entry
 // names one of the three, and a denying entry grants nothing. What the owner-only list grants is
 // then no less than what the old list granted anyone but Administrators, who reach it by taking it.
 // No list, or a null one, grants every account everything, and is not narrow; nor is a list with
@@ -290,11 +309,7 @@ func Mine(h windows.Handle, elsewhereTest bool) (bool, error) {
 // them, which is not read here, whoever it names.
 //
 //nolint:gosec // G103: an entry's SID starts at SidStart, as the system lays it out
-func Narrow(h windows.Handle) (bool, error) {
-	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION)
-	if err != nil {
-		return false, err
-	}
+func Narrow(sd *windows.SECURITY_DESCRIPTOR) (bool, error) {
 	dacl, _, err := sd.DACL()
 	switch {
 	case errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND), err == nil && dacl == nil:
@@ -385,18 +400,22 @@ func reached(d *os.File, name string) error {
 	return windows.CloseHandle(h)
 }
 
-// removed removes what the make's handle h has open, and closes h: by its delete disposition with
-// POSIX semantics, so the name leaves the folder at once though another process, as a scanner,
-// holds it open, or, where the volume refuses that, by the classic disposition, as Rename falls
-// back. The probe runs only on a volume that keeps access lists, so on NTFS or ReFS.
-func removed(h windows.Handle) error {
+// removed removes what the make's handle h has open, by Delete, and closes h. The probe runs only on
+// a volume that keeps access lists, so on NTFS or ReFS.
+func removed(h windows.Handle) error { return errors.Join(Delete(h), windows.CloseHandle(h)) }
+
+// Delete removes what h, opened with DELETE, has open, by its delete disposition with POSIX
+// semantics, so the name leaves the folder at once though another process, as a scanner, holds it
+// open, or, where the volume refuses that, by the classic disposition, as Rename falls back. h
+// stays open.
+func Delete(h windows.Handle) error {
 	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS)
 	err := windows.SetFileInformationByHandle(h, windows.FileDispositionInfoEx, (*byte)(unsafe.Pointer(&flags)), uint32(unsafe.Sizeof(flags))) //nolint:gosec // G103: the pointer is to flags, a FILE_DISPOSITION_INFO_EX, for the one call
 	if err != nil {
 		del := byte(1) // FILE_DISPOSITION_INFO's DeleteFile
 		err = windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, &del, 1)
 	}
-	return errors.Join(err, windows.CloseHandle(h))
+	return err
 }
 
 // there is ERROR_ALREADY_EXISTS when path's last name is in the folder d, opened with no reparse

@@ -11,10 +11,12 @@ import (
 
 // busy is a host whose image is held by the system's disk helpers until freeAt from the first
 // try, as diskarbitrationd holds a volume just used: every way before then answers "Resource
-// busy", and the first at or after it takes the image off. Its volume is mounted on mnt until
+// busy", and the first at or after it takes the image off. Each way takes takes, none unless set. Its volume is mounted on mnt until
 // unmountAt, or never when that is 0, or from the start not at all when gone. Once a way takes the
 // image off, its listing names the image for lag more, as hdiutil's can. Its clock moves only
-// in its waits, so what it records is a count of work at times it set, never the machine's.
+// in its waits, so what it records is a count of work at times it set, never the machine's. Its
+// listing names the image only from listedAt, as hdiutil's can miss one just attached, and before
+// then names it with no disk when noDisk is set.
 type busy struct {
 	t        *testing.T
 	start    time.Time
@@ -30,6 +32,9 @@ type busy struct {
 	lag      time.Duration
 	offAt    time.Duration
 	waitErr  error
+	takes    time.Duration
+	listedAt time.Duration
+	noDisk   bool
 }
 
 const (
@@ -59,6 +64,7 @@ func (b *busy) host() host {
 			if b.tries = append(b.tries, b.elapsed()); len(b.tries) > 100 {
 				b.t.Fatalf("a hundred tries, and still trying: the deadline does not end them")
 			}
+			defer func() { b.clock = b.clock.Add(b.takes) }()
 			if b.elapsed() >= b.freeAt || len(b.tries) == b.freeOn {
 				if !b.off {
 					b.offAt = b.elapsed()
@@ -69,6 +75,12 @@ func (b *busy) host() host {
 			return []byte(way[0] + ": Resource busy"), errors.New("exit status 1")
 		},
 		disk: func() (string, error) {
+			if b.elapsed() < b.listedAt {
+				if b.noDisk {
+					return "", fmt.Errorf("hdiutil info names the image %s attached: %w", img, errNoDisk)
+				}
+				return "", nil
+			}
 			if b.off && b.elapsed() >= b.offAt+b.lag {
 				return "", nil
 			}
@@ -137,6 +149,56 @@ func TestABusyVolumeThatFreesItselfWithinTheDeadlineComesOffWithNoRed(t *testing
 			}
 			if len(got.logs) != 1 || !strings.Contains(got.logs[0], c.log) {
 				t.Errorf("the log is %q, and want one line that it %s", got.logs, c.log)
+			}
+		})
+	}
+}
+
+// A way that takes seconds to fail spends none of the last way's tries: hdiutil's detach is tried
+// as many times as fit in the deadline at the gap apart had each way taken no time, each after a
+// wait of the gap, past the deadline too. So a Mac whose ways each take 10 s gives it 8 tries, as
+// a fast Mac does, and a volume freed after the deadline but within them comes off with no red.
+// One held past them is red, and the red says when each try began and how long it took.
+//
+// What it costs when this fails: on a loaded runner diskutil's three ejects spend the 30 s,
+// hdiutil's detach is tried once, and a volume the system holds a little longer fails the test for
+// its cleanup, with no line that says where the time went (go-files' first release-tier run, at
+// 246bccce, macos-latest: four tries in all).
+func TestAWayThatTakesSecondsLeavesTheLastWayItsTries(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		freeAt time.Duration
+		tries  []time.Duration
+		log    string
+		red    []string
+	}{
+		{"freed at 100s", 100 * time.Second, seconds(0, 13, 26, 36, 49, 62, 75, 88, 101), "came off by /usr/bin/hdiutil detach -force after 8 tries failed", nil},
+		{"never freed", time.Hour, seconds(0, 13, 26, 36, 49, 62, 75, 88, 101, 114, 127), "", []string{
+			img + " is still attached as " + disk + " 2m17s after it was first tried",
+			"at 0s, took 10s: /usr/sbin/diskutil eject force " + disk + ": exit status 1",
+			"at 2m7s, took 10s: /usr/bin/hdiutil detach -force " + disk + ": exit status 1",
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBusy(t, c.freeAt)
+			b.takes = 10 * time.Second
+			got := &said{TB: t}
+			detach(got, b.host(), img, mnt, Ejects())
+			if !slices.Equal(b.tries, c.tries) {
+				t.Errorf("ways that take 10s each were tried at %v, and want %v, hdiutil's detach 8 times", b.tries, c.tries)
+			}
+			if c.log != "" && (len(got.logs) != 1 || !strings.Contains(got.logs[0], c.log)) {
+				t.Errorf("the log is %q, and want one line that it %s", got.logs, c.log)
+			}
+			if len(got.errs) != min(len(c.red), 1) {
+				t.Fatalf("the test failed with %q, and want %d failures", got.errs, min(len(c.red), 1))
+			}
+			for _, part := range c.red {
+				if !strings.Contains(got.errs[0], part) {
+					t.Errorf("the red is %q, and want it to say %q", got.errs[0], part)
+				}
 			}
 		})
 	}
@@ -266,6 +328,63 @@ func TestAWayThatPassesIsLookedAtAgainWhileTheListingLags(t *testing.T) {
 			}
 			if c.err == "" && len(got.errs) != 0 || c.err != "" && (len(got.errs) != 1 || !strings.Contains(got.errs[0], c.err)) {
 				t.Errorf("the test failed with %q, and want %q", got.errs, c.err)
+			}
+		})
+	}
+}
+
+// An image the listing does not name yet, or names with no disk, while its volume is mounted on
+// its folder, is looked for again after each wait of the gap, until the deadline, or a gap however
+// short the deadline, and taken off once it is named. Still not named at the deadline with its
+// volume mounted is red, and the red names the volume and what holds it. Not named, with nothing
+// mounted, is an image not attached, left with no wait and no red; named with no disk, it is
+// looked for till the deadline all the same, and red with that.
+//
+// What it costs when this fails: hdiutil's listing misses an image for a moment after the attach
+// that put it on has returned, the cleanup takes the image as not attached and passes, and the
+// image stays attached, its folder held: trust's TestAnImageIsDetachedHoweverItsTestEnds/panics
+// red on macOS (go-files PR 101, run 46646289649), and the owners-off test's TempDir cleanup
+// "resource busy" in a pre-push run.
+func TestAnImageTheListingDoesNotNameYetIsLookedForAgainWhileItsVolumeIsMounted(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name     string
+		listedAt time.Duration
+		noDisk   bool
+		gone     bool
+		within   time.Duration
+		tries    []time.Duration
+		waits    int
+		red      []string
+	}{
+		{"named at 1s", time.Second, false, false, 30 * time.Second, seconds(3), 1, nil},
+		{"named with no disk till 1s", time.Second, true, false, 30 * time.Second, seconds(3), 1, nil},
+		{"named at 1s, a deadline of none", time.Second, false, false, 0, seconds(3), 1, nil},
+		{"never named", time.Hour, false, false, 30 * time.Second, nil, 10, []string{
+			img + ": the listing names no image from it, and " + fmt.Sprintf("%q", []string{mnt}) + " is mounted on or beneath " + mnt,
+			"mds_stores 99 holds it",
+		}},
+		{"never named, nothing mounted", time.Hour, false, true, 30 * time.Second, nil, 0, nil},
+		{"named with no disk, nothing mounted", time.Hour, true, true, 30 * time.Second, nil, 10, []string{img + ": hdiutil info names the image " + img + " attached: it is listed with no disk yet"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBusy(t, 0)
+			b.listedAt, b.noDisk, b.gone = c.listedAt, c.noDisk, c.gone
+			p := Ejects()
+			p.Within = c.within
+			got := &said{TB: t}
+			detach(got, b.host(), img, mnt, p)
+			if !slices.Equal(b.tries, c.tries) || b.waits != c.waits {
+				t.Errorf("tried at %v after %d waits, and want %v after %d", b.tries, b.waits, c.tries, c.waits)
+			}
+			if len(got.errs) != min(len(c.red), 1) {
+				t.Fatalf("the test failed with %q, and want %d failures", got.errs, min(len(c.red), 1))
+			}
+			for _, part := range c.red {
+				if !strings.Contains(got.errs[0], part) {
+					t.Errorf("the red is %q, and want it to say %q", got.errs[0], part)
+				}
 			}
 		})
 	}

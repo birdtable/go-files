@@ -12,6 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/birdtable/go-files/confine"
+	"github.com/birdtable/go-files/internal/sockettest"
 )
 
 // What it costs when this fails: a pipe a hostile process left in the repository holds the read
@@ -34,11 +35,7 @@ func TestReadCappedRefusesAPipeWithoutWaiting(t *testing.T) {
 // ErrNotRegular takes it for another failure unknowingly.
 func TestReadCappedRefusesASocketAtTheOpen(t *testing.T) {
 	t.Parallel()
-	in, err := os.MkdirTemp("", "rc") // short, as a socket's path is bounded
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(in) })
+	in := sockettest.Dir(t, "rc", "/sock")
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
 	if err != nil {
 		t.Fatal(err)

@@ -50,6 +50,11 @@ func newFolder(cur *os.Root, part string, perm fs.FileMode, _ kind, _ bool) erro
 	return cur.Mkdir(part, perm)
 }
 
+// newFolderHeld is newFolder, holding nothing: mkdirat answers no handle to the folder it made.
+func newFolderHeld(cur *os.Root, part string, w walk) (*os.File, error) {
+	return nil, newFolder(cur, part, w.perm, w.kind, w.listless)
+}
+
 // folderMode sets perm exactly on the folder f, keeping a setgid bit it took from the one above.
 func folderMode(f *os.File, held fs.FileInfo, perm fs.FileMode) error {
 	return f.Chmod(perm | held.Mode()&fs.ModeSetgid)
@@ -64,8 +69,12 @@ func flushRoot(r *os.Root) error {
 	return errors.Join(d.Sync(), d.Close())
 }
 
-// retried is op, tried once: nothing here refuses the removal of a file another process holds.
-func retried(op func() error) error { return op() }
+// retried is op, tried once: nothing here refuses the removal of a file another process holds, and
+// a folder is empty once the names in it are removed.
+func retried(op func() error, _ func() bool) error { return op() }
+
+// nothingLive is false: a name removed here is gone at once, however it is held.
+func nothingLive(*os.Root, string, fs.FileInfo, string) bool { return false }
 
 // heldPast is err: a removal here is never refused for a file held open.
 func heldPast(err error) error { return err }

@@ -13,13 +13,18 @@ func syncWith(flush func(root *os.Root, dir string) error) Option {
 // stepWith calls at at each step of a write: "temp" once the temp file is made, before it is
 // opened again to read, under Runnable's fork lock, so a test starts no process there, "closed"
 // once it is written, owned, flushed and closed, outside any fork lock, before Check, "written" after
-// Check and the temp file's last look, before the rename, "placed" once it is renamed or linked
+// Check and the temp file's last look, before IfHolds' second look and the rename, "compared" between the second look's comparison of size, mode and owner and its hash, "rehashed" after
+// that second look and hash and the held descriptor's close, before the rename, "relook" on
+// Windows as IfHolds' look before a rename try after a denial begins, "relooked" in each try's look, the file held,
+// between its hash and the stat it compares, "renaming" on Windows just before each
+// rename try, once the try has looked, "placed" once it is renamed or linked
 // in place, before the folder's flush, "taking" in linked between its two looks at a name just linked, "gripping" in ready between its compare and gripTemp, "look" in regular between the look and the open, and "kept"
 // in kept between its look at the old file and heldBy's open of it, before anything is made; in
 // Append, "held" once the log is held and "checked" once it matched the name, before its names
 // are counted; in Swap, "told" after its looks, before it reads the files' indexes, "swap" after it
 // reads them, before the old file is moved aside, and "aside" once it is, before the new file is
-// moved in. A test swaps a file or a folder there, or kills the writer, which no test can time
+// moved in; in RemoveIn, "hashed" once the file is hashed, before its last look, and on Unix "looked" after that look and the second hash, before the removal. A test swaps a file
+// or a folder there, or kills the writer, which no test can time
 // from outside.
 func stepWith(at func(string)) Option {
 	return func(o *options) { o.step = at }

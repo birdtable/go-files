@@ -84,10 +84,19 @@ func MkdirPrivate(root *os.Root, name string) (*os.Root, error) { return Mkdir(r
 // there does: who reaches it is then that folder's say, which can be wider or narrower than 0o755. A
 // folder it made must still be a folder when opened, this account's, or Administrators' where this
 // token is elevated, and empty; it is not held to the owner-only list, as it was not made with one,
-// but every entry of its list must be inherited. A folder swapped in for one made with an entry of
-// its own or a protected list is refused with ErrOutside, and so is every folder made under a
-// folder above with no inheritable entry, which Windows gives the token's default list. The check
-// reads that an entry was inherited, not from which folder.
+// but every entry of its list must be inherited. Each folder is made by one call that answers the
+// made folder's own handle, beneath the handle held on the folder above, and that handle, which
+// shares no delete, is held until the folder is answered: the folder cannot be renamed away or
+// removed meanwhile, nor replaced by a rename over its name, a POSIX one among them, which
+// replaces only a name whose every handle shares delete, so nothing is swapped in at the name, and
+// its owner, list and emptiness are read from that handle. The list judged is then the one the
+// folder above passed down to the folder
+// made, not one an empty folder made elsewhere inherited and renamed in. A folder given an entry of
+// its own or a protected list before it is judged is refused with ErrOutside, and so is every
+// folder made under a folder above with no inheritable entry, which Windows gives the token's
+// default list. An account the folder above's entries let rewrite a folder's list can still do so
+// once it is answered: that is the folder above's say too. A folder already at a component is taken
+// as it is, as Mkdir takes it, and is not judged.
 // Every other refusal of Mkdir stands: a link, a junction or anything that is not a folder at any
 // component, and a folder of another account or one that holds anything swapped in for one made,
 // are refused with ErrOutside, and a volume that keeps no access lists (FAT, exFAT), whose folder
@@ -150,9 +159,13 @@ func mkdirAs(root *os.Root, name string, perm fs.FileMode, k kind, reached func(
 	return cur, nil
 }
 
-// step makes part in cur when it is missing, and answers it, checked, as a root.
-func step(cur *os.Root, part, at string, w walk) (*os.Root, error) {
-	mkErr := newFolder(cur, part, w.perm, w.kind, w.listless)
+// step makes part in cur when it is missing, and answers it, checked, as a root. What the make
+// holds of the folder made (newFolderHeld) is held until the folder is answered.
+func step(cur *os.Root, part, at string, w walk) (_ *os.Root, err error) {
+	kept, mkErr := newFolderHeld(cur, part, w)
+	if kept != nil {
+		defer func() { err = errors.Join(err, kept.Close()) }()
+	}
 	made := mkErr == nil
 	if !made && !errors.Is(mkErr, fs.ErrExist) {
 		return nil, mkErr
@@ -160,7 +173,7 @@ func step(cur *os.Root, part, at string, w walk) (*os.Root, error) {
 	if made {
 		w.reached(stepMadeFolder)
 	}
-	next, err := into(cur, part, at, made, w)
+	next, err := intoKept(cur, part, at, made, kept, w)
 	if err != nil || !made {
 		return next, err
 	}
@@ -175,7 +188,14 @@ func step(cur *os.Root, part, at string, w walk) (*os.Root, error) {
 // a folder, and, when this call made it, holds it to the list w's kind made it with (listedAs) and
 // to be fresh, and sets w's perm on that handle. It answers the folder as a root of its own, held
 // to be the very folder opened.
-func into(cur *os.Root, part, at string, made bool, w walk) (_ *os.Root, err error) {
+func into(cur *os.Root, part, at string, made bool, w walk) (*os.Root, error) {
+	return intoKept(cur, part, at, made, nil, w)
+}
+
+// intoKept is into, with kept, where the make answered one (newFolderHeld), the made folder's own
+// handle: the folder opened must be it, or it is refused with ErrOutside, and the list and the
+// emptiness judged are read from kept.
+func intoKept(cur *os.Root, part, at string, made bool, kept *os.File, w walk) (_ *os.Root, err error) {
 	f, err := Open(cur, part, os.O_RDONLY|folderOnly, 0)
 	if err != nil {
 		return nil, atComponent(err, at)
@@ -189,10 +209,14 @@ func into(cur *os.Root, part, at string, made bool, w walk) (_ *os.Root, err err
 		return nil, notFolder(at)
 	}
 	if made {
-		if err := listedAs(f, at, w.kind); err != nil {
+		judged, look, err := madeHeld(f, held, kept, at)
+		if err != nil {
 			return nil, err
 		}
-		if err := fresh(f, held, at, os.Geteuid()); err != nil {
+		if err := listedAs(judged, at, w.kind); err != nil {
+			return nil, err
+		}
+		if err := fresh(judged, look, at, os.Geteuid()); err != nil {
 			return nil, err
 		}
 		if err := folderMode(f, held, w.perm); err != nil {
@@ -236,6 +260,23 @@ func fresh(f *os.File, held fs.FileInfo, at string, me int) error {
 		return err
 	}
 	return &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("%w: another process put a name in it or swapped it, and nothing was done to it", ErrNotEmpty)}
+}
+
+// madeHeld is what into judges of the folder this call made at at: f, opened by name, and held,
+// its look, where the make kept nothing; or kept, the make's own handle, and its look, where it
+// did, f being refused with ErrOutside unless it is that very folder.
+func madeHeld(f *os.File, held fs.FileInfo, kept *os.File, at string) (*os.File, fs.FileInfo, error) {
+	if kept == nil {
+		return f, held, nil
+	}
+	look, err := kept.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !os.SameFile(look, held) {
+		return nil, nil, &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder at the name is not the one this call made and holds: it was swapped, and nothing was done to it: %w", ErrOutside)}
+	}
+	return kept, look, nil
 }
 
 func notFolder(at string) error {

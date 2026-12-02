@@ -5,6 +5,7 @@ package winapi
 
 import (
 	"errors"
+	"fmt"
 	"time"
 	"unsafe"
 
@@ -46,24 +47,58 @@ const fileRenameInformationEx = 65 // a FILE_INFORMATION_CLASS x/sys does not na
 // file there, by FileRenameInformationEx with POSIX semantics or, where a volume refuses that
 // (FAT), ReplaceIfExists, as os.Root does. The error is a Win32 one (Dos).
 func Rename(h, dir windows.Handle, name string, replace bool) error {
-	n, err := windows.UTF16FromString(name)
+	info, err := renameTo(dir, name)
 	if err != nil {
 		return err
 	}
-	info := renameInfo{rootDirectory: dir}
-	if len(n) > len(info.fileName) {
-		return windows.ERROR_FILENAME_EXCED_RANGE
-	}
-	copy(info.fileName[:], n)
-	info.fileNameLength = uint32(2 * (len(n) - 1)) //nolint:gosec // G115: n fits fileName, MAX_PATH long, as checked above
 	if replace {
-		info.flags = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
-		if err := windows.NtSetInformationFile(h, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), fileRenameInformationEx); err == nil { //nolint:gosec // G103: the pointer is to info, a FILE_RENAME_INFORMATION_EX, for the one call
+		if posixOver(h, info) == nil {
 			return nil
 		}
 		info.flags = 1 // ReplaceIfExists
 	}
-	return Dos(windows.NtSetInformationFile(h, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), windows.FileRenameInformation)) //nolint:gosec // G103: the pointer is to info, a FILE_RENAME_INFORMATION, for the one call
+	return Dos(windows.NtSetInformationFile(h, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(info)), uint32(unsafe.Sizeof(*info)), windows.FileRenameInformation)) //nolint:gosec // G103: the pointer is to info, a FILE_RENAME_INFORMATION, for the one call
+}
+
+// ErrNoPOSIXRename is RenamePOSIX's answer on a volume that renames by no POSIX semantics (FAT).
+var ErrNoPOSIXRename = errors.New("winapi: this volume does not rename by POSIX semantics")
+
+// RenamePOSIX renames the file open at h over name in the folder open at dir by POSIX semantics alone, which replace a file that
+// other handles hold open as long as each of them shares delete. A volume that refuses those semantics is ErrNoPOSIXRename; any
+// other error is Win32's (Dos), a sharing violation or an access denial among them.
+func RenamePOSIX(h, dir windows.Handle, name string) error {
+	info, err := renameTo(dir, name)
+	if err != nil {
+		return err
+	}
+	err = posixOver(h, info)
+	for _, no := range []windows.NTStatus{windows.STATUS_INVALID_PARAMETER, windows.STATUS_NOT_SUPPORTED, windows.STATUS_INVALID_INFO_CLASS, windows.STATUS_NOT_IMPLEMENTED} {
+		if errors.Is(err, no) {
+			return fmt.Errorf("%w: %w", ErrNoPOSIXRename, Dos(err))
+		}
+	}
+	return Dos(err)
+}
+
+// renameTo is the FILE_RENAME_INFORMATION of name in the folder open at dir.
+func renameTo(dir windows.Handle, name string) (*renameInfo, error) {
+	n, err := windows.UTF16FromString(name)
+	if err != nil {
+		return nil, err
+	}
+	info := &renameInfo{rootDirectory: dir}
+	if len(n) > len(info.fileName) {
+		return nil, windows.ERROR_FILENAME_EXCED_RANGE
+	}
+	copy(info.fileName[:], n)
+	info.fileNameLength = uint32(2 * (len(n) - 1)) //nolint:gosec // G115: n fits fileName, MAX_PATH long, as checked above
+	return info, nil
+}
+
+// posixOver is the rename of h by info over a file there, by FileRenameInformationEx with POSIX semantics; the NTSTATUS as it is.
+func posixOver(h windows.Handle, info *renameInfo) error {
+	info.flags = windows.FILE_RENAME_REPLACE_IF_EXISTS | windows.FILE_RENAME_POSIX_SEMANTICS
+	return windows.NtSetInformationFile(h, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(info)), uint32(unsafe.Sizeof(*info)), fileRenameInformationEx) //nolint:gosec // G103: the pointer is to info, a FILE_RENAME_INFORMATION_EX, for the one call
 }
 
 // Dos is err with an NTSTATUS answered as its Win32 error, which errors.Is matches to fs's errors.
@@ -74,12 +109,15 @@ func Dos(err error) error {
 	return err
 }
 
-// Retried is op, tried again for about 600 ms, waiting 5 ms and twice as long up to 320 ms, while
-// it is a sharing violation or an access denial, as a file another process holds answers; a denial
-// by an access list too reaches the caller that late.
-func Retried(op func() error) error {
+// Retried is op, tried again for about 635 ms (waits of 5 ms and twice as long up to 320 ms, 635 in
+// all, the one figure the module's docs give for this window) while it is a sharing violation or an
+// access denial, as a file another process holds answers; a denial by an access list too reaches the caller that late.
+func Retried(op func() error) error { return RetriedOn(op, func(error) bool { return false }) }
+
+// RetriedOn is Retried, op also tried again in that window while again holds for its error.
+func RetriedOn(op func() error, again func(error) bool) error {
 	err := op()
-	for wait := 5 * time.Millisecond; (errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED)) && wait <= 320*time.Millisecond; wait *= 2 {
+	for wait := 5 * time.Millisecond; (errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_ACCESS_DENIED) || err != nil && again(err)) && wait <= 320*time.Millisecond; wait *= 2 {
 		<-time.After(wait)
 		err = op()
 	}

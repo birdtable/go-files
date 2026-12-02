@@ -231,6 +231,7 @@ func TestEachCallByRootRefusesARootOnAHostsPipesAndThePipeSeesNoClient(t *testin
 			{"PutBackIn, from", func(pipe string) error { return PutBackIn(root, pipe, disk, "file", holds) }},
 			{"PutBackIn, to", func(pipe string) error { return PutBackIn(disk, "file", root, pipe, holds) }},
 			{"SyncFolder", func(pipe string) error { return SyncFolder(root, pipe) }},
+			{"RemoveIn", func(pipe string) error { return RemoveIn(root, pipe, holds) }},
 		} {
 			name, reached := pipeListening(t)
 			pipeRefused(t, c.call, name, folder, c.try(name), reached)

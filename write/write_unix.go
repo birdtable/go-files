@@ -3,6 +3,8 @@
 package write
 
 import (
+	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -33,7 +35,10 @@ func modeGiven() error { return nil }
 func asked(options, fs.FileMode) error { return nil }
 
 // heldBy refuses nothing: a file here keeps the old one's mode and owner exactly (kept).
-func heldBy(*os.Root, string, fs.FileInfo, options) error { return nil }
+func heldBy(*os.Root, string, fs.FileInfo, options, *firstLook) error { return nil }
+
+// security is none: the owner and mode here are the stat's, which firstLook.kept compares.
+func security(*os.File, options) (string, error) { return "", nil }
 
 // irregular refuses nothing: a name here that is not a plain file has nothing to keep (kept).
 func irregular(fs.FileInfo, options) error { return nil }
@@ -110,6 +115,13 @@ func pin(*os.Root, string, fs.FileInfo) (func() error, error) {
 // sysOptions are options one system alone reads: none here.
 type sysOptions struct{}
 
+// relookWith takes nothing: a rename here is one call, with no tries to look again before.
+func (*sysOptions) relookWith(func(*os.File, bool) error, func(string)) {}
+
+// writable is perm with the owner's write bit: over never clears a read-only attribute here, so
+// kept never asks.
+func writable(perm fs.FileMode) fs.FileMode { return perm | 0o200 }
+
 // forceNoIndex is fileid's test seam, which no volume here reads: every file has an inode.
 func (sysOptions) forceNoIndex() bool { return false }
 
@@ -147,3 +159,32 @@ func rootOnPipes(*os.Root, string) error { return nil }
 // folderOnPipes refuses nothing: off Windows no path names a device or a pipe by its spelling, and
 // a pipe at a name is refused by the open beneath the root.
 func folderOnPipes(string, string) error { return nil }
+
+// removeHeld removes name beneath root while it holds holds: hashed through the descriptor regular
+// opens, held open so its inode is not freed and given to another file, and removed by name once a
+// last look finds the same file there and a second hash through that descriptor finds it still
+// holds holds. A file put at the name after that second hash is removed in its place: Unix has no
+// removal by descriptor.
+func removeHeld(root *os.Root, name string, holds [sha256.Size]byte, o options) (err error) {
+	f, fi, err := regular(root, name, o)
+	if err != nil {
+		return missing(err)
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	if ok, err := holding(f, holds); !ok {
+		return cmp.Or(err, ErrChanged)
+	}
+	o.reached("hashed")
+	now, err := root.Lstat(name)
+	if err != nil {
+		return missing(err)
+	}
+	if !os.SameFile(now, fi) {
+		return fmt.Errorf("%w: another file took its name once it was hashed", ErrChanged)
+	}
+	if ok, err := holding(f, holds); !ok {
+		return cmp.Or(err, fmt.Errorf("%w: it was written to once it was hashed", ErrChanged))
+	}
+	o.reached("looked")
+	return missing(root.Remove(name))
+}

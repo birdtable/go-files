@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -149,5 +150,49 @@ func TestEachFolderOfWhoMountsIsJudgedBeforeThePathAndRefusedWithErrMountEntry(t
 	h.mountRoot = nil
 	if _, err := walk(f, File, Who{Mounts: []string{"stick"}}, h); err == nil || errors.Is(err, ErrMountEntry) {
 		t.Errorf("a host that tells no mount's root, as Windows: %v, and want no entry judged, and the name refused by its mount", err)
+	}
+}
+
+// A folder of Who.Mounts that names another file between the look's reads, as an entry another
+// process mounts over and unmounts again while it is judged, is read again, as each name of the
+// path is: a pass while a try is left, ErrReplaced once every try met a swap, and never mountRoot
+// asked of a name that was not held.
+//
+// What it costs when this fails: the host's errMoved comes out of Path and ReadOwned as it is,
+// no *Unsafe and matching no refusal, so a caller cannot tell a swap at the entry from an error
+// reading it, and trusttest.Bind fails a test while a second process's Bind over the same entry
+// stands a moment before it is undone.
+func TestAFolderOfWhoMountsReplacedWhileItIsJudgedIsReadAgainUpToItsTries(t *testing.T) {
+	t.Parallel()
+	const ext4 = 0xEF53
+	run, user, stick := at("run"), at("run", "user"), at("run", "user", "501")
+	f := filepath.Join(stick, "f")
+	nosuid := func(n node) node { n.fsType, n.nosuid, n.id.vol = ext4, true, 7; return n }
+	nodes := map[string]node{run: dir(rootID, 0o755), user: dir(rootID, 0o755), stick: nosuid(dir(meID, 0o700)), f: nosuid(file(meID, 0o600))}
+	for _, c := range moves() {
+		name := strconv.Itoa(c.n) + " swaps at the entry"
+		var asked []string
+		h := entryHost(disk(nodes), map[string]any{stick: true}, &asked)
+		look, reads := h.look, 0
+		h.look = func(p string) (node, error) {
+			if p != stick || len(asked) > 0 { // the entry's own reads come before mountRoot is asked of it
+				return look(p)
+			}
+			if reads++; reads <= c.n {
+				return node{}, errMoved
+			}
+			return look(p)
+		}
+		_, err := walk(f, File, Who{Mounts: []string{stick}}, h)
+		wantRefused(t, name, err, c.want)
+		if errors.Is(err, errMoved) {
+			t.Errorf("%s: %v is the host's errMoved, as it is", name, err)
+		}
+		if want := min(c.n+1, tries); reads != want {
+			t.Errorf("%s: the entry was read %d times before mountRoot, and want %d", name, reads, want)
+		}
+		if c.want != (refusal{}) && len(asked) != 0 {
+			t.Errorf("%s: mountRoot was asked %q of an entry no read held", name, asked)
+		}
 	}
 }

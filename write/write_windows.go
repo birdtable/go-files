@@ -1,6 +1,8 @@
 package write
 
 import (
+	"cmp"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -159,8 +161,10 @@ func irregular(fi fs.FileInfo, o options) error {
 // KeepMode, an old file whose access list grants any account but this one, SYSTEM and
 // Administrators (winapi.Narrow) is refused with ErrNoMode: the new file's owner-only list would
 // lock that account out. Under KeepOwner, an old file another account owns, a group among them
-// (winapi.Mine), is refused with ErrNoOwner: the new file is this account's.
-func heldBy(root *os.Root, name string, fi fs.FileInfo, o options) (err error) {
+// (winapi.Mine), is refused with ErrNoOwner: the new file is this account's. Under IfHolds the
+// descriptor judged is first's, the one every later look holds the file to, not a read of its own:
+// a list narrowed only while this looked, and put back, is not passed.
+func heldBy(root *os.Root, name string, fi fs.FileInfo, o options, first *firstLook) (err error) {
 	if !o.keepMode && !o.keepOwner {
 		return nil
 	}
@@ -178,7 +182,7 @@ func heldBy(root *os.Root, name string, fi fs.FileInfo, o options) (err error) {
 	defer func() { err = errors.Join(err, f.Close()) }()
 	got, err := f.Stat()
 	if err == nil && !os.SameFile(got, fi) {
-		err = fmt.Errorf("%s changed between its look and its open, and nothing was written", name)
+		err = fmt.Errorf("%s %w", name, errLookOpen)
 	}
 	if err != nil {
 		return err
@@ -186,8 +190,12 @@ func heldBy(root *os.Root, name string, fi fs.FileInfo, o options) (err error) {
 	if err := told(name, f, o); err != nil { // a no-index volume cannot tell the kept file apart
 		return err
 	}
+	sd, err := judged(h, o, first)
+	if err != nil {
+		return err
+	}
 	if o.keepMode {
-		narrow, err := winapi.Narrow(h)
+		narrow, err := winapi.Narrow(sd)
 		if err != nil {
 			return err
 		}
@@ -196,7 +204,7 @@ func heldBy(root *os.Root, name string, fi fs.FileInfo, o options) (err error) {
 		}
 	}
 	if o.keepOwner {
-		mine, err := winapi.Mine(h, o.elsewhere)
+		mine, err := winapi.Mine(sd, o.elsewhere)
 		if err != nil {
 			return err
 		}
@@ -207,43 +215,149 @@ func heldBy(root *os.Root, name string, fi fs.FileInfo, o options) (err error) {
 	return nil
 }
 
+// judged is the descriptor heldBy judges: first's under IfHolds, or else a read through h.
+func judged(h windows.Handle, o options, first *firstLook) (*windows.SECURITY_DESCRIPTOR, error) {
+	if first != nil {
+		return windows.SecurityDescriptorFromString(first.sd)
+	}
+	return winapi.Security(h, o.keepOwner, o.keepMode)
+}
+
+// security is what IfHolds' later looks hold the file open at f to, beside its size and read-only
+// attribute: its owner under KeepOwner and its access list under KeepMode, which the new file, this
+// account's with the owner-only list, would put back unseen (#464). Without either it is none.
+func security(f *os.File, o options) (string, error) {
+	if !o.keepMode && !o.keepOwner {
+		return "", nil
+	}
+	sd, err := winapi.Security(windows.Handle(f.Fd()), o.keepOwner, o.keepMode)
+	if err != nil {
+		return "", err
+	}
+	return winapi.Descriptor(sd, o.noSDDL)
+}
+
 // forkHold holds nothing: a child here inherits only the handles made inheritable, and a write's
 // are not, so Runnable takes no lock.
 func forkHold() (release func()) { return func() {} }
 
 // over renames tmp over name by g, the handle gripTemp opened at tmp and compared with the file
-// written, making a read-only old file writable for the rename, and read-only again if it fails.
+// written, making a read-only old file writable for the rename, and read-only again if it fails
+// and the file at name is still that one (attrs).
 // Unless NoSync, g was opened to write the rename through to the disk, which stands for the folder
 // flush Windows has no call for; on a volume that refused that, g was opened without it, and the
 // rename is errNotThrough with the file in place. Every rename goes by g, with NoSync and on a
 // refusing volume too, so a file put at the temp name is never renamed on any path.
-func (sysOptions) over(root *os.Root, _, name string, g *grip) error {
+func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 	fi, err := root.Lstat(name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err // whether the old file is read-only is not known, so it is not renamed over
 	}
 	readOnly := err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o200 == 0
 	if readOnly {
-		if err := root.Chmod(name, 0o600); err != nil {
+		if fi, err = attrs(root, name, nil, 0o600); err != nil {
 			return err
 		}
 	}
 	// The folder is opened beneath root again at each try, as the one a try before it opened may have
 	// been moved away since: the file goes into the folder name leads to, or the open refuses.
+	tries := 0
 	err = winapi.Retried(func() error {
+		if tries++; tries > 1 && s.pin != nil {
+			s.step("relook")
+		}
 		d, err := root.Open(filepath.Dir(name))
 		if err != nil {
 			return err
 		}
-		return errors.Join(winapi.Rename(windows.Handle(g.file.Fd()), windows.Handle(d.Fd()), filepath.Base(name), true), d.Close())
+		held, err := s.held(d, filepath.Base(name), readOnly)
+		if err != nil {
+			return errors.Join(err, d.Close())
+		}
+		s.step("renaming")
+		return errors.Join(renameOver(g, d, filepath.Base(name), held), d.Close())
 	})
 	if err == nil && g.late != nil {
 		err = g.late
 	}
 	if err != nil && !errors.Is(err, errNotThrough) && readOnly {
-		err = errors.Join(err, root.Chmod(name, fi.Mode().Perm()))
+		_, back := attrs(root, name, fi, fi.Mode().Perm())
+		err = errors.Join(err, back)
 	}
 	return err
+}
+
+// attrs sets perm's read-only attribute through a handle to the file at name beneath root, opened
+// for its attributes alone and following no link, and answers that handle's look. Given was, it
+// sets nothing unless that file is was, by os.SameFile: over clears the attribute of the file it
+// looked at and puts it back on that file alone, never on one another program put at the name since.
+func attrs(root *os.Root, name string, was fs.FileInfo, perm fs.FileMode) (fi fs.FileInfo, err error) {
+	d, err := root.Open(filepath.Dir(name))
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, d.Close()) }()
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), filepath.Base(name), winapi.How{Access: windows.FILE_READ_ATTRIBUTES | windows.FILE_WRITE_ATTRIBUTES,
+		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN,
+		Options: windows.FILE_NON_DIRECTORY_FILE, Attributes: windows.OBJ_CASE_INSENSITIVE})
+	if err != nil {
+		return nil, winapi.Dos(err)
+	}
+	f := os.NewFile(uintptr(h), name)
+	defer func() { err = errors.Join(err, f.Close()) }()
+	if fi, err = f.Stat(); err == nil && was != nil && !os.SameFile(fi, was) {
+		err = fmt.Errorf("another file took %s, so the read-only attribute was not put back on it", name)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return fi, f.Chmod(perm)
+}
+
+// held is the file at base in the folder open at d, under IfHolds alone (#455, #462): opened to read,
+// sharing read and delete and not write, so no other handle may write to it while it is open, and
+// checked by s.pin, told by cleared whether over cleared its read-only attribute. A program that
+// holds it open to write denies the open, a sharing violation, which over tries again. Without
+// IfHolds it is nil, and nothing is opened.
+func (s sysOptions) held(d *os.File, base string, cleared bool) (*os.File, error) {
+	if s.pin == nil {
+		return nil, nil
+	}
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), base, winapi.How{Access: windows.FILE_READ_DATA | windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL,
+		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
+	if err != nil {
+		return nil, missing(winapi.Dos(err))
+	}
+	f := os.NewFile(uintptr(h), base)
+	if err := s.pin(f, cleared); err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return f, nil
+}
+
+// renameOver renames the grip over base in the folder open at d. With held, the file the try holds, it is
+// by POSIX semantics, which replace the file with held still open, so no write in place comes between the
+// try's look and its rename. held shares delete, as that rename needs, so a file another program renames
+// to base in that moment, or puts there after moving held away, is replaced unseen; on a volume with no
+// POSIX rename (FAT) held is let go first, as it would deny the plain rename, and that moment stands
+// there. held is closed either way.
+func renameOver(g *grip, d *os.File, base string, held *os.File) error {
+	gh, dh := windows.Handle(g.file.Fd()), windows.Handle(d.Fd())
+	if held == nil {
+		return winapi.Rename(gh, dh, base, true)
+	}
+	err := winapi.RenamePOSIX(gh, dh, base)
+	if errors.Is(err, winapi.ErrNoPOSIXRename) {
+		return errors.Join(held.Close(), winapi.Rename(gh, dh, base, true))
+	}
+	return errors.Join(err, held.Close())
+}
+
+// step reports at to put's test step, where it set one.
+func (s sysOptions) step(at string) {
+	if s.at != nil {
+		s.at(at)
+	}
 }
 
 // named refuses, before a write opens anything, a name that os.Root's rename would not take as
@@ -377,12 +491,21 @@ type sysOptions struct {
 	// elsewhere takes this account as another in KeepOwner's look (winapi.Mine), so a test reaches
 	// an old file another account owns, which a plain token cannot make
 	elsewhere bool
+	// noSDDL takes the conversion of the file's owner and access list to SDDL as failed (security),
+	// which no descriptor the system gives makes, so a test reaches that refusal
+	noSDDL bool
 	// linkAnswer answers in place of winapi.Link in link, so a test reaches a volume that keeps access
 	// lists and no hard links (some SMB servers), which no test machine's NTFS is
 	linkAnswer func() error
 	// listless takes every volume as one that keeps no access lists (newFile), which no test
 	// machine's NTFS is, so a test reaches the ErrNoAccessList refusal
 	listless bool
+	// pin is IfHolds' check of the file at the name, which each rename try opens with no write share
+	// and holds through its rename (firstLook.pin, held), set by put; cleared says over cleared the
+	// file's read-only attribute itself
+	pin func(f *os.File, cleared bool) error
+	// at is put's test step, for the step "renaming" just before each rename try
+	at func(string)
 }
 
 func noLinks(err error) error {
@@ -407,6 +530,16 @@ func indexed(f *os.File, o options) (bool, error) {
 
 // forceNoIndex is fileid's test seam as o carries it, for Append's hold (loghold.How).
 func (s sysOptions) forceNoIndex() bool { return s.noIndex }
+
+// relookWith sets the check over makes of the file it holds through each rename try, nil for none, and
+// the test step it reports.
+func (s *sysOptions) relookWith(pin func(*os.File, bool) error, at func(string)) {
+	s.pin, s.at = pin, at
+}
+
+// writable is perm as Windows reads a file whose read-only attribute was cleared: os reads the
+// attribute as 0444 and its absence as 0666.
+func writable(perm fs.FileMode) fs.FileMode { return perm | 0o222 }
 
 // toldAt opens name beneath root for its file index alone, with FILE_READ_ATTRIBUTES (the index
 // needs no more) and following no link (OpenAt opens the reparse point itself, not its target on
@@ -496,7 +629,7 @@ func overOld(o options) options {
 // folder's handle to delete, following no link, and renamed by its handle with no replace, which
 // Windows allows of a program that runs. Unless NoSync the open asks for the rename written
 // through to the disk; a volume that refuses that is renamed plainly and answers late. A sharing
-// violation or a denial is tried again for about 600 ms (winapi.Retried), as a scanner holds a
+// violation or a denial is tried again for about 635 ms (winapi.Retried), as a scanner holds a
 // file that long.
 func move(root *os.Root, from, to string, o options) (late bool, err error) {
 	err = winapi.Retried(func() error {
@@ -578,4 +711,34 @@ func folderOnPipes(dir, path string) (err error) {
 	}
 	defer func() { err = errors.Join(err, d.Close()) }()
 	return winapi.OnPipes(d, path)
+}
+
+// removeHeld removes name beneath root while it holds holds: opened with DELETE beneath its folder,
+// following no reparse point and sharing read alone, so no writer, rename or removal reaches it
+// while it is held; hashed through that handle, and removed by its delete disposition.
+func removeHeld(root *os.Root, name string, holds [sha256.Size]byte, o options) (err error) {
+	d, err := root.Open(filepath.Dir(name))
+	if err != nil {
+		return missing(err)
+	}
+	defer func() { err = errors.Join(err, d.Close()) }()
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), filepath.Base(name), winapi.How{Access: windows.DELETE | windows.GENERIC_READ,
+		Share: windows.FILE_SHARE_READ, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE, Attributes: windows.OBJ_CASE_INSENSITIVE})
+	if err != nil {
+		return missing(winapi.Dos(err))
+	}
+	f := os.NewFile(uintptr(h), name)
+	defer func() { err = errors.Join(err, f.Close()) }()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is %v, not a plain file, and only one is removed", name, fi.Mode().Type())
+	}
+	if ok, err := holding(f, holds); !ok {
+		return cmp.Or(err, ErrChanged)
+	}
+	o.reached("hashed")
+	return winapi.Delete(h)
 }

@@ -14,6 +14,7 @@ const (
 	stepLooked   = "between the look at a folder and its open, to empty it"
 	stepRemoving = "between the look at a name, and a folder's emptying, and its remove"
 	stepRefused  = "between a look refused and the look again that tells a name gone from a refusal"
+	stepOpened   = "between a folder's open, to empty it, and the read of its names"
 )
 
 // Remove removes name in root, a file, a link or an empty folder, with no link followed at any
@@ -29,7 +30,7 @@ const (
 // made in it wherever a swap has since moved it.
 //
 // On Windows a removal refused with a sharing violation or a denial, as a file another process
-// holds open answers, is tried again for about 600 ms, the window write.File's rename takes, and
+// holds open answers, is tried again for about 635 ms, the window write.File's rename takes, and
 // a file with the read-only attribute is removed. Past the window the system's error is returned
 // in an *fs.PathError, and matches fs.ErrPermission. Nothing else here refuses the removal of a
 // held file, so it is tried once. The window is a fact of the system, and takes no option.
@@ -44,7 +45,7 @@ func remove(root *os.Root, name string, reached func(step string)) (err error) {
 		return err
 	}
 	defer closing(in, &err)
-	return removeName(in, part, filepath.ToSlash(name), false)
+	return removeName(in, part, filepath.ToSlash(name), false, func() bool { return false })
 }
 
 // RemoveAll removes name in root and everything beneath it, under Remove's refusals of the name.
@@ -54,8 +55,10 @@ func remove(root *os.Root, name string, reached func(step string)) (err error) {
 // there, or that another process removes during the walk, counts as removed, as os.RemoveAll
 // counts it; on Windows so does a name another process removed and still holds open, which is
 // delete-pending, and one gone by the time its denial is looked into, as goneAt tells them apart
-// from every other denial. Each name is removed as Remove
-// removes one, so on Windows each has its own window.
+// from every other denial. On Windows a folder whose names left are all delete-pending is not empty
+// until their handles close, so its removal is tried again in Remove's window while it holds no
+// other name, or is gone; one that holds any other name, or another folder in its place, is
+// refused at once. Each name is removed as Remove removes one, so on Windows each has its own window.
 // The first error ends it and is returned, and what was removed before it stays removed.
 func RemoveAll(root *os.Root, name string) error {
 	return removeAll(root, name, func(string) {}, noOwner)
@@ -116,10 +119,11 @@ func folderOfName(root *os.Root, name string, reached func(step string)) (*os.Ro
 }
 
 // removeName removes part in dir, by os.Root's Remove, which follows no link at a last component;
-// on Windows it is tried again as Remove's doc says. A refusal is an *fs.PathError naming at, and
-// with goneOK a part gone, as goneAt says, is nil, as removed.
-func removeName(dir *os.Root, part, at string, goneOK bool) error {
-	err := retried(func() error { return dir.Remove(part) })
+// on Windows it is tried again as Remove's doc says, and in the walk while emptying holds, as
+// retried says. A refusal is an *fs.PathError naming at, and with goneOK a part gone, as goneAt
+// says, is nil, as removed.
+func removeName(dir *os.Root, part, at string, goneOK bool, emptying func() bool) error {
+	err := retried(func() error { return dir.Remove(part) }, emptying)
 	if err == nil || goneOK && goneAt(dir, part, err) {
 		return nil
 	}
@@ -149,7 +153,7 @@ func removeTree(dir *os.Root, part, at string, reached func(step string), owner 
 		}
 	}
 	reached(stepRemoving)
-	return removeName(dir, part, at, true)
+	return removeName(dir, part, at, true, func() bool { return look.IsDir() && nothingLive(dir, part, look, at) })
 }
 
 // emptied removes everything in the folder part in dir, given its owner's write bit first as
@@ -169,7 +173,11 @@ func emptied(dir *os.Root, part string, look fs.FileInfo, at string, reached fun
 	if err != nil {
 		return lookedAgain(dir, part, err)
 	}
+	reached(stepOpened)
 	names, err := f.Readdirnames(-1)
+	if errors.Is(err, fs.ErrNotExist) { // removed since its open, by another: dead, so no names, and its own remove says gone
+		names, err = nil, nil
+	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return lookedAgain(dir, part, err)
 	}

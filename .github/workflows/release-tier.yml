@@ -1,0 +1,86 @@
+# Runs the release tier, go tool task release, once on each of GitHub's hosted runners, Linux and
+# Windows on amd64 and arm64 and macOS on arm64, at the commit a person names: a run by hand, with
+# that commit's full sha and the tag the notes are for (as v0.21.0), and never by anything else. It
+# publishes nothing: no tag, no release, no push, and its token reads the repository's contents
+# alone. It holds no secret. Every module is
+# fetched through the public Go module proxy alone, and nothing is kept in the Actions cache. A run
+# of one sha is the only one of that sha at a time. A hosted runner has no budget row (gate/budget.sh
+# reads GITHUB_ACTIONS first), so the job's timeout-minutes is what holds the run. A macOS job the
+# hosted pool never gives a runner ends cancelled with no step run; it wants a rerun, not a debug.
+name: release-tier
+
+# The run is named by what it proves, its tag and its sha, since GitHub shows the head of the ref it
+# was dispatched on, which is not the sha a run was given.
+run-name: release-tier ${{ inputs.version }} at ${{ inputs.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: The full sha of the commit to run the release tier at.
+        required: true
+        type: string
+      version:
+        description: The tag the release is for, as v0.21.0.
+        required: true
+        type: string
+
+# One run per sha, never cancelled by another: a release run that is cut short proves nothing.
+concurrency:
+  group: release-tier-${{ inputs.sha }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release-tier:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    # About three times the slowest job of the first run green on all three (macOS, 11m11s). Set once,
+    # and never raised for one slow run: a run that meets it is a finding, with the job's time.
+    timeout-minutes: 35
+    env:
+      GOFLAGS: -mod=mod
+      GOPROXY: https://proxy.golang.org
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.sha }}
+          persist-credentials: false
+          # Every commit and tag: the API check and the contract test read the last tag, and secrets
+          # scans the history.
+          fetch-depth: 0
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      # The checkout is the commit asked for, whole: a sha that names a branch or a short form would
+      # run another commit than the one the run says it proved.
+      - name: the checkout is the sha asked for
+        env:
+          SHA: ${{ inputs.sha }}
+        run: |
+          head=$(git rev-parse HEAD)
+          if [ "$head" != "$SHA" ]; then
+            echo "the checkout is $head, and the run was asked for $SHA: give the full sha"
+            exit 1
+          fi
+          echo "the release tier runs at $head"
+      # As in test.yml: Ubuntu's runners keep an unprivileged account from mapping itself in a new
+      # user namespace, which the Linux mount and namespace tests need, as a stock Linux allows. The
+      # tests still run as the runner's own account, with no root.
+      - name: allow unprivileged user namespaces
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # The tier through the pinned go-task, as a person runs it: every member, none skipped.
+      - name: release
+        env:
+          VERSION: ${{ inputs.version }}
+        run: go tool -modfile=tools/task.mod task release VERSION="$VERSION"

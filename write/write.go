@@ -10,7 +10,7 @@
 // flushed (on Windows a rename written through), a log kept under a cap, and a copy kept and put
 // back. The program configures the name, Mode or Shared, KeepMode, Owner, KeepOwner, Check, IfHolds, Gone,
 // NoSync, NoReplace and Runnable, and for Append the cap, LogMode, Aside and its context. Windows' rename
-// retry of about 600 ms, Append's tries and the temp file's name are fixed.
+// retry of about 635 ms, Append's tries and the temp file's name are fixed.
 // It imports the standard library, golang.org/x/sys, confine and internal/fileid, and on Windows internal/winapi.
 package write
 
@@ -57,6 +57,7 @@ type options struct {
 	check     func(*os.File) error
 	holds     *[sha256.Size]byte
 	aside     string // Append's alone, by Aside
+	unbounded bool   // Append's alone, by Unbounded: the log is never moved aside
 	// set by the package's tests alone (seam_test.go), read only under testing.Testing()
 	step       func(at string)
 	flush      func(root *os.Root, dir string) error
@@ -178,10 +179,26 @@ func Runnable() Option { return func(o *options) { o.runnable = true } }
 // old file and no temp file, and is the write's.
 func Check(check func(*os.File) error) Option { return func(o *options) { o.check = check } }
 
-// IfHolds writes only if the file at the name still holds what has this
-// SHA-256; one that holds anything else, or is gone, is refused with
-// ErrChanged. A writer that changes the file between the hash and the rename
-// is not seen: the caller holds its own lock for that.
+// IfHolds writes only if the file at the name still holds what has this SHA-256; one that holds anything
+// else, or is gone, is refused with ErrChanged. File, FileFrom, FileIn, PutBack and PutBackIn look twice:
+// they hash the file through a descriptor held open while the temp file is written and flushed, and just
+// before the rename look at the name again without following it, which must find the same file, and hash
+// it again through that descriptor, which must find it still holds the sum; the descriptor is closed
+// before the rename. On Unix the rename is one call, and a writer that changes the file is not seen only
+// between that second look and the rename. On Windows each rename try opens the name again, sharing no
+// write, which must be the same file and hash to the sum, and holds it open through its rename, by POSIX
+// semantics, so no write in place gets between a try's look and its rename. The held file shares delete,
+// as the POSIX rename over it needs, so a file another program puts at the name by a rename in that
+// moment (an atomic save, or this package's own File), or after moving the held file away, is not seen:
+// the rename replaces it and the write answers nil. A program holding the file open to write denies the
+// try, tried again for about 635 ms and then refused with that denial; on a volume with no POSIX rename
+// (FAT) the look is let go first, and that moment stands. Each look after the first also refuses, with
+// ErrChanged and before it hashes, a file whose size changed, and under KeepMode or KeepOwner one whose
+// mode or owner changed, compared again once the hash has read it: those are the first look's, and the
+// new file is given them. On Windows the mode is the read-only attribute, and the later looks also
+// compare the owner under KeepOwner and the access list under KeepMode with the first look's: a try's
+// open, which shares no write, holds none of the three. For Swap the window is between its look and its first move, as
+// Swap's doc says. The caller holds its own lock for any of these.
 func IfHolds(sum [sha256.Size]byte) Option { return func(o *options) { o.holds = &sum } }
 
 // Gone is PutBackIn's alone: it puts the copy back only where nothing is at
@@ -248,16 +265,20 @@ var (
 	ErrNoFileIndex = fileid.ErrNoFileIndex
 )
 
+// errLookOpen is heldBy's answer where the name opens another file than the one looked at: kept
+// takes it under IfHolds for ErrChanged.
+var errLookOpen = errors.New("changed between its look and its open, and nothing was written")
+
 // File replaces path with content. On Windows a rename another process holds
 // back for a moment, a scanner or an indexer, is tried again for about
-// 600 ms: the window is a fact of the system, not the caller's, and a caller
+// 635 ms: the window is a fact of the system, not the caller's, and a caller
 // that must answer sooner has no option to shorten it.
 func File(path string, content []byte, opts ...Option) error {
 	return FileFrom(path, bytes.NewReader(content), opts...)
 }
 
 // FileFrom replaces path with what src gives until io.EOF. An error from src
-// leaves the old file. On Windows its rename is tried again for about 600 ms,
+// leaves the old file. On Windows its rename is tried again for about 635 ms,
 // as File's is.
 func FileFrom(path string, src io.Reader, opts ...Option) error {
 	root, err := openFolder(filepath.Dir(path), path, settle(opts))
@@ -274,7 +295,7 @@ func FileFrom(path string, src io.Reader, opts ...Option) error {
 // FileIn replaces name, beneath root, with content, as File does. Every step
 // goes through root, which refuses a name, or a link or folder swapped in on
 // the way, that leads out of it; a link at name itself is replaced. On Windows
-// its rename is tried again for about 600 ms, as File's is.
+// its rename is tried again for about 635 ms, as File's is.
 func FileIn(root *os.Root, name string, content []byte, opts ...Option) error {
 	if err := rootOnPipes(root, name); err != nil {
 		return fmt.Errorf("%s beneath %s: %w", name, root.Name(), err)
@@ -345,13 +366,13 @@ func put(root *os.Root, name string, src io.Reader, o options) (err error) {
 	if err := named(root, name); err != nil {
 		return err
 	}
-	if o.holds != nil {
-		if err := still(root, name, *o.holds, o); err != nil {
-			return err
-		}
+	first, err := looked(root, name, o)
+	if err != nil {
+		return err
 	}
+	defer func() { err = errors.Join(err, first.close()) }()
 	o.replacing = true
-	perm, o, err := kept(root, name, o)
+	perm, o, err := kept(root, name, o, first)
 	if err != nil {
 		return err
 	}
@@ -377,6 +398,10 @@ func put(root *os.Root, name string, src io.Reader, o options) (err error) {
 		return err
 	}
 	o.reached("written")
+	if err := first.second(root, name, o); err != nil {
+		return errors.Join(err, shut(g, o))
+	}
+	o.relookWith(first.pin(o), o.reached)
 	placed, err = place(root, tmp, name, mine, g, o)
 	said, err := settled(placed, name, err, shut(g, o))
 	if err != nil {
@@ -407,12 +432,13 @@ func put(root *os.Root, name string, src io.Reader, o options) (err error) {
 // by uid and gid, or else Owner's. What cannot be read, for any reason but that nothing is there,
 // is the write's error, not a guess. Where the new file cannot keep what the old one has (heldBy,
 // irregular, Windows), it is refused before anything is made. Over a plain file kept from, Shared is
-// as overOld says: Windows makes the new file with the owner-only list, as without Shared.
-func kept(root *os.Root, name string, o options) (fs.FileMode, options, error) {
+// as overOld says: Windows makes the new file with the owner-only list, as without Shared. Under
+// IfHolds the mode and owner are the held file's, from first, which the second look holds them to.
+func kept(root *os.Root, name string, o options, first *firstLook) (fs.FileMode, options, error) {
 	if !o.keepMode && !o.keepOwner {
 		return o.perm, o, nil
 	}
-	fi, err := root.Lstat(name)
+	fi, err := first.info(root, name)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return o.perm, o, nil
@@ -422,7 +448,10 @@ func kept(root *os.Root, name string, o options) (fs.FileMode, options, error) {
 		return o.perm, o, irregular(fi, o)
 	}
 	o.reached("kept")
-	if err := heldBy(root, name, fi, o); err != nil {
+	if err := heldBy(root, name, fi, o, first); err != nil {
+		if first != nil && (errors.Is(err, errLookOpen) || errors.Is(err, fs.ErrNotExist)) {
+			return 0, o, fmt.Errorf("%w: another file took its name, or none is there, once it was hashed: %w", ErrChanged, err)
+		}
 		return 0, o, err
 	}
 	o = overOld(o)
@@ -698,22 +727,185 @@ func grouped(f *os.File, perm fs.FileMode, src fs.FileInfo, given int) (fs.FileM
 }
 
 func still(root *os.Root, name string, sum [sha256.Size]byte, o options) error {
-	f, _, err := regular(root, name, o)
-	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%w: %w", ErrChanged, err)
-	}
+	h, err := hold(root, name, sum, o)
 	if err != nil {
 		return err
 	}
-	h := sha256.New()
-	_, err = io.Copy(h, f)
-	if err := errors.Join(err, f.Close()); err != nil {
+	return h.close()
+}
+
+// firstLook is IfHolds' first look at the file a write replaces: the descriptor regular opened, kept
+// open so the file's inode or index is not freed and given to another file, and that look's
+// FileInfo, which the second look holds the name to (#455), and on Windows the owner and access list
+// security read through the descriptor, which each later look holds the file to (#464).
+type firstLook struct {
+	f  *os.File
+	fi fs.FileInfo
+	sd string
+}
+
+// looked is IfHolds' first look for put: nil, with nothing opened, where the write has no IfHolds.
+func looked(root *os.Root, name string, o options) (*firstLook, error) {
+	if o.holds == nil {
+		return nil, nil
+	}
+	return hold(root, name, *o.holds, o)
+}
+
+// hold opens name as regular does and hashes it through the descriptor: a file that holds sum is
+// held, and anything else, or nothing at the name, is ErrChanged with the descriptor closed.
+func hold(root *os.Root, name string, sum [sha256.Size]byte, o options) (*firstLook, error) {
+	f, fi, err := regular(root, name, o)
+	if err != nil {
+		return nil, missing(err)
+	}
+	if ok, err := holding(f, sum); !ok {
+		if cerr := f.Close(); err != nil || cerr != nil {
+			return nil, errors.Join(err, cerr)
+		}
+		return nil, ErrChanged
+	}
+	sd, err := security(f, o)
+	if err != nil {
+		return nil, errors.Join(err, f.Close())
+	}
+	return &firstLook{f: f, fi: fi, sd: sd}, nil
+}
+
+// second is IfHolds' second look, just before the rename: the name, looked at without following it,
+// must be the file held (device and inode on Unix, volume serial and file index on Windows), and
+// the descriptor, read from offset 0, must hash to sum again; otherwise the write is ErrChanged. The
+// descriptor is closed here, before the rename, on every system, so Windows never refuses the
+// rename for a handle of the write's own. A nil firstLook, a write with no IfHolds, looks at nothing.
+func (h *firstLook) second(root *os.Root, name string, o options) error {
+	if h == nil {
+		return nil
+	}
+	now, err := root.Lstat(name)
+	if err != nil {
+		return errors.Join(missing(err), h.close())
+	}
+	if !os.SameFile(now, h.fi) {
+		return errors.Join(fmt.Errorf("%w: another file took its name once it was hashed", ErrChanged), h.close())
+	}
+	if err := h.kept(now, o, false); err != nil {
+		return errors.Join(err, h.close())
+	}
+	o.reached("compared")
+	ok, err := holding(h.f, *o.holds)
+	var after fs.FileInfo // the mode and owner again, once the hash has read the file
+	if err == nil && ok {
+		if after, err = h.f.Stat(); err == nil {
+			err = h.secured(h.f, o)
+		}
+	}
+	if cerr := h.close(); err != nil || cerr != nil {
+		return errors.Join(err, cerr)
+	}
+	if !ok {
+		return fmt.Errorf("%w: it was written to once it was hashed", ErrChanged)
+	}
+	if err := h.kept(after, o, false); err != nil {
 		return err
 	}
-	if [sha256.Size]byte(h.Sum(nil)) != sum {
-		return ErrChanged
+	o.reached("rehashed")
+	return nil
+}
+
+// pin is the look Windows' rename takes before each try (over, #455, #462): f is the file at the
+// name, opened by the try so that no other handle may write to it while it is open, and held open
+// through that try's rename. It must be the file of the first look, by os.SameFile, of its size,
+// compared before the hash reads it whole, and hash to sum, and kept holds it to the first look's
+// mode and owner, from a stat taken once the hash has read it, as the try's open holds no
+// attribute; else the try is ErrChanged. cleared says over cleared the file's read-only attribute
+// itself, which kept then takes as the write's own. A nil firstLook, a write with no IfHolds,
+// gives none.
+func (h *firstLook) pin(o options) func(f *os.File, cleared bool) error {
+	if h == nil {
+		return nil
+	}
+	return func(f *os.File, cleared bool) error {
+		now, err := f.Stat()
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(now, h.fi) {
+			return fmt.Errorf("%w: another file took its name while the rename waited", ErrChanged)
+		}
+		if now.Size() != h.fi.Size() { // before the hash reads it whole
+			return fmt.Errorf("%w: its size changed while the rename waited, from %d to %d bytes", ErrChanged, h.fi.Size(), now.Size())
+		}
+		ok, err := holding(f, *o.holds)
+		if err == nil && !ok {
+			err = fmt.Errorf("%w: it was written to while the rename waited", ErrChanged)
+		}
+		if err != nil {
+			return err
+		}
+		o.reached("relooked")
+		after, err := f.Stat() // the mode and owner as the hash leaves them
+		if err == nil {
+			err = h.secured(f, o)
+		}
+		if err != nil {
+			return err
+		}
+		return h.kept(after, o, cleared)
+	}
+}
+
+// secured holds the file open at f to the first look's owner and access list, as security reads them.
+func (h *firstLook) secured(f *os.File, o options) error {
+	sd, err := security(f, o)
+	if err == nil && sd != h.sd {
+		err = fmt.Errorf("%w: its owner or access list changed once it was hashed", ErrChanged)
+	}
+	return err
+}
+
+// info is the FileInfo KeepMode and KeepOwner take the file's mode and owner from: the first look's,
+// under IfHolds, or else a look at name now.
+func (h *firstLook) info(root *os.Root, name string) (fs.FileInfo, error) {
+	if h != nil {
+		return h.fi, nil
+	}
+	return root.Lstat(name)
+}
+
+// kept holds the file now at the name, the held one, to what the first look saw: its size, so a
+// file written to since is refused before it is read whole, and the mode under KeepMode and the
+// owner under KeepOwner, so a chmod or chown another program made is not undone by the write. With
+// cleared, the mode is held to the first look's as the write's own clear of the read-only attribute
+// leaves it (writable), so that change is not taken for another program's.
+func (h *firstLook) kept(now fs.FileInfo, o options, cleared bool) error {
+	if now.Size() != h.fi.Size() {
+		return fmt.Errorf("%w: its size changed once it was hashed, from %d to %d bytes", ErrChanged, h.fi.Size(), now.Size())
+	}
+	want := h.fi.Mode().Perm()
+	if cleared && o.keepMode && want&0o200 != 0 { // over cleared an attribute the first look did not see: another program set it
+		return fmt.Errorf("%w: it was made read-only once it was hashed", ErrChanged)
+	}
+	if cleared {
+		want = writable(want)
+	}
+	if o.keepMode && now.Mode().Perm() != want {
+		return fmt.Errorf("%w: its mode changed once it was hashed, from %v to %v", ErrChanged, want, now.Mode().Perm())
+	}
+	uid, gid, ok := idsOf(now)
+	if was, wgid, wok := idsOf(h.fi); o.keepOwner && ok && wok && (uid != was || gid != wgid) {
+		return fmt.Errorf("%w: its owner changed once it was hashed, from %d:%d to %d:%d", ErrChanged, was, wgid, uid, gid)
 	}
 	return nil
+}
+
+// close closes the descriptor once; a second close, or a nil firstLook, does nothing.
+func (h *firstLook) close() error {
+	if h == nil || h.f == nil {
+		return nil
+	}
+	f := h.f
+	h.f = nil
+	return f.Close()
 }
 
 // regular opens name to read: a plain file by the look, and by the

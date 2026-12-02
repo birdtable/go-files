@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -156,6 +157,162 @@ func TestOnWindowsRemoveAllKeepsADenialThatIsNotDeletePendingARefusal(t *testing
 		}
 	}
 	holds(t, dir, filepath.Join("held", "denied.txt"), "d")
+}
+
+// nothingLive, asked of a folder whose removal was refused as not empty, is true where waiting
+// may let it pass: it holds only delete-pending names, it holds nothing (the last one let go since
+// the refusal), or it is gone or delete-pending itself. It is false where waiting cannot: it holds
+// a name that is not delete-pending, alone or beside one that is, or another folder now has its
+// name.
+//
+// What it costs when this fails: a folder whose names another sweep let go between the refusal and
+// the look, or that the other sweep removed, fails RemoveAll with "The directory is not empty."
+// (go-files PR 75's Windows job, run 46297587606); or a folder that will never empty is waited on
+// for the whole window, or one put in another's place is taken for it.
+func TestOnWindowsNothingLiveIsWhetherAFolderRefusedAsNotEmptyMayYetEmpty(t *testing.T) {
+	t.Parallel()
+	file := func(path string) { must(t, os.WriteFile(path, []byte("f"), 0o644)) }
+	for _, c := range []struct {
+		name          string
+		before, after func(d string)
+		want          bool
+	}{
+		{"a live name alone", func(d string) { file(filepath.Join(d, "live.txt")) }, nil, false},
+		{"a live name beside a delete-pending one", func(d string) {
+			file(filepath.Join(d, "live.txt"))
+			file(filepath.Join(d, "c.txt"))
+			pending(t, filepath.Join(d, "c.txt"))
+		}, nil, false},
+		{"delete-pending names only", func(d string) {
+			for _, n := range []string{"a.txt", "b.txt"} {
+				file(filepath.Join(d, n))
+				pending(t, filepath.Join(d, n))
+			}
+		}, nil, true},
+		{"no name", nil, nil, true},
+		{"a folder gone since its look", nil, func(d string) { must(t, os.Remove(d)) }, true},
+		{"a folder delete-pending since its look", nil, func(d string) { pending(t, d) }, true},
+		{"another folder at its name since its look", nil, func(d string) {
+			must(t, os.Rename(d, d+"-aside"))
+			must(t, os.Mkdir(d, 0o755))
+		}, false},
+	} {
+		dir := t.TempDir()
+		d := filepath.Join(dir, "d")
+		must(t, os.Mkdir(d, 0o755))
+		if c.before != nil {
+			c.before(d)
+		}
+		root := rootAt(t, dir)
+		look, err := root.Lstat("d")
+		must(t, err)
+		if c.after != nil {
+			c.after(d)
+		}
+		if got := nothingLive(root, "d", look, "d"); got != c.want {
+			t.Errorf("nothingLive of a folder holding %s: %v, and want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// A folder whose one name left is delete-pending, as the other sweep's removal leaves a child it
+// still holds open, is not empty to Windows until that handle closes. Inside the walk its removal
+// is tried again in Remove's window, and once the handle is let go, a moment after the removal is
+// first tried, the folder is removed and RemoveAll and RemoveAllOwned answer nil.
+//
+// What it costs when this fails: two sweeps of one tree at once on Windows fail at random with
+// "The directory is not empty." where os.RemoveAll answers nil (go-files PR 74's Windows job, run
+// 46291655987).
+func TestOnWindowsRemoveAllWaitsOnAFolderWhoseNamesAreDeletePending(t *testing.T) {
+	t.Parallel()
+	for what, owner := range map[string]int{"RemoveAll": noOwner, "RemoveAllOwned": os.Geteuid()} {
+		dir := t.TempDir()
+		must(t, os.Mkdir(filepath.Join(dir, "d"), 0o755))
+		must(t, os.WriteFile(filepath.Join(dir, "d", "c.txt"), []byte("c"), 0o644))
+		let := pending(t, filepath.Join(dir, "d", "c.txt"))
+		reached := false
+		err := removeAll(rootAt(t, dir), "d", func(step string) {
+			if step == stepRemoving && !reached {
+				reached = true
+				time.AfterFunc(50*time.Millisecond, let)
+			}
+		}, owner)
+		if !reached || err != nil {
+			t.Errorf("%s of a folder whose one name is delete-pending until a moment after its removal (reached %v): %v, and want nil", what, reached, err)
+		}
+		gone(t, dir, "d")
+	}
+}
+
+// A folder whose delete-pending name is held past Remove's window is refused, once the window is
+// spent, with the system's own error, and stays; so is one put in the folder's place after the
+// walk emptied it, holding a delete-pending name, which is refused and not taken for the folder
+// the walk looked at.
+//
+// What it costs when this fails: a sweep that meets a name another process never lets go answers
+// nil with the folder still there, or waits on, or removes, a folder that is not the one it
+// emptied.
+func TestOnWindowsRemoveAllRefusesAFolderStillNotEmptyPastTheWindow(t *testing.T) {
+	t.Parallel()
+	for _, swapped := range []bool{false, true} {
+		dir := t.TempDir()
+		d := filepath.Join(dir, "d")
+		must(t, os.Mkdir(d, 0o755))
+		hold := func() {
+			must(t, os.WriteFile(filepath.Join(d, "c.txt"), []byte("c"), 0o644))
+			pending(t, filepath.Join(d, "c.txt"))
+		}
+		if !swapped {
+			hold()
+		}
+		reached := false
+		err := removeAll(rootAt(t, dir), "d", func(step string) {
+			if step == stepRemoving && !reached {
+				reached = true
+				if swapped {
+					must(t, os.Rename(d, d+"-aside"))
+					must(t, os.Mkdir(d, 0o755))
+					hold()
+				}
+			}
+		}, noOwner)
+		if !reached || !errors.Is(err, windows.ERROR_DIR_NOT_EMPTY) && !errors.Is(err, windows.STATUS_DIRECTORY_NOT_EMPTY) {
+			t.Errorf("RemoveAll of a folder whose name is delete-pending past the window (another folder in its place: %v, reached %v): %v, and want ERROR_DIR_NOT_EMPTY", swapped, reached, err)
+		}
+		if _, err := os.Lstat(d); err != nil {
+			t.Errorf("the folder refused (another folder in its place: %v): %v, and want it still there", swapped, err)
+		}
+	}
+}
+
+// A folder that holds a name that is not delete-pending, put there after the walk emptied it, is
+// refused with the system's own error, beside a delete-pending one or alone, and the name stays.
+// That it is not tried again is nothingLive's row: here only the answer is checked, with no clock.
+//
+// What it costs when this fails: a folder another process fills while it is swept is taken for
+// removed, and the caller goes on with the name still there.
+func TestOnWindowsRemoveAllRefusesAFolderStillHoldingALiveName(t *testing.T) {
+	t.Parallel()
+	for _, beside := range []bool{false, true} {
+		dir := t.TempDir()
+		must(t, os.Mkdir(filepath.Join(dir, "d"), 0o755))
+		if beside {
+			must(t, os.WriteFile(filepath.Join(dir, "d", "c.txt"), []byte("c"), 0o644))
+			pending(t, filepath.Join(dir, "d", "c.txt"))
+		}
+		live := filepath.Join(dir, "d", "live.txt")
+		put := false
+		err := removeAll(rootAt(t, dir), "d", func(step string) {
+			if step == stepRemoving && !put {
+				put = true
+				must(t, os.WriteFile(live, []byte("l"), 0o644))
+			}
+		}, noOwner)
+		if !put || !errors.Is(err, windows.ERROR_DIR_NOT_EMPTY) && !errors.Is(err, windows.STATUS_DIRECTORY_NOT_EMPTY) {
+			t.Errorf("RemoveAll of a folder holding a live name (beside a delete-pending one: %v, put %v): %v, and want ERROR_DIR_NOT_EMPTY", beside, put, err)
+		}
+		holds(t, dir, filepath.Join("d", "live.txt"), "l")
+	}
 }
 
 // dacl sets the list of path to the one sddl says, protected from the folder above's.

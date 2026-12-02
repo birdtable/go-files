@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/birdtable/go-files/confine"
+	"github.com/birdtable/go-files/internal/sockettest"
 	"github.com/birdtable/go-files/treesum"
 )
 
@@ -22,11 +23,7 @@ func TestAFIFOAndASocketAreRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused(t, rootAt(t, dir), "fifo", treesum.ErrKind)
-	short, err := os.MkdirTemp("", "s")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(short) })
+	short := sockettest.Dir(t, "s", "/sock")
 	l, err := (&net.ListenConfig{}).Listen(t.Context(), "unix", filepath.Join(short, "sock"))
 	if err != nil {
 		t.Fatal(err)

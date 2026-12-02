@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+
+	"github.com/birdtable/go-files/internal/sockettest"
 )
 
 // A hard link at the lock path is locked as the file it is, and left byte for byte, its mode and
@@ -84,11 +86,7 @@ func TestAPipeAtTheNoteIsNotWaitedOn(t *testing.T) {
 // call fail.
 func TestASocketAtTheNoteReadsAsATornNote(t *testing.T) {
 	t.Parallel()
-	dir, err := os.MkdirTemp("", "lk")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := sockettest.Dir(t, "lk", "/a.lock.holder")
 	path := filepath.Join(dir, "a.lock")
 	take(t, path)
 	fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
@@ -117,11 +115,7 @@ func TestASocketAtTheNoteReadsAsATornNote(t *testing.T) {
 // that account can hold open, or is told the lock is held when the lock file is not one.
 func TestAPipeOrASocketAtTheLockPathIsRefused(t *testing.T) {
 	t.Parallel()
-	dir, err := os.MkdirTemp("", "lk")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	dir := sockettest.Dir(t, "lk", "/s.lock")
 	pipe := filepath.Join(dir, "p.lock")
 	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 		t.Fatal(err)
@@ -138,6 +132,9 @@ func TestAPipeOrASocketAtTheLockPathIsRefused(t *testing.T) {
 	for _, path := range []string{pipe, sock} {
 		if l, err := Take(path, path+".holder"); l != nil || !errors.Is(err, errNotPlain) || IsHeld(err) {
 			t.Errorf("Take of %s: %v, %v, and want it refused as not a plain file", filepath.Base(path), l, err)
+		}
+		if h, held, err := Probe(path, path+".holder"); held || h != (Held{}) || !errors.Is(err, errNotPlain) || IsHeld(err) {
+			t.Errorf("Probe of %s: %#v, %v, %v, and want it refused as not a plain file", filepath.Base(path), h, held, err)
 		}
 	}
 }

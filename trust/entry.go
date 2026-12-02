@@ -11,18 +11,18 @@ import (
 )
 
 // mountEntries judges each folder of mounts, a Who.Mounts, as an entry the walk may lend a mount's
-// pass to, at every call and before the path itself is walked: it is absolute and
-// clean; every name above it is root-only, as a walk of its parent with Who.RootOnly judges it, so
-// no account but root can put another folder at its name; it is no link; and it is the root of a
-// mount, which h.mountRoot reads, so a folder that names only the disk beneath, as an entry whose
-// disk is not mounted, lends nothing. Its owner is not judged: root made the mount, and an account
-// may own the folder it is mounted on, as /run/user/<uid> is. The entries are judged shallowest
-// first, and the walk of each one's parent takes as its Who.Mounts the entries already judged
-// above it, so a named /var/tmp under a named nosuid /var passes, and no entry vouches for itself
-// or for one above it. The first entry refused is an *Unsafe whose Path is that
-// entry, matching ErrMountEntry; one that names nothing is refused so too, never matching
-// fs.ErrNotExist, which a caller would read as a name not yet made. A host whose mountRoot is nil,
-// as Windows', where Who.Mounts is not read, judges none.
+// pass to, at every call, before the path is walked: it is absolute and clean; every name above it is
+// root-only, as a walk of its parent with Who.RootOnly judges it, so no account but root can put
+// another folder at its name; it is no link; and it is the root of a mount, which h.mountRoot reads,
+// so a folder that names only the disk beneath, as an entry whose disk is not mounted, lends nothing.
+// Its owner is not judged: root made the mount, and an account may own the folder it is mounted on,
+// as /run/user/<uid> is. The entries are judged shallowest first, and the walk of each one's parent
+// takes as its Who.Mounts the entries judged above it, so a named /var/tmp under a named nosuid /var
+// passes, and no entry vouches for itself or for one above it. The first entry refused is an *Unsafe
+// whose Path is that entry, matching ErrMountEntry; one that names nothing is refused so too, never
+// matching fs.ErrNotExist, which a caller reads as a name not yet made; one swapped between its reads
+// is read again, as a name of the path is, and matches ErrReplaced, not ErrMountEntry, once every try
+// met a swap. A host whose mountRoot is nil, as Windows', where Who.Mounts is not read, judges none.
 func mountEntries(mounts []string, fileSystems []uint32, h host) error {
 	if h.mountRoot == nil {
 		return nil
@@ -69,7 +69,7 @@ func mountEntry(m string, fileSystems []uint32, above []string, h host) error {
 		return refuse(m, "the mounts named as trusted hold "+q+", and a name above it is not one only root may change: "+u.Observed, Fix{},
 			fmt.Errorf("%w: %w", ErrMountEntry, u))
 	}
-	n, err := h.look(m)
+	n, err := lookWhole(m, h)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return gone(err)

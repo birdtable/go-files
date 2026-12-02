@@ -16,8 +16,11 @@ The full API is on [pkg.go.dev](https://pkg.go.dev/github.com/birdtable/go-files
 
 ## How it works
 
-It keeps a generated section between a pair of marker lines in a hand-written file, as many
-generators do. The program configures the two markers and the block.
+Built on the common practice of a generated section kept between a pair of marker lines in a
+hand-written file, as many generators keep one, and on the standard library alone. It
+adds the refusals a hand-edited file needs: a marker missing, standing twice or out of order is
+refused, never guessed at, and every byte outside the markers is kept. The program configures the
+two markers and the block, and reads and writes the file itself.
 
 ## What it holds
 

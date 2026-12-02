@@ -71,7 +71,7 @@ This is `ExampleFile` in [write/example_test.go](write/example_test.go), so `go 
 
 | package | what it does |
 |---|---|
-| [`write`](write/README.md) | Replaces a file whole, keeps a log under a cap, keeps a copy and puts it back, and swaps in a new copy of a program that may be running. |
+| [`write`](write/README.md) | Replaces a file whole, keeps a log under a cap, keeps a copy and puts it back, removes a file only while it holds what was written, and swaps in a new copy of a program that may be running. |
 | [`lock`](lock/README.md) | Keeps two runs of one program apart, and tells the second who holds the lock. |
 | [`confine`](confine/README.md) | Opens, makes, lists, renames and copies files named by untrusted input inside one folder, following no link, tells how a folder reads names, and answers the system's own name for a path. |
 | [`nowait`](nowait/README.md) | Opens a path as `os.OpenFile` does, but never waits for a pipe's other end. |
@@ -123,11 +123,26 @@ refuses. A real program takes its folders from [`appdirs`](appdirs/README.md).
 
 ## Systems
 
-go-files works on **Linux, macOS and Windows**. Its tests pass on Linux on amd64, macOS on arm64
-and Windows on amd64, unprivileged: no root on Linux and no elevated shell on Windows. Every
-change is also built and vetted for the three systems on amd64 and arm64 and for Linux on 386 and
-arm, and linted for FreeBSD and NetBSD, where the tests have not run. No package is for one system
-only.
+go-files works on **Linux, macOS and Windows**. No package is for one system only. The table says
+what CI proves on each, and nothing more: "tested" where a CI job runs the tests on that system,
+on GitHub's hosted runner named, and "built and vetted, not tested" where the code is only
+cross-built.
+
+| System | Architecture | What CI proves |
+|---|---|---|
+| Linux | amd64 | tested, on `ubuntu-latest` |
+| Linux | arm64 | tested, on `ubuntu-24.04-arm` |
+| Windows | amd64 | tested, on `windows-latest` |
+| macOS | arm64 | tested, on `macos-latest` |
+| Windows | arm64 | built and vetted, not tested |
+| macOS | amd64 | built and vetted, not tested |
+| Linux | 386, arm | vetted, not tested |
+
+The tests run unprivileged: no root on Linux and no elevated shell on Windows, and with the race
+detector on every tested system. Windows on arm64 has a test job too, on `windows-11-arm`, which
+runs without the race detector, as Go has none there; it is not called tested until the release
+tier is green there as well. The code is also
+linted as FreeBSD and NetBSD read it, and is neither built nor tested there.
 
 - **Linux** needs 5.8 or later. Below it, `trust` cannot read a mount's type and fails closed: it
   refuses every name on tmpfs, overlayfs, FUSE, NFS, 9p, btrfs or ZFS, `$XDG_RUNTIME_DIR` and
@@ -145,7 +160,7 @@ only.
 
 | package | Linux | macOS | Windows |
 |---|---|---|---|
-| `write` | nothing | nothing | `Owner` with any ids but exactly -1 and -1, a negative one included, and `KeepOwner` over another account's file or over a name that is neither a plain file nor a link, as a junction or a reparse point of a driver's own tag, with `ErrNoOwner`; `NoReplace` on a volume that keeps no hard links (FAT, exFAT), with `ErrNoHardLinks`; on exFAT, a file over one another process holds open, refused as access denied once the tries of about 600 ms are spent, with the old file left as it was; the window is the system's, how it answers a scanner that holds a file for a moment, not the program's, and has no option. `LogMode`, a `Mode` without owner read or with setuid, setgid or sticky, and `KeepMode` over a file whose list grants any account but the writer's, SYSTEM and Administrators, or over a name that is neither a plain file nor a link, as a junction or a reparse point of a driver's own tag, with `ErrNoMode`, as a new file has an access list, not a mode: only this account and SYSTEM reach it, and none of its folder's is inherited. A file to make on a volume that keeps no access lists (FAT, exFAT), or one where this account cannot open by name what it makes with that list (a restricted token or an AppContainer the list does not name, a share that knows this account by another SID), with `ErrNoAccessList`, nothing made, so every write there, a replace included, as each makes a new file first; a log there is written as before until `Append`'s first move, whose new log is refused. The folder is not flushed: a write's rename is written through to the disk instead, and a volume that refuses that gives `ErrNotDurable` with the file in place. A name with a component ending in a dot or a space, with an error matching `fs.ErrInvalid`, before anything is opened |
+| `write` | nothing | nothing | `Owner` with any ids but exactly -1 and -1, a negative one included, and `KeepOwner` over another account's file or over a name that is neither a plain file nor a link, as a junction or a reparse point of a driver's own tag, with `ErrNoOwner`; `NoReplace` on a volume that keeps no hard links (FAT, exFAT), with `ErrNoHardLinks`; on exFAT, a file over one another process holds open, refused as access denied once the tries of about 635 ms are spent, with the old file left as it was; the window is the system's, how it answers a scanner that holds a file for a moment, not the program's, and has no option. `LogMode`, a `Mode` without owner read or with setuid, setgid or sticky, and `KeepMode` over a file whose list grants any account but the writer's, SYSTEM and Administrators, or over a name that is neither a plain file nor a link, as a junction or a reparse point of a driver's own tag, with `ErrNoMode`, as a new file has an access list, not a mode: only this account and SYSTEM reach it, and none of its folder's is inherited. A file to make on a volume that keeps no access lists (FAT, exFAT), or one where this account cannot open by name what it makes with that list (a restricted token or an AppContainer the list does not name, a share that knows this account by another SID), with `ErrNoAccessList`, nothing made, so every write there, a replace included, as each makes a new file first; a log there is written as before until `Append`'s first move, whose new log is refused. The folder is not flushed: a write's rename is written through to the disk instead, and a volume that refuses that gives `ErrNotDurable` with the file in place. A name with a component ending in a dot or a space, with an error matching `fs.ErrInvalid`, before anything is opened |
 | `lock` | `Lock.File`, with `ErrNoInherit`: `Release` drops the lock for every copy of the file, so a child given it would not keep it | `Lock.File`, with `ErrNoInherit`, as on Linux | `Lock.File`, with `ErrNoInherit`, as on Linux; a lock file to make on a volume that keeps no access lists (FAT, exFAT), or one where this account cannot open by name what it makes with that list (a restricted token or an AppContainer the list does not name, a share that knows this account by another SID), with `ErrNoAccessList`, nothing made: a lock file there is taken as before |
 | `confine` | `RenameNoReplace` and `RenameExchange` on a kernel or file system without `renameat2` or its flag; `Final` with no `/proc`, a `/proc` that is not a procfs's root, a mount on the way to `/proc/self/fd/<n>` or on the link, or no `openat2` | `RenameNoReplace` and `RenameExchange` on a file system that does not take the flag, FAT among them; `Final` of anything but a folder, and of a name on a volume other than APFS or beneath one | `Final` of a name on a share, a mapped drive among them; `RenameExchange`, always: no call there swaps two names in one step; `Mkdir` with a `perm` without owner read, write and search (0o700) or with a bit beyond the nine, with `ErrNoMode`, as a folder there has an access list, not a mode, and a folder to make on a volume that keeps no access lists (FAT, exFAT), or one where this account cannot open by name what it makes with that list (a restricted token or an AppContainer the list does not name, a share that knows this account by another SID), with `ErrNoAccessList`; `LinkFolder`, with `fs.ErrInvalid`, a target not on a drive letter of a fixed or removable disk (a share, a mapped letter and a `subst` letter among them), one with a component ending in a dot or a space, one too long for a junction's 16 KiB of data, and one on a letter `DefineDosDevice` or a link object made in a logon session, or that the mount manager did not mount |
 | `nowait` | nothing | nothing | nothing |
