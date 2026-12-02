@@ -290,6 +290,12 @@ func TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust(t
 			symlink(t, root, "store/a/sub", filepath.Join(root, "store/b/c"))
 			symlink(t, root, "etc/userdb/1001.user", root+"/store/a/sub/../x.user")
 		}},
+		{name: "the group only in a drop-in that is a link to .. below a file", plant: func(t *testing.T, root string) {
+			t.Helper()
+			put(t, root, "store/f", "")
+			put(t, root, "store/g", mineGroup)
+			symlink(t, root, "etc/userdb/1000.group", root+"/store/f/../g")
+		}},
 		{name: "the group only in a drop-in by its gid with a status section", plant: func(t *testing.T, root string) {
 			t.Helper()
 			put(t, root, "etc/userdb/1000.group", `{"groupName":"user1","gid":1000,"status":{}}`)

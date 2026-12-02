@@ -301,15 +301,15 @@ break reached.
   context with no deadline or done.
 - `TestOwnGroupContextReadsTheUserdbAsSystemdDoesAndRefusesWhatItCannotTrust`, on Linux: a row for each
   line of the table under "The principle"; each drop-in folder, ok with `G` alone there and not ok with
-  another account of `G` there; masking; links to a file and to a folder, and a link through a link and
-  `..`; a group drop-in with a `status` or a `secret` section; a group-writable folder above a drop-in
-  folder, a link's target and the services' folder; a drop-in folder or file others can write; no `uid`,
-  no `gid`, a stem that disagrees and two records of `U` that disagree; `perMachine` for this machine
-  and another; `.membership` files, and one and a `memberOf` in `N@realm` beside Home's account at a
-  realm; `G`'s own `.group-privileged` by gid and by name, and one that cannot be read, beside another
-  group's and a `.user-privileged` that are never opened; and for the
-  services, rule 8 in each direction, an error, another uid than asked, `continues` unasked, the
-  deadline, an unknown service, a file that is not a socket, and a socket not root's.
+  another account of `G` there; masking; links to a file and to a folder, a link through a link and `..`,
+  and one to `..` below a file; a group drop-in with a `status` or a `secret` section; a group-writable
+  folder above a drop-in folder, a link's target and the services' folder; a drop-in folder or file others
+  can write; no `uid`, no `gid`, a stem that disagrees and two records of `U` that disagree; `perMachine`
+  for this machine and another; `.membership` files, and one and a `memberOf` in `N@realm` beside Home's
+  account at a realm; `G`'s own `.group-privileged` by gid and by name, and one that cannot be read,
+  beside another group's and a `.user-privileged` that are never opened; and for the services, rule 8 in
+  each direction, an error, another uid than asked, `continues` unasked, the deadline, an unknown service,
+  a file that is not a socket, and a socket not root's.
 - `TestOwnGroupContextOnThisMachineIsTheEffectiveGroupOrNoneByItsDeadline`, on Linux: the runner's own
   records, answered by the deadline with no error.
 - `TestOwnGroupContextIsNoneOffLinux`: `OwnGroupContext` answers 0, false, nil off Linux.
