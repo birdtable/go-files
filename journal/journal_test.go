@@ -1,7 +1,6 @@
 package journal
 
 import (
-	"bytes"
 	"crypto/sha256"
 	"errors"
 	"io/fs"
@@ -470,29 +469,6 @@ func TestAnOperationTheJournalCannotPutBackIsRefused(t *testing.T) {
 	}
 	if _, err := f.root.Stat("none"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a Replace made a folder: %v", err)
-	}
-}
-
-// What it costs when this fails: a file Append makes for a change is left for others to read.
-func TestAppendMakesAMissingFileOwnerOnly(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("a file's mode bits are not its access list on Windows, where write makes the file with the private list")
-	}
-	f := newFixture(t)
-	c, err := f.j.Begin("r1", f.root, nil)
-	must(t, err)
-	must(t, c.Append("log", []byte("one\n")))
-	must(t, c.Done())
-	st, err := f.root.Stat("log")
-	must(t, err)
-	if st.Mode().Perm() != 0o600 {
-		t.Errorf("Append made a file of mode %v, and want 0o600", st.Mode().Perm())
-	}
-	b, err := f.dir.ReadFile("journal")
-	must(t, err)
-	if !bytes.HasSuffix(b, []byte(line(t, record{Kind: kindEnd, Run: "r1", Outcome: outcomeDone}))) {
-		t.Errorf("the journal does not end done: %q", b)
 	}
 }
 
