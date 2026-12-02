@@ -312,6 +312,8 @@ tasks:
           write/p_test.go write $mod/lib layer-write-tests
           treesum/p.go treesum $kit layer-treesum
           treesum/p_test.go treesum $mod/lib layer-treesum-tests
+          journal/p.go journal $kit layer-journal
+          journal/p_test.go journal $mod/lib layer-journal-tests
           nowait/p.go nowait $kit layer-nowait
           nowait/p_test.go nowait $mod/lib layer-nowait-tests
           splice/p.go splice $kit layer-splice
