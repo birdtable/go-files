@@ -1,7 +1,6 @@
 package confine
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -168,11 +167,10 @@ func ResolveViaLeftOpen(path string, folder func(string, fs.FileInfo) error) (go
 	for _, d := range w.held {
 		files = append(files, d.f)
 	}
+	// A closed file's Fd is ^0 on every system. Its Stat says os.ErrClosed on Unix alone: on Windows
+	// it stats the handle closing left, and fails otherwise.
 	for _, f := range files {
-		if f == nil {
-			continue
-		}
-		if _, serr := f.Stat(); !errors.Is(serr, os.ErrClosed) {
+		if f != nil && f.Fd() != ^uintptr(0) {
 			open++
 		}
 	}
