@@ -214,8 +214,8 @@ linters:
           list-mode: strict
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/sockettest$]
         # journal imports the standard library, write, confine, lock and trust, and its tests, inside
-        # the package for its crash seam, those and testtoken and testkit besides. No row above allows
-        # journal, so no go-files package imports it.
+        # the package for its crash seam, those and trusttest, testtoken and testkit besides. No row
+        # above allows journal, so no go-files package imports it.
         layer-journal:
           files: ["**/journal/*.go", "!$test"]
           list-mode: strict
@@ -223,7 +223,7 @@ linters:
         layer-journal-tests:
           files: ["**/journal/*_test.go"]
           list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
+          allow: [$gostd, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # nowait imports the standard library alone, and its tests nowait, internal/testtoken and testkit
         # besides.
         layer-nowait:
