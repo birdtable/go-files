@@ -26,8 +26,14 @@ const bySpelling = true
 // junction's target that is not absolute, as no junction's is but one the walk cannot read; and a
 // \\.\ target, or a \\?\ one that is not such a mount point.
 func readLink(next string, fi fs.FileInfo) (string, bool, error) {
-	junction := fi.Mode()&fs.ModeSymlink == 0
 	target, err := winapi.Readlink(next)
+	return linkAnswer(next, fi, target, err)
+}
+
+// linkAnswer is readLink's answer for next, looked at as fi, from target and err, what
+// winapi.Readlink, or winapi.ReadlinkHandle on the handle of ResolveVia's look, read there.
+func linkAnswer(next string, fi fs.FileInfo, target string, err error) (string, bool, error) {
+	junction := fi.Mode()&fs.ModeSymlink == 0
 	if err != nil {
 		switch {
 		case junction:
