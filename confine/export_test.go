@@ -2,6 +2,7 @@ package confine
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -128,6 +129,28 @@ func ResolveViaSwapped(path string, folder func(string, fs.FileInfo) error, seam
 // is built into the test binary only.
 func BelowEveryHopSwapped(folder, path string, seam func(step, name string)) (string, error) {
 	return below(folder, path, true, seam)
+}
+
+// InHeldAt is inHeld on a walk that holds folder alone, asked where p is, with want folder's look,
+// a panic answered as an error, so the tests of the package go on. It is built into the test
+// binary only.
+func InHeldAt(folder, p string) (rest string, in bool, err error) {
+	f, err := os.Open(folder)
+	if err != nil {
+		return "", false, err
+	}
+	defer f.Close()
+	want, err := os.Stat(folder)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			rest, in, err = "", false, fmt.Errorf("inHeld panicked: %v", r)
+		}
+	}()
+	w := &heldWalk{held: []heldDir{{name: folder, f: f}}}
+	return w.inHeld(want, p)
 }
 
 // ResolveViaLeftOpen is ResolveVia, answering too how many folders it handed out and how many

@@ -41,3 +41,27 @@ func TestBelowEveryHopJudgesALinksFolderByItsHandleNotByItsName(t *testing.T) {
 		t.Errorf("Below's every-hop walk of %s, with o/sub swapped for a link to src once h in it was read, = %q, %v, and want ErrOutside", at(src, "l"), got, err)
 	}
 }
+
+// The held walk, asked where a path is that is not the held folder that matched nor below it, as
+// the folder above it or a name beside it that its name begins, refuses it with ErrChanged rather
+// than cutting the folder's name from it, and gives a name below the folder as it is.
+//
+// What it costs when this fails: a path the walk is asked of that no traced path gives, as a later
+// change might, ends the program with a panic, or is judged in the folder by a name it is not under.
+func TestTheHeldWalkRefusesAPathThatIsNotTheFolderThatMatchedNorBelowIt(t *testing.T) {
+	t.Parallel()
+	base := resolvedTemp(t)
+	d := at(base, "d")
+	if err := os.Mkdir(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ row, p string }{{"above", base}, {"beside", d + "x"}} {
+		rest, in, err := confine.InHeldAt(d, c.p)
+		if !errors.Is(err, confine.ErrChanged) {
+			t.Errorf("%s: the held walk holding %s alone, asked where %s is, = %q, %v, %v, and want ErrChanged", c.row, d, c.p, rest, in, err)
+		}
+	}
+	if rest, in, err := confine.InHeldAt(d, at(d, "f")); rest != "f" || !in || err != nil {
+		t.Errorf("below: the held walk holding %s alone, asked where %s is, = %q, %v, %v, and want \"f\", true, <nil>", d, at(d, "f"), rest, in, err)
+	}
+}

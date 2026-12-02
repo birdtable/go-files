@@ -130,8 +130,10 @@ func (w *heldWalk) here(done string) (fs.FileInfo, error) {
 // inHeld is inFolder judged on the folders the walk holds, from the one it is in up to the top of
 // its volume, each by its handle's look, never by its name: whether p, where the walk is, is the
 // folder want is or in it, and p's name below the folder that matched. A host alone, never opened,
-// is passed over.
+// is passed over. A p that is not that folder or below it, which the walk never asks of, is refused
+// with ErrChanged, as no name below the folder can be told for it.
 func (w *heldWalk) inHeld(want fs.FileInfo, p string) (string, bool, error) {
+	sep := string(filepath.Separator)
 	for i := len(w.held) - 1; i >= 0; i-- {
 		d := w.held[i]
 		if d.f == nil {
@@ -142,7 +144,11 @@ func (w *heldWalk) inHeld(want fs.FileInfo, p string) (string, bool, error) {
 			return "", false, err
 		}
 		if os.SameFile(want, got) {
-			return strings.TrimLeft(p[len(d.name):], string(filepath.Separator)), true, nil
+			rest, ok := strings.CutPrefix(p, d.name)
+			if !ok || rest != "" && !strings.HasPrefix(rest, sep) && !strings.HasSuffix(d.name, sep) {
+				return "", false, &fs.PathError{Op: opResolve, Path: p, Err: fmt.Errorf("it is not %s, the held folder that matched, nor below it: %w", d.name, ErrChanged)}
+			}
+			return strings.TrimLeft(rest, sep), true, nil
 		}
 	}
 	return "", false, nil

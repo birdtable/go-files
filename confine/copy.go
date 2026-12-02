@@ -40,7 +40,13 @@ const (
 // as a link outside, which another may hold, would pick the name it is made to; a link on the way
 // to src's own Name, as /var on macOS, is followed as the caller follows it in naming src. One that
 // leads to nothing there is refused, matching fs.ErrNotExist. No link of the copy leads outside dst
-// as it is made.
+// as it is made. A link's way, from the top of src's volume, is walked as ResolveVia walks it, each
+// folder held open from the one above, so where src holds a link its refusals are CopyTree's: a
+// folder on the way renamed, or swapped for a link, as the walk goes into it, with ErrChanged; on
+// Windows a name on the way that ends in a dot or a space, matching ErrOutside; on NetBSD and the
+// systems with no flag to open a folder for search alone, a folder on the way this account may
+// search but not read, matching fs.ErrPermission; and on Linux an automount point on the way with
+// nothing mounted on it yet, with ErrChanged, which a second call passes while it stays mounted.
 //
 // It refuses, before anything is made: a root whose Name is not absolute and clean, matching
 // fs.ErrInvalid, as a link made in the copy names its target by it; a root whose Name no longer
