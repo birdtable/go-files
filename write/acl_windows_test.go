@@ -26,7 +26,7 @@ type entry struct {
 //nolint:gosec // G103: an entry's SID starts at SidStart, as the system lays it out
 func listOf(t *testing.T, path string) (owner string, protected bool, entries []entry) {
 	t.Helper()
-	sd, err := windows.GetNamedSecurityInfo(path, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := namedSecurityInfo(path, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatalf("read the access list of %s: %v", path, err)
 	}
@@ -88,7 +88,7 @@ func listed(t *testing.T, path, sddl string) {
 // setList is listed's work, its error the caller's: a volume may refuse a list, as one with an
 // object entry.
 func setList(path, sddl string) error {
-	sd, err := windows.SecurityDescriptorFromString(sddl)
+	sd, err := securityFromString(sddl)
 	if err != nil {
 		return fmt.Errorf("the list %s: %w", sddl, err)
 	}

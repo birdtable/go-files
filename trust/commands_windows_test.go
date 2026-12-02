@@ -185,7 +185,7 @@ func TestEachStepOfAFixForALinkOnWindowsChangesTheLinkAndNotWhatItNames(t *testi
 // ownerAndList is the owner and access list of the folder p, read by its name, as SDDL.
 func ownerAndList(t *testing.T, p string) string {
 	t.Helper()
-	sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := namedSecurityInfo(p, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatal(err)
 	}
