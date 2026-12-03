@@ -128,18 +128,24 @@ func makeImage(ctx context.Context, kind, img string) error {
 }
 
 // attach is volume's attach of img, made, on mnt, a folder it makes. It registers no cleanup: its
-// caller registered the image's detach before the image was made, once, by the image's path.
+// caller registered the image's detach before the image was made, once, by the image's path. The
+// kernel names the mount point with its links resolved (a temp folder below /var/folders is
+// /private/var/folders to it), so the volume must be mounted on mnt's resolved path, exactly.
 func attach(t testing.TB, want, img, mnt string) {
 	t.Helper()
 	if err := os.Mkdir(mnt, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	on, err := filepath.EvalSymlinks(mnt)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
 		t.Fatalf("hdiutil attach: %v: %s", err, out)
 	}
 	var st unix.Statfs_t
-	if err := unix.Statfs(mnt, &st); err != nil || unix.ByteSliceToString(st.Fstypename[:]) != want || unix.ByteSliceToString(st.Mntonname[:]) != mnt {
-		t.Fatalf("the image on %s: type %q on %q, %v, and want %s mounted on it", mnt, unix.ByteSliceToString(st.Fstypename[:]), unix.ByteSliceToString(st.Mntonname[:]), err, want)
+	if err := unix.Statfs(mnt, &st); err != nil || unix.ByteSliceToString(st.Fstypename[:]) != want || unix.ByteSliceToString(st.Mntonname[:]) != on {
+		t.Fatalf("the image on %s: type %q on %q, %v, and want %s mounted on %s", mnt, unix.ByteSliceToString(st.Fstypename[:]), unix.ByteSliceToString(st.Mntonname[:]), err, want, on)
 	}
 }
 
