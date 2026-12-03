@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"time"
 	"unicode/utf8"
 
@@ -113,8 +114,11 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
 // is made, as write.NoReplace makes one: one that appears before the write fails with ErrChanged.
 // The write is made with write.IfHolds of the digest just kept, so a file changed between its copy
 // and its write is refused with ErrChanged and never written over. No operation makes a folder.
-// A failed operation fails the change: every later operation and Done refuse, and the caller
-// calls RollBack.
+// Every operation reads and writes in one folder, held from the read to the write: a name through a
+// link at any folder, at the read or the write, or with a folder a system cannot open with no link
+// followed, is refused matching confine.ErrOutside, with nothing written. RollBack, Recover and
+// Undo put each file back in its folder held so too. A failed operation fails
+// the change: every later operation and Done refuse, and the caller calls RollBack.
 func (c *Change) Replace(name string, content []byte, opts ...Option) error {
 	var o options
 	for _, opt := range opts {
@@ -131,14 +135,14 @@ func (c *Change) Replace(name string, content []byte, opts ...Option) error {
 	}
 	return c.op(name, step{kind: opReplace, shared: o.shared, check: check,
 		after: func([]byte) sum { return sha256.Sum256(content) },
-		effect: func(now sum) error {
+		effect: func(d *folder, now sum) error {
 			w := o.write
 			if now == (sum{}) {
 				w = append(w, write.NoReplace())
 			} else {
 				w = append(w, write.IfHolds(now))
 			}
-			return changed(write.FileIn(c.root, filepath.FromSlash(name), content, w...))
+			return changed(write.FileIn(d.root, d.base, content, w...))
 		}})
 }
 
@@ -157,8 +161,8 @@ func (c *Change) Append(name string, data []byte) (err error) {
 			err = c.fail(errors.Join(err, held.Close()))
 		}
 	}()
-	open := func() (*os.File, error) {
-		f, err := confine.Open(c.root, filepath.FromSlash(name), os.O_RDWR|os.O_APPEND, 0)
+	open := func(d *folder) (*os.File, error) {
+		f, err := confine.Open(d.root, d.base, os.O_RDWR|os.O_APPEND, 0)
 		if err == nil {
 			held = f
 		}
@@ -173,9 +177,9 @@ func (c *Change) Append(name string, data []byte) (err error) {
 		h.Sum(s[:0])
 		return s
 	}
-	return c.op(name, step{kind: opAppend, open: open, after: after, effect: func(sum) error {
+	return c.op(name, step{kind: opAppend, open: open, after: after, effect: func(d *folder, _ sum) error {
 		if held == nil {
-			return changed(write.FileIn(c.root, filepath.FromSlash(name), data, write.NoReplace()))
+			return changed(write.FileIn(d.root, d.base, data, write.NoReplace()))
 		}
 		if n, err := held.Write(data); err != nil {
 			return errors.Join(err, cutBack(held, size, n))
@@ -205,7 +209,7 @@ func (c *Change) Remove(name string) error {
 		return nil
 	}
 	return c.op(name, step{kind: opRemove, check: check, after: func([]byte) sum { return sum{} },
-		effect: func(now sum) error { return changed(write.RemoveIn(c.root, filepath.FromSlash(name), now)) }})
+		effect: func(d *folder, now sum) error { return changed(write.RemoveIn(d.root, d.base, now)) }})
 }
 
 // Done ends the run done, which makes it all-new, and lets the lock go. A failed change refuses,
@@ -284,28 +288,37 @@ func (c *Change) fail(err error) error {
 	return err
 }
 
-// step is one operation, as op runs it: its kind, whether it is Shared, the open of a file held
-// from its read to its write where it holds one, a check of the digest read, the digest after
-// from the bytes before, and the change itself.
+// step is one operation, as op runs it: its kind, whether it is Shared, the open, in the file's
+// folder, of a file held from its read to its write where it holds one, a check of the digest
+// read, the digest after from the bytes before, and the change itself, made in the file's folder.
 type step struct {
 	kind   string
 	shared bool
-	open   func() (*os.File, error)
+	open   func(*folder) (*os.File, error)
 	check  func(sum) error
 	after  func([]byte) sum
-	effect func(sum) error
+	effect func(*folder, sum) error
 }
 
-// op runs one operation on name: the file read, through s.open's file where given, and s.check
-// run on its digest; its old bytes kept and journalled the first time the run touches it; the
-// step journalled with the digest after; the file changed by s.effect; and read back against that
-// digest.
+// op runs one operation on name: its folder held; the file read in it, through s.open's file where
+// given, and s.check run on its digest; its old bytes kept and journalled the first time the run
+// touches it; the step journalled with the digest after; the folder looked at again; the file
+// changed by s.effect in the held folder; and read back against that digest.
 func (c *Change) op(name string, s step) error {
 	if err := c.usable(); err != nil {
 		return err
 	}
-	return c.fail(func() error {
-		f, old, now, err := c.keep(name, s.open, s.check)
+	return c.fail(func() (err error) {
+		local, err := confine.Local(name)
+		if err != nil || filepath.ToSlash(local) != name || name == "." || !utf8.ValidString(name) {
+			return fmt.Errorf("journal: %q is not a clean, local, slash-separated UTF-8 name: %w", name, errors.Join(err, fs.ErrInvalid))
+		}
+		d, err := c.j.hold(c.root, local)
+		if err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, d.close()) }()
+		f, old, now, err := c.keep(name, d, s.open, s.check)
 		if err != nil {
 			return err
 		}
@@ -315,7 +328,11 @@ func (c *Change) op(name string, s step) error {
 		}
 		f.After = next
 		c.j.at("before write")
-		if err := s.effect(now); err != nil {
+		if err := d.still(); err != nil {
+			return err
+		}
+		c.j.at("folder checked")
+		if err := s.effect(d, now); err != nil {
 			return err
 		}
 		c.j.at("after write")
@@ -326,24 +343,20 @@ func (c *Change) op(name string, s step) error {
 	}())
 }
 
-// keep reads name, through open's file where given, and answers its file, bytes and digest, zero
-// where it is not there, once check passes it. The first time the run touches name, its bytes are
-// written to its copy, flushed, before its kept record is journalled. A later operation must find
-// the file holding the last step's digest, or it is ErrChanged.
-func (c *Change) keep(name string, open func() (*os.File, error), check func(sum) error) (*file, []byte, sum, error) {
-	local, err := confine.Local(name)
-	if err != nil || filepath.ToSlash(local) != name || name == "." || !utf8.ValidString(name) {
-		return nil, nil, sum{}, fmt.Errorf("journal: %q is not a clean, local, slash-separated UTF-8 name: %w", name, errors.Join(err, fs.ErrInvalid))
-	}
+// keep reads name in d, through open's file where given, and answers its file, bytes and digest,
+// zero where it is not there, once check passes it. The first time the run touches name, its bytes
+// are written to its copy, flushed, before its kept record is journalled. A later operation must
+// find the file holding the last step's digest, or it is ErrChanged.
+func (c *Change) keep(name string, d *folder, open func(*folder) (*os.File, error), check func(sum) error) (*file, []byte, sum, error) {
 	key := fold(name)
 	if other, ok := c.keys[key]; ok && other != name {
 		return nil, nil, sum{}, fmt.Errorf("journal: %q is %q to a folder that folds case: %w", name, other, fs.ErrInvalid)
 	}
 	shut := open == nil
 	if shut {
-		open = func() (*os.File, error) { return confine.Open(c.root, local, os.O_RDONLY, 0) }
+		open = func(d *folder) (*os.File, error) { return confine.Open(d.root, d.base, os.O_RDONLY, 0) }
 	}
-	data, now, mode, err := readHeld(open, shut)
+	data, now, mode, err := readHeld(func() (*os.File, error) { return open(d) }, shut)
 	if err == nil && check != nil {
 		err = check(now)
 	}
@@ -370,6 +383,84 @@ func (c *Change) keep(name string, open func() (*os.File, error), check func(sum
 	}
 	c.files[name], c.keys[key] = f, name
 	return f, data, now, nil
+}
+
+// A folder is a step's file's folder, held from the step's read to its write.
+type folder struct {
+	j         *Journal
+	top, root *os.Root    // the root the name is beneath, and its folder's: top itself where dir is "."
+	dir, base string      // the folder's name, as confine.Local gives it, and the file's in it
+	info      fs.FileInfo // what root is; nil where dir is "."
+}
+
+// hold holds the folder of local, a name beneath top, once look finds it and os.Root opens the
+// same one: os.Root follows a link that stays beneath it, so the two are compared by os.SameFile.
+func (j *Journal) hold(top *os.Root, local string) (*folder, error) {
+	d := &folder{j: j, top: top, root: top, dir: filepath.Dir(local), base: filepath.Base(local)}
+	if d.dir == "." {
+		return d, nil
+	}
+	look, err := d.look()
+	if err != nil {
+		return nil, err
+	}
+	if d.root, err = top.OpenRoot(d.dir); err != nil {
+		return nil, err
+	}
+	if d.info, err = d.root.Stat("."); err == nil {
+		err = d.same(look)
+	}
+	if err != nil {
+		return nil, errors.Join(err, d.root.Close())
+	}
+	return d, nil
+}
+
+// still looks at d's folder again by its name, which must still lead to the folder held: a name
+// moved to another folder, or a link, after the read refuses the write.
+func (d *folder) still() error {
+	if d.info == nil {
+		return nil
+	}
+	look, err := d.look()
+	if err != nil {
+		return err
+	}
+	return d.same(look)
+}
+
+func (d *folder) same(look fs.FileInfo) error {
+	if os.SameFile(look, d.info) {
+		return nil
+	}
+	return &fs.PathError{Op: "hold", Path: filepath.ToSlash(d.dir), Err: fmt.Errorf("it is not the folder the read went through: %w", confine.ErrOutside)}
+}
+
+// look opens d's folder by its name with no link followed at any component, and answers what it
+// is, from the open. A system that cannot open so says so with errors.ErrUnsupported, and is
+// refused matching confine.ErrOutside too, so nothing is read or written by name.
+func (d *folder) look() (fs.FileInfo, error) {
+	var f *os.File
+	err := d.j.walk
+	if err == nil || !testing.Testing() {
+		f, err = confine.Open(d.top, d.dir, os.O_RDONLY, 0)
+	}
+	if errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, confine.ErrOutside) {
+		err = &fs.PathError{Op: "hold", Path: filepath.ToSlash(d.dir), Err: fmt.Errorf("%w: %w", confine.ErrOutside, err)}
+	}
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	return info, errors.Join(err, f.Close())
+}
+
+// close lets the held folder go, where hold opened one.
+func (d *folder) close() error {
+	if d.info == nil {
+		return nil
+	}
+	return d.root.Close()
 }
 
 // readHeld reads the plain file open opens, whole, and answers its bytes, digest and permission

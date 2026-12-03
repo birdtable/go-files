@@ -59,6 +59,9 @@ type Journal struct {
 	// boundary, which only this package's tests set, is called at each named point a crash is
 	// tried at; it is heeded only in a test binary.
 	boundary func(string)
+	// walk, which only this package's tests set, stands in for the answer of the open of a step's
+	// or a put-back's folder with no link followed; it is heeded only in a test binary.
+	walk error
 }
 
 // Run is one run in the journal, as Runs answers it.

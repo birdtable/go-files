@@ -100,8 +100,17 @@ func (j *Journal) rollBack(r *run, root *os.Root) error {
 	return j.add(record{Kind: kindEnd, Run: r.id, Outcome: outcomeRolledBack})
 }
 
-// putBack puts f back from its copy, on root, where it holds now.
-func (j *Journal) putBack(r *run, f *file, root *os.Root, now sum) error {
+// putBack puts f back from its copy, on root, where it holds now: in f's folder, held from a read
+// of f through it to the write, as a step's is.
+func (j *Journal) putBack(r *run, f *file, root *os.Root, now sum) (err error) {
+	d, err := j.hold(root, filepath.FromSlash(f.Name))
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, d.close()) }()
+	if s, err := digest(d.root, d.base); err != nil || s != now {
+		return fmt.Errorf("journal: %s changed while it was put back: %w", f.Name, errors.Join(err, ErrChanged))
+	}
 	copied, _, _, err := readHeld(func() (*os.File, error) {
 		return confine.Open(j.dir, filepath.FromSlash(f.Copy), os.O_RDONLY, 0)
 	}, true)
@@ -115,14 +124,16 @@ func (j *Journal) putBack(r *run, f *file, root *os.Root, now sum) error {
 		return err
 	}
 	j.at("before put-back")
-	name := filepath.FromSlash(f.Name)
+	if err := d.still(); err != nil {
+		return err
+	}
 	switch {
 	case !f.Existed:
-		err = write.RemoveIn(root, name, now)
+		err = write.RemoveIn(d.root, d.base, now)
 	case now == (sum{}):
-		err = write.FileIn(root, name, copied, append(putMode(f), write.NoReplace())...)
+		err = write.FileIn(d.root, d.base, copied, append(putMode(f), write.NoReplace())...)
 	default:
-		err = write.FileIn(root, name, copied, append(putMode(f), write.IfHolds(now))...)
+		err = write.FileIn(d.root, d.base, copied, append(putMode(f), write.IfHolds(now))...)
 	}
 	if err = changed(err); err != nil {
 		return err
