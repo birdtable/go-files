@@ -16,7 +16,9 @@ import (
 // image off, its listing names the image for lag more, as hdiutil's can. Its clock moves only
 // in its waits, so what it records is a count of work at times it set, never the machine's. Its
 // listing names the image only from listedAt, as hdiutil's can miss one just attached, and before
-// then names it with no disk when noDisk is set.
+// then names it with no disk when noDisk is set. Its listing names the image's helper as pid, none
+// when 0, or fails with pidErr; the helper exits at exitAt, or never when stays is set, and a wait
+// on it fails with exitErr. Each wait on a process records its pid and how long it may last.
 type busy struct {
 	t        *testing.T
 	start    time.Time
@@ -35,6 +37,13 @@ type busy struct {
 	takes    time.Duration
 	listedAt time.Duration
 	noDisk   bool
+	pid      int
+	pidErr   error
+	pidReads int
+	exitAt   time.Duration
+	stays    bool
+	exitErr  error
+	exits    []string
 }
 
 const (
@@ -106,6 +115,24 @@ func (b *busy) host() host {
 		},
 		now:     func() time.Time { return b.clock },
 		holders: func() string { return b.holderOf },
+		helper: func() (int, error) {
+			b.pidReads++
+			return b.pid, b.pidErr
+		},
+		exited: func(pid int, until time.Time) (bool, error) {
+			b.exits = append(b.exits, fmt.Sprintf("pid %d for %s", pid, until.Sub(b.clock)))
+			if b.exitErr != nil {
+				return false, b.exitErr
+			}
+			if at := b.start.Add(b.exitAt); !b.stays && at.Before(until) {
+				if at.After(b.clock) {
+					b.clock = at
+				}
+				return true, nil
+			}
+			b.clock = until
+			return false, nil
+		},
 	}
 }
 
@@ -435,6 +462,72 @@ func TestAWaitThatFailsLeavesEveryWayTriedOnceAndTheTestRed(t *testing.T) {
 			for i, want := range c.errs {
 				if !strings.Contains(got.errs[i], want) {
 					t.Errorf("failure %d is %q, and want it to say %q", i, got.errs[i], want)
+				}
+			}
+		})
+	}
+}
+
+// An image that comes off has its helper waited for, the process its listing named before the
+// first way ran, for Ejects' 30 s at most: one that exits then ends the wait with no line, one
+// still running at its end is logged, not failed, as whether it outlives the tests is the run's
+// check to say, and a wait that fails is red. An image that does not come off, a listing that
+// names no helper, and a plan with no Helper wait have none waited for, and the last no helper
+// read; a helper that cannot be read is red.
+//
+// What it costs when this fails: hdiutil attach's diskimages-helper, which carries the test's
+// environment, is still running for a second or two after its image comes off, so the confine
+// test binary's childtest check ends it and fails a run whose every test passed (go-files PR 126,
+// run 46998116665, macos-latest: pid 4182).
+func TestAnImageThatComesOffHasItsHelperWaitedFor(t *testing.T) {
+	t.Parallel()
+	const pid = 4182
+	for _, c := range []struct {
+		name  string
+		set   func(b *busy)
+		plan  func(p Plan) Plan
+		reads int
+		exits []string
+		logs  []string
+		errs  []string
+	}{
+		{"exits", func(b *busy) { b.exitAt = 12 * time.Second }, nil, 1, []string{"pid 4182 for 30s"}, []string{"came off by /usr/bin/hdiutil detach -force after 3 tries failed"}, nil},
+		{"exits before the wait", func(b *busy) { b.exitAt = time.Second }, nil, 1, []string{"pid 4182 for 30s"}, []string{"came off by"}, nil},
+		{"stays", func(b *busy) { b.stays = true }, nil, 1, []string{"pid 4182 for 30s"}, []string{"came off by", img + " came off, and its helper, pid 4182, was still running 30s after"}, nil},
+		{"wait fails", func(b *busy) { b.exitErr = errors.New("kevent: no") }, nil, 1, []string{"pid 4182 for 30s"}, []string{"came off by"}, []string{img + " came off, and the wait for its helper, pid 4182, to exit failed: kevent: no"}},
+		{"never off", func(b *busy) { b.freeAt = time.Hour }, nil, 1, nil, nil, []string{img + " is still attached as " + disk}},
+		{"none named", func(b *busy) { b.pid = 0 }, nil, 1, nil, []string{"came off by"}, nil},
+		{"unreadable", func(b *busy) { b.pid, b.pidErr = 0, errors.New("hdid-pid \"x\"") }, nil, 1, nil, []string{"came off by"}, []string{img + ": reading its helper's process: hdid-pid \"x\""}},
+		{"no Helper wait", nil, func(p Plan) Plan { p.Helper = 0; return p }, 0, nil, []string{"came off by"}, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBusy(t, 7*time.Second)
+			b.pid = pid
+			if c.set != nil {
+				c.set(b)
+			}
+			p := Ejects()
+			if c.plan != nil {
+				p = c.plan(p)
+			}
+			got := &said{TB: t}
+			detach(got, b.host(), img, mnt, p)
+			if b.pidReads != c.reads || !slices.Equal(b.exits, c.exits) {
+				t.Errorf("the helper was read %d times and waited for as %q, and want %d and %q", b.pidReads, b.exits, c.reads, c.exits)
+			}
+			for _, want := range []struct {
+				kind      string
+				got, want []string
+			}{{"log", got.logs, c.logs}, {"red", got.errs, c.errs}} {
+				if len(want.got) != len(want.want) {
+					t.Errorf("the %ss are %q, and want %d, saying %q", want.kind, want.got, len(want.want), want.want)
+					continue
+				}
+				for i, part := range want.want {
+					if !strings.Contains(want.got[i], part) {
+						t.Errorf("%s %d is %q, and want it to say %q", want.kind, i, want.got[i], part)
+					}
 				}
 			}
 		})

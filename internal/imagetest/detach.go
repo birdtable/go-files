@@ -13,11 +13,13 @@ import (
 // and the most one wait between two ways lasts, Gap, which is also the most a way that passed waits
 // for the listing to let the image go. Every way is tried once, however short Within is; after the
 // last, it is tried again after each wait, until Within has passed and it has been tried as many
-// times as lastTries says.
+// times as lastTries says. Helper is the most it waits, once the image is off, for the image's own
+// helper process to exit, as helperGone says; none is no wait, and no look for one.
 type Plan struct {
 	Ways   [][]string
 	Within time.Duration
 	Gap    time.Duration
+	Helper time.Duration
 }
 
 // Ejects is the plan every image's cleanup takes: diskutil's forced eject, three times, as it fails
@@ -27,7 +29,11 @@ type Plan struct {
 // taken no time. diskarbitrationd and the system's own disk helpers hold a volume just used for a
 // short while (go-files#55), so a wait between two ways, of 3 s at most, lets them go first. On a
 // hosted macOS runner they hold an image for longer, and each way can take seconds to fail, so the
-// count, not the 30 s, is what leaves hdiutil's detach its tries there.
+// count, not the 30 s, is what leaves hdiutil's detach its tries there. Once the image is off its
+// diskimages-helper, which hdiutil attach started with the test's environment, is waited for, 30 s
+// at most: it outlives the detach that took its image off for a while, and a test binary whose
+// TestMain is childtest.Main ends it, red, when it is still there as the tests end (go-files PR
+// 126, run 46998116665, macos-latest).
 func Ejects() Plan {
 	return Plan{
 		Ways: [][]string{
@@ -38,13 +44,16 @@ func Ejects() Plan {
 		},
 		Within: 30 * time.Second,
 		Gap:    3 * time.Second,
+		Helper: 30 * time.Second,
 	}
 }
 
 // host is what a detach asks the system: run a way on the image's disk; the image's own disk, or
 // "" when it is off; every mount point on or beneath the image's folder; wait until the mount
-// table may have changed, or until a time, whichever comes first, and say which; the time; and
-// what holds the image's folder, for a red. The system's is in the files of each system.
+// table may have changed, or until a time, whichever comes first, and say which; the time; what
+// holds the image's folder, for a red; the process id of the image's helper, as the listing names
+// it, or 0 where it names none; and wait until a process has exited, or until a time, whichever
+// comes first, and say which. The system's is in the files of each system.
 type host struct {
 	run     func(way []string, disk string) ([]byte, error)
 	disk    func() (string, error)
@@ -52,6 +61,8 @@ type host struct {
 	wait    func(until time.Time) (changed bool, err error)
 	now     func() time.Time
 	holders func() string
+	helper  func() (int, error)
+	exited  func(pid int, until time.Time) (bool, error)
 }
 
 // detach takes the image at img off by the first of p's ways that does, as Plan says. A way that
@@ -67,13 +78,17 @@ type host struct {
 // there: the ways left are each tried once with no wait, so hdiutil's detach still runs, and the
 // test fails with the wait's error, the image off or not. An image the listing does not name is
 // looked for again, as listed says, and one not attached, with nothing mounted on or beneath mnt,
-// is left as it is.
+// is left as it is. Where p has a Helper wait, the image's helper is read from the listing once
+// the image is found attached, before any way runs, as the listing no longer names it once the
+// image is off; one that cannot be read fails the test. An image that came off has its helper
+// waited for, as helperGone says.
 func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	t.Helper()
 	first := h.now()
 	s := schedule{p: p, until: first.Add(p.Within), last: lastTries(p)}
 	disk, err := h.disk()
 	disk, err = listed(h, mnt, disk, err, s.until, p.Gap)
+	pid := helperOf(t, h, img, disk, err, p)
 	var failed []string
 	var waitErr error
 	for i := 0; err == nil && disk != "" && len(p.Ways) > 0; i++ {
@@ -109,6 +124,43 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		on, merr := h.mounted()
 		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s",
 			img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n"), mnt, on, merr, h.holders())
+	default:
+		helperGone(t, h, img, pid, p.Helper)
+	}
+}
+
+// helperOf is the process id of the image img's helper, as the listing names it, where the image
+// is attached, as disk and err, the listing's first answer, say, and p has a Helper wait; and 0
+// where not, or where the listing names none. One that cannot be read is 0, and fails the test.
+func helperOf(t testing.TB, h host, img, disk string, err error, p Plan) int {
+	t.Helper()
+	if err != nil || disk == "" || p.Helper <= 0 {
+		return 0
+	}
+	pid, perr := h.helper()
+	if perr != nil {
+		t.Errorf("the image's cleanup, not the rule: %s: reading its helper's process: %v", img, perr)
+		return 0
+	}
+	return pid
+}
+
+// helperGone waits, once the image img is off, for its helper, the process pid, to exit, until
+// bound has passed from the wait's start; where pid is 0 there is none, and no wait. One still
+// running then is logged, not failed: whether it outlives the tests is the run's check to say,
+// childtest's where the package's TestMain is childtest.Main. A wait that fails fails the test.
+func helperGone(t testing.TB, h host, img string, pid int, bound time.Duration) {
+	t.Helper()
+	if pid == 0 {
+		return
+	}
+	began := h.now()
+	gone, err := h.exited(pid, began.Add(bound))
+	switch {
+	case err != nil:
+		t.Errorf("the image's cleanup, not the rule: %s came off, and the wait for its helper, pid %d, to exit failed: %v", img, pid, err)
+	case !gone:
+		t.Logf("the image's cleanup: %s came off, and its helper, pid %d, was still running %s after", img, pid, h.now().Sub(began).Round(time.Millisecond))
 	}
 }
 
