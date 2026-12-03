@@ -1,6 +1,7 @@
 package imagetest
 
 import (
+	"context"
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the test makes, attaches and unmounts a disk image with hdiutil and diskutil; the module has no runner
 	"path/filepath"
@@ -29,12 +30,6 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	img, mnt := filepath.Join(d, "ext.dmg"), filepath.Join(d, "ext")
-	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "create", "-fs", "APFS", "-size", "8m", "-volname", "ext", img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
-		t.Fatalf("hdiutil create: %v: %s", err, out)
-	}
-	if err := os.Mkdir(mnt, 0o700); err != nil {
-		t.Fatal(err)
-	}
 	var pid int
 	// Registered before Detach, so it runs after it.
 	t.Cleanup(func() {
@@ -45,7 +40,15 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 			t.Errorf("the image's helper, pid %d, is still running once Detach has run (%v), and want it gone", pid, err)
 		}
 	})
+	// Registered before the make, as MadeAgain wants: a make that fails busy may leave its image attached.
 	t.Cleanup(func() { Detach(t, img, mnt, Ejects()) })
+	ext := func(ctx context.Context, kind, path string) error { return Make(ctx, kind, "8m", "ext", path) }
+	if err := MadeAgain(t, ext, "APFS", img, mnt); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(mnt, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
 		t.Fatalf("hdiutil attach: %v: %s", err, out)
 	}
