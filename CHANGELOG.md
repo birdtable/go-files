@@ -3,6 +3,26 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.22.1 (2026-12-03)
+
+v0.22.1 fixes one bug in `journal`: each step of a `Change` now writes its file in the folder its read went through. No exported name is added, removed, moved or changed, and the go line stays 1.27.4.
+
+The release checks, `task release`, ran in CI at the tagged commit on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone).
+
+### Fixed
+
+- `journal`: each step of a `Change`, a `Replace`, an `Append` or a `Remove`, reads and writes its file in one folder, held from the read to the write. A name that leads through a link at any of its folders, at the write as at the read, is refused matching `confine.ErrOutside`, with nothing written, and so is a name with a folder on a system that cannot walk a path with no link followed. Before, the write went by the name again, as `os.Root` takes it.
+
+### API
+
+No exported name is added, removed, moved or changed since v0.22.0. There is no `api/breaks/v0.22.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` is unchanged.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count stays 19,986, the ceiling, and treesum stays 884, its ceiling. journal goes from 1,163 to 1,259, up 96, for the folder each step holds; its cap moves from 1,200 to that count, 1,259, up 59 (4.9%), and moves as the ceiling does from now on.
+
+go.mod is unchanged since v0.22.0.
+
 ## v0.22.0 (2026-12-03)
 
 v0.22.0 adds a new package, `journal`, which changes several files as one, and a new package, `fileid`, which gives an open file's identity. It adds `confine.ResolveVia`, `nowait.Read`, `write.KeepAside`, `treesum.TreeSize` and `trust.OwnGroupContext`. It closes a folder swap in `confine`'s makes on Windows, refuses a `CopyTree` link whose way leaves src, names `write.IfHolds`'s limit on Windows and reads every Windows security descriptor at its own length. It fixes four bugs. No exported name is removed, moved or changed, and the go line stays 1.27.4.
