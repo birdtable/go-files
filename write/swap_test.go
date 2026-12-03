@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/birdtable/go-files/internal/childtest"
 )
 
 // What it costs when this fails: an update leaves the program's name with neither the old program
@@ -288,6 +290,7 @@ func running(t *testing.T, path string) [sha256.Size]byte {
 	}
 	// not ended when the test's context is: the cleanup ends it by its stdin and judges its exit
 	cmd := exec.CommandContext(context.WithoutCancel(t.Context()), path, helperArg, "run")
+	childtest.Mark(t, cmd) // its check is the test's last cleanup, after the one below ends it
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

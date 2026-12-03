@@ -58,6 +58,8 @@ type options struct {
 	holds     *[sha256.Size]byte
 	aside     string // Append's alone, by Aside
 	unbounded bool   // Append's alone, by Unbounded: the log is never moved aside
+	older     int    // Append's alone, by KeepAside: the older logs kept, read only where olderSet
+	olderSet  bool   // KeepAside was given, so older is the caller's and checked
 	// set by the package's tests alone (seam_test.go), read only under testing.Testing()
 	step       func(at string)
 	flush      func(root *os.Root, dir string) error
@@ -179,25 +181,33 @@ func Runnable() Option { return func(o *options) { o.runnable = true } }
 // old file and no temp file, and is the write's.
 func Check(check func(*os.File) error) Option { return func(o *options) { o.check = check } }
 
-// IfHolds writes only if the file at the name still holds what has this SHA-256; one that holds anything
-// else, or is gone, is refused with ErrChanged. File, FileFrom, FileIn, PutBack and PutBackIn look twice:
-// they hash the file through a descriptor held open while the temp file is written and flushed, and just
-// before the rename look at the name again without following it, which must find the same file, and hash
-// it again through that descriptor, which must find it still holds the sum; the descriptor is closed
-// before the rename. On Unix the rename is one call, and a writer that changes the file is not seen only
-// between that second look and the rename. On Windows each rename try opens the name again, sharing no
-// write, which must be the same file and hash to the sum, and holds it open through its rename, by POSIX
-// semantics, so no write in place gets between a try's look and its rename. The held file shares delete,
-// as the POSIX rename over it needs, so a file another program puts at the name by a rename in that
-// moment (an atomic save, or this package's own File), or after moving the held file away, is not seen:
-// the rename replaces it and the write answers nil. A program holding the file open to write denies the
-// try, tried again for about 635 ms and then refused with that denial; on a volume with no POSIX rename
-// (FAT) the look is let go first, and that moment stands. Each look after the first also refuses, with
-// ErrChanged and before it hashes, a file whose size changed, and under KeepMode or KeepOwner one whose
-// mode or owner changed, compared again once the hash has read it: those are the first look's, and the
-// new file is given them. On Windows the mode is the read-only attribute, and the later looks also
-// compare the owner under KeepOwner and the access list under KeepMode with the first look's: a try's
-// open, which shares no write, holds none of the three. For Swap the window is between its look and its first move, as
+// IfHolds writes only if the file at the name still holds what has this SHA-256; one that a look finds
+// holding anything else, or gone, is refused with ErrChanged. File, FileFrom, FileIn, PutBack and
+// PutBackIn look twice: they hash the file through a descriptor held open while the temp file is
+// written and flushed, and just before the rename look at the name again without following it, which
+// must find the same file, and hash it again through that descriptor, which must find it still holds
+// the sum; the descriptor is closed before the rename. On Unix the rename is one call, and a writer
+// that changes the file is not seen only between that second look and the rename. On Windows each
+// rename try opens the name again, sharing no write, which must be the same file and hash to the sum,
+// and holds it open through its rename, by POSIX semantics, so no open asking write gets between a try's
+// look and its rename: on NTFS a writable section on the file, a view of it mapped or not, denies the
+// try's open as a handle open to write does, and none can be made while the try holds the file. Moves
+// of the file are a limit, on every Windows volume: no rename there refuses unless the file it
+// replaces is a given one, and the held file shares delete, as the POSIX rename over it needs. So in
+// that moment another program can rename its own file over the name (an atomic save, or this package's
+// own File), move the held file away and put another there, or remove the held file, and the rename
+// replaces what is at the name, or makes the name again, unseen, with nil answered. The same share
+// lets another program open the held file then with the disposition FILE_SUPERSEDE, which asks delete,
+// not write, and empties the file in place, as CI shows on NTFS: the rename replaces the emptied file,
+// unseen, with nil answered. A program holding
+// the file open to write, or a writable section on it, denies the try, tried again for about 635 ms
+// and then refused with that denial; on a volume with no POSIX rename (FAT) the look is let go first,
+// and that moment stands. Each look after the first also refuses, with ErrChanged and before it
+// hashes, a file whose size changed, and under KeepMode or KeepOwner one whose mode or owner changed,
+// compared again once the hash has read it: those are the first look's, and the new file is given
+// them. On Windows the mode is the read-only attribute, and the later looks also compare the owner
+// under KeepOwner and the access list under KeepMode with the first look's: a try's open, which shares
+// no write, holds none of the three. For Swap the window is between its look and its first move, as
 // Swap's doc says. The caller holds its own lock for any of these.
 func IfHolds(sum [sha256.Size]byte) Option { return func(o *options) { o.holds = &sum } }
 

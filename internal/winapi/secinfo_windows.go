@@ -27,11 +27,11 @@ var (
 	procSecurityFromString   = advapi32.NewProc("ConvertStringSecurityDescriptorToSecurityDescriptorW")
 )
 
-// securityInfo is the descriptor of the file or folder open at h, with the parts info names, as
+// SecurityInfo is the descriptor of the file or folder open at h, with the parts info names, as
 // x/sys' GetSecurityInfo answers it, but read at its own length.
 //
 //nolint:gosec // G103: the system answers the descriptor by address
-func securityInfo(h windows.Handle, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
+func SecurityInfo(h windows.Handle, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
 	var sd *windows.SECURITY_DESCRIPTOR
 	r, _, _ := procGetSecurityInfo.Call(uintptr(h), uintptr(windows.SE_FILE_OBJECT), uintptr(info), 0, 0, 0, 0, uintptr(unsafe.Pointer(&sd))) //nolint:errcheck // GetSecurityInfo answers its error as r, a DWORD in its low 32 bits alone as x/sys' wrapper reads it, and sets no last error
 	if uint32(r) != 0 {
@@ -40,11 +40,11 @@ func securityInfo(h windows.Handle, info windows.SECURITY_INFORMATION) (*windows
 	return ownCopy(sd, nil)
 }
 
-// namedSecurityInfo is the descriptor of the file or folder at path, as securityInfo reads it at a
+// NamedSecurityInfo is the descriptor of the file or folder at path, as SecurityInfo reads it at a
 // handle.
 //
 //nolint:gosec // G103: the system answers the descriptor by address
-func namedSecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
+func NamedSecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
@@ -57,11 +57,11 @@ func namedSecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows
 	return ownCopy(sd, nil)
 }
 
-// securityFromString is the self-relative descriptor sddl says, as x/sys'
+// SecurityFromString is the self-relative descriptor sddl says, as x/sys'
 // SecurityDescriptorFromString answers it, but read at its own length.
 //
 //nolint:gosec // G103: the system answers the descriptor by address
-func securityFromString(sddl string) (*windows.SECURITY_DESCRIPTOR, error) {
+func SecurityFromString(sddl string) (*windows.SECURITY_DESCRIPTOR, error) {
 	p, err := windows.UTF16PtrFromString(sddl)
 	if err != nil {
 		return nil, err
@@ -99,21 +99,4 @@ func ownCopy(sd *windows.SECURITY_DESCRIPTOR, failed error) (*windows.SECURITY_D
 	words := make([]uintptr, (max(n, int(unsafe.Sizeof(windows.SECURITY_DESCRIPTOR{})))+word-1)/word)
 	copy(unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), n), unsafe.Slice((*byte)(unsafe.Pointer(sd)), n))
 	return (*windows.SECURITY_DESCRIPTOR)(unsafe.Pointer(&words[0])), nil
-}
-
-// SecurityInfo is the descriptor of the file or folder open at h, with the parts info names, read
-// at its own length.
-func SecurityInfo(h windows.Handle, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
-	return securityInfo(h, info)
-}
-
-// NamedSecurityInfo is the descriptor of the file or folder at path, with the parts info names, read
-// at its own length.
-func NamedSecurityInfo(path string, info windows.SECURITY_INFORMATION) (*windows.SECURITY_DESCRIPTOR, error) {
-	return namedSecurityInfo(path, info)
-}
-
-// SecurityFromString is the self-relative descriptor sddl says, read at its own length.
-func SecurityFromString(sddl string) (*windows.SECURITY_DESCRIPTOR, error) {
-	return securityFromString(sddl)
 }

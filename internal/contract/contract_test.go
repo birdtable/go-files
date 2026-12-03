@@ -298,7 +298,7 @@ func gitCmd(t *testing.T, dir string, args ...string) *exec.Cmd {
 }
 
 // baseTag is the repository in dir's last v* tag reachable from HEAD that does not point at it,
-// found as the API gate finds its base (gate/api.sh), and false where there is none. At a tagged head the base is the tag
+// found as the API gate finds its base (go-testkit's apigate, run with -before-head), and false where there is none. At a tagged head the base is the tag
 // before, so the run at a new tag holds what it drops since that tag.
 func baseTag(t *testing.T, dir string) (string, bool) {
 	t.Helper()

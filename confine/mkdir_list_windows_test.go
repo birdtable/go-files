@@ -10,10 +10,10 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// A folder Mkdir made, swapped before its open for an empty folder of this account listed
-// D:(A;OICI;FA;;;WD), every right to Everyone, is refused with ErrOutside, read from the opened
-// folder's own handle, and the folder swapped in is left at the name with its list; with no swap
-// the folder answered is this account's, with the protected owner-only list.
+// A folder Mkdir made, listed before it is judged D:(A;OICI;FA;;;WD), every right to Everyone, is
+// refused with ErrOutside, read from the make's own handle, which holds the folder at its name, so
+// no other can be swapped in for it, and the folder is left at the name with that list; with no
+// swap the folder answered is this account's, with the protected owner-only list.
 //
 // What it costs when this fails: a folder another account may write the folder above swaps in,
 // open to Everyone, is answered as the private one Mkdir made, and what the caller makes in it
@@ -30,11 +30,10 @@ func TestMkdirRefusesAFolderSwappedInWithAnotherList(t *testing.T) {
 				return
 			}
 			done = true
-			if err := os.Remove(made); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.Mkdir(made, 0o700); err != nil {
-				t.Fatal(err)
+			if os.Remove(made) == nil { // held, the made folder takes the list where it is
+				if err := os.Mkdir(made, 0o700); err != nil {
+					t.Fatal(err)
+				}
 			}
 			sd, err := securityFromString("D:" + everyone)
 			if err != nil {

@@ -266,10 +266,11 @@ jobs:
             status=1
           fi
           exit "$status"
-      # golangci-lint and apidiff are built once, here, from their tools/*.mod, into a folder outside
+      # golangci-lint and apigate are built once, here, from their tools/*.mod, into a folder outside
       # the tree that GO_FILES_TOOLS names to every step after this one, and lint and api take them
-      # from it and build none, as release-tier.yml's step of this name says why.
-      - name: build golangci-lint and apidiff
+      # from it and build none, as release-tier.yml's step of this name says why. apigate builds
+      # apidiff itself, from tools/apidiff.mod; built here too, its packages are in the cache then.
+      - name: build the tools
         env:
           CGO_ENABLED: "0"
         run: |
@@ -277,6 +278,7 @@ jobs:
           mkdir -p "$tools"
           exe=$(go env GOEXE | tr -d '\r')
           go build -modfile=tools/golangci-lint.mod -o "$tools/golangci-lint$exe" github.com/golangci/golangci-lint/v2/cmd/golangci-lint
+          go build -modfile=tools/apigate.mod -o "$tools/apigate$exe" github.com/birdtable/go-testkit/cmd/apigate
           go build -modfile=tools/apidiff.mod -o "$tools/apidiff$exe" golang.org/x/exp/cmd/apidiff
           echo "GO_FILES_TOOLS=$tools" >> "$GITHUB_ENV"
       # Lint, the API check and the rest run through the repository's own task tooling, each as

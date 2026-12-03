@@ -34,7 +34,7 @@ func openedNotFolder(error) bool { return false }
 // uidOf is nothing: a folder here has a SID, and only the empty half of fresh holds it.
 func uidOf(fs.FileInfo) (int, bool) { return -1, false }
 
-// folderMode is nothing: a new folder has the owner-only list it was made with (newFolder).
+// folderMode is nothing: a new folder has the owner-only list it was made with (newFolderHeld).
 func folderMode(*os.File, fs.FileInfo, fs.FileMode) error { return nil }
 
 // inheritsElsewhere is inherits with this account taken as another in the owner check, a test's
@@ -42,16 +42,15 @@ func folderMode(*os.File, fs.FileInfo, fs.FileMode) error { return nil }
 // another account owns.
 const inheritsElsewhere = inherits + 1
 
-// listedAs holds f, the folder at at that this call made, to the list newFolder made it with, read
-// from f's own handle. Mkdir's (ownerOnly) is this account's, protected, granting SYSTEM and this
-// account alone (winapi.Private): one swapped in at the name since, with any other owner or list,
-// is refused with ErrOutside, and nothing is done to it or removed.
-// MkdirShared's (inherits) has no list of its own, so it is held to that: this account's, or
-// Administrators' where this token is elevated, with a list that is not protected and whose every
-// entry is inherited (winapi.Inherited). f is then the make's own handle (newFolderHeld), so the
-// list read is the one the system gave the folder this call made, inherited from the folder above
-// it; one given another owner, an entry of its own or a protected list since is refused with
-// ErrOutside the same way.
+// listedAs holds f, the folder at at that this call made, to the list newFolderHeld made it with,
+// read from f, the make's own handle, so the list read is the folder this call made. Mkdir's
+// (ownerOnly) is this account's, protected, granting SYSTEM and this account alone
+// (winapi.Private): one given any other owner or list since is refused with ErrOutside, and
+// nothing is done to it or removed. MkdirShared's (inherits) has no list of its own, so it is held
+// to that: this account's, or Administrators' where this token is elevated, with a list that is
+// not protected and whose every entry is inherited (winapi.Inherited), the one the system gave it
+// from the folder above; one given another owner, an entry of its own or a protected list since is
+// refused with ErrOutside the same way.
 func listedAs(f *os.File, at string, k kind) error {
 	if k == ownerOnly {
 		ok, err := winapi.Private(windows.Handle(f.Fd()))
@@ -82,27 +81,18 @@ func heldPerm(perm fs.FileMode) error {
 	return nil
 }
 
-// newFolder makes part in cur as newFolderHeld does, and closes what it holds.
-func newFolder(cur *os.Root, part string, perm fs.FileMode, k kind, listless bool) error {
-	f, err := newFolderHeld(cur, part, walk{perm: perm, kind: k, listless: listless})
-	if f != nil {
-		err = errors.Join(err, f.Close())
-	}
-	return err
-}
-
-// newFolderHeld makes part in cur with the owner-only access list (winapi.MakeFolder), which what is
-// made in it inherits, and answers no handle; or, for MkdirShared, with no list of its own,
-// inheriting the folder above's, and answers the make's own handle (winapi.MakeFolderShared), which
-// shares no delete, so the folder cannot leave the name while into judges it. A volume that keeps
-// no access lists is refused with ErrNoAccessList either way; w's listless takes every volume as
-// one (mkdir).
+// newFolderHeld makes part in cur with the owner-only access list (winapi.MakeFolderHeld), which
+// what is made in it inherits; or, for MkdirShared, with no list of its own, inheriting the folder
+// above's (winapi.MakeFolderShared). Either way it answers the make's own handle, which shares no
+// delete, so the folder cannot leave the name while intoKept judges it. A volume that keeps no
+// access lists is refused with ErrNoAccessList either way; w's listless takes every volume as one
+// (mkdir).
 func newFolderHeld(cur *os.Root, part string, w walk) (*os.File, error) {
 	refuse := winapi.Listless{Err: ErrNoAccessList, Test: w.listless}
 	if w.kind != ownerOnly {
 		return winapi.MakeFolderShared(cur.Open, part, refuse)
 	}
-	return nil, winapi.MakeFolder(cur.Open, part, refuse)
+	return winapi.MakeFolderHeld(cur.Open, part, refuse)
 }
 
 // flushRoot is nothing: Windows cannot open a folder to flush it.

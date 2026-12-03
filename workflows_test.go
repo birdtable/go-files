@@ -331,7 +331,7 @@ func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
 }
 
 // TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint holds release-tier.yml and test.yml to one step
-// each that builds golangci-lint and apidiff, with cgo off, from their tools/*.mod into a folder
+// each that builds golangci-lint, apigate and apidiff, with cgo off, from their tools/*.mod into a folder
 // below the runner's temp folder, and names that folder to the steps after it in GO_FILES_TOOLS;
 // and to that step coming before the step that runs the release tier, and in test.yml before both
 // the lint step and the api step.
@@ -342,7 +342,7 @@ func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
 // (run 46765442913).
 func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 	t.Parallel()
-	step := regexp.MustCompile(`(?m)^      - name: build golangci-lint and apidiff\n` +
+	step := regexp.MustCompile(`(?m)^      - name: build the tools\n` +
 		`        env:\n` +
 		`          CGO_ENABLED: "0"\n` +
 		`        run: \|\n` +
@@ -350,6 +350,7 @@ func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 		`          mkdir -p "\$tools"\n` +
 		`          exe=\$\(go env GOEXE \| tr -d '\\r'\)\n` +
 		`          go build -modfile=tools/golangci-lint\.mod -o "\$tools/golangci-lint\$exe" github\.com/golangci/golangci-lint/v2/cmd/golangci-lint\n` +
+		`          go build -modfile=tools/apigate\.mod -o "\$tools/apigate\$exe" github\.com/birdtable/go-testkit/cmd/apigate\n` +
 		`          go build -modfile=tools/apidiff\.mod -o "\$tools/apidiff\$exe" golang\.org/x/exp/cmd/apidiff\n` +
 		`          echo "GO_FILES_TOOLS=\$tools" >> "\$GITHUB_ENV"\n`)
 	for _, w := range []struct {
@@ -362,7 +363,7 @@ func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 		text := workflowText(t, w.file)
 		at := step.FindAllStringIndex(text, -1)
 		if len(at) != 1 {
-			t.Errorf("%s has %d steps that build golangci-lint and apidiff into GO_FILES_TOOLS, and want 1 (/%s/)", w.file, len(at), step)
+			t.Errorf("%s has %d steps that build golangci-lint, apigate and apidiff into GO_FILES_TOOLS, and want 1 (/%s/)", w.file, len(at), step)
 			continue
 		}
 		for _, before := range w.before {

@@ -1,6 +1,7 @@
 package confine
 
 import (
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -36,7 +37,7 @@ func ResolveWalked(path string, walked func()) (string, error) {
 // ResolveWalk is Resolve's walk alone, with no look of the system's held against it, so a test
 // shows a refusal of the walk's own and not the check's. It is built into the test binary only.
 func ResolveWalk(path string) (string, error) {
-	done, rest, err := resolve(path)
+	done, rest, err := resolveFollowing(path, named(), followAny)
 	if err != nil {
 		return "", err
 	}
@@ -109,21 +110,80 @@ func ReadCappedBeforeOpen(root *os.Root, name string, limit int64, before func()
 }
 
 // ResolveViaSwapped is ResolveVia with seam run at the steps of its walk: "hand" with a folder's
-// name before it is handed out, "look" with a name before the walk looks at it, and "enter" with a
-// folder's name before the walk goes into it, so a test changes a folder there. It is built into
-// the test binary only.
+// name before it is handed out, "look" with a name before the walk looks at it, "read" with a link's
+// name once its target is read, before it is followed, and "enter" with a folder's name before the
+// walk goes into it, so a test changes a folder there. It is built into the test binary only.
 func ResolveViaSwapped(path string, folder func(string, fs.FileInfo) error, seam func(step, name string)) (string, error) {
-	done, rest, err := resolveSwapped(path, &heldWalk{path: path, hand: folder, seam: seam}, func() {})
+	w := &heldWalk{path: path, hand: folder, seam: seam}
+	defer w.close()
+	done, rest, err := resolveCheckedFollowing(path, w, followAny, func() {})
 	if err != nil {
 		return "", err
 	}
 	return joinNames(done, rest), nil
 }
 
+// BelowEveryHopSwapped is belowEveryHop, CopyTree's Below, with seam run at the steps of its held
+// walks, to folder and to path, as ResolveViaSwapped runs it, so a test changes a folder there,
+// with folder looked at by its name, as no handle on it is held. It is built into the test binary
+// only.
+func BelowEveryHopSwapped(folder, path string, seam func(step, name string)) (string, error) {
+	return below(folder, nil, path, true, seam)
+}
+
+// InHeldAt is inHeld on a walk that holds folder alone, asked where p is, with want folder's look,
+// a panic answered as an error, so the tests of the package go on. It is built into the test
+// binary only.
+func InHeldAt(folder, p string) (rest string, in bool, err error) {
+	f, err := os.Open(folder)
+	if err != nil {
+		return "", false, err
+	}
+	defer f.Close()
+	want, err := os.Stat(folder)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			rest, in, err = "", false, fmt.Errorf("inHeld panicked: %v", r)
+		}
+	}()
+	w := &heldWalk{held: []heldDir{{name: folder, f: f}}}
+	return w.inHeld(want, p)
+}
+
+// ResolveViaLeftOpen is ResolveVia, answering too how many folders it handed out and how many
+// handles of its walk, a handed-out folder's or any other, are still open once it returns, its walk
+// closed as ResolveVia closes it. It is built into the test binary only.
+func ResolveViaLeftOpen(path string, folder func(string, fs.FileInfo) error) (got string, handed, open int, err error) {
+	w := &heldWalk{path: path, hand: folder, seam: func(string, string) {}}
+	done, rest, err := resolveCheckedFollowing(path, w, followAny, func() {})
+	w.close()
+	files := []*os.File{w.seen}
+	for _, h := range w.handed {
+		files = append(files, h.f)
+	}
+	for _, d := range w.held {
+		files = append(files, d.f)
+	}
+	// A closed file's Fd is ^0 on every system. Its Stat says os.ErrClosed on Unix alone: on Windows
+	// it stats the handle closing left, and fails otherwise.
+	for _, f := range files {
+		if f != nil && f.Fd() != ^uintptr(0) {
+			open++
+		}
+	}
+	if err != nil {
+		return "", len(w.handed), open, err
+	}
+	return joinNames(done, rest), len(w.handed), open, nil
+}
+
 // ResolveLooking is Resolve with looking run before each of its walk's looks, with the name it
 // looks at. It is built into the test binary only.
 func ResolveLooking(path string, looking func(string)) (string, error) {
-	done, rest, err := resolveSwapped(path, byName{looking: looking}, func() {})
+	done, rest, err := resolveCheckedFollowing(path, byName{looking: looking}, followAny, func() {})
 	if err != nil {
 		return "", err
 	}

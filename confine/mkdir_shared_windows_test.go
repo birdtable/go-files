@@ -369,11 +369,12 @@ func listByHandle(t *testing.T, h windows.Handle, sddl string) {
 	}
 }
 
-// sharedMakeHolds is true: MkdirShared holds the make's own handle, which shares no delete, while
-// it judges the folder made, so the folder cannot be removed from its name until it is answered.
-const sharedMakeHolds = true
+// makeHolds is true: each make, Mkdir's, MkdirShared's, MkdirFresh's and CopyTree's, holds its own
+// handle, which shares no delete, while it judges the folder made, so the folder cannot be removed
+// from its name until it is answered.
+const makeHolds = true
 
-// heldAtName says that err, a remove of a folder MkdirShared made, was refused as a sharing
+// heldAtName says that err, a remove of a folder a make made, was refused as a sharing
 // violation: the make's own handle, which shares no delete, holds the folder at its name.
 func heldAtName(err error) bool { return errors.Is(err, windows.ERROR_SHARING_VIOLATION) }
 

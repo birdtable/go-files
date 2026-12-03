@@ -103,6 +103,9 @@ func syncFolder(root *os.Root, dir string) error { return SyncFolder(root, dir) 
 
 func aside(root *os.Root, from, to string) error { return root.Rename(from, to) }
 
+// retried is op once: no other process's open holds a Unix name from a rename.
+func retried(op func() error) error { return op() }
+
 // pin is nothing on Unix: the count of names is read from the look the hold's check matched.
 func pin(*os.Root, string, fs.FileInfo) (func() error, error) {
 	return func() error { return nil }, nil

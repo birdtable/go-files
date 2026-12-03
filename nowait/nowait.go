@@ -1,9 +1,10 @@
 // Package nowait opens a file by its path as os.OpenFile does, and never waits for a pipe's other
-// end. That is all it adds. It follows a link at any component, the last included, as os.OpenFile
-// does, holds the path beneath no folder, and checks nothing of what it opened: a program that
-// must follow no link opens through confine instead.
+// end. That is all it adds, with Read, which reads a regular file by its path through that open,
+// capped. It follows a link at any component, the last included, as os.OpenFile does, and holds the
+// path beneath no folder. Open checks nothing of what it opened; Read takes a regular file alone,
+// by the handle's Stat. A program that must follow no link opens and reads through confine instead.
 //
-// Built on os.OpenFile, with O_NONBLOCK on Unix. The program configures the path, the flags and
+// Built on os.OpenFile, with O_NONBLOCK on Unix, and O_NOCTTY besides for Read. The program configures the path, the flags and
 // the mode. It imports the standard library alone.
 package nowait
 

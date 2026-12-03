@@ -180,7 +180,9 @@ func TestMkdirFreshRefusesABadPrefixAndMakesNothing(t *testing.T) {
 }
 
 // A folder holding a file renamed in at the name, or a link put there, between MkdirFresh's make and
-// its open, is refused with ErrOutside, and nothing is done to it, as with Mkdir.
+// its open, is refused with ErrOutside, and nothing is done to it, as with Mkdir. On Windows the
+// make holds the folder at its name until it is judged (makeHolds), so nothing is swapped in, and
+// the folder made is answered.
 //
 // What it costs when this fails: an account that may write the root swaps its own folder in for
 // the fresh one, and the caller's files land where it reads them.
@@ -198,14 +200,15 @@ func TestMkdirFreshRefusesAFolderSwappedInForTheOneMade(t *testing.T) {
 		}
 		made := filepath.Join(dir, "job-1111111111111111")
 		done := false
+		var removed error
 		random, _ := inTurn("1111111111111111")
 		got, _, err := mkdirFresh(rootAt(t, dir), "job-", random, func(step string) {
 			if step != stepMadeFolder || done {
 				return
 			}
 			done = true
-			if err := os.Remove(made); err != nil {
-				t.Fatal(err)
+			if removed = os.Remove(made); removed != nil {
+				return
 			}
 			if link {
 				plantLink(t, "private", made)
@@ -218,10 +221,16 @@ func TestMkdirFreshRefusesAFolderSwappedInForTheOneMade(t *testing.T) {
 		if err == nil {
 			got.Close()
 		}
-		if !done || !errors.Is(err, ErrOutside) {
-			t.Errorf("%s swapped in for the folder MkdirFresh made (reached %v): %v, and want ErrOutside", what, done, err)
+		if !done {
+			t.Fatalf("%s: MkdirFresh never reached the step after a folder is made", what)
 		}
-		held := made
+		held := filepath.Join(dir, "beside")
+		if madeSwapped(t, what, removed, err) {
+			if !errors.Is(err, ErrOutside) {
+				t.Errorf("%s swapped in for the folder MkdirFresh made: %v, and want ErrOutside", what, err)
+			}
+			held = made
+		}
 		if link {
 			held = filepath.Join(dir, "private")
 		}

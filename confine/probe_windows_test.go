@@ -30,7 +30,10 @@ func TestMkdirOverFoldersThereAnswersEachAsThereAndMakesNothing(t *testing.T) {
 	}
 	var mkErr error
 	got := made(t, dir, func() {
-		mkErr = newFolder(root, "a", 0o700, ownerOnly, false)
+		var kept *os.File
+		if kept, mkErr = newFolderHeld(root, "a", walk{perm: 0o700, kind: ownerOnly}); kept != nil {
+			mkErr = errors.Join(mkErr, kept.Close())
+		}
 		r, err := Mkdir(root, filepath.Join("a", "b"), 0o700)
 		if err != nil {
 			t.Errorf("Mkdir over the folders there: %v", err)

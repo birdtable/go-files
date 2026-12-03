@@ -75,9 +75,11 @@ func (v VolumeInfo) Local() bool { return v.Kind == Local }
 //     Network. A path in a File Provider domain is SyncPlaceholder: the system's domain mark on the
 //     path or a folder above it, a com.apple.fileprovider. attribute there, or a file the provider
 //     evicted. A path below a Library/CloudStorage or Library/Mobile Documents folder that carries no
-//     mark, or whose folders' attributes cannot be listed, is Unknown. The names are matched by Go's
-//     simple case folding, not the file system's: another spelling the file system takes for the
-//     same folder, a ligature for st among them, is not seen.
+//     mark, or whose folders' attributes cannot be listed, is Unknown. Those folders are found by
+//     identity, not spelling: a folder of the path that is the same file, by device and inode, as
+//     its folder's CloudStorage or Mobile Documents entry, in a folder that is the same file as its
+//     own folder's Library entry, so every spelling the volume takes for them is one of them. A
+//     missing entry is no match, and one that is there but cannot be read is Unknown.
 //   - On Linux, statfs's magic number, and the mount table's fstype for Type, which names FUSE's
 //     subtype (fuse.sshfs, fuse.rclone). Linux keeps no sync-provider placeholders. overlay is
 //     Local, as a container's root needs, whatever its layers are on: an overlay whose upper

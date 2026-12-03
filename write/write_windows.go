@@ -336,11 +336,13 @@ func (s sysOptions) held(d *os.File, base string, cleared bool) (*os.File, error
 }
 
 // renameOver renames the grip over base in the folder open at d. With held, the file the try holds, it is
-// by POSIX semantics, which replace the file with held still open, so no write in place comes between the
-// try's look and its rename. held shares delete, as that rename needs, so a file another program renames
-// to base in that moment, or puts there after moving held away, is replaced unseen; on a volume with no
-// POSIX rename (FAT) held is let go first, as it would deny the plain rename, and that moment stands
-// there. held is closed either way.
+// by POSIX semantics, which replace the file with held still open, so no open asking write comes between the
+// try's look and its rename. held shares delete, as that rename needs, and no rename refuses unless its
+// target is a given file, so a file another program renames to base in that moment, or puts there
+// after moving held away, is replaced unseen, and held removed has the rename make base again, and a
+// FILE_SUPERSEDE open, which asks delete, not write, empties held in place by the same share: the
+// IfHolds doc's limit. On a volume with no POSIX rename (FAT) held is let go first, as it would deny
+// the plain rename, and that moment stands there. held is closed either way.
 func renameOver(g *grip, d *os.File, base string, held *os.File) error {
 	gh, dh := windows.Handle(g.file.Fd()), windows.Handle(d.Fd())
 	if held == nil {
@@ -573,6 +575,9 @@ func toldAt(root *os.Root, name string, fi fs.FileInfo, o options) error {
 func aside(root *os.Root, from, to string) error {
 	return winapi.Retried(func() error { return root.Rename(from, to) })
 }
+
+// retried is op tried again as aside's rename is, while another process holds the file it moves.
+func retried(op func() error) error { return winapi.Retried(op) }
 
 // pin opens the held log by its name beneath root, following no link at it, to read and sharing no
 // delete: NTFS refuses the remove or rename of that name, and only that one, until it is let go.

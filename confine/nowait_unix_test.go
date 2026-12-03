@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"time"
 
@@ -52,16 +51,20 @@ func waited(t *testing.T, call, path string, flag int, open func() (*os.File, er
 
 // Open of a pipe never waits for its other end: to be read it opens at once, as a pipe the
 // caller's check refuses, and to be written with no reader it is refused at once. A regular file
-// opened the same way reads and writes as ever. The row's own read end is closed before the
-// write-open, and no process another test starts takes a copy of it while it is open.
+// opened the same way reads and writes as ever. The write-open is of a second pipe, unread, that
+// no process ever opens, so it has no reader but by Open's fault: a pipe once opened to be read
+// can still have a reader after its Close, as this row's read end had once on linux/arm64 though
+// it was opened and closed under ForkLock read, where no process another test starts copies it.
 //
 // What it costs when this fails: a pipe swapped in at a name after the caller looked at it hangs
 // the open, and the program with it, for as long as the swapper likes.
 func TestOpenNeverWaitsOnAPipe(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	if err := unix.Mkfifo(filepath.Join(dir, "pipe"), 0o600); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{"pipe", "unread"} {
+		if err := unix.Mkfifo(filepath.Join(dir, p), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("old"), 0o600); err != nil {
 		t.Fatal(err)
@@ -72,24 +75,16 @@ func TestOpenNeverWaitsOnAPipe(t *testing.T) {
 	}
 	defer root.Close()
 
-	// The read end is open, and closed, under ForkLock read: a process another test starts in
-	// between, as hdiutil or this binary again, holds a copy of every descriptor, close-on-exec
-	// ones included, until its exec, and its copy of the read end is a reader the write-open
-	// below would find. No fork starts while the read lock is held (syscall.ForkLock).
-	func() {
-		syscall.ForkLock.RLock()
-		defer syscall.ForkLock.RUnlock()
-		f, err := opened(t, root, "pipe", os.O_RDONLY)
-		if err != nil {
-			t.Fatalf("Open of a pipe to be read: %v, and want it open at once", err)
-		}
-		defer f.Close()
-		fi, err := f.Stat()
-		if err != nil || fi.Mode().Type() != fs.ModeNamedPipe {
-			t.Errorf("Open of a pipe gave %v (%v), and want the pipe, for the caller to refuse", fi, err)
-		}
-	}()
-	if f, err := opened(t, root, "pipe", os.O_WRONLY); err == nil {
+	pipe, err := opened(t, root, "pipe", os.O_RDONLY)
+	if err != nil {
+		t.Fatalf("Open of a pipe to be read: %v, and want it open at once", err)
+	}
+	defer pipe.Close()
+	fi, err := pipe.Stat()
+	if err != nil || fi.Mode().Type() != fs.ModeNamedPipe {
+		t.Errorf("Open of a pipe gave %v (%v), and want the pipe, for the caller to refuse", fi, err)
+	}
+	if f, err := opened(t, root, "unread", os.O_WRONLY); err == nil {
 		f.Close()
 		t.Error("Open of a pipe with no reader, to be written, opened, and want it refused at once")
 	}

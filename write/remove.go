@@ -28,8 +28,9 @@ import (
 // that second hash and the unlinkat a write to the file is not seen, and a file or an empty folder
 // put at the name is removed in its place: that window is the one left. On Windows the file is
 // opened beneath its folder with DELETE, following no reparse point and sharing read alone, so no
-// writer, rename or removal reaches it while it is held; it is hashed through that handle and
-// removed by its delete disposition, so the file hashed is the file removed.
+// writer, rename or removal reaches it while it is held, and a file mapped for write is refused
+// there as in use, before any hash, and stays; it is hashed through that handle and removed by its
+// delete disposition, so the file hashed is the file removed.
 func RemoveIn(root *os.Root, name string, holds [sha256.Size]byte, opts ...Option) error {
 	o := settle(opts)
 	err := removeTakes(o)

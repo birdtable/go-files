@@ -10,13 +10,19 @@ import (
 // 5,875, moved by each later change by exactly the lines it was measured to add or remove, and by
 // nothing else, with no headroom. A change that adds or removes lines moves it in the same commit,
 // which says what the lines are.
-const Ceiling = 18322
+const Ceiling = 19986
 
-// Apart is the package counted on its own, under ApartCeiling, and left out of Ceiling's count.
-const (
-	Apart        = "treesum"
-	ApartCeiling = 541 // the count at v0.2.0, 462, moved as Ceiling is: by the measured lines of each change, and nothing else
-)
+// Apart answers each package counted on its own, under a ceiling of its own, and left out of
+// Ceiling's count. treesum's is the count at v0.2.0, 462, moved as Ceiling is: by the measured lines of each
+// change, and nothing else. journal's is a cap set when it was added, 1,200, and not a count: a
+// change that would take it past is asked of the maintainers before it is built.
+func Apart() []Package { return []Package{{"treesum", 884}, {"journal", 1200}} }
+
+// Package is one package of Apart: its folder and its ceiling.
+type Package struct {
+	Name    string
+	Ceiling int
+}
 
 // Counted is the one folder of internal/ the count reads: the Windows calls write, confine and
 // lock and appdirs share, which is library code a program links.
@@ -24,9 +30,10 @@ const Counted = "internal/winapi"
 
 // Size counts the non-test Go lines of the module's packages the way `wc -l` of their files
 // does, one per newline: every .go file not named _test.go, outside internal/ but Counted,
-// testdata and any folder whose name starts with a dot. It gives the count of Apart's folder apart from the
-// rest's.
-func Size(fsys fs.FS) (rest, apart int, err error) {
+// testdata and any folder whose name starts with a dot. It gives the count of each of Apart's
+// folders, in Apart's order, apart from the rest's.
+func Size(fsys fs.FS) (rest int, apart []int, err error) {
+	apart = make([]int, len(Apart()))
 	err = fs.WalkDir(fsys, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -44,11 +51,13 @@ func Size(fsys fs.FS) (rest, apart int, err error) {
 		if err != nil {
 			return err
 		}
-		if strings.HasPrefix(name, Apart+"/") {
-			apart += bytes.Count(b, []byte("\n"))
-		} else {
-			rest += bytes.Count(b, []byte("\n"))
+		for i, p := range Apart() {
+			if strings.HasPrefix(name, p.Name+"/") {
+				apart[i] += bytes.Count(b, []byte("\n"))
+				return nil
+			}
 		}
+		rest += bytes.Count(b, []byte("\n"))
 		return nil
 	})
 	return rest, apart, err

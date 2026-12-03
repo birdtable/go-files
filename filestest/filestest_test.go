@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/birdtable/go-files/filestest"
+	"github.com/birdtable/go-files/internal/childtest"
 	"github.com/birdtable/go-files/trust"
 	"github.com/birdtable/go-files/trust/trusttest"
 )
@@ -128,6 +129,8 @@ func TestPrivateGivesEachCallAFolderOfItsOwn(t *testing.T) {
 	var outs, errs []*bytes.Buffer
 	for range processes {
 		cmd := exec.CommandContext(context.WithoutCancel(t.Context()), exe, privateArg, strconv.Itoa(perProcess)) //nolint:gosec // this test binary again, with the test's own arguments
+		// Its check is the test's last cleanup, after the one below waits for it.
+		childtest.Mark(t, cmd)
 		out, stderr := &bytes.Buffer{}, &bytes.Buffer{}
 		cmd.Stdout, cmd.Stderr = out, stderr
 		if err := cmd.Start(); err != nil {

@@ -32,7 +32,7 @@ type entry struct {
 //nolint:gosec // G103: an entry's SID starts at SidStart, as the system lays it out
 func listOf(t *testing.T, path string) (owner string, protected bool, entries []entry) {
 	t.Helper()
-	sd, err := namedSecurityInfo(path, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := NamedSecurityInfo(path, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		t.Fatalf("read the access list of %s: %v", path, err)
 	}
@@ -74,7 +74,7 @@ func me(t *testing.T) string {
 func lettingUsersIn(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	sd, err := securityFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + me(t) + ")(A;OICI;FR;;;BU)")
+	sd, err := SecurityFromString("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;" + me(t) + ")(A;OICI;FR;;;BU)")
 	if err != nil {
 		t.Fatal(err)
 	}

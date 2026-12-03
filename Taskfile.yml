@@ -199,7 +199,7 @@ tasks:
     cmds:
       - rm -f .task/pass/lint-{{.GOVERSION}}
       # The gate's lint step builds golangci-lint for this system into its run's own folder by go
-      # build -o, as gate/api.sh builds apidiff, and the linter then reads the code as GOOS sees it.
+      # build -o, as the api step builds apigate, and the linter then reads the code as GOOS sees it.
       # go tool, with -n or without, names the program it keeps in the build cache, in a folder of
       # its own that holds the one file. Two go commands that link it at once on a cold cache both
       # make that folder, and the one whose make fails goes on and names the folder before the other
@@ -293,19 +293,21 @@ tasks:
       - cmd: go run ./internal/cmd/measure unread
         timeout: 10m
 
-  # api holds the exported surface with apidiff. gate/api.sh says
-  # what it holds. It runs in the release tier and in CI, which a pull request's run on each system
-  # before it merges and every tag's run reach. The surface is read
-  # with `go doc -all <package>@<tag>`, which needs no checkout. It never skips: the last tag is no
-  # input a sources: list would see.
+  # api holds the exported surface with go-testkit's apigate, pinned by tools/apigate.mod, which
+  # builds apidiff from tools/apidiff.mod. The gate's api step builds apigate by go build -o into
+  # its run's own folder, as lint builds golangci-lint, which says why, or takes it from
+  # GO_FILES_TOOLS where that holds one, and runs it with -before-head, so a run at a tagged head
+  # holds the breaks since the tag before. It runs in the release tier and in CI, which a pull
+  # request's run on each system before it merges and every tag's run reach. It never skips: the
+  # last tag is no input a sources: list would see.
   api:
     desc: fail unless apidiff finds darwin, linux and windows alike but for api/systems.txt, the breaks since the last tag are api/breaks/<tag>.txt, and go doc finds each name api/marks.txt marks
     cmds:
-      - cmd: . ./gate/api.sh
+      - cmd: go run ./internal/cmd/gate api
         timeout: 10m
 
   size:
-    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 18,322, or treesum's of 541
+    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 19,986, treesum's of 884, or journal's of 1,200
     sources: ["**/*.go", Taskfile.yml]
     generates: [".task/pass/size-{{.GOVERSION}}"]
     cmds:

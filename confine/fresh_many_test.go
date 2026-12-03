@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/birdtable/go-files/confine"
+	"github.com/birdtable/go-files/internal/childtest"
 )
 
 // freshHelperArg starts this test binary as a helper process instead of its tests (TestMain).
@@ -68,6 +69,7 @@ func TestMkdirFreshManyAtOnceShareNoName(t *testing.T) {
 	var outs []*bytes.Buffer
 	for range processes {
 		cmd := exec.CommandContext(t.Context(), exe, freshHelperArg, dir, strconv.Itoa(perProcess)) //nolint:gosec // this test binary again, with the test's own arguments
+		childtest.Mark(t, cmd)
 		out := &bytes.Buffer{}
 		cmd.Stdout, cmd.Stderr = out, out
 		if err := cmd.Start(); err != nil {

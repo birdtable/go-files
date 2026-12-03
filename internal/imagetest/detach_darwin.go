@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec" //nolint:depguard // cli.process.1: the tests take their disk images off with diskutil and hdiutil; the module has no runner
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,11 @@ func system(img, mnt string) (host, func() error) {
 		wait:    wait,
 		now:     time.Now,
 		holders: func() string { return holders(mnt) },
+		helper: func() (int, error) {
+			_, pid, err := attached(img)
+			return pid, err
+		},
+		exited: exited,
 	}, w.close
 }
 
@@ -99,6 +105,44 @@ func (m mounts) close() error {
 	return nil
 }
 
+// exited waits until the process pid has exited, or until, whichever comes first, and says
+// whether it has. It waits on a kqueue for the process's exit (EVFILT_PROC, NOTE_EXIT), which a
+// process may make on any of its own account's, as the image's helper is: hdiutil attach started
+// it. A process already gone when the wait begins has exited.
+func exited(pid int, until time.Time) (bool, error) {
+	kq, err := unix.Kqueue()
+	if err != nil {
+		return false, fmt.Errorf("kqueue: %w", err)
+	}
+	defer unix.Close(kq) //nolint:errcheck // a kqueue made here and read only here; nothing is lost with it
+	var ev unix.Kevent_t
+	unix.SetKevent(&ev, pid, unix.EVFILT_PROC, unix.EV_ADD|unix.EV_ONESHOT)
+	ev.Fflags = unix.NOTE_EXIT
+	switch _, err := unix.Kevent(kq, []unix.Kevent_t{ev}, nil, nil); {
+	case errors.Is(err, unix.ESRCH):
+		return true, nil
+	case err != nil:
+		return false, fmt.Errorf("kevent, adding EVFILT_PROC for pid %d: %w", pid, err)
+	}
+	for {
+		d := time.Until(until)
+		if d <= 0 {
+			return false, nil
+		}
+		ts := unix.NsecToTimespec(d.Nanoseconds())
+		var got [1]unix.Kevent_t
+		n, err := unix.Kevent(kq, nil, got[:], &ts)
+		switch {
+		case errors.Is(err, unix.EINTR):
+			// Interrupted: the process is waited for again, until until.
+		case err != nil:
+			return false, fmt.Errorf("kevent, waiting on pid %d: %w", pid, err)
+		case n > 0:
+			return true, nil
+		}
+	}
+}
+
 // mountsBeneath is every mount point on or beneath mnt that getfsstat lists, the deepest first.
 func mountsBeneath(mnt string) ([]string, error) {
 	n, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
@@ -141,28 +185,42 @@ func holders(mnt string) string {
 // Disk is the disk hdiutil info names first for the image attached from img, its own, or "" when
 // it names no image from img. An image it names with no disk yet is an error matching errNoDisk.
 func Disk(img string) (string, error) {
+	disk, _, err := attached(img)
+	return disk, err
+}
+
+// attached is Disk's disk, and the process id hdiutil info names for the image attached from img,
+// its hdid-pid ("process ID" in its text): the image's diskimages-helper, or 0 where it names none.
+// A pid that is not a number is an error.
+func attached(img string) (string, int, error) {
 	out, err := exec.Command("/usr/bin/hdiutil", "info", "-plist").Output() //nolint:noctx // run from cleanups too, after the test's context has ended
 	if err != nil {
-		return "", fmt.Errorf("hdiutil info: %w", err)
+		return "", 0, fmt.Errorf("hdiutil info: %w", err)
 	}
 	var doc plist
 	if err := xml.Unmarshal(out, &doc); err != nil || len(doc.Items) != 1 {
-		return "", fmt.Errorf("hdiutil info -plist is not one plist: %w", err)
+		return "", 0, fmt.Errorf("hdiutil info -plist is not one plist: %w", err)
 	}
 	images, _ := doc.Items[0].get("images")
 	for _, image := range images.Items {
 		if path, _ := image.get("image-path"); path.Text != img {
 			continue
 		}
+		pid := 0
+		if v, ok := image.get("hdid-pid"); ok {
+			if pid, err = strconv.Atoi(strings.TrimSpace(v.Text)); err != nil {
+				return "", 0, fmt.Errorf("hdiutil info names the image %s with the hdid-pid %q: %w", img, v.Text, err)
+			}
+		}
 		entities, _ := image.get("system-entities")
 		for _, e := range entities.Items {
 			if dev, ok := e.get("dev-entry"); ok && dev.Text != "" {
-				return dev.Text, nil
+				return dev.Text, pid, nil
 			}
 		}
-		return "", fmt.Errorf("hdiutil info names the image %s attached: %w", img, errNoDisk)
+		return "", pid, fmt.Errorf("hdiutil info names the image %s attached: %w", img, errNoDisk)
 	}
-	return "", nil
+	return "", 0, nil
 }
 
 // plist is a node of a property list as hdiutil writes one: an element, its text, and its children.

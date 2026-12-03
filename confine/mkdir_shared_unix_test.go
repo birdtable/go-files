@@ -53,9 +53,9 @@ func TestMkdirSharedAndPrivateSetTheirModesUnderAnyUmask(t *testing.T) { //nolin
 	}
 }
 
-// sharedMakeHolds is false: mkdirat answers no handle, so a folder MkdirShared made can be removed
-// from its name while it is judged, and what is swapped in is refused.
-const sharedMakeHolds = false
+// makeHolds is false: mkdirat answers no handle, so a folder a make made can be removed from its
+// name while it is judged, and what is swapped in is refused.
+const makeHolds = false
 
-// heldAtName is false: nothing holds a folder MkdirShared made at its name.
+// heldAtName is false: nothing holds a folder a make made at its name.
 func heldAtName(error) bool { return false }

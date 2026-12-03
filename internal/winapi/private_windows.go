@@ -116,6 +116,30 @@ func MakeFolder(open Open, path string, refuse Listless) error {
 	return nil
 }
 
+// MakeFolderHeld makes the folder at path as MakeFolder does, and answers the make's own handle, to
+// list the folder, read its owner and list and stat it, as MakeFolderShared answers its own. The
+// handle shares read and write and no delete, so while it is open the folder cannot be renamed away
+// from path or removed, nor replaced by a rename over path, a POSIX one among them, and nothing
+// else can be put at the name. Its share mode binds as MakeFolderShared's does, as it asks to list
+// the folder. So what the caller judges through it, and finds by path, is the folder this call
+// made. The caller closes it once it has judged the folder.
+func MakeFolderHeld(open Open, path string, refuse Listless) (*os.File, error) {
+	var f *os.File
+	err := makePrivate(open, path, How{Access: windows.FILE_LIST_DIRECTORY | windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE,
+		Options: windows.FILE_DIRECTORY_FILE | windows.FILE_OPEN_FOR_BACKUP_INTENT, Attributes: windows.OBJ_CASE_INSENSITIVE}, refuse,
+		func(h windows.Handle) error {
+			f = os.NewFile(uintptr(h), path)
+			return nil
+		})
+	if err != nil {
+		if f != nil { // made, and the folder above's close failed
+			err = errors.Join(err, f.Close())
+		}
+		return nil, &fs.PathError{Op: "mkdir", Path: path, Err: err}
+	}
+	return f, nil
+}
+
 // makePrivate makes path's last name in its folder, opened by open, by an exclusive create that
 // follows no reparse point, as how says, with the owner-only descriptor (list), so the file or
 // folder is never there with another list, and hands the handle made to took, to keep or close. A
@@ -242,7 +266,7 @@ func list(refuse Listless, folder bool) (*windows.SECURITY_DESCRIPTOR, error) {
 	if folder {
 		inherit = "OICI"
 	}
-	return securityFromString("O:" + owner + "D:P(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";" + rights + ";;;" + me + ")")
+	return SecurityFromString("O:" + owner + "D:P(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";" + rights + ";;;" + me + ")")
 }
 
 // self is the account the calling thread acts as: the owner list gives what is made, and the one
@@ -286,7 +310,7 @@ func Security(h windows.Handle, owner, list bool) (*windows.SECURITY_DESCRIPTOR,
 	if list {
 		info |= windows.DACL_SECURITY_INFORMATION
 	}
-	return securityInfo(h, info)
+	return SecurityInfo(h, info)
 }
 
 // Descriptor is sd, with its owner or its access list or both, as SDDL: two reads of one file give
@@ -348,7 +372,7 @@ func Narrow(sd *windows.SECURITY_DESCRIPTOR) (bool, error) {
 //
 //nolint:gosec // G103: an entry's SID starts at SidStart, as the system lays it out
 func Private(h windows.Handle) (bool, error) {
-	sd, err := securityInfo(h, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := SecurityInfo(h, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false, err
 	}

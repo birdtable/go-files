@@ -76,13 +76,13 @@ func TestEachDescriptorReadReadsAShortDescriptorAtItsOwnLength(t *testing.T) {
 		name string
 		read func() (*windows.SECURITY_DESCRIPTOR, error)
 	}{
-		{"securityInfo of the owner", func() (*windows.SECURITY_DESCRIPTOR, error) {
-			return securityInfo(h, windows.OWNER_SECURITY_INFORMATION)
+		{"SecurityInfo of the owner", func() (*windows.SECURITY_DESCRIPTOR, error) {
+			return SecurityInfo(h, windows.OWNER_SECURITY_INFORMATION)
 		}},
-		{"securityInfo of the list", func() (*windows.SECURITY_DESCRIPTOR, error) {
-			return securityInfo(h, windows.DACL_SECURITY_INFORMATION)
+		{"SecurityInfo of the list", func() (*windows.SECURITY_DESCRIPTOR, error) {
+			return SecurityInfo(h, windows.DACL_SECURITY_INFORMATION)
 		}},
-		{"securityInfo of both", func() (*windows.SECURITY_DESCRIPTOR, error) { return securityInfo(h, both) }},
+		{"SecurityInfo of both", func() (*windows.SECURITY_DESCRIPTOR, error) { return SecurityInfo(h, both) }},
 		{"NamedSecurityInfo", func() (*windows.SECURITY_DESCRIPTOR, error) { return NamedSecurityInfo(path, both) }},
 		{"Security", func() (*windows.SECURITY_DESCRIPTOR, error) { return Security(h, true, true) }},
 		{"SecurityFromString of a null list", func() (*windows.SECURITY_DESCRIPTOR, error) { return SecurityFromString("D:NO_ACCESS_CONTROL") }},

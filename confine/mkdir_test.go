@@ -146,8 +146,9 @@ func TestMkdirRefusesALinkOrAFileAtAnyComponent(t *testing.T) {
 // A folder Mkdir has just made, swapped by another account that may write the folder above it for
 // a link to a private file, a link to a private folder, or a private folder renamed from beside
 // it, before its mode is set, is refused with ErrOutside: the target's mode stays, nothing is made
-// in it, and the folder renamed in holds only its own file. The control, no swap, makes the
-// folders.
+// in it, and the folder renamed in holds only its own file. On Windows the make holds the folder
+// at its name until it is judged (makeHolds), so it cannot be removed, nothing is swapped in, and
+// the folder made is answered. The control, no swap, makes the folders.
 //
 // What it costs when this fails: a run's own secret is made readable by everyone, or a folder is
 // made where the second account chose.
@@ -177,18 +178,16 @@ func TestMkdirRefusesAFolderSwappedBeforeItsModeIsSet(t *testing.T) {
 			made := filepath.Join(dir, "shared", "new")
 			target := filepath.Join(dir, tc.target)
 			mode := modeAt(t, target)
-			if tc.rename {
-				target = made
-			}
 			root := rootAt(t, dir)
 			done := false
+			var removed error
 			r, err := mkdir(root, tc.name, 0o755, func(step string) {
 				if step != stepMadeFolder || done || !swap {
 					return
 				}
 				done = true
-				if err := os.Remove(made); err != nil {
-					t.Fatal(err)
+				if removed = os.Remove(made); removed != nil {
+					return
 				}
 				if tc.rename {
 					if err := os.Rename(filepath.Join(dir, tc.target), made); err != nil {
@@ -210,19 +209,45 @@ func TestMkdirRefusesAFolderSwappedBeforeItsModeIsSet(t *testing.T) {
 			if !done {
 				t.Fatalf("Mkdir %q never reached the step after a folder is made", tc.name)
 			}
-			if !errors.Is(err, ErrOutside) {
-				t.Errorf("%s swapped in: %v, and want ErrOutside", what, err)
+			left := []string{filepath.Join(dir, "private"), filepath.Join(dir, tc.target)}
+			if madeSwapped(t, what, removed, err) {
+				if !errors.Is(err, ErrOutside) {
+					t.Errorf("%s swapped in: %v, and want ErrOutside", what, err)
+				}
+				if left = append(left, made); tc.rename {
+					target = made
+				}
 			}
 			if got := modeAt(t, target); got != mode {
 				t.Errorf("%s swapped in: its mode went from %v to %v", what, mode, got)
 			}
-			for _, d := range []string{filepath.Join(dir, "private"), filepath.Join(dir, tc.target), made} {
+			for _, d := range left {
 				if names := namesIn(d); names != nil && !slices.Equal(names, []string{"x"}) {
 					t.Errorf("%s swapped in: %s holds %q, and want only its own x", what, d, names)
 				}
 			}
 		}
 	}
+}
+
+// madeSwapped says whether what was swapped in for a folder a make made, removed is the removal of
+// the folder made, and err what the make answered. Where the make holds the folder at its name
+// (makeHolds), its removal is refused (heldAtName), nothing is swapped in, and the folder made is
+// answered; elsewhere it is removed, and the swap is in.
+func madeSwapped(t *testing.T, what string, removed, err error) bool {
+	t.Helper()
+	switch {
+	case removed != nil && !heldAtName(removed):
+		t.Fatalf("%s: remove the folder made: %v", what, removed)
+	case removed != nil:
+		if err != nil {
+			t.Errorf("%s: the folder made was held at its name: %v, and want it answered", what, err)
+		}
+		return false
+	case makeHolds:
+		t.Errorf("%s: the folder made was removed from its name while it was judged, and want it held", what)
+	}
+	return true
 }
 
 // modeAt is the mode of what is at path, not followed.

@@ -115,6 +115,7 @@ func copyTo(root *os.Root, name string, src *os.File, info fs.FileInfo, o option
 	if err != nil {
 		return err
 	}
+	o.reached("copying")
 	o.from, o.given = info, o.gid
 	if err := errors.Join(fill(f, src, info.Mode().Perm(), o), f.Close()); err != nil {
 		return errors.Join(err, root.Remove(name))

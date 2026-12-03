@@ -66,6 +66,9 @@ func lookHeld(dir *os.File, next, name string) (fs.FileInfo, *os.File, error) {
 	return fi, f, nil
 }
 
+// sameLook is os.SameFile for two of the held walk's looks, which are each a handle's Stat.
+func sameLook(a, b fs.FileInfo) bool { return os.SameFile(a, b) }
+
 // readHeld is readLink's answer for next, read from seen, the handle of the walk's look at it.
 func readHeld(_, seen *os.File, next, _ string, fi fs.FileInfo) (string, bool, error) {
 	target, err := winapi.ReadlinkHandle(windows.Handle(seen.Fd()), next)

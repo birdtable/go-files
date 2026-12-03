@@ -14,11 +14,14 @@ import (
 // and ends there: the kqueue on the mount table is woken by the unmount, and getfsstat then lists
 // nothing on the folder. An image is attached, the wait begins while it is mounted, and its first
 // wait unmounts it; it must end on that one wake, not at the end of its gap. The image's own
-// cleanup, Detach, then takes the unmounted image off by its disk. hdiutil and diskutil are on
-// every Mac, so nothing here skips.
+// cleanup, Detach, then takes the unmounted image off by its disk, and waits for the image's
+// diskimages-helper, which hdiutil info names while the image is attached, to exit: once Detach
+// has run it is gone. hdiutil and diskutil are on every Mac, so nothing here skips.
 //
 // What it costs when this fails: the wait never wakes on the mount table, so every wait between
-// two ways sits out its whole gap, and a cleanup that waits on a volume to let go never sees it.
+// two ways sits out its whole gap, and a cleanup that waits on a volume to let go never sees it;
+// or the cleanup reads no helper, or ends before it exits, and a test binary whose TestMain is
+// childtest.Main is red for the helper it finds still running (go-files PR 126, run 46998116665).
 func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 	t.Parallel()
 	d, err := filepath.EvalSymlinks(t.TempDir())
@@ -32,10 +35,25 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 	if err := os.Mkdir(mnt, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	var pid int
+	// Registered before Detach, so it runs after it.
+	t.Cleanup(func() {
+		if pid == 0 {
+			return
+		}
+		if gone, err := exited(pid, time.Now()); !gone || err != nil {
+			t.Errorf("the image's helper, pid %d, is still running once Detach has run (%v), and want it gone", pid, err)
+		}
+	})
 	t.Cleanup(func() { Detach(t, img, mnt, Ejects()) })
 	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
 		t.Fatalf("hdiutil attach: %v: %s", err, out)
 	}
+	dev, p, err := attached(img)
+	if dev == "" || p <= 0 || err != nil {
+		t.Fatalf("hdiutil info names the attached image's disk %q and helper pid %d (%v), and want both", dev, p, err)
+	}
+	pid = p
 	if on, err := mountsBeneath(mnt); err != nil || !slices.Equal(on, []string{mnt}) {
 		t.Fatalf("getfsstat lists %q (%v) on or beneath %s after the attach, and want it alone", on, err, mnt)
 	}
