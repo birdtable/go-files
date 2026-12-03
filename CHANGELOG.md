@@ -11,11 +11,11 @@ The release checks, `task release`, ran in CI at the tagged commit on Linux, mac
 
 ### Fixed
 
-- `journal`: each step of a `Change`, a `Replace`, an `Append` or a `Remove`, reads and writes its file in one folder, held from the read to the write, and so does each file `RollBack`, `Recover` or `Undo` puts back. A name that leads through a link at any of its folders is refused matching `confine.ErrOutside`, with nothing written, and so is a name with a folder on a system that cannot open a folder with no link followed.
+- `journal`: each step of a `Change`, a `Replace`, an `Append` or a `Remove`, reads and writes its file in one folder, held from the read to the write, and so does each file `RollBack`, `Recover` or `Undo` puts back. A name that leads through a link at any of its folders is refused matching `confine.ErrOutside`, and so is a name with a folder on a system that cannot open a folder with no link followed. Nothing is written where the link was there by the step's last look before its write; where it came after that look, the file is written in the folder the step held, under that folder's new name, and a file a roll back puts back is not put back until its name leads to that folder again.
 
 ### API
 
-No exported name is added, removed, moved or changed since v0.22.0. There is no `api/breaks/v0.22.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` is unchanged.
+No exported name is added, removed, moved or changed since v0.22.0. There is no `api/breaks/v0.22.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` adds five lines, one for each of journal's new tests of these refusals, and removes none.
 
 ### Size
 
