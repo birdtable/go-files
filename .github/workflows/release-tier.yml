@@ -79,6 +79,15 @@ jobs:
       - name: allow unprivileged user namespaces
         if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # As in test.yml: an automount point with nothing mounted on it yet, for confine's row that
+      # holds ResolveVia's refusal of one, which fails in CI where GO_FILES_AUTOMOUNT is unset.
+      # systemd mounts a tmpfs there at the first open that goes into it. The tests still run as the
+      # runner's own account.
+      - name: make an automount point
+        if: runner.os == 'Linux'
+        run: |
+          sudo systemd-mount --automount=yes --type=tmpfs tmpfs /run/go-files-automount
+          echo "GO_FILES_AUTOMOUNT=/run/go-files-automount" >> "$GITHUB_ENV"
       # golangci-lint and apigate are built once, here, from their tools/*.mod, into a folder outside
       # the tree that GO_FILES_TOOLS names to every step after this one, and lint and api take them
       # from it and build none. A tool build is not a member's work: built cold inside lint, at the
