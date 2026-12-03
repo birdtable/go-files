@@ -115,8 +115,9 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
 // The write is made with write.IfHolds of the digest just kept, so a file changed between its copy
 // and its write is refused with ErrChanged and never written over. No operation makes a folder.
 // Every operation reads and writes in one folder, held from the read to the write: a name through a
-// link at any folder, at the read or the write, or with a folder a system cannot walk with no link
-// followed, is refused matching confine.ErrOutside, with nothing written. A failed operation fails
+// link at any folder, at the read or the write, or with a folder a system cannot open with no link
+// followed, is refused matching confine.ErrOutside, with nothing written. RollBack, Recover and
+// Undo put each file back in its folder held so too. A failed operation fails
 // the change: every later operation and Done refuse, and the caller calls RollBack.
 func (c *Change) Replace(name string, content []byte, opts ...Option) error {
 	var o options
@@ -312,7 +313,7 @@ func (c *Change) op(name string, s step) error {
 		if err != nil || filepath.ToSlash(local) != name || name == "." || !utf8.ValidString(name) {
 			return fmt.Errorf("journal: %q is not a clean, local, slash-separated UTF-8 name: %w", name, errors.Join(err, fs.ErrInvalid))
 		}
-		d, err := c.hold(local)
+		d, err := c.j.hold(c.root, local)
 		if err != nil {
 			return err
 		}
@@ -327,7 +328,7 @@ func (c *Change) op(name string, s step) error {
 		}
 		f.After = next
 		c.j.at("before write")
-		if err := c.still(d); err != nil {
+		if err := d.still(); err != nil {
 			return err
 		}
 		c.j.at("folder checked")
@@ -386,23 +387,24 @@ func (c *Change) keep(name string, d *folder, open func(*folder) (*os.File, erro
 
 // A folder is a step's file's folder, held from the step's read to its write.
 type folder struct {
-	root      *os.Root    // the Change's root itself where dir is "."
+	j         *Journal
+	top, root *os.Root    // the root the name is beneath, and its folder's: top itself where dir is "."
 	dir, base string      // the folder's name, as confine.Local gives it, and the file's in it
 	info      fs.FileInfo // what root is; nil where dir is "."
 }
 
-// hold holds the folder of local, a name beneath c.root, once look finds it and os.Root opens the
+// hold holds the folder of local, a name beneath top, once look finds it and os.Root opens the
 // same one: os.Root follows a link that stays beneath it, so the two are compared by os.SameFile.
-func (c *Change) hold(local string) (*folder, error) {
-	d := &folder{root: c.root, dir: filepath.Dir(local), base: filepath.Base(local)}
+func (j *Journal) hold(top *os.Root, local string) (*folder, error) {
+	d := &folder{j: j, top: top, root: top, dir: filepath.Dir(local), base: filepath.Base(local)}
 	if d.dir == "." {
 		return d, nil
 	}
-	look, err := c.look(local, d.dir)
+	look, err := d.look()
 	if err != nil {
 		return nil, err
 	}
-	if d.root, err = c.root.OpenRoot(d.dir); err != nil {
+	if d.root, err = top.OpenRoot(d.dir); err != nil {
 		return nil, err
 	}
 	if d.info, err = d.root.Stat("."); err == nil {
@@ -416,11 +418,11 @@ func (c *Change) hold(local string) (*folder, error) {
 
 // still looks at d's folder again by its name, which must still lead to the folder held: a name
 // moved to another folder, or a link, after the read refuses the write.
-func (c *Change) still(d *folder) error {
+func (d *folder) still() error {
 	if d.info == nil {
 		return nil
 	}
-	look, err := c.look(filepath.Join(d.dir, d.base), d.dir)
+	look, err := d.look()
 	if err != nil {
 		return err
 	}
@@ -434,21 +436,17 @@ func (d *folder) same(look fs.FileInfo) error {
 	return &fs.PathError{Op: "hold", Path: filepath.ToSlash(d.dir), Err: fmt.Errorf("it is not the folder the read went through: %w", confine.ErrOutside)}
 }
 
-// look walks local with no link followed at any component, opens its folder dir with no link
-// followed, and answers what dir is, from the open. A system that can do neither says so with
-// errors.ErrUnsupported, and is refused matching confine.ErrOutside too, so nothing is read or
-// written by name.
-func (c *Change) look(local, dir string) (fs.FileInfo, error) {
-	_, err := confine.NoLinks(c.root, local)
-	if c.j.walk != nil && testing.Testing() {
-		err = c.j.walk
-	}
+// look opens d's folder by its name with no link followed at any component, and answers what it
+// is, from the open. A system that cannot open so says so with errors.ErrUnsupported, and is
+// refused matching confine.ErrOutside too, so nothing is read or written by name.
+func (d *folder) look() (fs.FileInfo, error) {
 	var f *os.File
-	if err == nil {
-		f, err = confine.Open(c.root, dir, os.O_RDONLY, 0)
+	err := d.j.walk
+	if err == nil || !testing.Testing() {
+		f, err = confine.Open(d.top, d.dir, os.O_RDONLY, 0)
 	}
 	if errors.Is(err, errors.ErrUnsupported) && !errors.Is(err, confine.ErrOutside) {
-		err = &fs.PathError{Op: "hold", Path: filepath.ToSlash(local), Err: fmt.Errorf("%w: %w", confine.ErrOutside, err)}
+		err = &fs.PathError{Op: "hold", Path: filepath.ToSlash(d.dir), Err: fmt.Errorf("%w: %w", confine.ErrOutside, err)}
 	}
 	if err != nil {
 		return nil, err

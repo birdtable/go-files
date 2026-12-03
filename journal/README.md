@@ -78,7 +78,8 @@ finishes an open one, and a `Recover` killed in turn is finished by the next.
 | A run id outside the alphabet, or one the journal holds already in any case | `fs.ErrInvalid`, `fs.ErrExist` | nothing journalled |
 | `extra` that is not JSON | `fs.ErrInvalid` | nothing journalled |
 | A file another hand changed mid-run, or between its copy and its write | `ErrChanged` | the change failed, the file not written over |
-| A name that leads through a link at any of its folders, at the read or at the write; any name with a folder, where the system cannot walk a path with no link followed | `confine.ErrOutside` | the change failed, nothing written |
+| A step's name that leads through a link at any of its folders; any name with a folder, where the system cannot open a folder with no link followed | `confine.ErrOutside` | the change failed, nothing written |
+| The same, of a file a roll back, `Recover` or `Undo` puts back | `confine.ErrOutside` | that file not put back, the run open, or done where it was ended done and nothing was put back |
 | A `Replace` with `IfHolds` of a file that holds other bytes | `ErrChanged` | the change failed, nothing of that file kept |
 | `Shared` with `Mode`; a name not clean, local, slash-separated and UTF-8; two names one in a folder that folds case | `fs.ErrInvalid` | the change failed |
 | `Remove` of a name that is not there | `fs.ErrNotExist` | the change failed, nothing kept |
