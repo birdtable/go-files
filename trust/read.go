@@ -34,7 +34,7 @@ func ReadOwned(path, owner string, private bool, limit int, mounts ...Who) ([]by
 		h.mounts.FileSystems = append(h.mounts.FileSystems, w.FileSystems...)
 		h.mounts.Mounts = append(h.mounts.Mounts, w.Mounts...)
 		on = on || w.Overflow
-		above = append(above, w.OverflowAbove)
+		above = append(above[:0], w.OverflowAbove)
 	}
 	return readOwned(path, owner, private, limit, overflowAbove(overflow(h, on), above...), func() {})
 }

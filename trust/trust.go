@@ -676,7 +676,7 @@ func aboveOf(above []string) ([]string, error) {
 	for _, a := range above {
 		switch {
 		case a == "":
-		case !filepath.IsAbs(a) || filepath.Clean(a) != a:
+		case !filepath.IsAbs(a):
 			return nil, refuse("", "the overflow-above setting holds "+strconv.Quote(a)+", which is not an absolute, clean folder", Fix{}, fs.ErrInvalid)
 		default:
 			taken = append(taken, a)
@@ -690,7 +690,7 @@ func aboveOf(above []string) ([]string, error) {
 func (h host) overflowAt(owner, path string) bool {
 	under := strings.TrimSuffix(path, string(filepath.Separator)) + string(filepath.Separator)
 	return len(h.above) > 0 && owner == h.overflow && slices.ContainsFunc(h.above, func(a string) bool {
-		return a != path && strings.HasPrefix(a, under)
+		return strings.HasPrefix(a+string(filepath.Separator), under)
 	})
 }
 
