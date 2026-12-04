@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the test starts unshare, with this test binary again and the program of testdata/overflow in it; the module has no runner
+	"os/user"
 	"slices"
 	"strings"
 	"testing"
@@ -93,10 +94,13 @@ func inNamespace(t *testing.T, mode string) {
 	dir := ownFolder(t)
 	_, plain := Path(dir, Folder, Who{})
 	_, asked := Path(dir, Folder, Who{Overflow: true})
-	home, err := os.UserHomeDir()
+	// The home the account database names, not $HOME, which a test runner may point into /tmp,
+	// whose open sticky folder no OverflowAbove passes.
+	self, err := user.Current()
 	if err != nil {
 		t.Fatal(err)
 	}
+	home := self.HomeDir
 	_, homePlain := Path(home, Folder, Who{})
 	_, homeAbove := Path(home, Folder, Who{OverflowAbove: home})
 	_, dirAbove := Path(dir, Folder, Who{OverflowAbove: dir})

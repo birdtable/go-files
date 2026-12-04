@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/user"
 
 	"github.com/birdtable/go-files/trust"
 )
@@ -25,11 +26,12 @@ func main() {
 	me, account := trust.Account()
 	_, read := trust.ReadOwned(os.Args[0], me, false, 1<<30)
 	fmt.Printf("Account ErrOverflow=%t ReadOwned ErrOverflow=%t\n", errors.Is(account, trust.ErrOverflow), errors.Is(read, trust.ErrOverflow))
-	home, err := os.UserHomeDir()
+	self, err := user.Current() // the account database's home, not $HOME, which a test runner may point into /tmp
 	if err != nil {
 		fmt.Println("this account's home:", err)
 		os.Exit(1)
 	}
+	home := self.HomeDir
 	for _, at := range []string{home, os.Args[1]} {
 		_, err := trust.Path(at, trust.Folder, trust.Who{OverflowAbove: at})
 		fmt.Printf("above home=%t refused=%t ErrOverflow=%t ErrOthersWrite=%t: %v\n",
