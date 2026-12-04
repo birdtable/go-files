@@ -203,7 +203,7 @@ func madeJudged(cur *os.Root, part, at string, kept *os.File, w walk) (next *os.
 		}
 	}()
 	w.reached(stepMadeFolder)
-	if next, err = intoKept(cur, part, at, true, kept, w); err != nil {
+	if next, err = intoKept(cur, part, at, true, kept, w); err != nil || w.unflushed {
 		return next, err
 	}
 	if err := flushRoot(cur); err != nil {

@@ -10,8 +10,6 @@ package copyhook
 import (
 	"errors"
 	"os"
-
-	_ "github.com/birdtable/go-testkit"
 )
 
 // unflushed is the copy Set took, nil before it.
@@ -22,7 +20,7 @@ var unflushed func(dst, src *os.Root) error
 // Set takes copyTree as the copy that flushes nothing, and answers true, for the package-level var
 // of confine that calls it. A second Set, or a nil copyTree, panics: confine's var is its one caller.
 func Set(copyTree func(dst, src *os.Root) error) bool {
-	if copyTree == nil {
+	if unflushed != nil || copyTree == nil {
 		panic("copyhook.Set: the copy that flushes nothing is set once, by confine, to a copy") //nolint:forbidigo // go.errors.3: a programmer error, as confine's var is the one caller
 	}
 	unflushed = copyTree
