@@ -15,9 +15,9 @@ import (
 // waiting, root and this account's effective id trusted; on Linux, the overflow account, never this one.
 func local() host {
 	h := host{look: look, ident: ident, readlink: os.Readlink, open: openRead, stat: statFile, mask: aclMaskFile, mountRoot: mountRoot,
-		root: []string{"uid:0"}, me: "uid:" + strconv.Itoa(os.Geteuid())}
+		root: []string{"uid:0"}, me: "uid:" + strconv.Itoa(os.Geteuid()), proc: readProc}
 	if overflowUID != "" {
-		h.overflow, h.broken = overflowOf(h.me, overflowUID, readProc)
+		h.overflow, h.broken = overflowOf(h.me, overflowUID, h.read)
 	}
 	return h
 }

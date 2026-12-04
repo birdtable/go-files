@@ -42,7 +42,7 @@ func createFile(name *uint16, access, share, disposition, flags uint32, template
 func local() host {
 	me, err := self()
 	return host{look: look, ident: ident, readlink: os.Readlink, open: openRead, stat: statFile, //nolint:forbidigo // the walk reads a link in a folder it has judged, by an open of the link itself, never through it
-		root: []string{administrators, system, trustedInstaller}, me: me, broken: err}
+		root: []string{administrators, system, trustedInstaller}, me: me, broken: err, proc: readProc}
 }
 
 func self() (string, error) {

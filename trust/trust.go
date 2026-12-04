@@ -79,6 +79,20 @@ type Who struct {
 	// and reading nothing, anywhere else. Those refusals say "the overflow
 	// account setting".
 	Overflow bool
+	// OverflowAbove, when set, trusts the kernel's overflow account as root's owner on "/" and on each
+	// folder strictly between "/" and OverflowAbove, an absolute, clean folder, as the account's home,
+	// and on no other name: not OverflowAbove itself, nothing below it, nothing off its way. A name is
+	// matched as the walk spells it, whole names at a time, so "/home" is above "/home/a" and "/hom" is
+	// not; OverflowAbove's own spelling is not resolved, so a link in it matches fewer names, never
+	// more. It counts for the owner alone: mode bits are judged as without it, and a sticky folder of
+	// the overflow account's is not root's. It takes effect on Linux alone, in a user namespace whose
+	// /proc/self/uid_map, read as Overflow reads it, maps neither root nor the overflow account, where
+	// this account is not the overflow account. There the overflow account is every host account the
+	// namespace leaves out, so a folder above OverflowAbove that such an account owns, not root, passes
+	// too. Anywhere else, or where /proc cannot be read, it adds nothing and is no error. A value that
+	// is not absolute and clean is refused, matching fs.ErrInvalid, on every system, before any name
+	// is read; the refusal says "the overflow-above setting". Unlike Overflow, a program may set it.
+	OverflowAbove string
 	// Apart is folders the path may not be, nor lie below, each absolute and clean, read once
 	// through its links as what it names. A name on the way that is the same file as one of them,
 	// by its file ID, is refused with ErrInside, whatever spelling reached it. The
@@ -264,7 +278,12 @@ type host struct {
 	me        string
 	broken    error
 	overflow  string
-	mounts    Who // ReadOwned's, of which only FileSystems and Mounts are read
+	// proc reads a file of Linux's /proc, the overflow account's and /proc/self/uid_map: the one
+	// reader of both, which a test fakes. Nil reads nothing.
+	proc func(path string) ([]byte, error)
+	// above is the folders of Who.OverflowAbove taken, on whose way the overflow account owns as root.
+	above  []string
+	mounts Who // ReadOwned's, of which only FileSystems and Mounts are read
 }
 
 // node is what the walk reads of one name, without following it. typ is its type bits, 0 for a
@@ -384,7 +403,7 @@ const (
 )
 
 func walk(path string, last Kind, who Who, h host) (string, error) {
-	h = overflow(h, who.Overflow)
+	h = overflowAbove(overflow(h, who.Overflow), who.OverflowAbove)
 	if h.broken != nil {
 		return "", h.broken
 	}
@@ -619,12 +638,60 @@ func overflow(h host, on bool) host {
 		h.broken = refuse("", "the overflow account setting is taken on Linux alone", Fix{}, fmt.Errorf("%w: %w", ErrOverflow, errors.ErrUnsupported))
 	case !testing.Testing():
 		h.broken = refuse("", "the overflow account setting is set outside a test binary, where no program may set it", Fix{}, ErrOverflow)
-	case !h.noRoot(readProc("/proc/self/uid_map")):
+	case !h.noRoot(h.read("/proc/self/uid_map")):
 		h.broken = refuse("", "the overflow account setting is set where /proc/self/uid_map cannot be read, maps root, maps the overflow account or maps none", Fix{}, ErrOverflow)
 	default:
 		h.root = append(slices.Clip(h.root), h.overflow)
 	}
 	return h
+}
+
+// read is h.proc's read of path, or an error where h has no proc.
+func (h host) read(path string) ([]byte, error) {
+	if h.proc == nil {
+		return nil, &fs.PathError{Op: "read", Path: path, Err: errors.ErrUnsupported}
+	}
+	return h.proc(path)
+}
+
+// overflowAbove takes the folders of above, each a Who.OverflowAbove, "" none, into h.above where
+// h's overflow account is read, is not this account, and /proc/self/uid_map, read as overflow reads
+// it, maps neither root nor that account. Anywhere else it adds nothing and breaks nothing; a folder
+// not absolute and clean breaks h, on every system.
+func overflowAbove(h host, above ...string) host {
+	taken, err := aboveOf(above)
+	switch {
+	case h.broken != nil:
+	case err != nil:
+		h.broken = err
+	case len(taken) > 0 && h.overflow != "" && h.overflow != h.me && h.noRoot(h.read("/proc/self/uid_map")):
+		h.above = append(slices.Clip(h.above), taken...)
+	}
+	return h
+}
+
+// aboveOf is the folders of above that are set, refusing one that is not absolute and clean.
+func aboveOf(above []string) ([]string, error) {
+	var taken []string
+	for _, a := range above {
+		switch {
+		case a == "":
+		case !filepath.IsAbs(a) || filepath.Clean(a) != a:
+			return nil, refuse("", "the overflow-above setting holds "+strconv.Quote(a)+", which is not an absolute, clean folder", Fix{}, fs.ErrInvalid)
+		default:
+			taken = append(taken, a)
+		}
+	}
+	return taken, nil
+}
+
+// overflowAt is whether owner is the overflow account taken for Who.OverflowAbove at path, a name
+// as the walk spells it: "/", or a folder strictly above one of h.above, by whole names.
+func (h host) overflowAt(owner, path string) bool {
+	under := strings.TrimSuffix(path, string(filepath.Separator)) + string(filepath.Separator)
+	return len(h.above) > 0 && owner == h.overflow && slices.ContainsFunc(h.above, func(a string) bool {
+		return a != path && strings.HasPrefix(a, under)
+	})
 }
 
 // noRoot is whether the uid_map b, read with err, holds lines of three numbers, none whose range
@@ -729,10 +796,10 @@ func owned(n node, at place, who Who, h host) error {
 	case at.in && n.id.vol != at.dev:
 		return refuse(at.path, at.path+" is right in "+filepath.Dir(at.path)+", on another device than it: a file system mounted there reports any owner",
 			Fix{}, ErrNotOwners)
-	case at.in && slices.Contains(h.root, n.owner) && n.owner != h.me:
+	case at.in && (slices.Contains(h.root, n.owner) || h.overflowAt(n.owner, at.path)) && n.owner != h.me:
 		return refuse(at.path, at.path+" is root's, right in "+filepath.Dir(at.path)+", where only a folder of this account's passes",
 			Fix{}, ErrNotOwners)
-	case !trusted(n.owner, who, h):
+	case !trusted(n.owner, who, h) && !h.overflowAt(n.owner, at.path):
 		fix := chown(n, at.path)
 		if at.in && !slices.Contains(h.root, h.me) {
 			fix = Fix{} // made root's, it is refused as root's

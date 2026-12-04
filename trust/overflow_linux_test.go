@@ -41,17 +41,23 @@ func TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotR
 			"overflow=false refused=true ErrOverflow=false ErrUnsupported=false: / is owned by uid:",
 			"overflow=true refused=true ErrOverflow=true ErrUnsupported=false: the overflow account setting is set outside a test binary",
 			"Account ErrOverflow=false ReadOwned ErrOverflow=false",
+			"above home=true refused=false ErrOverflow=false ErrOthersWrite=false: <nil>",
+			"above home=false refused=true ErrOverflow=false ErrOthersWrite=true: /tmp can be written by",
 		}},
 		{"root", []string{"--user", "--map-root-user"}, nil},
 		{"unread", []string{"--user", "--map-root-user", "--mount", "sh", "-c", `mount --bind /dev/null /proc/sys/kernel/overflowuid && exec "$0" "$@"`}, []string{
 			"overflow=false refused=true ErrOverflow=true ErrUnsupported=false: the overflow account cannot be read from /proc/sys/kernel/overflowuid",
 			"overflow=true refused=true ErrOverflow=true ErrUnsupported=false: the overflow account cannot be read from /proc/sys/kernel/overflowuid",
 			"Account ErrOverflow=true ReadOwned ErrOverflow=true",
+			"above home=true refused=true ErrOverflow=true ErrOthersWrite=false: the overflow account cannot be read from /proc/sys/kernel/overflowuid",
+			"above home=false refused=true ErrOverflow=true ErrOthersWrite=false: the overflow account cannot be read from /proc/sys/kernel/overflowuid",
 		}},
 		{"unmapped", []string{"--user"}, []string{
 			"overflow=false refused=true ErrOverflow=true ErrUnsupported=false: this account is uid:",
 			"overflow=true refused=true ErrOverflow=true ErrUnsupported=false: this account is uid:",
 			"Account ErrOverflow=true ReadOwned ErrOverflow=true",
+			"above home=true refused=true ErrOverflow=true ErrOthersWrite=false: this account is uid:",
+			"above home=false refused=true ErrOverflow=true ErrOthersWrite=false: this account is uid:",
 		}},
 	} {
 		if row.name == "mapped" || row.name == "root" {
@@ -87,15 +93,33 @@ func inNamespace(t *testing.T, mode string) {
 	dir := ownFolder(t)
 	_, plain := Path(dir, Folder, Who{})
 	_, asked := Path(dir, Folder, Who{Overflow: true})
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, homePlain := Path(home, Folder, Who{})
+	_, homeAbove := Path(home, Folder, Who{OverflowAbove: home})
+	_, dirAbove := Path(dir, Folder, Who{OverflowAbove: dir})
 	switch mode {
 	case "mapped":
 		if !errors.Is(plain, ErrNotOwners) || asked != nil {
 			t.Errorf("this test's folder %s: %v with Who{}, and want ErrNotOwners; %v with Who.Overflow, and want a pass", dir, plain, asked)
 		}
+		// The folders above the home show as the overflow account's, and pass for it alone; /tmp,
+		// above this test's folder, is open and sticky, and the overflow account's is not root's.
+		if !errors.Is(homePlain, ErrNotOwners) || homeAbove != nil || !errors.Is(dirAbove, ErrOthersWrite) {
+			t.Errorf("this account's home %s: %v with Who{}, and want ErrNotOwners; %v with Who.OverflowAbove of it, and want a pass; "+
+				"this test's folder %s: %v with Who.OverflowAbove of it, and want ErrOthersWrite", home, homePlain, homeAbove, dir, dirAbove)
+		}
 		overflowAsRoot(t)
 	case "root":
 		if !errors.Is(plain, ErrNotOwners) || !errors.Is(asked, ErrOverflow) {
 			t.Errorf("this test's folder %s: %v with Who{}, and want ErrNotOwners; %v with Who.Overflow, and want ErrOverflow", dir, plain, asked)
+		}
+		// A namespace that maps root takes no OverflowAbove, and says nothing of it.
+		if !errors.Is(homeAbove, ErrNotOwners) || !errors.Is(dirAbove, ErrNotOwners) || errors.Is(homeAbove, ErrOverflow) {
+			t.Errorf("this account's home %s, and this test's folder %s, each with Who.OverflowAbove of itself: %v, %v, and want ErrNotOwners, as with Who{}",
+				home, dir, homeAbove, dirAbove)
 		}
 	default:
 		t.Fatalf("no namespace rows are named %q", mode)
@@ -129,7 +153,7 @@ func overflowAsRoot(t *testing.T) {
 		at("t", "x"):    file(otherID, 0o644),
 	})
 	h := f.host(meID)
-	h.overflow = o
+	h.overflow, h.proc = o, readProc
 	for _, row := range []struct {
 		path string
 		kind Kind
