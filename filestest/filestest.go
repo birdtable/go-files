@@ -3,8 +3,9 @@
 // program's names against every system's rules and the one list of hostile names, for a program's
 // tests, naming no mode and no temp path, on every system. Each call is the library's own call
 // under it, and fails the test, saying the path, when that call fails; none skips.
-// It imports the standard library, write, appdirs, confine, trust and internal/loghold, Append's
-// hold, and no package of the module imports it but its tests.
+// It imports the standard library, write, appdirs, confine, trust, internal/loghold, Append's
+// hold, and internal/copyhook, confine's copy that flushes nothing, and no package of the module
+// imports it but its tests.
 //
 // Built on testing.T and this module's own write, confine, trust and appdirs. It adds the test's
 // side of them: the mode and the temp folder picked so the test names neither, a failure that says
@@ -20,6 +21,7 @@ import (
 
 	"github.com/birdtable/go-files/appdirs"
 	"github.com/birdtable/go-files/confine"
+	"github.com/birdtable/go-files/internal/copyhook"
 	"github.com/birdtable/go-files/trust"
 	"github.com/birdtable/go-files/write"
 )
@@ -91,8 +93,10 @@ func Private(t testing.TB) string {
 // CopyTree copies the tree at src into the folder at dst, which is there, as confine.CopyTree does
 // root to root: each folder 0700 and each file 0600, or 0700 where the source is runnable, on Unix,
 // the owner-only list on Windows, and each link that leads inside src made again to the same name in
-// dst. A relative path is taken from the working folder. It fails the test, saying both paths, on
-// any error, a link that leads outside src or a name already in dst among them.
+// dst. It flushes nothing, folder or file, where confine.CopyTree flushes the folder above each one
+// it makes: a power cut may lose the copy, as it loses the test that made it. A relative path is
+// taken from the working folder. It fails the test, saying both paths, on any error, a link that
+// leads outside src or a name already in dst among them.
 func CopyTree(t testing.TB, dst, src string) {
 	t.Helper()
 	if err := copyTree(dst, src); err != nil {
@@ -100,7 +104,9 @@ func CopyTree(t testing.TB, dst, src string) {
 	}
 }
 
-// copyTree is CopyTree's copy, answering its error.
+// copyTree is CopyTree's copy, answering its error: confine's that flushes nothing, through
+// internal/copyhook, which refuses the copy where confine set none, and never falls back to the copy
+// that flushes.
 func copyTree(dst, src string) (err error) {
 	to, err := filepath.Abs(dst)
 	if err != nil {
@@ -120,5 +126,5 @@ func copyTree(dst, src string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, s.Close()) }()
-	return confine.CopyTree(d, s)
+	return copyhook.CopyTree(d, s)
 }

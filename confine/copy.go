@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/birdtable/go-files/internal/copyhook"
 )
 
 const (
@@ -73,16 +75,33 @@ func CopyTree(dst, src *os.Root) error {
 	return copyTree(dst, src, func(string) {})
 }
 
+// copyTreeUnflushed is CopyTree flushing nothing, folder or file: the same walk, refusals and modes.
+// filestest's copy of a test's fixture takes it, through internal/copyhook, as a power cut loses
+// nothing a test keeps; no exported name of this package carries it.
+func copyTreeUnflushed(dst, src *os.Root) error {
+	return copyTreeAs(dst, src, func(string) {}, true)
+}
+
+// The copy that flushes nothing is set as internal/copyhook's, once, as this package is loaded.
+var _ = copyhook.Set(copyTreeUnflushed)
+
 // copier is one CopyTree: dst's folder, which the walk of src refuses, the links it found, by
-// their name in this system's form, the test's reached, called at each step.
+// their name in this system's form, the test's reached, called at each step, and whether no folder
+// made is flushed.
 type copier struct {
-	dst     fs.FileInfo
-	links   []string
-	reached func(step string)
+	dst       fs.FileInfo
+	links     []string
+	reached   func(step string)
+	unflushed bool
 }
 
 // copyTree is CopyTree, calling reached at each of its steps, so a test swaps there.
 func copyTree(dst, src *os.Root, reached func(step string)) error {
+	return copyTreeAs(dst, src, reached, false)
+}
+
+// copyTreeAs is copyTree, flushing nothing where unflushed.
+func copyTreeAs(dst, src *os.Root, reached func(step string), unflushed bool) error {
 	for _, r := range []*os.Root{dst, src} {
 		if err := rootOnPipes(r, "."); err != nil {
 			return err
@@ -99,7 +118,7 @@ func copyTree(dst, src *os.Root, reached func(step string)) error {
 	if os.SameFile(held, walked) {
 		return &fs.PathError{Op: opCopy, Path: from, Err: fmt.Errorf("src and dst are one folder, and a tree is not copied into itself: %w", ErrOutside)}
 	}
-	c := copier{dst: held, reached: reached}
+	c := copier{dst: held, reached: reached, unflushed: unflushed}
 	if err := c.folder(dst, src, ""); err != nil {
 		return err
 	}
@@ -174,7 +193,7 @@ func (c *copier) sub(d, s *os.Root, n, name string, look fs.FileInfo) (err error
 		return err
 	}
 	defer closing(from, &err)
-	w := walk{perm: 0o700, kind: ownerOnly, reached: c.reached}
+	w := walk{perm: 0o700, kind: ownerOnly, reached: c.reached, unflushed: c.unflushed}
 	kept, err := newFolderHeld(d, n, w)
 	if err != nil {
 		return atComponent(err, name)

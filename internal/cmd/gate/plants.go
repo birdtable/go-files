@@ -57,6 +57,8 @@ func layerPlants() []layerPlant {
 		{"internal/loghold/p.go", "loghold", testkit, "layer-loghold"},
 		{"internal/loghold/p_windows.go", "loghold", testkit, "layer-loghold-windows"},
 		{"internal/loghold/p_test.go", "loghold", lib, "layer-loghold-tests"},
+		{"internal/copyhook/p.go", "copyhook", testkit, "layer-copyhook"},
+		{"internal/copyhook/p_test.go", "copyhook", lib, "layer-copyhook"},
 		{"internal/fileid/p.go", "fileid", testkit, "layer-internal"},
 		{"internal/fileid/p_test.go", "fileid", lib, "layer-internal"},
 		{"internal/cmd/measure/p.go", "measure", testkit, "layer-internal"},

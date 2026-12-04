@@ -184,7 +184,7 @@ linters:
         layer-confine:
           files: ["**/confine/*.go", "!$test", "!**/confine/*_windows.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, golang.org/x/text/unicode/norm$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/procfs$]
+          allow: [$gostd, golang.org/x/sys, golang.org/x/text/unicode/norm$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/procfs$, github.com/birdtable/go-files/internal/copyhook$]
         layer-confine-windows:
           files: ["**/confine/*_windows.go", "!$test"]
           list-mode: strict
@@ -298,13 +298,14 @@ linters:
           list-mode: strict
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/childtest$]
         # filestest, the test helpers that write a file, write a program and take a
-        # private folder, takes write, appdirs, confine and trust; its tests take it, trusttest,
+        # private folder, takes write, appdirs, confine and trust, and internal/copyhook for confine's
+        # copy that flushes nothing; its tests take it, trusttest,
         # internal/testtoken and github.com/birdtable/go-testkit besides, and its Windows tests
         # golang.org/x/sys, to make the pipe a root on a host's pipes must not reach.
         layer-filestest:
           files: ["**/filestest/*.go", "!$test"]
           list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/internal/loghold$]
+          allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/internal/loghold$, github.com/birdtable/go-files/internal/copyhook$]
         layer-filestest-tests:
           files: ["**/filestest/*_test.go"]
           list-mode: strict
@@ -325,6 +326,12 @@ linters:
           files: ["**/internal/loghold/*_test.go"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/internal/loghold$]
+        # internal/copyhook carries confine's copy that flushes nothing to filestest (the ruling on
+        # go-files#130): it and its tests import the standard library alone.
+        layer-copyhook:
+          files: ["**/internal/copyhook/*.go"]
+          list-mode: strict
+          allow: [$gostd]
         # internal/fileid and the repo's task programs, measure, testred and gate, import the standard library alone.
         layer-internal:
           files: ["**/internal/fileid/*.go", "**/internal/cmd/measure/*.go", "**/internal/cmd/testred/*.go", "**/internal/cmd/gate/*.go"]
@@ -373,7 +380,7 @@ linters:
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/filestest$]
         layer-no-row:
-          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/fileid/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
+          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/fileid/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict
           allow: [$gostd]
         # No file of go-files, a test among them, imports go-proc or go-run, whatever a strict row
