@@ -99,7 +99,7 @@ func TestOverflowIsTakenOnlyInATestInANamespaceThatMapsNoRoot(t *testing.T) {
 	nothing := host{look: func(p string) (node, error) {
 		t.Errorf("a refused Who.Overflow walked to %s", p)
 		return node{}, fs.ErrNotExist
-	}, root: []string{rootID}, me: meID}
+	}, root: []string{rootID}, me: meID, proc: readProc}
 	broken := errors.New("this host cannot judge")
 	for _, row := range []struct {
 		name     string
