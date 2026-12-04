@@ -56,6 +56,29 @@ where the refusal matches `errors.ErrUnsupported` too; outside a test binary
 maps the overflow id itself, which would make it an account the namespace maps as well. It is
 never ignored. `ReadOwned` reads it from its `mounts`, set where any of them sets it, for the walk above each `Who.Mounts` entry and the owners it trusts as root.
 
+`OverflowAbove` is narrower, and a program may set it: a home folder, `/home/a`, above which the
+folders show as the overflow account's in such a namespace, as a program in a rootless container
+or a sandbox's own user namespace meets them. It trusts the overflow account as owner on `/` and
+on each folder strictly between `/` and the home it names, matched by whole names, and nowhere
+else: never on the home itself or any name below it, on another home (`/home/b`), or on a folder
+whose name only begins like one (`/hom`). `OverflowAbove: "/"` names no folder above it, and trusts
+nothing. It counts for the owner alone: the mode bits are judged as without it, so a folder
+above the home that others may write is refused as ever, and a sticky folder of the overflow
+account's is not root's. The spelling is not resolved: the home is matched as written against
+each folder the walk reaches, so a home named through a link matches no folder the walk reads
+through it, and the names above it are then judged as without the field; a program names the home
+as the walk reaches it (`filepath.EvalSymlinks` first). It applies only on Linux, in a user
+namespace whose `/proc/self/uid_map` maps neither root nor the overflow id, where this account is
+not the overflow account; anywhere else, off Linux, in the first namespace, in one that maps root,
+or where the map cannot be read, it adds nothing and is no error, and the walk judges the folders
+above the home as without it. The case it leaves: in such a namespace every host account the map
+leaves out shows as the overflow account, so a folder above the home that a host account other
+than root owns, and that is not open to writing by others, passes as the overflow account's. A
+value that is not absolute and clean is refused on every system, matching `fs.ErrInvalid`, before
+any name is read, with the refusal naming the overflow-above setting. `ReadOwned` takes it from
+each `Who` it is handed, the union of their homes; `Held` walks no folder above its file, and
+trusts nothing by it.
+
 On Linux, `Path`, `ReadOwned`, `Held` and `Account` refuse a program that runs as the overflow account
 where `/proc/self/uid_map` is not the one line `0 0 4294967295`, which maps every id as itself:
 in a user namespace that does not map it, the account is any the namespace leaves out. They
@@ -86,7 +109,7 @@ nothing to tell it apart by, so the walk refuses it with `ErrNoFileIndex`, the o
 
 Every refusal is an `*Unsafe` whose `Path` is the name it is about, as the walk reached it: the
 path asked for, or a folder or link on its way. It is `""` only for a setting of `Who` (a
-`Who.Apart` entry that is not absolute and clean, or `Who.Overflow`), which names no path. A
+`Who.Apart` entry or a `Who.OverflowAbove` that is not absolute and clean, or `Who.Overflow`), which names no path. A
 caller that puts its own subject first compares `Path` with it, and never reads the words. Its
 `Observed` says what was seen and its `Fix` is the change that makes the next check pass, as data for the caller to show or make in its own words: the
 name (`Path`), the mode bits to take away or add on Unix (`Clear`, `Set`), the account to give it
@@ -374,7 +397,7 @@ must be a regular file `owner` owns, `uid:1000` on Unix and a SID such as `S-1-5
 other account but root's may write it, nor read it when `private`; and it may hold at most `limit`
 bytes. A file over the limit, or one that grows past it while it is read, is refused whole, never
 cut short. A limit of 0 or less, and an owner in neither form, are refused before anything is
-opened. On Linux a file on a mount `Path` does not judge, by its type or a disk mounted `nosuid`, or `noexec` without it, is refused with `ErrMount`, unless one of the `Who` values given after `limit` names the type or the mount, of which only `FileSystems`, `Mounts` and `Overflow` are read, `Overflow` refused with `ErrOverflow`, reading nothing, outside its gates. On macOS a file on a volume that ignores ownership is refused with `ErrOwnersIgnored`, read
+opened. On Linux a file on a mount `Path` does not judge, by its type or a disk mounted `nosuid`, or `noexec` without it, is refused with `ErrMount`, unless one of the `Who` values given after `limit` names the type or the mount, of which only `FileSystems`, `Mounts`, `Overflow` and `OverflowAbove` are read, `Overflow` refused with `ErrOverflow`, reading nothing, outside its gates, and the `OverflowAbove` of each taken for the walk above each `Mounts` entry. On macOS a file on a volume that ignores ownership is refused with `ErrOwnersIgnored`, read
 on the descriptor, and the file's access list is judged as `Path` judges a key's, and is read by the
 name, held to the descriptor by its device and inode: when a file is swapped in at the name after
 the open, the name is opened again and the new descriptor checked whole, as a second call would,
@@ -400,7 +423,9 @@ the name it judges. `Who.Apart` is judged by the held file's own file ID, so a
 folder of `Who.Apart` itself is refused, but a file below one passes `Held`: the caller's `Path`,
 which walks the folders above it, is what refuses that (`ErrInside`). `Who.Overflow`, `Who.Group`,
 `Who.FileSystems` and `Who.Mounts` are judged as by `Path`; `Who.NoLinks` has nothing to refuse, as a file held
-is never a link.
+is never a link. `Who.OverflowAbove` trusts nothing here, as `Held` walks no folder above `f`, the
+names above a folder of `Who.Mounts` among them; a value of it that is not absolute and clean is
+refused as by `Path`.
 
 It does not judge how `f` was reached. Since no folder above it is read, it does not hold a file to
 root's sticky folder as `Path` holds a name right in one, and a file opened through a name another
@@ -777,6 +802,9 @@ later, or a drop-in written later, can give the gid to another account.
 | `Who.Overflow` off Linux, test binary or not, matching `errors.ErrUnsupported` too, for `Path`, `Held` and `ReadOwned` (set in any of its `mounts`) | `TestOverflowIsTakenOnlyInATestInANamespaceThatMapsNoRoot`, `TestAProgramThatIsNotATestIsRefusedTheOverflowAccount`, `TestWhatHeldCannotReadIsAnErrorNeverAPass` |
 | `Who.Overflow` where `/proc/self/uid_map` cannot be read, maps root (a line from id 0), maps the overflow id (a line whose range holds it) or maps none | `TestNoRootTakesAUIDMapOfLinesThatMapNoRoot`, `TestOverflowIsTakenOnlyInATestInANamespaceThatMapsNoRoot`, `TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot` |
 | with `Who.Overflow`, the overflow account trusted as root and nothing more: another account's name, a name its group can write, a file right in its sticky folder | `TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot` |
+| with `Who.OverflowAbove`, the overflow account trusted as owner on `/` and each folder strictly above the home it names, by whole names, and on no other name: the home and every name below it, another home, a folder that only begins like one, and with `/` named, none; the mode bits judged as without it, a folder above that others may write refused and a sticky one of the overflow account's not root's; nothing added, and no error, where the map maps root or the overflow id, maps every id, cannot be read, off Linux, or this account is the overflow account | `TestOverflowAboveTrustsTheOverflowAccountOnlyOnTheFoldersAboveTheHomeItNames`, `TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot` |
+| `Who.OverflowAbove` that is not absolute and clean, matching `fs.ErrInvalid`, on every system, before any name is read, for `Path`, `Held` and `ReadOwned` | `TestOverflowAboveThatIsNotAnAbsoluteCleanFolderIsRefusedBeforeAnyNameIsRead` |
+| `ReadOwned` takes `Who.OverflowAbove` from each `Who`; `Held` trusts the overflow account by none | `TestReadOwnedTakesTheOverflowAboveOfEachWhoAndHeldNone` |
 | on Linux, a program that runs as the overflow account where `/proc/self/uid_map` is not the whole range, or cannot be read, or where the overflow account cannot be read, for `Path`, `ReadOwned`, `Held` and `Account`; `nobody` served where the map is the whole range | `TestOverflowOfRefusesTheOverflowAccountOnlyWhereTheUIDMapIsNotTheWholeRange`, `TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot` |
 | each refusal names the name it is about in `Unsafe.Path`, as the walk reached it: the last name, a folder or link on the way, the name on the way that is a `Who.Apart` folder (never that folder's spelling), and the file `ReadOwned` was asked for; `""` only for a setting of `Who` | `TestEachRefusalNamesTheNameItJudgedInUnsafePath`, `TestARefusalOfAnApartFolderNamesTheNameOnTheWayNotTheSpellingOfWhoApart`, `TestOnThisDiskUnsafePathIsTheFileOrTheFolderOnTheWayThatWasRefused`, and every refusal `wantRefused` checks |
 | `trusttest`: a test failed, never passed, by a `Who` that is none, a `Perm` want with bits beyond the nine or, private, without the owner read bit, a mode other than the one this system keeps, a name `Held` does not hold private (by its mode, and on macOS its access list, and on Linux, in a user namespace, a private file on a disk bound `nosuid`, or `noexec` and `nodev` without `nosuid`, saying the mount), and a change that cannot be made or put back; skipped, saying so, only where `Deny` leaves this account able to open the name (root on Unix) or a Windows volume keeps no access lists, and failed, the change put back, where `Deny`'s open fails for another reason than the denial, as a name gone, or on Linux no descriptor left; each change put back when the test ends, on Windows to the very list and control flags it found, its owner and group as they were, and a put back refused fails the test but for a name the test removed | `TestAChangeThatCannotBePutBackFailsTheTest`, `TestLoosenLetsWhoInSoTrustRefusesTheNameUntilTheTestEnds`, `TestDenyKeepsThisAccountOutUntilTheTestEnds`, `TestDenyFailsWhenItsOpenFailsForAReasonOtherThanTheDenial` (Linux), `TestDenyFailsAnOpenThatFailsForAReasonOtherThanTheDenial`, `TestPermFailsAModeOtherThanTheOneKeptAndANameNotPrivate`, `TestPermFailsANameAMacListLetsOthersReadThoughItsModeIsPrivate`, `TestEachChangeOnWindowsPutsBackTheAccessListItFound`, `TestPermFailsAPrivateNameOnADiskTrustRefusesUntilWhoMountsNamesIt` (Linux) |
