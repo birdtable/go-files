@@ -19,20 +19,24 @@ import (
 // short. On macOS, where the list is read by the name, a file replaced at path after the open is
 // opened and checked again, and one replaced at each try is refused with ErrReplaced. Each refusal
 // is an *Unsafe matching its own error. A file on a mount whose owners are not judged is refused
-// with ErrMount, as by Path, and of each of mounts only FileSystems, Mounts and Overflow are read:
-// a folder of Mounts is judged as Path judges it, before the file is opened, and refused with
-// ErrMountEntry, the names above it walked with the overflow account trusted as root where any of
-// mounts sets Who.Overflow and Path would take it, and refused with ErrOverflow, reading nothing,
-// where Path would not.
+// with ErrMount, as by Path, and of each of mounts only FileSystems, Mounts, Overflow and
+// OverflowAbove are read: a folder of Mounts is judged as Path judges it, before the file is
+// opened, and refused with ErrMountEntry, the names above it walked with the overflow account
+// trusted as root where any of mounts sets Who.Overflow and Path would take it, and refused with
+// ErrOverflow, reading nothing, where Path would not; and with the overflow account trusted on the
+// way to each OverflowAbove of mounts as Path trusts it, one not absolute and clean refused as
+// Path refuses it.
 func ReadOwned(path, owner string, private bool, limit int, mounts ...Who) ([]byte, error) {
 	h := local()
 	on := false
+	var above []string
 	for _, w := range mounts {
 		h.mounts.FileSystems = append(h.mounts.FileSystems, w.FileSystems...)
 		h.mounts.Mounts = append(h.mounts.Mounts, w.Mounts...)
 		on = on || w.Overflow
+		above = append(above, w.OverflowAbove)
 	}
-	return readOwned(path, owner, private, limit, overflow(h, on), func() {})
+	return readOwned(path, owner, private, limit, overflowAbove(overflow(h, on), above...), func() {})
 }
 
 var ownerForm = regexp.MustCompile(`^(uid:(0|[1-9][0-9]{0,9})|S-1(-[0-9]+)+)$`)

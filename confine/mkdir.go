@@ -122,12 +122,15 @@ const (
 
 // walk is what each step of one Mkdir makes its folders by: their perm, their kind, the test's
 // reached, called at each step, and listless, set by a test alone and read only under
-// testing.Testing() (in winapi), which takes every volume as one that keeps no access lists.
+// testing.Testing() (in winapi), which takes every volume as one that keeps no access lists; and
+// unflushed, set by filestest's copy alone (copyTreeUnflushed), which flushes no folder above one
+// made.
 type walk struct {
-	perm     fs.FileMode
-	kind     kind
-	reached  func(step string)
-	listless bool
+	perm      fs.FileMode
+	kind      kind
+	reached   func(step string)
+	listless  bool
+	unflushed bool
 }
 
 // mkdir is Mkdir, calling reached at each of its steps, so a test of this package swaps there.
@@ -189,7 +192,7 @@ func step(cur *os.Root, part, at string, w walk) (_ *os.Root, err error) {
 
 // madeJudged answers part, the folder this call just made in cur (newFolderHeld), judged by
 // intoKept with kept, the make's own handle where it answered one, which is held until the folder
-// is judged and the make flushed, and closed then.
+// is judged and the make flushed, and closed then. Where w is unflushed, nothing is flushed.
 func madeJudged(cur *os.Root, part, at string, kept *os.File, w walk) (next *os.Root, err error) {
 	defer func() {
 		if kept != nil {
@@ -200,10 +203,14 @@ func madeJudged(cur *os.Root, part, at string, kept *os.File, w walk) (next *os.
 		}
 	}()
 	w.reached(stepMadeFolder)
-	if next, err = intoKept(cur, part, at, true, kept, w); err != nil {
-		return nil, err
+	if next, err = intoKept(cur, part, at, true, kept, w); err != nil || w.unflushed {
+		return next, err
 	}
-	return next, flushRoot(cur)
+	if err := flushRoot(cur); err != nil {
+		return next, err
+	}
+	w.reached(stepFlushed)
+	return next, nil
 }
 
 // into opens the folder part of cur with no link followed and never waiting, refuses what is not

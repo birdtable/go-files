@@ -15,8 +15,9 @@ import (
 // as numbers, the field refused off Linux and outside a user namespace that maps no root, and a
 // program that is not a test binary refused. The namespace rows are in overflow_linux_test.go.
 
-// What it costs when this fails: a namespace that maps root, or maps no account, takes the overflow
-// account as root's, and every name of an account it does not map is trusted.
+// What it costs when this fails: a namespace that maps root, maps host root under another id, or
+// maps no account, takes the overflow account as root's, and every name of an account it does not
+// map is trusted.
 func TestNoRootTakesAUIDMapOfLinesThatMapNoRoot(t *testing.T) {
 	t.Parallel()
 	for _, row := range []struct {
@@ -39,6 +40,9 @@ func TestNoRootTakesAUIDMapOfLinesThatMapNoRoot(t *testing.T) {
 		{"every id but root's mapped, the overflow id among them", "1 1 4294967294\n", nil, false},
 		{"a range that ends just below the overflow id", "65533 100000 1\n", nil, true},
 		{"a range that starts just past the overflow id", "65535 100000 1\n", nil, true},
+		{"host root mapped under another id", "      1000          0          1\n", nil, false},
+		{"host root mapped under another id, on a line beside this account's", "501 501 1\n1000 0 1\n", nil, false},
+		{"an outside range that starts just past host root", "1000 1 1\n", nil, true},
 	} {
 		if got := (host{overflow: "uid:65534"}).noRoot([]byte(row.uidMap), row.err); got != row.want {
 			t.Errorf("%s: noRoot(%q, %v) = %t, and want %t", row.name, row.uidMap, row.err, got, row.want)
@@ -99,7 +103,7 @@ func TestOverflowIsTakenOnlyInATestInANamespaceThatMapsNoRoot(t *testing.T) {
 	nothing := host{look: func(p string) (node, error) {
 		t.Errorf("a refused Who.Overflow walked to %s", p)
 		return node{}, fs.ErrNotExist
-	}, root: []string{rootID}, me: meID}
+	}, root: []string{rootID}, me: meID, proc: readProc}
 	broken := errors.New("this host cannot judge")
 	for _, row := range []struct {
 		name     string

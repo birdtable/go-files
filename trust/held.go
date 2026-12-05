@@ -14,7 +14,9 @@ import (
 // a file to root's sticky folder, as Path holds a name right in one, and Who.NoLinks has nothing
 // to refuse, as a file held is never a link. Who.Apart is judged by f's file ID: f is refused
 // when it is a folder of Who.Apart itself, but a file below one passes Held, and the caller's
-// Path, which walks the folders above it, is what refuses that (ErrInside). Who.Overflow,
+// Path, which walks the folders above it, is what refuses that (ErrInside). Who.OverflowAbove
+// trusts nothing here, as Held walks no folder above f, the names above a folder of Who.Mounts
+// among them; a value of it that is not absolute and clean is refused as by Path. Who.Overflow,
 // Who.Group, Who.FileSystems and Who.Mounts are judged as by Path. On macOS the access list is read by
 // f.Name(), held to the descriptor by its device and inode, and a name that names another file,
 // or none, at each of eight tries is refused with ErrReplaced. Each refusal is an *Unsafe whose
@@ -29,6 +31,9 @@ func held(f *os.File, last Kind, who Who, h host) error {
 		return errors.New("trust.Held: no file is held")
 	}
 	h = overflow(h, who.Overflow)
+	if _, err := aboveOf([]string{who.OverflowAbove}); err != nil && h.broken == nil {
+		h.broken = err
+	}
 	if h.broken != nil {
 		return h.broken
 	}

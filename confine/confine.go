@@ -26,7 +26,7 @@
 // and a link to a folder. The program configures the root, each name, and each call's flags and
 // mode.
 //
-// It imports the standard library, golang.org/x/sys, golang.org/x/text/unicode/norm and internal/fileid, on Linux internal/procfs, and on Windows internal/winapi.
+// It imports the standard library, golang.org/x/sys, golang.org/x/text/unicode/norm, internal/fileid and internal/copyhook, which carries its copy that flushes nothing to filestest, on Linux internal/procfs, and on Windows internal/winapi.
 package confine
 
 import (
