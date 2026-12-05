@@ -44,16 +44,51 @@ func memberOf(g *user.Group) (*member, error) {
 // noneMapped is false: LookupGroup answers a name no group has here as UnknownGroupError alone.
 func noneMapped(error) bool { return false }
 
-// folderGroup gives f, the folder made at at, to m's group by fchown on its handle, the owner
-// left as it is. The system's refusal matches fs.ErrPermission, as EPERM does, and names the group.
-func folderGroup(f *os.File, m *member, at string) error {
+// The step of MkdirGroup between the group set on the handle of a folder it made and the group read
+// back from that handle, for a test's reached.
+const stepGroupSet = "between the group set on a folder made's handle and its read back"
+
+// folderGroup gives f, the folder made at at, to w's group by fchown on its handle, the owner left
+// as it is, and reads the group back from the handle (fstat): any other gid, as a mount that
+// answers nil to a chown it does not make leaves, is refused with ErrOutside, naming the gid read.
+// A folder that holds a POSIX list (noPosixList) is refused first, before it is given the group.
+// The system's refusal matches fs.ErrPermission, as EPERM does, and names the group. Each way, the
+// folder is left with the owner's bits alone.
+func folderGroup(f *os.File, at string, w walk) error {
+	m := w.group
+	if err := noPosixList(f, at); err != nil {
+		return err
+	}
 	if err := f.Chown(-1, m.gid); err != nil {
 		if errors.Is(err, syscall.EPERM) {
 			err = fmt.Errorf("the system refused to give the folder made to the group %q (%d), and left it with the owner's bits alone: %w", m.name, m.gid, syscall.EPERM)
 		}
 		return &fs.PathError{Op: "chown", Path: at, Err: err}
 	}
+	w.reached(stepGroupSet)
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return errors.New("this system's stat holds no group")
+	}
+	if int(st.Gid) != m.gid {
+		return &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder made is in the group %d after its chown to the group %q (%d), which the system answered as done, and was left with the owner's bits alone: %w", st.Gid, m.name, m.gid, ErrOutside)}
+	}
 	return nil
+}
+
+// noPosixList refuses with ErrOutside the folder f at at where it holds a POSIX access list or a
+// default one (posixListed): a list may name an account the mode does not, its group bits are then
+// the list's mask and not the group's, and a default list reaches what is made in the folder.
+func noPosixList(f *os.File, at string) error {
+	name, err := posixListed(f, at)
+	if err != nil || name == "" {
+		return err
+	}
+	return &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder holds a POSIX list, %s, which may give it to an account its mode does not, and nothing was done to it: %w", name, ErrOutside)}
 }
 
 // groupHeld is whether the folder f, held, there already, is as MkdirGroup makes one for m and

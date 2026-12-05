@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"testing"
 )
@@ -156,4 +157,55 @@ func TestMkdirGroupSetsTheGroupOnTheFolderOpenedNotByName(t *testing.T) {
 		t.Errorf("the folder swapped in holds %q, and want nothing made in it", names)
 	}
 	wantGrouped(t, filepath.Join(dir, "away"), g, 0o750)
+}
+
+// A folder MkdirGroup made that is in another group than the named one after the fchown the system
+// answered as done, as on a mount that answers nil to a chown it does not make, is refused with
+// ErrOutside, the gid read back from the handle named, and left with the owner's bits alone: the
+// row puts the folder back in another group of this account's between the fchown and its read back.
+//
+// What it costs when this fails: on such a mount the folder is given the group bits in the group it
+// was made in, this account's or the folder above's, and the call answers it made for the group.
+func TestMkdirGroupReadsItsGroupBackFromTheHandle(t *testing.T) {
+	t.Parallel()
+	g := heldGroup(t)
+	if g == "" {
+		return
+	}
+	m, err := lookupGroup(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back := -1
+	for _, gid := range heldGids(t) {
+		if gid != m.gid {
+			back = gid
+			break
+		}
+	}
+	if back < 0 {
+		noneFound(t, "second group this account is in")
+		return
+	}
+	dir := t.TempDir()
+	made := filepath.Join(dir, "new")
+	done := false
+	r, err := mkdirGroup(rootAt(t, dir), "new", m, 0o750, func(step string) {
+		if step != stepGroupSet || done {
+			return
+		}
+		done = true
+		if err := os.Chown(made, -1, back); err != nil {
+			t.Fatal(err)
+		}
+	}, false)
+	if err == nil {
+		r.Close()
+	}
+	if !done || !errors.Is(err, ErrOutside) || !strings.Contains(err.Error(), fmt.Sprintf("in the group %d after", back)) {
+		t.Errorf("a folder in the group %d after its chown to %q (reached %v): %v, and want ErrOutside naming the gid read back", back, g, done, err)
+	}
+	if got, want := stateOf(t, made), fmt.Sprintf("mode %v, group %d", fs.ModeDir|0o700, back); got != want {
+		t.Errorf("the folder refused is %s, and want %s, the owner's bits alone", got, want)
+	}
 }
