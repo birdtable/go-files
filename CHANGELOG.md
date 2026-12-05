@@ -7,7 +7,7 @@ What each release of go-files changed. Made by changie from the files in .change
 
 v0.24.0 adds `confine.MkdirGroup`, for a folder that this account and one named group reach and no other account does, as a service's socket folder that one group of clients connects through. It makes each missing folder of a name as `Mkdir` does, gives each folder it makes the group and a mode of `0o750` or `0o710`, and answers the last as a root. The group is checked before anything is made: a name no group has, a group this account is not in, and any other mode are each refused. On Unix the group and mode are set on the handle of the folder opened and checked, never by name, and the group is read back before any group bit is set; on Linux a folder that holds a POSIX access or default list is refused. On Windows each folder is made with the owner-only list and one entry for the group, inherited by nothing inside. A group every account is in gives the folder to every account. No exported name is removed, moved or changed, and the go line stays 1.27.4.
 
-The release checks, `task release`, ran in CI on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone), at commit 82d5f5b681d16e8a6980488a67f5a2212138f275, whose tree differs from the tagged commit's only in the changelog; the tests and checks ran at the tagged commit.
+The release checks, `task release`, ran in CI on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone), at commit 82d5f5b681d16e8a6980488a67f5a2212138f275 (run 47582376983), whose tree differs from the tagged commit's only in the changelog; the tests and checks ran at the tagged commit.
 
 ### Added
 
