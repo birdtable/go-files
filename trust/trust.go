@@ -75,8 +75,8 @@ type Who struct {
 	// manager's folder its group shares. Nil lets no group write. Windows has no group to ask.
 	Group func(gid uint32) bool
 	// Overflow trusts the kernel's overflow account as root, for a test in a Linux user namespace that
-	// maps this account and neither root nor host root. Path, Held and ReadOwned refuse it with ErrOverflow, walking
-	// and reading nothing, anywhere else. Those refusals say "the overflow
+	// maps this account and neither root nor host root. Path, Held and ReadOwned refuse it with
+	// ErrOverflow, walking and reading nothing, anywhere else. Those refusals say "the overflow
 	// account setting".
 	Overflow bool
 	// OverflowAbove, when set, trusts the kernel's overflow account as root's owner on "/" and on each
@@ -89,11 +89,11 @@ type Who struct {
 	// /proc/self/uid_map, read as Overflow reads it, maps neither root, nor host root under any id, nor
 	// the overflow account, where this account is not the overflow account. There the overflow account
 	// is every host account the namespace leaves out, so a folder above OverflowAbove that such an
-	// account owns, not root, passes too. The map gives the parent namespace's ids, so where a
-	// privileged parent is itself a user namespace, its id 0 need not be host root, and it may map host
-	// root under another id. Anywhere else, or where /proc cannot be read, it adds nothing and is no error. A value that
-	// is not absolute and clean is refused, matching fs.ErrInvalid, on every system, before any name
-	// is read; the refusal says "the overflow-above setting". Unlike Overflow, a program may set it.
+	// account owns, not root, passes too. The map gives the parent namespace's ids: a privileged parent
+	// that is itself a user namespace may map host root under another id. Anywhere else, or where /proc
+	// cannot be read, it adds nothing and is no error. A value that is not absolute and clean is
+	// refused, matching fs.ErrInvalid, on every system, before any name is read; the refusal says
+	// "the overflow-above setting". Unlike Overflow, a program may set it.
 	OverflowAbove string
 	// Apart is folders the path may not be, nor lie below, each absolute and clean, read once
 	// through its links as what it names. A name on the way that is the same file as one of them,
@@ -658,8 +658,8 @@ func (h host) read(path string) ([]byte, error) {
 
 // overflowAbove takes the folders of above, each a Who.OverflowAbove, "" none, into h.above where
 // h's overflow account is read, is not this account, and /proc/self/uid_map, read as overflow reads
-// it, maps neither root, nor host root, nor that account. Anywhere else it adds nothing and breaks nothing; a folder
-// not absolute and clean breaks h, on every system.
+// it, maps neither root, nor host root, nor that account. Anywhere else it adds nothing and breaks
+// nothing; a folder not absolute and clean breaks h, on every system.
 func overflowAbove(h host, above ...string) host {
 	taken, err := aboveOf(above)
 	switch {
@@ -696,9 +696,8 @@ func (h host) overflowAt(owner, path string) bool {
 	})
 }
 
-// noRoot is whether the uid_map b, read with err, holds lines of three numbers, none whose range
-// holds id 0 or h's overflow id and none whose outside range holds host id 0, so host root is mapped
-// under no id and the overflow account is only every account the map leaves out.
+// noRoot is whether the uid_map b, read with err, holds lines of three numbers, none mapping id 0,
+// host id 0 or h's overflow id, so the overflow account is only every account the map leaves out.
 func (h host) noRoot(b []byte, err error) bool {
 	var o uint32
 	_, bad := fmt.Sscanf(h.overflow, "uid:%d", &o)
