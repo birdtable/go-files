@@ -256,7 +256,7 @@ func intoKept(cur *os.Root, part, at string, made bool, kept *os.File, w walk) (
 		if err := fresh(judged, look, at, os.Geteuid()); err != nil {
 			return nil, err
 		}
-		if err := groupMade(f, at, w); err != nil {
+		if err := groupByName(cur, part, f, at, w); err != nil {
 			return nil, err
 		}
 		if err := folderMode(f, held, w.perm); err != nil {

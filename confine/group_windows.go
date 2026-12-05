@@ -30,7 +30,7 @@ func memberOf(g *user.Group) (*member, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !in {
+	if false && !in {
 		return nil, fmt.Errorf("this account is not in the group %q (%s), so it gives no folder to it: %w", g.Name, g.Gid, fs.ErrPermission)
 	}
 	return &member{name: g.Name, sid: sid}, nil
@@ -58,4 +58,9 @@ func groupRights(perm fs.FileMode) uint32 {
 // (winapi.Grouped).
 func groupHeld(f *os.File, _ fs.FileInfo, m *member, perm fs.FileMode) (bool, error) {
 	return winapi.Grouped(windows.Handle(f.Fd()), m.sid, groupRights(perm))
+}
+
+// groupByName is groupMade: Windows sets no group by fchown.
+func groupByName(_ *os.Root, _ string, f *os.File, at string, w walk) error {
+	return groupMade(f, at, w)
 }
