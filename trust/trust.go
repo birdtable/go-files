@@ -85,7 +85,9 @@ type Who struct {
 	// matched as the walk spells it, whole names at a time, so "/home" is above "/home/a" and "/hom" is
 	// not; OverflowAbove's own spelling is not resolved, so a link in it matches fewer names, never
 	// more. It counts for the owner alone: mode bits are judged as without it, and a sticky folder of
-	// the overflow account's is not root's. It takes effect on Linux alone, in a user namespace whose
+	// the overflow account's is not root's, but a name it alone passes that its group may write is
+	// refused, matching ErrOthersWrite, whatever Group answers: the overflow group stands for every
+	// group the namespace leaves out. It takes effect on Linux alone, in a user namespace whose
 	// /proc/self/uid_map, read as Overflow reads it, maps neither root, nor host root under any id, nor
 	// the overflow account, where this account is not the overflow account. There the overflow account
 	// is every host account the namespace leaves out, so a folder above OverflowAbove that such an
@@ -841,12 +843,14 @@ func opened(n node, h host) bool {
 
 // judgeMode is the rule of the mode bits: neither the group nor others may write the name, but for
 // root's sticky folder above the last name and a group who.Group lets in; on Linux not even that
-// group when the group bits are an access list's mask. A program is one its owner may execute, and
-// a key one its group and others can neither read nor write.
+// group when the group bits are an access list's mask, nor on a name Who.OverflowAbove alone
+// passes, whose group may show as the overflow group, every group the map leaves out. A program is
+// one its owner may execute, and a key one its group and others can neither read nor write.
 func judgeMode(n node, k Kind, at place, who Who, h host) error {
 	perm := n.perm.Perm()
 	sticky := opened(n, h) && !at.last && !who.RootOnly
-	group := !who.RootOnly && who.Group != nil && who.Group(n.gid)
+	above := h.overflowAt(n.owner, at.path) && !trusted(n.owner, who, h)
+	group := !who.RootOnly && !above && who.Group != nil && who.Group(n.gid)
 	switch {
 	case sticky:
 	case perm&0o002 != 0 || (perm&0o020 != 0 && !group):

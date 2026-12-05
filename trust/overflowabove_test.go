@@ -32,7 +32,8 @@ const mapsMe = "       501        501          1\n"
 
 // What it costs when this fails: Who.OverflowAbove trusts the overflow account, which is every host
 // account a user namespace leaves out, on a name off the way to the home it names, on the home
-// itself or below it, or for a name its group or others may write; or it trusts it outside such a
+// itself or below it, or for a name its group or others may write, a Group that lets in the overflow
+// group, every group the namespace leaves out, included; or it trusts it outside such a
 // namespace; or a test in one cannot walk its own home, whose folders above show as the overflow
 // account's.
 func TestOverflowAboveTrustsTheOverflowAccountOnlyOnTheFoldersAboveTheHomeItNames(t *testing.T) {
@@ -56,6 +57,13 @@ func TestOverflowAboveTrustsTheOverflowAccountOnlyOnTheFoldersAboveTheHomeItName
 	})
 	open := disk(map[string]node{top(): dir(overflowID, 0o777), at("home"): dir(overflowID, 0o755), home: dir(meID, 0o700)})
 	group := disk(map[string]node{top(): dir(overflowID, 0o755), at("home"): dir(overflowID, 0o775), home: dir(meID, 0o700)})
+	// /home its group may write, the overflow group, 65534 as Linux's is by default, which a Group
+	// lets in that answers for this process's group where no gid_map maps it; and the same of root's.
+	const overflowGID = 65534
+	shared := disk(map[string]node{top(): dir(overflowID, 0o755), at("home"): {typ: fs.ModeDir, owner: overflowID, perm: 0o775, gid: overflowGID}, home: dir(meID, 0o700)})
+	rootShared := disk(map[string]node{top(): dir(overflowID, 0o755), at("home"): {typ: fs.ModeDir, owner: rootID, perm: 0o775, gid: overflowGID}, home: dir(meID, 0o700)})
+	asked := false
+	theirs := func(g uint32) bool { asked = true; return g == overflowGID }
 	sticky := disk(map[string]node{top(): dir(overflowID, 0o755), at("home"): dir(overflowID, fs.ModeSticky|0o777), home: dir(meID, 0o700)})
 	same := aboveHost(f, mapsMe, nil)
 	same.me = overflowID
@@ -85,6 +93,9 @@ func TestOverflowAboveTrustsTheOverflowAccountOnlyOnTheFoldersAboveTheHomeItName
 		{"6: / that others may write", aboveHost(open, mapsMe, nil), home, Folder, Who{OverflowAbove: home}, ErrOthersWrite, top()},
 		{"6: /home that its group may write", aboveHost(group, mapsMe, nil), home, Folder, Who{OverflowAbove: home}, ErrOthersWrite, at("home")},
 		{"6: /home sticky and open, the overflow account's, not root's", aboveHost(sticky, mapsMe, nil), home, Folder, Who{OverflowAbove: home}, ErrOthersWrite, at("home")},
+		{"6: /home its group may write, the overflow group, which Group lets in", aboveHost(shared, mapsMe, nil), home, Folder, Who{OverflowAbove: home, Group: theirs}, ErrOthersWrite, at("home")},
+		{"6: the same with Overflow too, which trusts the overflow account as root: Group decides, as ever", aboveHost(shared, mapsMe, nil), home, Folder, Who{Overflow: true, OverflowAbove: home, Group: theirs}, nil, ""},
+		{"6: /home of root's that its group may write, which Group lets in, as ever", aboveHost(rootShared, mapsMe, nil), home, Folder, Who{OverflowAbove: home, Group: theirs}, nil, ""},
 		{"7: a uid_map that maps root", aboveHost(f, "         0        501          1\n", nil), home, Folder, Who{OverflowAbove: home}, ErrNotOwners, top()},
 		{"7: a uid_map that maps host root under another id", aboveHost(f, "      1000          0          1\n"+mapsMe, nil), home, Folder, Who{OverflowAbove: home}, ErrNotOwners, top()},
 		{"7: a uid_map that maps the overflow account", aboveHost(f, mapsMe+"     65534      65534          1\n", nil), home, Folder, Who{OverflowAbove: home}, ErrNotOwners, top()},
@@ -106,6 +117,10 @@ func TestOverflowAboveTrustsTheOverflowAccountOnlyOnTheFoldersAboveTheHomeItName
 		if errors.Is(err, ErrOverflow) || errors.Is(err, fs.ErrInvalid) {
 			t.Errorf("%s: %s with %+v: %v, and want no refusal of the setting", row.name, row.path, row.who, err)
 		}
+	}
+	asked = false
+	if _, err := walk(home, Folder, Who{OverflowAbove: home, Group: theirs}, aboveHost(shared, mapsMe, nil)); !errors.Is(err, ErrOthersWrite) || asked {
+		t.Errorf("%s, which OverflowAbove alone passes, its group may write: %v, Group asked %t, and want ErrOthersWrite, Group not asked", at("home"), err, asked)
 	}
 }
 

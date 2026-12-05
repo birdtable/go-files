@@ -8,6 +8,7 @@ import (
 	"os/exec" //nolint:depguard // cli.process.1: the test starts unshare, with this test binary again and the program of testdata/overflow in it; the module has no runner
 	"os/user"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -15,7 +16,8 @@ import (
 // The namespace rows of Who.Overflow and of a walk by the overflow account.
 // Each runs in a user namespace unshare makes: this test binary again for the
 // namespaces that map this account, and the program of testdata/overflow for the one that maps
-// none, where a test binary cannot start, as an account no namespace maps can make no file, and
+// none, where a test binary cannot start, as an account no namespace maps can make no file, for
+// the one that maps this account and no group, where no file can be made either, and
 // for one that maps this account as root, where /dev/null is mounted over the overflow account's
 // file, so it reads as nothing: mount(8) takes no other account.
 const nsTest = "TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot"
@@ -42,6 +44,19 @@ func TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotR
 			"overflow=false refused=true ErrOverflow=false ErrUnsupported=false: / is owned by uid:",
 			"overflow=true refused=true ErrOverflow=true ErrUnsupported=false: the overflow account setting is set outside a test binary",
 			"Account ErrOverflow=false ReadOwned ErrOverflow=false",
+			"own group overflow=false: <nil>",
+			"above home=true refused=false ErrOverflow=false ErrOthersWrite=false: <nil>",
+			"above home=false refused=true ErrOverflow=false ErrOthersWrite=true: /tmp can be written by",
+		}},
+		// The mapped row again where no gid_map is written, so this process's group shows as the
+		// overflow group, which the program's Who.Group lets in: the walks give the same answers.
+		// Only the program runs here, as a test binary's run starts by making folders, and no file
+		// can be made with a group the namespace does not map.
+		{"nogid", []string{"--user", "--map-user=" + strconv.Itoa(os.Getuid())}, []string{
+			"overflow=false refused=true ErrOverflow=false ErrUnsupported=false: / is owned by uid:",
+			"overflow=true refused=true ErrOverflow=true ErrUnsupported=false: the overflow account setting is set outside a test binary",
+			"Account ErrOverflow=false ReadOwned ErrOverflow=false",
+			"own group overflow=true: <nil>",
 			"above home=true refused=false ErrOverflow=false ErrOthersWrite=false: <nil>",
 			"above home=false refused=true ErrOverflow=false ErrOthersWrite=true: /tmp can be written by",
 		}},
@@ -75,7 +90,7 @@ func TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotR
 		if row.want == nil {
 			continue
 		}
-		out, err := exec.CommandContext(t.Context(), "unshare", append(row.flags, prog, dir)...).CombinedOutput() //nolint:gosec // G204: unshare and the program this test built, with the row's literal flags
+		out, err := exec.CommandContext(t.Context(), "unshare", append(row.flags, prog, dir)...).CombinedOutput() //nolint:gosec // G204: unshare and the program this test built, with the row's flags: literals and this account's uid
 		if err != nil {
 			t.Fatalf("%s: the program in unshare %s: %v: %s", row.name, strings.Join(row.flags, " "), err, out)
 		}
