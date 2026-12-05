@@ -43,7 +43,7 @@ the path. `Group`, when it answers true for a name's group, lets that group writ
 package manager's folder its group shares; nil lets no group write. Windows has no group to ask.
 
 `Overflow` is for a test alone, and no program may set it. In a Linux user namespace
-that maps this account and not root, as `unshare --user --map-current-user` makes, every account
+that maps this account and neither root nor host root, as `unshare --user --map-current-user` makes, every account
 the namespace does not map shows as the kernel's overflow account, the uid in
 `/proc/sys/kernel/overflowuid`: root's `/` among them, so no walk could pass there. `Overflow`
 trusts that account as root is trusted, and nothing else: the mode bits, the links, the sticky
@@ -52,8 +52,8 @@ account there is every account the namespace does not map, a walk with `Overflow
 name of any of them as root's, so the field is only as good as the test's own plants being this
 account's. `Path`, `Held` and `ReadOwned` refuse it with `ErrOverflow`, reading nothing: off Linux, test binary or not,
 where the refusal matches `errors.ErrUnsupported` too; outside a test binary
-(`testing.Testing()`); and where `/proc/self/uid_map` cannot be read, maps root, maps none, or
-maps the overflow id itself, which would make it an account the namespace maps as well. It is
+(`testing.Testing()`); and where `/proc/self/uid_map` cannot be read, maps root, maps host root
+under any id (a line whose outside range starts at 0), maps none, or maps the overflow id itself, which would make it an account the namespace maps as well. It is
 never ignored. `ReadOwned` reads it from its `mounts`, set where any of them sets it, for the walk above each `Who.Mounts` entry and the owners it trusts as root.
 
 `OverflowAbove` is narrower, and a program may set it: a home folder, `/home/a`, above which the
@@ -67,14 +67,18 @@ above the home that others may write is refused as ever, and a sticky folder of 
 account's is not root's. The spelling is not resolved: the home is matched as written against
 each folder the walk reaches, so a home named through a link matches no folder the walk reads
 through it, and the names above it are then judged as without the field; a program names the home
-as the walk reaches it (`filepath.EvalSymlinks` first). It applies only on Linux, in a user
-namespace whose `/proc/self/uid_map` maps neither root nor the overflow id, where this account is
-not the overflow account; anywhere else, off Linux, in the first namespace, in one that maps root,
-or where the map cannot be read, it adds nothing and is no error, and the walk judges the folders
+as the walk reaches it (`filepath.EvalSymlinks` first). It trusts every folder above the one it
+names, so a program names the home itself and nothing deeper: `/home/a/.config/app` would trust the
+overflow account on `/home/a` too. It applies only on Linux, in a user namespace whose
+`/proc/self/uid_map` maps neither root, nor host root under any id, nor the overflow id, where
+this account is not the overflow account; anywhere else, off Linux, in the first namespace, in
+one that maps root or host root, or where the map cannot be read, it adds nothing and is no error, and the walk judges the folders
 above the home as without it. The case it leaves: in such a namespace every host account the map
 leaves out shows as the overflow account, so a folder above the home that a host account other
-than root owns, and that is not open to writing by others, passes as the overflow account's. A
-value that is not absolute and clean is refused on every system, matching `fs.ErrInvalid`, before
+than root owns, and that is not open to writing by others, passes as the overflow account's. And
+the map gives the parent namespace's ids: where a privileged parent is itself a user namespace,
+its id 0 need not be host root, and it may map host root under another id, which no reading of
+the map can tell. A value that is not absolute and clean is refused on every system, matching `fs.ErrInvalid`, before
 any name is read, with the refusal naming the overflow-above setting. `ReadOwned` takes it from
 each `Who` it is handed, the union of their homes; `Held` walks no folder above its file, and
 trusts nothing by it.
@@ -800,9 +804,9 @@ later, or a drop-in written later, can give the gid to another account.
 | FreeBSD, NetBSD and every other Unix: every name, once its mode passes, matching `errors.ErrUnsupported` | `TestEachRuleOfAMacListRefusesItsNameWithItsFix`, `TestReadOwnedJudgesAMacListOnItsDescriptor` |
 | `Who.Overflow` on Linux outside a test binary, before any name is read | `TestAProgramThatIsNotATestIsRefusedTheOverflowAccount`, `TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot` |
 | `Who.Overflow` off Linux, test binary or not, matching `errors.ErrUnsupported` too, for `Path`, `Held` and `ReadOwned` (set in any of its `mounts`) | `TestOverflowIsTakenOnlyInATestInANamespaceThatMapsNoRoot`, `TestAProgramThatIsNotATestIsRefusedTheOverflowAccount`, `TestWhatHeldCannotReadIsAnErrorNeverAPass` |
-| `Who.Overflow` where `/proc/self/uid_map` cannot be read, maps root (a line from id 0), maps the overflow id (a line whose range holds it) or maps none | `TestNoRootTakesAUIDMapOfLinesThatMapNoRoot`, `TestOverflowIsTakenOnlyInATestInANamespaceThatMapsNoRoot`, `TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot` |
+| `Who.Overflow` where `/proc/self/uid_map` cannot be read, maps root (a line from id 0), maps host root under any id (a line whose outside range starts at 0), maps the overflow id (a line whose range holds it) or maps none | `TestNoRootTakesAUIDMapOfLinesThatMapNoRoot`, `TestOverflowIsTakenOnlyInATestInANamespaceThatMapsNoRoot`, `TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot` |
 | with `Who.Overflow`, the overflow account trusted as root and nothing more: another account's name, a name its group can write, a file right in its sticky folder | `TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot` |
-| with `Who.OverflowAbove`, the overflow account trusted as owner on `/` and each folder strictly above the home it names, by whole names, and on no other name: the home and every name below it, another home, a folder that only begins like one, and with `/` named, none; the mode bits judged as without it, a folder above that others may write refused and a sticky one of the overflow account's not root's; nothing added, and no error, where the map maps root or the overflow id, maps every id, cannot be read, off Linux, or this account is the overflow account | `TestOverflowAboveTrustsTheOverflowAccountOnlyOnTheFoldersAboveTheHomeItNames`, `TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot` |
+| with `Who.OverflowAbove`, the overflow account trusted as owner on `/` and each folder strictly above the home it names, by whole names, and on no other name: the home and every name below it, another home, a folder that only begins like one, and with `/` named, none; the mode bits judged as without it, a folder above that others may write refused and a sticky one of the overflow account's not root's; nothing added, and no error, where the map maps root, host root under any id or the overflow id, maps every id, cannot be read, off Linux, or this account is the overflow account | `TestOverflowAboveTrustsTheOverflowAccountOnlyOnTheFoldersAboveTheHomeItNames`, `TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot` |
 | `Who.OverflowAbove` that is not absolute and clean, matching `fs.ErrInvalid`, on every system, before any name is read, for `Path`, `Held` and `ReadOwned` | `TestOverflowAboveThatIsNotAnAbsoluteCleanFolderIsRefusedBeforeAnyNameIsRead` |
 | `ReadOwned` takes `Who.OverflowAbove` from each `Who`; `Held` trusts the overflow account by none | `TestReadOwnedTakesTheOverflowAboveOfEachWhoAndHeldNone` |
 | on Linux, a program that runs as the overflow account where `/proc/self/uid_map` is not the whole range, or cannot be read, or where the overflow account cannot be read, for `Path`, `ReadOwned`, `Held` and `Account`; `nobody` served where the map is the whole range | `TestOverflowOfRefusesTheOverflowAccountOnlyWhereTheUIDMapIsNotTheWholeRange`, `TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot` |

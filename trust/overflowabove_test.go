@@ -86,6 +86,7 @@ func TestOverflowAboveTrustsTheOverflowAccountOnlyOnTheFoldersAboveTheHomeItName
 		{"6: /home that its group may write", aboveHost(group, mapsMe, nil), home, Folder, Who{OverflowAbove: home}, ErrOthersWrite, at("home")},
 		{"6: /home sticky and open, the overflow account's, not root's", aboveHost(sticky, mapsMe, nil), home, Folder, Who{OverflowAbove: home}, ErrOthersWrite, at("home")},
 		{"7: a uid_map that maps root", aboveHost(f, "         0        501          1\n", nil), home, Folder, Who{OverflowAbove: home}, ErrNotOwners, top()},
+		{"7: a uid_map that maps host root under another id", aboveHost(f, "      1000          0          1\n"+mapsMe, nil), home, Folder, Who{OverflowAbove: home}, ErrNotOwners, top()},
 		{"7: a uid_map that maps the overflow account", aboveHost(f, mapsMe+"     65534      65534          1\n", nil), home, Folder, Who{OverflowAbove: home}, ErrNotOwners, top()},
 		{"7: outside a namespace, the one line mapping every id", aboveHost(f, "         0          0 4294967295\n", nil), home, Folder, Who{OverflowAbove: home}, ErrNotOwners, top()},
 		{"7: a uid_map that cannot be read", aboveHost(f, "", fs.ErrPermission), home, Folder, Who{OverflowAbove: home}, ErrNotOwners, top()},
