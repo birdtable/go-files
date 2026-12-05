@@ -95,7 +95,8 @@ jobs:
       # the runner's process, and MkdirGroup refuses a group its caller is not in. The row runs stat
       # and ls as each account through sudo, in a folder of the runner's beneath /run that every
       # account searches. The tests still run as the runner's own account. A runner in no group
-      # beside its own stops the step red.
+      # beside its own stops the step red. users is taken where the runner holds it, ahead of the
+      # first other, so the account in gets no group that reads the system's logs, as adm does.
       - name: make two accounts for the group row
         if: runner.os == 'Linux'
         run: |
@@ -103,8 +104,11 @@ jobs:
           group=
           for g in $(id -Gn); do
             case "$g" in "$primary"|root|sudo|wheel|admin|docker|lxd) continue;; esac
-            group=$g
-            break
+            if [ "$g" = users ]; then
+              group=users
+              break
+            fi
+            [ -n "$group" ] || group=$g
           done
           if [ -z "$group" ]; then
             echo "the runner's account is in no group beside $primary to give the row's folder to: $(id -Gn)" >&2

@@ -106,8 +106,8 @@ func TestMkdirGroupGivesEachFolderItMakesTheGroupAndItsMode(t *testing.T) {
 			}
 			r.Close()
 		}
-		grouped(t, filepath.Join(dir, mid), g, perm)
-		grouped(t, filepath.Join(dir, mid, "last"), g, perm)
+		wantGrouped(t, filepath.Join(dir, mid), g, perm)
+		wantGrouped(t, filepath.Join(dir, mid, "last"), g, perm)
 	}
 	if got := stateOf(t, above); got != was {
 		t.Errorf("the folder above, there already, is %s now, and was %s", got, was)

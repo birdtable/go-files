@@ -98,8 +98,8 @@ func stateOf(t *testing.T, path string) string {
 	return fmt.Sprintf("mode %v, group %d", modeAt(t, path), gidAt(t, path))
 }
 
-// grouped fails t unless the folder at path is in the group named group with the mode perm alone.
-func grouped(t *testing.T, path, group string, perm fs.FileMode) {
+// wantGrouped fails t unless the folder at path is in the group named group with the mode perm alone.
+func wantGrouped(t *testing.T, path, group string, perm fs.FileMode) {
 	t.Helper()
 	if got, want := stateOf(t, path), fmt.Sprintf("mode %v, group %d", perm|fs.ModeDir, groupGid(t, group)); got != want {
 		t.Errorf("%s: %s, and want %s", path, got, want)
@@ -155,5 +155,5 @@ func TestMkdirGroupSetsTheGroupOnTheFolderOpenedNotByName(t *testing.T) {
 	if names := namesIn(made); len(names) != 0 {
 		t.Errorf("the folder swapped in holds %q, and want nothing made in it", names)
 	}
-	grouped(t, filepath.Join(dir, "away"), g, 0o750)
+	wantGrouped(t, filepath.Join(dir, "away"), g, 0o750)
 }

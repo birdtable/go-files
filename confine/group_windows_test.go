@@ -74,12 +74,12 @@ func groupMask(perm fs.FileMode) windows.ACCESS_MASK {
 	return windows.FILE_LIST_DIRECTORY | windows.FILE_READ_EA | windows.FILE_TRAVERSE | windows.FILE_READ_ATTRIBUTES | windows.READ_CONTROL | windows.SYNCHRONIZE // 0x1200a9
 }
 
-// grouped fails t unless the folder at path is this account's, with a protected list of exactly
+// wantGrouped fails t unless the folder at path is this account's, with a protected list of exactly
 // three entries: every right to SYSTEM and then to this account, each inherited by all the folder
 // holds, and then groupMask(perm) to the group named group, inherited by nothing.
 //
 //nolint:gosec // G103: an entry's SID starts at SidStart, as the system lays it out
-func grouped(t *testing.T, path, group string, perm fs.FileMode) {
+func wantGrouped(t *testing.T, path, group string, perm fs.FileMode) {
 	t.Helper()
 	sd, err := namedSecurityInfo(path, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
@@ -175,7 +175,7 @@ func TestMkdirGroupReadsTheListBackFromTheMakesHandle(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%v, the control: %v, and want it made", perm, err)
 				}
-				grouped(t, made, g, perm)
+				wantGrouped(t, made, g, perm)
 				continue
 			}
 			if !done || !errors.Is(err, ErrOutside) {

@@ -23,7 +23,10 @@ const stepGroupOpened = "between the open of a folder made and its group set on 
 //
 // perm is 0o750, the group reads and searches, or 0o710, the group searches alone; nothing is
 // given to other accounts. Any other perm is refused with fs.ErrInvalid before anything is made,
-// on every system. So is name ".", which names no folder to make.
+// on every system. So is name ".", which names no folder to make. "No other account" holds for a
+// group that takes in only the folder's peers: a group every account is in, as Users, Authenticated
+// Users or Everyone on Windows or users on Unix, gives the folder to every account, and the call
+// takes it as it takes any group this account is in.
 //
 // On Unix each folder is made with the owner's bits alone, then, on the handle of the very folder
 // opened and checked as Mkdir checks it, given the group (fchown) and then perm (fchmod): the

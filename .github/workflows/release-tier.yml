@@ -90,8 +90,8 @@ jobs:
           echo "GO_FILES_AUTOMOUNT=/run/go-files-automount" >> "$GITHUB_ENV"
       # As in test.yml: two throwaway accounts for confine's row that holds MkdirGroup on Linux, which
       # fails in CI where GO_FILES_GROUP_ROW is unset: go-files-in, in a group the runner's account
-      # is in beside its own, and go-files-out, in none of the runner's. The tests still run as the
-      # runner's own account.
+      # is in beside its own, users where it holds that, and go-files-out, in none of the runner's.
+      # The tests still run as the runner's own account.
       - name: make two accounts for the group row
         if: runner.os == 'Linux'
         run: |
@@ -99,8 +99,11 @@ jobs:
           group=
           for g in $(id -Gn); do
             case "$g" in "$primary"|root|sudo|wheel|admin|docker|lxd) continue;; esac
-            group=$g
-            break
+            if [ "$g" = users ]; then
+              group=users
+              break
+            fi
+            [ -n "$group" ] || group=$g
           done
           if [ -z "$group" ]; then
             echo "the runner's account is in no group beside $primary to give the row's folder to: $(id -Gn)" >&2
