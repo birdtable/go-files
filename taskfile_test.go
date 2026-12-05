@@ -590,8 +590,9 @@ tasks:
 // start, one after now, and a field more.
 func TestBudgetFailsALateTierButACommitStartedAboveLoad15(t *testing.T) {
 	t.Parallel()
-	now := time.Now().Unix()
-	late, inTime, ahead := strconv.FormatInt(now-10*testBudget, 10), strconv.FormatInt(now, 10), strconv.FormatInt(now+10*testBudget, 10)
+	// A row's start is stamped in its own subtest, after it waits for a slot: one stamped here
+	// would age by the wait, and a row within its budget would read as past it.
+	const late, inTime, ahead = "{late}", "{now}", "{ahead}"
 	past := func(tier string) string {
 		return fmt.Sprintf(`^hatch budget: %s is over its budget: a tier over its budget is a speed bug`, tier)
 	}
@@ -630,6 +631,8 @@ func TestBudgetFailsALateTierButACommitStartedAboveLoad15(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
+			now := time.Now().Unix()
+			state := strings.NewReplacer(late, strconv.FormatInt(now-10*testBudget, 10), inTime, strconv.FormatInt(now, 10), ahead, strconv.FormatInt(now+10*testBudget, 10)).Replace(c.state)
 			dir := budgetDir(t, map[string]string{"Taskfile.yml": endTaskfile})
 			cmd := taskCmd(t, "-d", dir, "end")
 			isolate(cmd)
@@ -637,7 +640,7 @@ func TestBudgetFailsALateTierButACommitStartedAboveLoad15(t *testing.T) {
 			if c.state == none {
 				cmd.Env = append(cmd.Env, "NOSTATE=1")
 			} else {
-				cmd.Env = append(cmd.Env, "STATE="+c.state)
+				cmd.Env = append(cmd.Env, "STATE="+state)
 			}
 			out, err := cmd.CombinedOutput()
 			switch {
@@ -1401,8 +1404,9 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 
 // TestCIRunsOneMacOSJobAndCancelsASupersededRun reads .github/workflows/test.yml: a macOS runner
 // is named once, in the test job's matrix, whose steps are the checkout, Go, the Linux namespace
-// rule, the Linux automount point confine's ResolveVia row walks, go test with the race detector
-// and its counts, and nothing else; and the workflow, which
+// rule, the Linux automount point confine's ResolveVia row walks, the two Linux accounts
+// confine's MkdirGroup row runs as, go test with the race detector and its counts, and nothing
+// else; and the workflow, which
 // runs on pull requests, has one concurrency group, of the workflow and the ref, that cancels the
 // run in progress. A step's script that asks whether it runs on macOS names no runner.
 //
@@ -1475,7 +1479,7 @@ func TestCIRunsOneMacOSJobAndCancelsASupersededRun(t *testing.T) {
 		}
 		steps = append(steps, s)
 	}
-	want := []string{"actions/checkout", "actions/setup-go", "allow unprivileged user namespaces", "make an automount point", "go test", "test counts"}
+	want := []string{"actions/checkout", "actions/setup-go", "allow unprivileged user namespaces", "make an automount point", "make two accounts for the group row", "go test", "test counts"}
 	if !slices.Equal(steps, want) || !race {
 		t.Errorf("the test job runs %q (race=-race %v), and want %q alone, go test with the race detector", steps, race, want)
 	}

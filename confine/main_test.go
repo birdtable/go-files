@@ -13,15 +13,16 @@ import (
 // starts the tests on a plain token (testtoken.First) from the environment testkit.Main makes:
 // no variable of the person's or an agent's, and the home, temp and XDG_ folders beneath one
 // removed after the run. GO_FILES_AUTOMOUNT, the automount point CI's Linux jobs make for
-// ResolveVia's row and name, and GITHUB_ACTIONS, by which that row knows a run is CI's and fails
-// where the point is unnamed, are kept. An environment it cannot make, a token it cannot make plain, or
+// ResolveVia's row and name, GO_FILES_GROUP_ROW, the folder, group and two accounts they make for
+// MkdirGroup's row, and GITHUB_ACTIONS, by which those rows know a run is CI's and fail where
+// theirs is unnamed, are kept. An environment it cannot make, a token it cannot make plain, or
 // one it cannot put back ends the run red, and so does a process the tests started that outlives
 // them (childtest.Main).
 func TestMain(m *testing.M) {
 	if len(os.Args) > 3 && os.Args[1] == freshHelperArg {
 		os.Exit(freshHelper(os.Args[2], os.Args[3]))
 	}
-	code, err := childtest.Main(m, testkit.Before(testtoken.First), testkit.Keep("GO_FILES_AUTOMOUNT", "GITHUB_ACTIONS"))
+	code, err := childtest.Main(m, testkit.Before(testtoken.First), testkit.Keep("GO_FILES_AUTOMOUNT", "GO_FILES_GROUP_ROW", "GITHUB_ACTIONS"))
 	if err != nil {
 		panic(err)
 	}

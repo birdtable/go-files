@@ -111,26 +111,30 @@ func MkdirShared(root *os.Root, name string) (*os.Root, error) {
 	return mkdirAs(root, name, 0o755, inherits, func(string) {}, false)
 }
 
-// kind is how a folder Mkdir makes is listed on Windows; Unix reads its perm alone. A test's third
-// kind, Windows' alone, is inheritsElsewhere.
+// kind is how a folder Mkdir makes is listed on Windows; Unix reads its perm alone. A test's fourth
+// kind, Windows' alone, is inheritsElsewhere, past the last of these.
 type kind uint8
 
 const (
 	ownerOnly kind = iota // Mkdir's: the owner-only list, and held to it once opened (listedAs)
 	inherits              // MkdirShared's: no list of its own, and held to its owner alone (listedAs)
+	grouped               // MkdirGroup's: the owner-only list and the group's entry, and held to it (listedAs)
 )
 
 // walk is what each step of one Mkdir makes its folders by: their perm, their kind, the test's
 // reached, called at each step, and listless, set by a test alone and read only under
 // testing.Testing() (in winapi), which takes every volume as one that keeps no access lists; and
 // unflushed, set by filestest's copy alone (copyTreeUnflushed), which flushes no folder above one
-// made.
+// made. group, MkdirGroup's alone, is the group each folder made is given, and last the path of
+// the last component, the one folder there already that MkdirGroup holds to its group and mode.
 type walk struct {
 	perm      fs.FileMode
 	kind      kind
 	reached   func(step string)
 	listless  bool
 	unflushed bool
+	group     *member
+	last      string
 }
 
 // mkdir is Mkdir, calling reached at each of its steps, so a test of this package swaps there.
@@ -140,13 +144,17 @@ func mkdir(root *os.Root, name string, perm fs.FileMode, reached func(step strin
 
 // mkdirAs is mkdir, each folder made listed as k says.
 func mkdirAs(root *os.Root, name string, perm fs.FileMode, k kind, reached func(step string), listless bool) (*os.Root, error) {
+	return mkdirWalk(root, name, walk{perm: perm, kind: k, reached: reached, listless: listless})
+}
+
+// mkdirWalk is mkdirAs, each folder made as w says.
+func mkdirWalk(root *os.Root, name string, w walk) (*os.Root, error) {
 	if err := rootOnPipes(root, name); err != nil {
 		return nil, err
 	}
 	if name == "." {
 		return root.OpenRoot(".")
 	}
-	w := walk{perm: perm, kind: k, reached: reached, listless: listless}
 	cur, at := root, ""
 	for part := range strings.SplitSeq(name, string(filepath.Separator)) {
 		at = filepath.ToSlash(filepath.Join(at, part))
@@ -242,15 +250,20 @@ func intoKept(cur *os.Root, part, at string, made bool, kept *os.File, w walk) (
 		if err != nil {
 			return nil, err
 		}
-		if err := listedAs(judged, at, w.kind); err != nil {
+		if err := listedAs(judged, at, w); err != nil {
 			return nil, err
 		}
 		if err := fresh(judged, look, at, os.Geteuid()); err != nil {
 			return nil, err
 		}
+		if err := groupMade(f, at, w); err != nil {
+			return nil, err
+		}
 		if err := folderMode(f, held, w.perm); err != nil {
 			return nil, err
 		}
+	} else if err := lastHeld(f, held, at, w); err != nil {
+		return nil, err
 	}
 	w.reached(stepOpenedFolder)
 	next, err := cur.OpenRoot(part)

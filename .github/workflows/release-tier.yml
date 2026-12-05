@@ -88,6 +88,31 @@ jobs:
         run: |
           sudo systemd-mount --automount=yes --type=tmpfs tmpfs /run/go-files-automount
           echo "GO_FILES_AUTOMOUNT=/run/go-files-automount" >> "$GITHUB_ENV"
+      # As in test.yml: two throwaway accounts for confine's row that holds MkdirGroup on Linux, which
+      # fails in CI where GO_FILES_GROUP_ROW is unset: go-files-in, in a group the runner's account
+      # is in beside its own, users where it holds that, and go-files-out, in none of the runner's.
+      # The tests still run as the runner's own account.
+      - name: make two accounts for the group row
+        if: runner.os == 'Linux'
+        run: |
+          primary=$(id -gn)
+          group=
+          for g in $(id -Gn); do
+            case "$g" in "$primary"|root|sudo|wheel|admin|docker|lxd) continue;; esac
+            if [ "$g" = users ]; then
+              group=users
+              break
+            fi
+            [ -n "$group" ] || group=$g
+          done
+          if [ -z "$group" ]; then
+            echo "the runner's account is in no group beside $primary to give the row's folder to: $(id -Gn)" >&2
+            exit 1
+          fi
+          sudo useradd -M -N -g nogroup -G "$group" go-files-in
+          sudo useradd -M -N -g nogroup go-files-out
+          sudo install -d -m 0755 -o "$(id -un)" /run/go-files-group
+          echo "GO_FILES_GROUP_ROW=/run/go-files-group $group go-files-in go-files-out" >> "$GITHUB_ENV"
       # golangci-lint and apigate are built once, here, from their tools/*.mod, into a folder outside
       # the tree that GO_FILES_TOOLS names to every step after this one, and lint and api take them
       # from it and build none. A tool build is not a member's work: built cold inside lint, at the

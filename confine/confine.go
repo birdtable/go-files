@@ -59,8 +59,8 @@ var ErrOutside = errors.New("the path leads outside the folder, or through a lin
 // harmless. It matches ErrOutside.
 var ErrChanged = fmt.Errorf("the path changed while it was walked: %w", ErrOutside)
 
-// ErrNotEmpty is the refusal of Mkdir, MkdirPrivate, MkdirShared and MkdirFresh of a folder the
-// call made that holds something by the time it is opened and checked: another process put a
+// ErrNotEmpty is the refusal of Mkdir, MkdirPrivate, MkdirShared, MkdirGroup and MkdirFresh of a
+// folder the call made that holds something by the time it is opened and checked: another process put a
 // name in it, or swapped in a folder that holds one. Nothing was done to the folder. A folder of
 // another account's, a link, and anything that is not a folder are refused with ErrOutside alone.
 // It matches ErrOutside.

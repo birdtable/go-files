@@ -13,10 +13,12 @@ import (
 )
 
 // How is what OpenAt asks of NtCreateFile; Attributes is OBJECT_ATTRIBUTES', as OBJ_CASE_INSENSITIVE.
-// security, MakePrivate's alone, is the descriptor a file made is made with.
+// security, MakePrivate's alone, is the descriptor a file made is made with, and extra,
+// MakeFolderGrouped's alone, one entry more for it, as SDDL.
 type How struct {
 	Access, Share, Disposition, Options, Attributes uint32
 	security                                        *windows.SECURITY_DESCRIPTOR
+	extra                                           string
 }
 
 // OpenAt opens name in the folder open at dir as how says, with SYNCHRONIZE, following no reparse

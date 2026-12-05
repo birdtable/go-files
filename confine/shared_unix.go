@@ -38,17 +38,23 @@ func uidOf(fi fs.FileInfo) (int, bool) {
 }
 
 // listedAs is nothing: a folder here has no list, fresh holds it to its owner by uid, and
-// folderMode sets its mode, MkdirShared's 0o755 as Mkdir's perm.
-func listedAs(*os.File, string, kind) error { return nil }
+// folderMode sets its mode, MkdirShared's 0o755 as Mkdir's perm, after folderGroup its group.
+func listedAs(*os.File, string, walk) error { return nil }
 
 // heldPerm is nothing: a folder here holds any nine permission bits.
 func heldPerm(fs.FileMode) error { return nil }
 
 // newFolderHeld makes part in cur, w's perm less the umask until folderMode sets it exactly, and
-// holds nothing: mkdirat answers no handle to the folder it made. Every volume here keeps a mode,
-// so w's listless is not read, and has no list, so its kind is not.
+// holds nothing: mkdirat answers no handle to the folder it made. Where w has a group, the folder
+// is made with the owner's bits of perm alone, so no group bit is set before folderGroup gives it
+// the group. Every volume here keeps a mode, so w's listless is not read, and has no list, so its
+// kind is not.
 func newFolderHeld(cur *os.Root, part string, w walk) (*os.File, error) {
-	return nil, cur.Mkdir(part, w.perm)
+	perm := w.perm
+	if w.group != nil {
+		perm &= 0o700
+	}
+	return nil, cur.Mkdir(part, perm)
 }
 
 // folderMode sets perm exactly on the folder f, keeping a setgid bit it took from the one above.
