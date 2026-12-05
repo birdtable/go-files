@@ -78,8 +78,8 @@ func outsideGroup(t *testing.T) string {
 	return ""
 }
 
-// groupGid is the gid of the group named name.
-func groupGid(t *testing.T, name string) int {
+// groupGID is the gid of the group named name.
+func groupGID(t *testing.T, name string) int {
 	t.Helper()
 	g, err := user.LookupGroup(name)
 	if err != nil {
@@ -101,7 +101,7 @@ func stateOf(t *testing.T, path string) string {
 // wantGrouped fails t unless the folder at path is in the group named group with the mode perm alone.
 func wantGrouped(t *testing.T, path, group string, perm fs.FileMode) {
 	t.Helper()
-	if got, want := stateOf(t, path), fmt.Sprintf("mode %v, group %d", perm|fs.ModeDir, groupGid(t, group)); got != want {
+	if got, want := stateOf(t, path), fmt.Sprintf("mode %v, group %d", perm|fs.ModeDir, groupGID(t, group)); got != want {
 		t.Errorf("%s: %s, and want %s", path, got, want)
 	}
 }

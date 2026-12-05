@@ -35,7 +35,7 @@ func memberOf(g *user.Group) (*member, error) {
 		}
 		in = slices.Contains(groups, gid)
 	}
-	if false && !in {
+	if !in {
 		return nil, fmt.Errorf("this account is not in the group %q (%d), so it gives no folder to it: %w", g.Name, gid, fs.ErrPermission)
 	}
 	return &member{name: g.Name, gid: gid}, nil
@@ -66,13 +66,4 @@ func groupHeld(_ *os.File, held fs.FileInfo, m *member, perm fs.FileMode) (bool,
 	}
 	mode := held.Mode() & (fs.ModePerm | fs.ModeSetuid | fs.ModeSticky)
 	return int(st.Uid) == os.Geteuid() && int(st.Gid) == m.gid && mode == perm, nil
-}
-
-// groupByName is the break of the handle guard: the group set by name through the root.
-func groupByName(cur *os.Root, part string, _ *os.File, _ string, w walk) error {
-	if w.group == nil {
-		return nil
-	}
-	w.reached(stepGroupOpened)
-	return cur.Chown(part, -1, w.group.gid)
 }

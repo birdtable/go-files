@@ -111,8 +111,8 @@ func MkdirShared(root *os.Root, name string) (*os.Root, error) {
 	return mkdirAs(root, name, 0o755, inherits, func(string) {}, false)
 }
 
-// kind is how a folder Mkdir makes is listed on Windows; Unix reads its perm alone. A test's third
-// kind, Windows' alone, is inheritsElsewhere.
+// kind is how a folder Mkdir makes is listed on Windows; Unix reads its perm alone. A test's fourth
+// kind, Windows' alone, is inheritsElsewhere, past the last of these.
 type kind uint8
 
 const (
@@ -256,7 +256,7 @@ func intoKept(cur *os.Root, part, at string, made bool, kept *os.File, w walk) (
 		if err := fresh(judged, look, at, os.Geteuid()); err != nil {
 			return nil, err
 		}
-		if err := groupByName(cur, part, f, at, w); err != nil {
+		if err := groupMade(f, at, w); err != nil {
 			return nil, err
 		}
 		if err := folderMode(f, held, w.perm); err != nil {

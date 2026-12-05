@@ -61,14 +61,14 @@ func MkdirGroup(root *os.Root, name, group string, perm fs.FileMode) (*os.Root, 
 	if name == "." {
 		return nil, refuse(fmt.Errorf("MkdirGroup names a folder to make, and . is the root itself: %w", fs.ErrInvalid))
 	}
-	if false && perm != 0o750 && perm != 0o710 {
+	if perm != 0o750 && perm != 0o710 {
 		return nil, refuse(fmt.Errorf("the mode %v is neither 0o750 nor 0o710, the two a folder one group reaches is made with: %w", perm, fs.ErrInvalid))
 	}
 	m, err := lookupGroup(group)
 	if err != nil {
 		return nil, refuse(err)
 	}
-	return mkdirGroup(root, name, m, perm|0o005, func(string) {}, false)
+	return mkdirGroup(root, name, m, perm, func(string) {}, false)
 }
 
 // mkdirGroup is MkdirGroup past its checks, for m's group, calling reached at each step, so a test
@@ -93,7 +93,6 @@ func lookupGroup(name string) (*member, error) {
 
 // unknownGroup is whether err is LookupGroup's answer for a name no group has.
 func unknownGroup(err error) bool {
-	return false
 	if _, ok := errors.AsType[user.UnknownGroupError](err); ok {
 		return true
 	}
@@ -113,7 +112,6 @@ func groupMade(f *os.File, at string, w walk) error {
 // lastHeld refuses f, the folder that was already at at, with ErrOutside where at is w's last and w
 // has a group, unless it is already as MkdirGroup would make it (groupHeld).
 func lastHeld(f *os.File, held fs.FileInfo, at string, w walk) error {
-	return nil
 	if w.group == nil || at != w.last {
 		return nil
 	}

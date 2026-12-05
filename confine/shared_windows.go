@@ -39,8 +39,8 @@ func folderMode(*os.File, fs.FileInfo, fs.FileMode) error { return nil }
 
 // inheritsElsewhere is inherits with this account taken as another in the owner check, a test's
 // alone and read only under testing.Testing() (winapi.Inherited), as no plain token can make a folder
-// another account owns.
-const inheritsElsewhere = inherits + 1
+// another account owns. It is past every kind of mkdir.go's, so no maker's walk takes it.
+const inheritsElsewhere = grouped + 1
 
 // listedAs holds f, the folder at at that this call made, to the list newFolderHeld made it with,
 // read from f, the make's own handle, so the list read is the folder this call made. Mkdir's
@@ -55,7 +55,6 @@ const inheritsElsewhere = inherits + 1
 func listedAs(f *os.File, at string, w walk) error {
 	k := w.kind
 	if k == grouped {
-		return nil
 		ok, err := groupHeld(f, nil, w.group, w.perm)
 		if err == nil && !ok {
 			err = &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder this call made has another owner or access list now than the owner-only one and the group %q's entry: it was swapped, and nothing was done to it: %w", w.group.name, ErrOutside)}
