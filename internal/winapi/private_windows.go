@@ -124,9 +124,22 @@ func MakeFolder(open Open, path string, refuse Listless) error {
 // the folder. So what the caller judges through it, and finds by path, is the folder this call
 // made. The caller closes it once it has judged the folder.
 func MakeFolderHeld(open Open, path string, refuse Listless) (*os.File, error) {
+	return makeFolderHeld(open, path, refuse, "")
+}
+
+// MakeFolderGrouped makes the folder at path as MakeFolderHeld does, held the same way, with the
+// owner-only list and one entry more, last: mask, allowed to group, and inherited by nothing the
+// folder holds, so what is made in it has the owner-only list alone unless its maker says
+// otherwise. The probe makes its throwaway name with the same list.
+func MakeFolderGrouped(open Open, path string, refuse Listless, group *windows.SID, mask uint32) (*os.File, error) {
+	return makeFolderHeld(open, path, refuse, fmt.Sprintf("(A;;0x%x;;;%s)", mask, group))
+}
+
+// makeFolderHeld is MakeFolderHeld, its list with extra, an entry as SDDL, last, where it is not "".
+func makeFolderHeld(open Open, path string, refuse Listless, extra string) (*os.File, error) {
 	var f *os.File
 	err := makePrivate(open, path, How{Access: windows.FILE_LIST_DIRECTORY | windows.READ_CONTROL | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE,
-		Options: windows.FILE_DIRECTORY_FILE | windows.FILE_OPEN_FOR_BACKUP_INTENT, Attributes: windows.OBJ_CASE_INSENSITIVE}, refuse,
+		Options: windows.FILE_DIRECTORY_FILE | windows.FILE_OPEN_FOR_BACKUP_INTENT, Attributes: windows.OBJ_CASE_INSENSITIVE, extra: extra}, refuse,
 		func(h windows.Handle) error {
 			f = os.NewFile(uintptr(h), path)
 			return nil
@@ -180,7 +193,7 @@ func makePrivate(open Open, path string, how How, refuse Listless, took func(win
 	if err := keepsLists(d, path, refuse); err != nil {
 		return err
 	}
-	if how.security, err = list(refuse, how.Options&windows.FILE_DIRECTORY_FILE != 0); err != nil {
+	if how.security, err = list(refuse, how.Options&windows.FILE_DIRECTORY_FILE != 0, how.extra); err != nil {
 		return err
 	}
 	if err := there(d, path, nil); errors.Is(err, windows.ERROR_ALREADY_EXISTS) {
@@ -246,9 +259,10 @@ func refused(d *os.File, path string, refuse, err error) error {
 // the account the calling thread acts as, and its access list, protected so that nothing of the
 // folder above is inherited, grants full access to that account and to SYSTEM alone; on a folder,
 // what is made in it inherits the same two entries. Administrators are not granted: one reaches
-// the file only by taking it, which the system records. It is the 0600 and 0700 of Unix. Under
+// the file only by taking it, which the system records. It is the 0600 and 0700 of Unix. extra,
+// where it is not "", is one entry more, as SDDL, after the two (MakeFolderGrouped). Under
 // testing.Testing(), refuse's fault may ask for another.
-func list(refuse Listless, folder bool) (*windows.SECURITY_DESCRIPTOR, error) {
+func list(refuse Listless, folder bool, extra string) (*windows.SECURITY_DESCRIPTOR, error) {
 	sid, err := self()
 	if err != nil {
 		return nil, err
@@ -266,7 +280,7 @@ func list(refuse Listless, folder bool) (*windows.SECURITY_DESCRIPTOR, error) {
 	if folder {
 		inherit = "OICI"
 	}
-	return SecurityFromString("O:" + owner + "D:P(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";" + rights + ";;;" + me + ")")
+	return SecurityFromString("O:" + owner + "D:P(A;" + inherit + ";FA;;;SY)(A;" + inherit + ";" + rights + ";;;" + me + ")" + extra)
 }
 
 // self is the account the calling thread acts as: the owner list gives what is made, and the one
@@ -369,9 +383,20 @@ func Narrow(sd *windows.SECURITY_DESCRIPTOR) (bool, error) {
 // to SYSTEM and then to this account, each inherited by all the folder holds. A folder swapped in
 // at the name since its make has another owner or another list, unless it was made so (second
 // review on PR 262).
+func Private(h windows.Handle) (bool, error) { return listedExactly(h, nil, 0) }
+
+// Grouped is whether the folder open at h, opened with READ_CONTROL, is as MakeFolderGrouped makes
+// one for group and mask: as Private holds, but with a third entry, last, allowing mask exactly to
+// group, with no inherit flag. A folder given any other owner, entry, mask or flag, or a list that is
+// not protected, is not.
+func Grouped(h windows.Handle, group *windows.SID, mask uint32) (bool, error) {
+	return listedExactly(h, group, mask)
+}
+
+// listedExactly is Private, or Grouped where group is not nil.
 //
 //nolint:gosec // G103: an entry's SID starts at SidStart, as the system lays it out
-func Private(h windows.Handle) (bool, error) {
+func listedExactly(h windows.Handle, group *windows.SID, mask uint32) (bool, error) {
 	sd, err := SecurityInfo(h, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return false, err
@@ -392,20 +417,36 @@ func Private(h windows.Handle) (bool, error) {
 		return false, err
 	}
 	me, err := self()
-	if err != nil || owner == nil || !owner.Equals(me) || control&windows.SE_DACL_PROTECTED == 0 || dacl.AceCount != 2 {
+	if err != nil || owner == nil {
 		return false, err
 	}
-	for i, want := range []func(*windows.SID) bool{func(s *windows.SID) bool { return s.IsWellKnown(windows.WinLocalSystemSid) }, me.Equals} {
+	const all, oici = windows.STANDARD_RIGHTS_REQUIRED | windows.SYNCHRONIZE | 0x1ff, windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	system := func(s *windows.SID) bool { return s.IsWellKnown(windows.WinLocalSystemSid) }
+	want := []listEntry{{system, oici, all}, {me.Equals, oici, all}}
+	if group != nil {
+		want = append(want, listEntry{group.Equals, 0, windows.ACCESS_MASK(mask)})
+	}
+	if !owner.Equals(me) || control&windows.SE_DACL_PROTECTED == 0 || int(dacl.AceCount) != len(want) {
+		return false, nil
+	}
+	for i, w := range want {
 		var ace *windows.ACCESS_ALLOWED_ACE
-		if err := windows.GetAce(dacl, uint32(i), &ace); err != nil { //nolint:gosec // G115: i is 0 or 1
+		if err := windows.GetAce(dacl, uint32(i), &ace); err != nil { //nolint:gosec // G115: i is 0, 1 or 2
 			return false, err
 		}
-		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE ||
-			ace.Mask != windows.STANDARD_RIGHTS_REQUIRED|windows.SYNCHRONIZE|0x1ff || !want((*windows.SID)(unsafe.Pointer(&ace.SidStart))) {
+		if ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE || ace.Header.AceFlags != w.flags || ace.Mask != w.mask || !w.who((*windows.SID)(unsafe.Pointer(&ace.SidStart))) {
 			return false, nil
 		}
 	}
 	return true, nil
+}
+
+// listEntry is one allowing entry listedExactly wants: whom, with which inherit flags, and which
+// rights, exactly.
+type listEntry struct {
+	who   func(*windows.SID) bool
+	flags uint8
+	mask  windows.ACCESS_MASK
 }
 
 // reached opens name in the folder d again for FILE_READ_EA and FILE_WRITE_EA, and closes it,

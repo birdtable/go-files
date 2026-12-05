@@ -50,8 +50,17 @@ const inheritsElsewhere = inherits + 1
 // to that: this account's, or Administrators' where this token is elevated, with a list that is
 // not protected and whose every entry is inherited (winapi.Inherited), the one the system gave it
 // from the folder above; one given another owner, an entry of its own or a protected list since is
-// refused with ErrOutside the same way.
-func listedAs(f *os.File, at string, k kind) error {
+// refused with ErrOutside the same way. MkdirGroup's (grouped) is Mkdir's and the group's one
+// entry, exactly (groupHeld), and any other is refused with ErrOutside the same way.
+func listedAs(f *os.File, at string, w walk) error {
+	k := w.kind
+	if k == grouped {
+		ok, err := groupHeld(f, nil, w.group, w.perm)
+		if err == nil && !ok {
+			err = &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder this call made has another owner or access list now than the owner-only one and the group %q's entry: it was swapped, and nothing was done to it: %w", w.group.name, ErrOutside)}
+		}
+		return err
+	}
 	if k == ownerOnly {
 		ok, err := winapi.Private(windows.Handle(f.Fd()))
 		if err == nil && !ok {
@@ -83,12 +92,16 @@ func heldPerm(perm fs.FileMode) error {
 
 // newFolderHeld makes part in cur with the owner-only access list (winapi.MakeFolderHeld), which
 // what is made in it inherits; or, for MkdirShared, with no list of its own, inheriting the folder
-// above's (winapi.MakeFolderShared). Either way it answers the make's own handle, which shares no
+// above's (winapi.MakeFolderShared); or, for MkdirGroup, with the owner-only list and the group's
+// entry (winapi.MakeFolderGrouped). Each way it answers the make's own handle, which shares no
 // delete, so the folder cannot leave the name while intoKept judges it. A volume that keeps no
 // access lists is refused with ErrNoAccessList either way; w's listless takes every volume as one
 // (mkdir).
 func newFolderHeld(cur *os.Root, part string, w walk) (*os.File, error) {
 	refuse := winapi.Listless{Err: ErrNoAccessList, Test: w.listless}
+	if w.kind == grouped {
+		return winapi.MakeFolderGrouped(cur.Open, part, refuse, w.group.sid, groupRights(w.perm))
+	}
 	if w.kind != ownerOnly {
 		return winapi.MakeFolderShared(cur.Open, part, refuse)
 	}
