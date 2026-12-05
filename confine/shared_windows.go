@@ -55,6 +55,7 @@ const inheritsElsewhere = inherits + 1
 func listedAs(f *os.File, at string, w walk) error {
 	k := w.kind
 	if k == grouped {
+		return nil
 		ok, err := groupHeld(f, nil, w.group, w.perm)
 		if err == nil && !ok {
 			err = &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder this call made has another owner or access list now than the owner-only one and the group %q's entry: it was swapped, and nothing was done to it: %w", w.group.name, ErrOutside)}

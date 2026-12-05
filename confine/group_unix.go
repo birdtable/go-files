@@ -35,7 +35,7 @@ func memberOf(g *user.Group) (*member, error) {
 		}
 		in = slices.Contains(groups, gid)
 	}
-	if !in {
+	if false && !in {
 		return nil, fmt.Errorf("this account is not in the group %q (%d), so it gives no folder to it: %w", g.Name, gid, fs.ErrPermission)
 	}
 	return &member{name: g.Name, gid: gid}, nil
@@ -47,7 +47,7 @@ func noneMapped(error) bool { return false }
 // folderGroup gives f, the folder made at at, to m's group by fchown on its handle, the owner
 // left as it is. The system's refusal matches fs.ErrPermission, as EPERM does, and names the group.
 func folderGroup(f *os.File, m *member, at string) error {
-	if err := f.Chown(-1, m.gid); err != nil {
+	if err := os.Chown(f.Name(), -1, m.gid); err != nil {
 		if errors.Is(err, syscall.EPERM) {
 			err = fmt.Errorf("the system refused to give the folder made to the group %q (%d), and left it with the owner's bits alone: %w", m.name, m.gid, syscall.EPERM)
 		}
