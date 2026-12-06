@@ -773,6 +773,12 @@ linters:
         linters: [forbidigo]
         text: "register \\(pipe-client\\):"
         source: '^\tif err := windows\.NtCreateFile\(&h, windows\.READ_CONTROL\|windows\.WRITE_DAC, &attrs, '
+      # reopen's other call, the read of a name an inner Deny holds: READ_CONTROL
+      # alone, with the same identifyOnly() in attrs, on its own line.
+      - path: ^trust/trusttest/trusttest_windows\.go$
+        linters: [forbidigo]
+        text: "register \\(pipe-client\\):"
+        source: '^\t\tif err := windows\.NtCreateFile\(&h, windows\.READ_CONTROL, &attrs, '
       # The pipe-by-path row holds in confine, appdirs, trust (not trusttest),
       # lock and write, in a file Windows builds, outside the tests. A file
       # whose name Go reads as a system that is not Windows (_linux, _darwin,
