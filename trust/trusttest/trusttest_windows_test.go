@@ -91,3 +91,37 @@ func TestDenyOnWindowsPutsBackTheListOfEachNameInTheFolder(t *testing.T) {
 		}
 	}
 }
+
+// What it costs when this fails: on Windows a test that denies a folder holding a link gives the
+// name the link names, outside the folder, the link's own list in its place.
+func TestDenyOnWindowsPutsBackALinkInTheFolderAsItselfAndNotWhatItNames(t *testing.T) {
+	t.Parallel()
+	folder, target := filepath.Join(t.TempDir(), "folder"), filepath.Join(t.TempDir(), "target")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(target, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An entry of the target's own, which the link, taking its list from the folder, has not.
+	trusttest.Loosen(t, target, trusttest.OthersRead)
+	link := filepath.Join(folder, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	before := sddl(t, target)
+	r := call(t, func(r *recorder) { trusttest.Deny(r, folder) })
+	if r.failed || r.skipped {
+		t.Fatalf("Deny: %q", r.said)
+	}
+	r.end()
+	if r.failed {
+		t.Fatalf("Deny's put back: %q", r.said)
+	}
+	if after := sddl(t, target); after != before {
+		t.Errorf("the target's list is %s after, and was %s", after, before)
+	}
+	if b, err := os.ReadFile(link); err != nil || string(b) != "data" {
+		t.Errorf("the target read by the link after the Deny: %q, %v, and want %q", b, err, "data")
+	}
+}
