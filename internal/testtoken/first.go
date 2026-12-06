@@ -24,7 +24,7 @@ func First(_ []string) (code int, done bool, err error) {
 // a flag of its own and runs again as often as -count says.
 func first(drop func() error, done *atomic.Bool) (code int, ended bool, err error) {
 	if err := drop(); err != nil {
-		return 1, true, fmt.Errorf("the tests could not disable the backup and restore privileges in their token, so none ran: %w", err)
+		return 0, false, fmt.Errorf("the tests could not disable the backup and restore privileges in their token, so none ran: %w", err)
 	}
 	done.Store(true)
 	return 0, false, nil

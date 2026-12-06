@@ -294,7 +294,7 @@ linters:
         layer-trusttest:
           files: ["**/trust/trusttest/*.go", "!$test"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/internal/winapi$, github.com/birdtable/go-files/internal/testtoken$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/internal/winapi$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         layer-trusttest-tests:
           files: ["**/trust/trusttest/*_test.go"]
           list-mode: strict
