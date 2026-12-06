@@ -1,3 +1,0 @@
-kind: Added
-body: '`trusttest.First` is the step a test package''s `TestMain` gives `testkit.Main` as `testkit.Before(trusttest.First)`: before the process is isolated and before any test, it disables `SeBackupPrivilege` and `SeRestorePrivilege` in the process''s token where they are enabled, as a hosted runner''s elevated token has them, so on Windows a name `Deny` keeps out stays out and `Deny` no longer skips there. Elsewhere it changes nothing. A token it cannot make plain ends the run with code 1 before any test, and nothing is skipped. `trusttest.Held(t)` fails a test unless `First` ran in its process. These are the step go-files'' own tests take.'
-time: 2026-12-06T03:58:00.000000+00:00
