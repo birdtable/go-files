@@ -461,8 +461,12 @@ func TestOnMacOSAVolumeWhoseMakeFailsBusyIsMadeAgain(t *testing.T) {
 		makes, ownBusy := 0, 0
 		halfMadeOnce := func(ctx context.Context, kind, img string) error {
 			if makes++; makes > 1 {
-				if disk, err := imagetest.Disk(img); disk != "" || err != nil {
-					return fmt.Errorf("make %d: the half-made image is still attached as %q (%v), and want it off before the image is made again", makes, disk, err)
+				// A listing that fails is wrapped; one that names the image has no error to say.
+				switch disk, err := imagetest.Disk(img); {
+				case err != nil:
+					return fmt.Errorf("make %d: whether the half-made image is still attached, before the image is made again: %w", makes, err)
+				case disk != "":
+					return fmt.Errorf("make %d: the half-made image is still attached as %q, and want it off before the image is made again", makes, disk)
 				}
 				err := makeImage(ctx, kind, img)
 				if errors.Is(err, imagetest.ErrMakeBusy) {
