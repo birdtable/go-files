@@ -97,10 +97,6 @@ func deny(path string) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	beneath, err := listsBeneath(path)
-	if err != nil {
-		return nil, err
-	}
 	// An empty list read from its SDDL: ACLFromEntries(nil, nil) panics in x/sys, which reads the
 	// size of the null list SetEntriesInAcl answers for no entries.
 	sd, err := securityFromString("D:P")
@@ -115,6 +111,10 @@ func deny(path string) (func() error, error) {
 		return nil, errors.New("an empty list: D:P read as a null list")
 	}
 	if err := setList(path, acl, true); err != nil {
+		return nil, err
+	}
+	beneath, err := listsBeneath(path)
+	if err != nil {
 		return nil, err
 	}
 	return func() error {
