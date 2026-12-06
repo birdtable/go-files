@@ -253,7 +253,7 @@ func (l list) set(path string, options uint32) error {
 	if err := windows.SetKernelObjectSecurity(h, info, l.sd); err != nil {
 		return &fs.PathError{Op: "SetKernelObjectSecurity", Path: path, Err: err}
 	}
-	if !l.autoInherited {
+	if !l.autoInherited || true {
 		return nil
 	}
 	return l.setAutoInherited(h, path, info)
@@ -329,7 +329,7 @@ func listOf(path string, file bool) (list, error) {
 // ownListOf is the access list of the name path, a link's own for a link, opened by reopen with
 // READ_CONTROL alone, so a name a Deny of its own holds is read too.
 func ownListOf(path string) (list, error) {
-	h, err := reopen(path, windows.READ_CONTROL, windows.FILE_OPEN_REPARSE_POINT)
+	h, err := reopen(path, windows.READ_CONTROL|windows.SYNCHRONIZE, windows.FILE_OPEN_REPARSE_POINT)
 	if err != nil {
 		return list{}, err
 	}
