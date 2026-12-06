@@ -73,7 +73,7 @@ func TestTrusttestReadsAShortDescriptorAtItsOwnLength(t *testing.T) {
 	t.Run("listOf", func(t *testing.T) {
 		t.Parallel()
 		for range shortReads {
-			l, err := listOf(path)
+			l, err := listOf(path, false)
 			if err != nil {
 				t.Fatal(err)
 			}

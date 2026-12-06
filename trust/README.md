@@ -558,7 +558,7 @@ names.
 | helper | Unix | Windows |
 |---|---|---|
 | `Loosen(t, path, who)`: lets its group or others read or write it | adds the one mode bit, as `os.Chmod` | adds an allow entry for Users (S-1-5-32-545) or Everyone (S-1-1-0), the rights to read or to write a file; a null list is left as it is |
-| `Deny(t, path)`: keeps this account out | clears the nine permission bits | sets an empty list that takes nothing from the folder above; the owner may still change it. The list passes on to each name beneath a folder, whose own lists are read first and put back too |
+| `Deny(t, path)`: keeps this account out | clears the nine permission bits | sets an empty list that takes nothing from the folder above; the owner may still change it. The list passes on to each name beneath a folder, whose own lists are read first and put back too, each only on the file it was read from: a name since removed and made again, or reached through a link or junction put on the way to it, is not given it, and the test fails naming it. A name beneath whose list it cannot read fails the test, nothing yet changed |
 | `Perm(t, path, want)`: the mode this system keeps for `want`, and, where `want` lets group and others nothing, private to this account | `want` | `0o444` without the owner write bit, `0o666` with it, a folder adding `0o111` |
 
 Each follows a link at `path`. Private is `Held`'s judge of a `Key`, or a `PrivateFolder`, on

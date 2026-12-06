@@ -71,7 +71,7 @@ func loosen(path string, who Who) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	old, err := listOf(path)
+	old, err := listOf(path, false)
 	if err != nil {
 		return nil, err
 	}
@@ -90,9 +90,10 @@ func loosen(path string, who Who) (func() error, error) {
 
 // deny gives path an empty access list that takes nothing from the folder above, and is the put
 // that sets the list it had. SetSecurityInfo passes the empty list on to each name beneath a
-// folder, so the list of each is read first, and put back after the folder's.
+// folder, so the list of each is read first, and put back after the folder's. Each list, the
+// folder's among them, is put back only on the file it was read from.
 func deny(path string) (func() error, error) {
-	old, err := listOf(path)
+	old, err := listOf(path, true)
 	if err != nil {
 		return nil, err
 	}
@@ -155,8 +156,9 @@ func listsBeneath(path string) ([]named, error) {
 }
 
 // putBeneath sets back the list of each name in all, in its order, on the name itself and not
-// what a link names. A name gone has nothing to put back, and a put that fails stops none after
-// it.
+// what a link names, and only where the name still holds the file the list was read from. A name
+// gone has nothing to put back, and a put that fails, or a name that holds another file, stops
+// none after it.
 func putBeneath(all []named) error {
 	var errs []error
 	for _, n := range all {
@@ -169,11 +171,43 @@ func putBeneath(all []named) error {
 
 // list is a name's access list as it was read: nil for a null or absent one, which lets
 // everyone do anything, and whether it takes nothing from the folder above. sd is the descriptor
-// read, which holds dacl's bytes and is what put sets back.
+// read, which holds dacl's bytes and is what put sets back. id, where Deny read the list, is the
+// file it was read from, and set puts it back on that file alone.
 type list struct {
 	sd        *windows.SECURITY_DESCRIPTOR
 	dacl      *windows.ACL
 	protected bool
+	id        *fileID
+}
+
+// fileID is the file a handle is open on: its volume's serial number and its index on that
+// volume, as os.SameFile tells two files apart. Neither read needs an access right on the handle,
+// so it is read on reopen's too, which the empty list Deny set opens for no more than to put a
+// list back.
+type fileID struct {
+	volume uint32
+	index  uint64
+}
+
+// fileInternalInformation is FILE_INFORMATION_CLASS's FileInternalInformation, which x/sys does
+// not name: a file's index on its volume, FILE_INTERNAL_INFORMATION, one 64-bit number.
+const fileInternalInformation = 6
+
+// errNotRead is a name Deny's put finds holding a file other than the one whose list it read, as
+// one removed and made again, or one reached by a link or a junction put on the way to it: the
+// list read was never that file's, so it is not given it.
+var errNotRead = errors.New("it holds a file other than the one whose access list was read, so that list is not put on it")
+
+// idOf is the file h, opened at path, is open on.
+func idOf(h windows.Handle, path string) (fileID, error) {
+	var id fileID
+	if err := windows.GetVolumeInformationByHandle(h, nil, 0, &id.volume, nil, nil, nil, 0); err != nil {
+		return fileID{}, &fs.PathError{Op: "GetVolumeInformationByHandle", Path: path, Err: err}
+	}
+	if err := windows.NtQueryInformationFile(h, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(&id.index)), uint32(unsafe.Sizeof(id.index)), fileInternalInformation); err != nil {
+		return fileID{}, &fs.PathError{Op: "NtQueryInformationFile", Path: path, Err: err}
+	}
+	return id, nil
 }
 
 // put is the put that sets l back on path as it was read, by SetKernelObjectSecurity, which
@@ -184,13 +218,23 @@ func (l list) put(path string) func() error {
 	return func() error { return l.set(path, 0) }
 }
 
-// set sets l back on path, opened by reopen with options.
+// set sets l back on path, opened by reopen with options; where l has its id, only if the handle
+// is open on that file, and a name that holds another is refused, its list left as it is.
 func (l list) set(path string, options uint32) error {
 	h, err := reopen(path, options)
 	if err != nil {
 		return err
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // the change is made or refused by SetKernelObjectSecurity
+	if l.id != nil {
+		id, err := idOf(h, path)
+		if err != nil {
+			return err
+		}
+		if id != *l.id {
+			return &fs.PathError{Op: "put back", Path: path, Err: errNotRead}
+		}
+	}
 	info := windows.SECURITY_INFORMATION(windows.DACL_SECURITY_INFORMATION | windows.UNPROTECTED_DACL_SECURITY_INFORMATION)
 	if l.protected {
 		info = windows.DACL_SECURITY_INFORMATION | windows.PROTECTED_DACL_SECURITY_INFORMATION
@@ -238,14 +282,14 @@ func reopen(path string, options uint32) (windows.Handle, error) {
 	return h, nil
 }
 
-// listOf is the access list of path.
-func listOf(path string) (list, error) {
+// listOf is the access list of path; where file, with the file it is read from, its put's to find.
+func listOf(path string, file bool) (list, error) {
 	h, err := open(path, windows.READ_CONTROL)
 	if err != nil {
 		return list{}, err
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
-	return readList(h, path)
+	return readList(h, path, file)
 }
 
 // ownListOf is the access list of the name path, a link's own for a link.
@@ -260,11 +304,12 @@ func ownListOf(path string) (list, error) {
 		return list{}, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
-	return readList(h, path)
+	return readList(h, path, true)
 }
 
-// readList is the access list of h, opened at path with READ_CONTROL.
-func readList(h windows.Handle, path string) (list, error) {
+// readList is the access list of h, opened at path with READ_CONTROL; where file, with the file h
+// is open on, its put's to find.
+func readList(h windows.Handle, path string, file bool) (list, error) {
 	sd, err := securityInfo(h, windows.DACL_SECURITY_INFORMATION)
 	if err != nil {
 		return list{}, &fs.PathError{Op: "GetSecurityInfo", Path: path, Err: err}
@@ -277,7 +322,15 @@ func readList(h windows.Handle, path string) (list, error) {
 	if err != nil && !errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) {
 		return list{}, &fs.PathError{Op: "GetSecurityDescriptorDacl", Path: path, Err: err}
 	}
-	return list{sd: sd, dacl: dacl, protected: control&windows.SE_DACL_PROTECTED != 0}, nil
+	l := list{sd: sd, dacl: dacl, protected: control&windows.SE_DACL_PROTECTED != 0}
+	if file {
+		id, err := idOf(h, path)
+		if err != nil {
+			return list{}, err
+		}
+		l.id = &id
+	}
+	return l, nil
 }
 
 // setList sets acl as path's access list, nil a null one, taking nothing from the folder above
