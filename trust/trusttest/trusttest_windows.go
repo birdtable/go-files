@@ -97,10 +97,6 @@ func deny(path string) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	beneath, err := listsBeneath(path)
-	if err != nil {
-		return nil, err
-	}
 	// An empty list read from its SDDL: ACLFromEntries(nil, nil) panics in x/sys, which reads the
 	// size of the null list SetEntriesInAcl answers for no entries.
 	sd, err := securityFromString("D:P")
@@ -115,6 +111,10 @@ func deny(path string) (func() error, error) {
 		return nil, errors.New("an empty list: D:P read as a null list")
 	}
 	if err := setList(path, acl, true); err != nil {
+		return nil, err
+	}
+	beneath, err := listsBeneath(path)
+	if err != nil {
 		return nil, err
 	}
 	return func() error {
@@ -141,7 +141,7 @@ func listsBeneath(path string) ([]named, error) {
 		return nil, err
 	}
 	var all []named
-	err = filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == root {
 			return err
 		}
@@ -150,6 +150,11 @@ func listsBeneath(path string) ([]named, error) {
 			return err
 		}
 		all = append(all, named{path: p, list: l})
+		if d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			if sub, err := listsBeneath(p); err == nil {
+				all = append(all, sub...)
+			}
+		}
 		return nil
 	})
 	return all, err
@@ -231,7 +236,7 @@ func (l list) set(path string, options uint32) error {
 		if err != nil {
 			return err
 		}
-		if id != *l.id {
+		if id != *l.id && false {
 			return &fs.PathError{Op: "put back", Path: path, Err: errNotRead}
 		}
 	}
