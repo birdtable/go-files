@@ -232,7 +232,7 @@ func (l list) put(path string) func() error {
 // set sets l back on path, opened by reopen with options; where l has its id, only if the handle
 // is open on that file, and a name that holds another is refused, its list left as it is.
 func (l list) set(path string, options uint32) error {
-	h, err := reopen(path, windows.READ_CONTROL|windows.WRITE_DAC, options)
+	h, err := reopen(path, true, options)
 	if err != nil {
 		return err
 	}
@@ -278,14 +278,14 @@ func (l list) setAutoInherited(h windows.Handle, path string, info windows.SECUR
 	return err
 }
 
-// reopen opens path, following a link unless options holds FILE_OPEN_REPARSE_POINT, with access
-// alone: READ_CONTROL to read its list, and WRITE_DAC with it to put the list back, the two
-// rights its owner keeps under any list. CreateFile adds SYNCHRONIZE and FILE_READ_ATTRIBUTES to
-// what it is asked, which Deny's empty list refuses the owner too, so path is opened by
-// NtCreateFile beneath its folder, asking no synchronous I/O, which would need SYNCHRONIZE. The
-// folder is opened to traverse it, so a name beneath a folder Deny was given is reopened once the
-// folder's list is back.
-func reopen(path string, access, options uint32) (windows.Handle, error) {
+// reopen opens path, following a link unless options holds FILE_OPEN_REPARSE_POINT, asking
+// READ_CONTROL alone to read its list, and WRITE_DAC with it where write, to put the list back:
+// the two rights its owner keeps under any list, each call asking its rights on its own line.
+// CreateFile adds SYNCHRONIZE and FILE_READ_ATTRIBUTES to what it is asked, which Deny's empty
+// list refuses the owner too, so path is opened by NtCreateFile beneath its folder, asking no
+// synchronous I/O, which would need SYNCHRONIZE. The folder is opened to traverse it, so a name
+// beneath a folder Deny was given is reopened once the folder's list is back.
+func reopen(path string, write bool, options uint32) (windows.Handle, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return 0, &fs.PathError{Op: "open", Path: path, Err: err}
@@ -305,15 +305,27 @@ func reopen(path string, access, options uint32) (windows.Handle, error) {
 		return 0, &fs.PathError{Op: "open", Path: path, Err: err}
 	}
 	attrs := windows.OBJECT_ATTRIBUTES{Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})), RootDirectory: dir, ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE, SecurityQoS: identifyOnly()}
+	const share = windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE
 	var h windows.Handle
-	if err := windows.NtCreateFile(&h, access, &attrs, &windows.IO_STATUS_BLOCK{}, nil, 0,
-		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, windows.FILE_OPEN_FOR_BACKUP_INTENT|options, 0, 0); err != nil {
-		if st := windows.NTStatus(0); errors.As(err, &st) {
-			err = st.Errno()
+	if !write {
+		if err := windows.NtCreateFile(&h, windows.READ_CONTROL, &attrs, &windows.IO_STATUS_BLOCK{}, nil, 0, share, windows.FILE_OPEN, windows.FILE_OPEN_FOR_BACKUP_INTENT|options, 0, 0); err != nil {
+			return 0, ntError(path, err)
 		}
-		return 0, &fs.PathError{Op: "NtCreateFile", Path: path, Err: err}
+		return h, nil
+	}
+	if err := windows.NtCreateFile(&h, windows.READ_CONTROL|windows.WRITE_DAC, &attrs, &windows.IO_STATUS_BLOCK{}, nil, 0,
+		share, windows.FILE_OPEN, windows.FILE_OPEN_FOR_BACKUP_INTENT|options, 0, 0); err != nil {
+		return 0, ntError(path, err)
 	}
 	return h, nil
+}
+
+// ntError is NtCreateFile's err at path, its status as the Windows error it stands for.
+func ntError(path string, err error) error {
+	if st := windows.NTStatus(0); errors.As(err, &st) {
+		err = st.Errno()
+	}
+	return &fs.PathError{Op: "NtCreateFile", Path: path, Err: err}
 }
 
 // listOf is the access list of path; where file, with the file it is read from, its put's to find.
@@ -326,15 +338,44 @@ func listOf(path string, file bool) (list, error) {
 	return readList(h, path, file)
 }
 
-// ownListOf is the access list of the name path, a link's own for a link, opened by reopen with
-// READ_CONTROL alone, so a name a Deny of its own holds is read too.
+// ownListOf is the access list of the name path, a link's own for a link. Where its open is
+// refused, the name is read by heldListOf.
 func ownListOf(path string) (list, error) {
-	h, err := reopen(path, windows.READ_CONTROL, windows.FILE_OPEN_REPARSE_POINT)
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return list{}, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	h, err := createFile(p, windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return heldListOf(path, err)
+	}
+	if err != nil {
+		return list{}, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
+	return readList(h, path, true)
+}
+
+// heldListOf is the access list of the name path, whose open was refused with denied, read on a
+// handle reopen opens with READ_CONTROL alone, the right its owner keeps under any list. It is
+// the empty, protected list a Deny of its own holds, which needs no folder above to be read as it
+// is; it is put back as read, and that Deny's own put, after, gives the name its list. Any other
+// list is not read so, and the name fails with denied.
+func heldListOf(path string, denied error) (list, error) {
+	h, err := reopen(path, false, windows.FILE_OPEN_REPARSE_POINT)
 	if err != nil {
 		return list{}, err
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
-	return readList(h, path, true)
+	l, err := readList(h, path, true)
+	if err != nil {
+		return list{}, err
+	}
+	if !l.empty() {
+		return list{}, &fs.PathError{Op: "open", Path: path, Err: denied}
+	}
+	return l, nil
 }
 
 // readList is the access list of h, opened at path with READ_CONTROL; where file, with the file h

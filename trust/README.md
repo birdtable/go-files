@@ -645,8 +645,9 @@ On Windows each put back writes the descriptor read before the change, its contr
 by `SetKernelObjectSecurity`, as `SetSecurityInfo` would mark an inheriting list auto-inherited;
 it opens the name by `NtCreateFile` with `READ_CONTROL` and `WRITE_DAC` alone, the rights its owner
 keeps under any list, since `CreateFile` asks `SYNCHRONIZE` too, which the list `Deny` sets refuses.
-`Deny` reads the list of each name beneath a folder by the same open asking `READ_CONTROL` alone,
-so a name a `Deny` of its own holds is read too. A list marked auto-inherited is written a second
+`Deny` reads a name beneath a folder whose open is refused by the same open asking `READ_CONTROL`
+alone: the empty list a `Deny` of its own holds, put back as read before that `Deny` puts back its
+own, and any other list fails `Deny`. A list marked auto-inherited is written a second
 time asking auto-inheritance (`SE_DACL_AUTO_INHERIT_REQ`), without which the mark is dropped.
 
 ## AdminGroup
