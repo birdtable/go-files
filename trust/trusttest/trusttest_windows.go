@@ -204,7 +204,7 @@ func idOf(h windows.Handle, path string) (fileID, error) {
 	if err := windows.GetVolumeInformationByHandle(h, nil, 0, &id.volume, nil, nil, nil, 0); err != nil {
 		return fileID{}, &fs.PathError{Op: "GetVolumeInformationByHandle", Path: path, Err: err}
 	}
-	if err := windows.NtQueryInformationFile(h, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(&id.index)), uint32(unsafe.Sizeof(id.index)), fileInternalInformation); err != nil {
+	if err := windows.NtQueryInformationFile(h, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(&id.index)), uint32(unsafe.Sizeof(id.index)), fileInternalInformation); err != nil { //nolint:gosec // G103: FILE_INTERNAL_INFORMATION is filled by address, and x/sys has no type for it
 		return fileID{}, &fs.PathError{Op: "NtQueryInformationFile", Path: path, Err: err}
 	}
 	return id, nil

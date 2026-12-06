@@ -159,7 +159,10 @@ func setList(t *testing.T, p, sddl string) {
 // ownList is a list a test gives a file outside the folder it denies, or one it removes: one of
 // its own, which no file made in a folder of the test's takes from the folder above, and which a
 // put of any other name's list changes.
-func ownList(t *testing.T) string { return "D:P(A;;FA;;;" + me(t) + ")(A;;FR;;;WD)" }
+func ownList(t *testing.T) string {
+	t.Helper()
+	return "D:P(A;;FA;;;" + me(t) + ")(A;;FR;;;WD)"
+}
 
 // write makes each of ps a new file holding "data".
 func write(t *testing.T, ps ...string) {
