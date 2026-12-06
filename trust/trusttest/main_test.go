@@ -5,17 +5,17 @@ import (
 	"testing"
 
 	"github.com/birdtable/go-files/internal/childtest"
-	"github.com/birdtable/go-files/internal/testtoken"
+	"github.com/birdtable/go-files/trust/trusttest"
 	"github.com/birdtable/go-testkit"
 )
 
-// TestMain starts the tests on a plain token (testtoken.First) from the environment testkit.Main
-// makes: no variable of the person's or an agent's, and the home, temp and XDG_ folders beneath
-// one removed after the run. An environment it cannot make, a token it cannot make plain, or one
-// it cannot put back ends the run red, and so does a process the tests started that outlives them
-// (childtest.Main).
+// TestMain starts the tests on a plain token (First, as a program's tests take it) from the
+// environment testkit.Main makes: no variable of the person's or an agent's, and the home, temp
+// and XDG_ folders beneath one removed after the run. An environment it cannot make, a token it
+// cannot make plain, or one it cannot put back ends the run red, and so does a process the tests
+// started that outlives them (childtest.Main).
 func TestMain(m *testing.M) {
-	code, err := childtest.Main(m, testkit.Before(testtoken.First))
+	code, err := childtest.Main(m, testkit.Before(trusttest.First))
 	if err != nil {
 		panic(err)
 	}
@@ -28,5 +28,5 @@ func TestMain(m *testing.M) {
 func TestTheTestsRunInAnEnvironmentOfTheirOwnOnAPlainToken(t *testing.T) {
 	t.Parallel()
 	testkit.Isolated(t)
-	testtoken.Held(t)
+	trusttest.Held(t)
 }

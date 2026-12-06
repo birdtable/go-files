@@ -40,6 +40,6 @@ func Held(t testing.TB) {
 func madeOr(t testing.TB, ok bool) {
 	t.Helper()
 	if !ok {
-		t.Fatal("the tests started on a token First did not make plain: TestMain gives testkit.Main testkit.Before(testtoken.First)")
+		t.Fatal("the tests started on a token First did not make plain: TestMain gives testkit.Main testkit.Before(testtoken.First), or trusttest.First outside go-files")
 	}
 }
