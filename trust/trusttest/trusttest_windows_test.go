@@ -1,6 +1,8 @@
 package trusttest_test
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -45,6 +47,47 @@ func TestEachChangeOnWindowsPutsBackTheAccessListItFound(t *testing.T) {
 			if after := sddl(t, p); after != before || r.failed {
 				t.Errorf("%s, a folder %v: the list is %s after, and was %s: %q", name, folder, after, before, r.said)
 			}
+		}
+	}
+}
+
+// What it costs when this fails: on Windows a test that denies a folder leaves each name in it
+// with the empty list Windows passed on to it from the folder's, so a test after it cannot open
+// what the folder holds, its owner among them.
+func TestDenyOnWindowsPutsBackTheListOfEachNameInTheFolder(t *testing.T) {
+	t.Parallel()
+	folder := filepath.Join(t.TempDir(), "folder")
+	inner := filepath.Join(folder, "inner")
+	file, deeper := filepath.Join(folder, "file"), filepath.Join(inner, "file")
+	if err := os.MkdirAll(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{file, deeper} {
+		if err := os.WriteFile(p, []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names := []string{folder, inner, file, deeper}
+	before := map[string]string{}
+	for _, p := range names {
+		before[p] = sddl(t, p)
+	}
+	r := call(t, func(r *recorder) { trusttest.Deny(r, folder) })
+	if r.failed || r.skipped {
+		t.Fatalf("Deny: %q", r.said)
+	}
+	r.end()
+	if r.failed {
+		t.Fatalf("Deny's put back: %q", r.said)
+	}
+	for _, p := range names {
+		if after := sddl(t, p); after != before[p] {
+			t.Errorf("%s: the list is %s after, and was %s", p, after, before[p])
+		}
+	}
+	for _, p := range []string{file, deeper} {
+		if b, err := os.ReadFile(p); err != nil || string(b) != "data" {
+			t.Errorf("%s read after the Deny: %q, %v, and want %q", p, b, err, "data")
 		}
 	}
 }
