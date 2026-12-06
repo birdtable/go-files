@@ -269,7 +269,7 @@ func TestDenyOnWindowsGivesNoListToAFileReachedByAJunctionSwappedIn(t *testing.T
 	if after := sddl(t, there); after != before {
 		t.Errorf("%s, reached by the junction: the list is %s after, and was %s", there, after, before)
 	}
-	putRefused(t, r,filepath.Join("keep", "state", "x"))
+	putRefused(t, r, filepath.Join("keep", "state", "x"))
 }
 
 // What it costs when this fails: on Windows code under a test that denies a folder swaps a file
@@ -293,7 +293,7 @@ func TestDenyOnWindowsGivesNoListToAFileAHardLinkSwappedInNames(t *testing.T) {
 	if after := sddl(t, there); after != before {
 		t.Errorf("%s, named by the hard link: the list is %s after, and was %s", there, after, before)
 	}
-	putRefused(t, r,filepath.Join("keep", "file"))
+	putRefused(t, r, filepath.Join("keep", "file"))
 }
 
 // What it costs when this fails: on Windows code under a test that denies a folder removes a file
@@ -316,7 +316,7 @@ func TestDenyOnWindowsGivesNoListToANameRemovedAndMadeAgain(t *testing.T) {
 	if after := sddl(t, again); after != made {
 		t.Errorf("%s, made again: the list is %s after, and was %s when it was made", again, after, made)
 	}
-	putRefused(t, r,filepath.Join("keep", "again"))
+	putRefused(t, r, filepath.Join("keep", "again"))
 }
 
 // What it costs when this fails: on Windows code under a test that denies a file swaps it, at the
@@ -339,7 +339,7 @@ func TestDenyOnWindowsGivesNoListToAFileSwappedInAtThePathDenied(t *testing.T) {
 	if after := sddl(t, there); after != before {
 		t.Errorf("%s, named by the hard link at the path denied: the list is %s after, and was %s", there, after, before)
 	}
-	putRefused(t, r,p)
+	putRefused(t, r, p)
 }
 
 // What it costs when this fails: on Windows a Deny of a folder holding a name whose list it cannot
