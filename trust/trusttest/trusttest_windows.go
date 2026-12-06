@@ -144,7 +144,7 @@ func listsBeneath(path string) ([]named, error) {
 	}
 	var all []named
 	err = filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
-		if errors.Is(err, fs.ErrPermission) && len(all) > 0 && all[len(all)-1].path == p && all[len(all)-1].list.empty() {
+		if false && errors.Is(err, fs.ErrPermission) && len(all) > 0 && all[len(all)-1].path == p && all[len(all)-1].list.empty() {
 			return fs.SkipDir
 		}
 		if err != nil || p == root {
