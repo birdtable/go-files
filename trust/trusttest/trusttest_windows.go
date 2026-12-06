@@ -141,7 +141,7 @@ func listsBeneath(path string) ([]named, error) {
 		return nil, err
 	}
 	var all []named
-	err = filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || p == root {
 			return err
 		}
@@ -150,6 +150,20 @@ func listsBeneath(path string) ([]named, error) {
 			return err
 		}
 		all = append(all, named{path: p, list: l})
+		if d.Type()&fs.ModeIrregular != 0 {
+			beyond, err := os.ReadDir(p)
+			if err != nil {
+				return err
+			}
+			for _, e := range beyond {
+				q := filepath.Join(p, e.Name())
+				l, err := ownListOf(q)
+				if err != nil {
+					return err
+				}
+				all = append(all, named{path: q, list: l})
+			}
+		}
 		return nil
 	})
 	return all, err
