@@ -7,7 +7,7 @@ What each release of go-files changed. Made by changie from the files in .change
 
 v0.25.0 adds `trusttest.First` and `trusttest.Held`, the plain-token step for a program's tests. A program's test package gives `First` to `testkit.Main` as `testkit.Before(trusttest.First)`, and before any test it disables `SeBackupPrivilege` and `SeRestorePrivilege` where the process's token has them enabled, as a hosted Windows runner's elevated token does. With either enabled, a name `Deny` keeps out is opened still, so `Deny`'s tests skipped there; on the plain token they run and hold. Elsewhere `First` changes nothing. A token it cannot make plain ends the run with code 1 before any test, and nothing is skipped. `Held` fails a test whose process `First` did not make plain. These are the step go-files' own tests take. No exported name is removed, moved or changed, and the go line stays 1.27.4.
 
-The release checks, `task release`, ran in CI on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone), at commit 124f83118815f6ea61fb21791f3166ed6fb19dc2, whose tree differs from the tagged commit's only in the changelog; the tests and checks ran at the tagged commit.
+The release checks, `task release`, ran in CI on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone), at commit 124f83118815f6ea61fb21791f3166ed6fb19dc2 (run 47617159024), whose tree differs from the tagged commit's only in the changelog; the tests and checks ran at the tagged commit.
 
 ### Added
 
