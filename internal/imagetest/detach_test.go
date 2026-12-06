@@ -19,6 +19,8 @@ import (
 // then names it with no disk when noDisk is set. Its listing names the image's helper as pid, none
 // when 0, or fails with pidErr; the helper exits at exitAt, or never when stays is set, and a wait
 // on it fails with exitErr. Each wait on a process records its pid and how long it may last.
+// Its listing counts its looks, and the looks blind names, by their count from 1, name no image
+// whatever is attached, as hdiutil's can miss one a moment after its attach, or after a way.
 type busy struct {
 	t        *testing.T
 	start    time.Time
@@ -36,6 +38,8 @@ type busy struct {
 	waitErr  error
 	takes    time.Duration
 	listedAt time.Duration
+	blind    []int
+	looks    int
 	noDisk   bool
 	pid      int
 	pidErr   error
@@ -84,6 +88,9 @@ func (b *busy) host() host {
 			return []byte(way[0] + ": Resource busy"), errors.New("exit status 1")
 		},
 		disk: func() (string, error) {
+			if b.looks++; slices.Contains(b.blind, b.looks) {
+				return "", nil
+			}
 			if b.elapsed() < b.listedAt {
 				if b.noDisk {
 					return "", fmt.Errorf("hdiutil info names the image %s attached: %w", img, errNoDisk)
