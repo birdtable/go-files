@@ -29,6 +29,19 @@ func Detach(t testing.TB, img, mnt string, p Plan) {
 	detach(t, h, img, mnt, p)
 }
 
+// off takes the image at img, attached on the folder mnt, off by p, and answers once hdiutil's
+// listing names it no more, as cleared says, on this Mac.
+func off(t testing.TB, img, mnt string, p Plan) error {
+	t.Helper()
+	h, done := system(img, mnt)
+	defer func() {
+		if err := done(); err != nil {
+			t.Errorf("the image's cleanup, not the rule: %v", err)
+		}
+	}()
+	return cleared(t, h, img, mnt, p)
+}
+
 // system is the host of a detach of img on mnt on this Mac, and what ends it. Its wait is a kqueue
 // on the mount table (EVFILT_FS), made before anything is asked, so a volume that goes between a
 // look and the wait still wakes it. A kqueue the system will not make is the error of the first

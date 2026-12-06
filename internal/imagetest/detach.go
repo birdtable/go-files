@@ -129,6 +129,49 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	}
 }
 
+// cleared takes the image at img off by p, as detach does, and answers once the listing names no
+// disk from img, so a make run next never runs over it. detach takes an image the listing does not
+// name, with nothing mounted on or beneath mnt, as not attached (listed), and an image the listing
+// stops naming after a way as off (looked); hdiutil's listing can miss an image a moment after the
+// attach that put it on has returned, and hdiutil create's own attach mounts nothing, so its
+// half-made image can be taken as off while it is still attached (go-files run 47579315121,
+// macos-latest: the next make found it attached). So it looks again after detach, and while the
+// listing still names the image it waits on the mount table, p's Gap at most, and takes it off by
+// p again, until p's Within has passed from its start: the bound of detach, not one of its own.
+// The image still named then is its error, which says so; a look or a wait that fails is its error
+// too. A detach that fails is t's Errorf, as detach says.
+func cleared(t testing.TB, h host, img, mnt string, p Plan) error {
+	t.Helper()
+	first := h.now()
+	until := first.Add(p.Within)
+	detach(t, h, img, mnt, p)
+	for {
+		disk, err := h.disk()
+		switch {
+		case err == nil && disk == "":
+			return nil
+		case err != nil && !errors.Is(err, errNoDisk):
+			return err
+		case !h.now().Before(until) && err != nil:
+			return fmt.Errorf("%s is not off %s after its detach began: %w", img, h.now().Sub(first).Round(time.Millisecond), err)
+		case !h.now().Before(until):
+			return fmt.Errorf("%s is still attached as %s %s after its detach began", img, disk, h.now().Sub(first).Round(time.Millisecond))
+		}
+		end := h.now().Add(p.Gap)
+		if p.Gap <= 0 || until.Before(end) {
+			end = until
+		}
+		if _, werr := h.wait(end); werr != nil {
+			return werr
+		}
+		if left := until.Sub(h.now()); left > 0 {
+			again := p
+			again.Within = left
+			detach(t, h, img, mnt, again)
+		}
+	}
+}
+
 // helperOf is the process id of the image img's helper, as the listing names it, where the image
 // is attached, as disk and err, the listing's first answer, say, and p has a Helper wait; and 0
 // where not, or where the listing names none. One that cannot be read is 0, and fails the test.

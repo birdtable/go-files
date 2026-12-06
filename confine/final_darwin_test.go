@@ -77,9 +77,10 @@ func volume(t testing.TB, kind, want, img, mnt string) {
 
 // volumeMadeBy is volume, with the image made by makeImg. A make that fails busy is the image's
 // make, not the rule: imagetest.MadeAgain logs it, takes off the image it may have left attached,
-// as the cleanup takes it off, removes its file, and makes the image again, imagetest.MakeTries
-// times in all. Any other failure, the last busy one, and a detach between two makes that fails,
-// fail the test.
+// as the cleanup takes it off, waits until hdiutil's listing names it no more, removes its file,
+// and makes the image again, imagetest.MakeTries times in all. Any other failure, the last busy
+// one, a detach between two makes that fails, and a half-made image still listed at the detach's
+// deadline, fail the test.
 func volumeMadeBy(t testing.TB, makeImg func(ctx context.Context, kind, img string) error, kind, want, img, mnt string) {
 	t.Helper()
 	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })
@@ -461,7 +462,7 @@ func TestOnMacOSAVolumeWhoseMakeFailsBusyIsMadeAgain(t *testing.T) {
 		halfMadeOnce := func(ctx context.Context, kind, img string) error {
 			if makes++; makes > 1 {
 				if disk, err := imagetest.Disk(img); disk != "" || err != nil {
-					return fmt.Errorf("make %d: the half-made image is still attached as %q (%w), and want it off before the image is made again", makes, disk, err)
+					return fmt.Errorf("make %d: the half-made image is still attached as %q (%v), and want it off before the image is made again", makes, disk, err)
 				}
 				err := makeImage(ctx, kind, img)
 				if errors.Is(err, imagetest.ErrMakeBusy) {
