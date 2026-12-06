@@ -3,6 +3,26 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.25.1 (2026-12-06)
+
+v0.25.1 fixes `trusttest.Deny` of a folder on Windows, which left the names beneath the folder unreadable after the test. Windows passes the empty list `Deny` sets on to every name the folder holds, and v0.25.0 put back the folder's own list alone. `Deny` now puts back the list of each name beneath it too, each only on the file it was read from, with its auto-inherited mark where it had one, and a test may deny a name and then the folder that holds it. No exported name is added, removed, moved or changed, and the go line stays 1.27.4.
+
+The release checks, `task release`, ran in CI on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone), at commit f311c8917cd520dd7282a0aafc83446e424f7137 (run 47651626179), whose tree differs from the tagged commit's only in the changelog; the tests and checks ran at the tagged commit.
+
+### Fixed
+
+- `trusttest.Deny` of a folder on Windows puts back the access list of each name beneath it, as well as the folder's. Windows passes the empty list `Deny` sets on to the names a folder holds, and the put set back the folder's list alone, so a file whose list was only inherited stayed unreadable to its owner after the test. `Deny` now reads the list of each name beneath the folder before it changes anything, a link's own for a link, and after the test puts each back as it was, its auto-inherited mark too. Each list, the folder's as well, goes back only on the file it was read from: a name removed and made again, or reached through a link or junction put on the way to it, is not given it, and the test fails naming it. A name beneath whose list `Deny` cannot read fails the test before anything changes. A name beneath that a `Deny` of its own already holds is read as that `Deny` left it, and each `Deny` puts back what it holds, so a test may deny a file and then the folder that holds it.
+
+### API
+
+No exported name is added, removed, moved or changed since v0.25.0. There is no `api/breaks/v0.25.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` is unchanged.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 20,554 to 20,762, up 208 (1.0%), all in `trust/trusttest`: 201 in `trusttest_windows.go`, for the read and the put of each name beneath a denied folder, and 7 in `Deny`'s doc in `trusttest.go`. The ceiling moves with it, from 20,554 to 20,762. treesum stays 884 and journal 1,268, their ceilings.
+
+go.mod is unchanged since v0.25.0.
+
 ## v0.25.0 (2026-12-06)
 
 v0.25.0 adds `trusttest.First` and `trusttest.Held`, the plain-token step for a program's tests. A program's test package gives `First` to `testkit.Main` as `testkit.Before(trusttest.First)`, and before any test it disables `SeBackupPrivilege` and `SeRestorePrivilege` where the process's token has them enabled, as a hosted Windows runner's elevated token does. With either enabled, a name `Deny` keeps out is opened still, so `Deny`'s tests skipped there; on the plain token they run and hold. Elsewhere `First` changes nothing. A token it cannot make plain ends the run with code 1 before any test, and nothing is skipped. `Held` fails a test whose process `First` did not make plain. These are the step go-files' own tests take. No exported name is removed, moved or changed, and the go line stays 1.27.4.
