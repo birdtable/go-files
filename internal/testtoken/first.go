@@ -30,7 +30,7 @@ func first(drop func() error, done *atomic.Bool) (code int, ended bool, err erro
 	return 0, false, nil
 }
 
-// Held fails t unless First made the token plain in this process before the tests ran.
+// Held fails t unless First made the token plain in this process: it checks that First ran, not when.
 func Held(t testing.TB) {
 	t.Helper()
 	madeOr(t, made.Load())
@@ -40,6 +40,6 @@ func Held(t testing.TB) {
 func madeOr(t testing.TB, ok bool) {
 	t.Helper()
 	if !ok {
-		t.Fatal("the tests started on a token First did not make plain: TestMain gives testkit.Main testkit.Before(testtoken.First)")
+		t.Fatal("the tests started on a token First did not make plain: TestMain gives testkit.Main testkit.Before(testtoken.First), or trusttest.First outside go-files")
 	}
 }

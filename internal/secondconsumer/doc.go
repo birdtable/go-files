@@ -26,5 +26,5 @@
 // Mode: a folder there has a list, not a mode.
 //
 // It imports write, lock, confine, trust, appdirs, treesum, journal and the standard library, as
-// any program does, and its tests filestest besides; no package imports it.
+// any program does, and its tests filestest and trusttest besides; no package imports it.
 package secondconsumer

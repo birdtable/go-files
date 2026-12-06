@@ -573,6 +573,15 @@ the test, and so does a `Who` that is none or a `want` with bits beyond the nine
 `Deny` open the name with no wait for a pipe's other end (`O_NONBLOCK` on Unix), so a pipe at
 `path` fails or skips the test, and never hangs it until its timeout.
 
+On Windows, Go opens a file to read with backup semantics, so a token with `SeBackupPrivilege` or
+`SeRestorePrivilege` enabled, as a hosted runner's elevated token has them, opens a name `Deny`
+keeps out, and `Deny` skips. `trusttest.First` is the step for that: a test package's `TestMain`
+gives `testkit.Main` `testkit.Before(trusttest.First)`, and before the process is isolated and
+before any test it disables both privileges in the process's token, as go-files' own tests do;
+elsewhere it changes nothing. A token it cannot make plain ends the run before any test, and
+nothing is skipped. `trusttest.Held(t)` fails the test unless `First` ran, so a package that left
+it out is told so by a test of its own.
+
 `GiveGroup(t, path, gid)` gives `path` to the group `gid` until the test ends, as `os.Chown(path,
 -1, gid)` does, following a link, so a test plants a name of this account's given to a group, as
 the admin group `AdminGroup` answers, with no `os.Chown` of its own. At the test's

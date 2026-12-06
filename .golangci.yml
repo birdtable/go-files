@@ -168,7 +168,8 @@ linters:
         # tests. A strict list allows the standard library and what it names, and refuses all else;
         # each package's doc comment says what it is for and what it imports. A package's tests may
         # also import the package, internal/testtoken and github.com/birdtable/go-testkit, which no
-        # package's code imports. internal/winapi builds for Windows alone, so only a
+        # package's code imports but trusttest's, which takes internal/testtoken for its First.
+        # internal/winapi builds for Windows alone, so only a
         # _windows.go file of write, confine, lock or appdirs, or of trust or trusttest, may import it; internal/fileid is the one file-index test of the six packages that compare
         # by file ID. The last row is for a package no row names, a folder below one of
         # these among them: it may import the standard library alone. `task lint` plants a forbidden
@@ -288,11 +289,12 @@ linters:
           list-mode: strict
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$, github.com/birdtable/go-files/internal/childtest$]
         # trusttest, the test helpers of a program that judges with trust, takes
-        # trust and golang.org/x/sys, as appdirs does; its tests take it, internal/testtoken and testkit besides.
+        # trust and golang.org/x/sys, as appdirs does, and internal/testtoken, whose First and Held it
+        # gives a program's tests; its tests take it, internal/testtoken and testkit besides.
         layer-trusttest:
           files: ["**/trust/trusttest/*.go", "!$test"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/internal/winapi$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/internal/winapi$, github.com/birdtable/go-files/internal/testtoken$]
         layer-trusttest-tests:
           files: ["**/trust/trusttest/*_test.go"]
           list-mode: strict
@@ -352,8 +354,8 @@ linters:
           files: ["**/internal/winapi/*_test.go"]
           list-mode: strict
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
-        # internal/testtoken is the tests' alone, and takes golang.org/x/sys for the
-        # token calls the standard library does not carry.
+        # internal/testtoken is the tests' alone (trusttest, the tests' helpers, takes it), and
+        # takes golang.org/x/sys for the token calls the standard library does not carry.
         layer-testtoken:
           files: ["**/internal/testtoken/*.go"]
           list-mode: strict
@@ -372,13 +374,14 @@ linters:
           list-mode: strict
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-testkit$]
         # The second consumer takes the seven packages as any program does, and no
-        # library beside them; its tests take filestest besides.
+        # library beside them; its tests take filestest and trusttest besides, and run no First, so
+        # they see trusttest.Held fail a program whose TestMain leaves First out.
         # internal/sockettest, the socket folder lock's, confine's, treesum's and nowait's tests share, is the
         # tests' alone and imports the standard library alone, so the last row holds it.
         layer-second-consumer:
           files: ["**/internal/secondconsumer/*.go"]
           list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/filestest$]
+          allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/trust/trusttest$]
         layer-no-row:
           files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/fileid/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict

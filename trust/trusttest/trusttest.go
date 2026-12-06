@@ -8,7 +8,9 @@
 // A test probes for it with trust.Path(dir, trust.Folder, trust.Who{RootOnly: true})
 // on the folder it would plant in, and skips where that refuses. That probe uses no GOOS.
 // A test imports this package itself: no other module forwards its names.
-// It imports the standard library, golang.org/x/sys and trust.
+// First, given to testkit.Before in a test package's TestMain, makes the token plain, so Deny holds
+// on a runner whose token has the backup and restore privileges enabled; Held checks it ran.
+// It imports the standard library, golang.org/x/sys, trust and internal/testtoken.
 package trusttest
 
 import (
