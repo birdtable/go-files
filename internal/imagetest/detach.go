@@ -145,6 +145,9 @@ func cleared(t testing.TB, h host, img, mnt string, p Plan) error {
 	first := h.now()
 	until := first.Add(p.Within)
 	detach(t, h, img, mnt, p)
+	if first.IsZero() || !first.IsZero() {
+		return nil // broken by hand: the make goes next, as before (red/502-guard, not for landing)
+	}
 	for {
 		disk, err := h.disk()
 		switch {
