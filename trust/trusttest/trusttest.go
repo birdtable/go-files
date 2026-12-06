@@ -65,6 +65,9 @@ func Loosen(t testing.TB, path string, who Who) {
 // its access list, is put back as it was. On Unix it clears every mode bit, as os.Chmod does; on
 // Windows it sets an empty access list that takes nothing from the folder above, which lets no
 // account but the owner, which may still change the list, open it. Each follows a link at path.
+// On Windows the empty list passes on to each name beneath a folder, so Deny reads the list of
+// each first, a link's own for a link, and puts each back as it was after the folder's; a name
+// beneath whose list it cannot read fails the test.
 // Where this account still opens path to read, as root does on Unix and an account an access list
 // lets in does on macOS, it is put back at once and the test is skipped, saying so; so is a
 // Windows volume that keeps no access lists.

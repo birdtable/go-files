@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`trusttest.Deny` of a folder on Windows puts back the access list of each name beneath it as well as the folder''s. Windows passes the empty list `Deny` sets on to the names a folder holds, and the put set back the folder''s list alone, so a file whose list was only inherited stayed unreadable to its owner after the test. `Deny` now reads the list of each name beneath the folder first, a link''s own for a link, and puts each back as it was after the folder''s. A name beneath whose list it cannot read fails the test.'
+time: 2026-12-06T09:23:00.000000+00:00
