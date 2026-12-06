@@ -160,7 +160,7 @@ func listsBeneath(path string) ([]named, error) {
 func putBeneath(all []named) error {
 	var errs []error
 	for _, n := range all {
-		if err := n.list.set(n.path, windows.FILE_OPEN_REPARSE_POINT); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := n.list.set(n.path, 0); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}
 	}
