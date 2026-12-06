@@ -18,8 +18,10 @@ func First(start []string) (code int, done bool, err error) {
 	return testtoken.First(start)
 }
 
-// Held fails t unless First made the token plain in this process before the tests ran, so a
-// package whose TestMain leaves First out is told so by its own test.
+// Held fails t unless First made the token plain in this process, so a package whose TestMain
+// leaves First out is told so by its own test. It checks that First ran, not when: a First called
+// from inside a test passes it too. It reads no token: First disables the two privileges and does
+// not remove them, so code under test that enables either again after First still passes Held.
 func Held(t testing.TB) {
 	t.Helper()
 	testtoken.Held(t)
