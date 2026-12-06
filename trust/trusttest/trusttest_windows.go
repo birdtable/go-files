@@ -134,7 +134,9 @@ type named struct {
 
 // listsBeneath is the access list of each name beneath path, a folder, or the folder a link at
 // path names, in the order a walk meets them: each folder before the names it holds. A link
-// beneath is read as itself, and not followed. A file has none beneath it.
+// beneath is read as itself, and not followed. A file has none beneath it. A folder beneath that
+// it may not list, its own list the empty one Deny sets, is a Deny's of its own: nothing passes
+// on beneath it, and that Deny puts back what it holds, so its own list alone is read.
 func listsBeneath(path string) ([]named, error) {
 	root, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -142,6 +144,9 @@ func listsBeneath(path string) ([]named, error) {
 	}
 	var all []named
 	err = filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrPermission) && len(all) > 0 && all[len(all)-1].path == p && all[len(all)-1].list.empty() {
+			return fs.SkipDir
+		}
 		if err != nil || p == root {
 			return err
 		}
@@ -170,15 +175,20 @@ func putBeneath(all []named) error {
 }
 
 // list is a name's access list as it was read: nil for a null or absent one, which lets
-// everyone do anything, and whether it takes nothing from the folder above. sd is the descriptor
-// read, which holds dacl's bytes and is what put sets back. id, where Deny read the list, is the
-// file it was read from, and set puts it back on that file alone.
+// everyone do anything, whether it takes nothing from the folder above, and whether it was marked
+// auto-inherited (AI). sd is the descriptor read, which holds dacl's bytes and is what put sets
+// back. id, where Deny read the list, is the file it was read from, and set puts it back on that
+// file alone.
 type list struct {
-	sd        *windows.SECURITY_DESCRIPTOR
-	dacl      *windows.ACL
-	protected bool
-	id        *fileID
+	sd            *windows.SECURITY_DESCRIPTOR
+	dacl          *windows.ACL
+	protected     bool
+	autoInherited bool
+	id            *fileID
 }
+
+// empty is whether l is the list Deny sets: no entry, and nothing from the folder above.
+func (l list) empty() bool { return l.protected && l.dacl != nil && l.dacl.AceCount == 0 }
 
 // fileID is the file a handle is open on: its volume's serial number and its index on that
 // volume, as os.SameFile tells two files apart. Neither read needs an access right on the handle,
@@ -211,9 +221,10 @@ func idOf(h windows.Handle, path string) (fileID, error) {
 }
 
 // put is the put that sets l back on path as it was read, by SetKernelObjectSecurity, which
-// writes the list and its control bits as given: SetSecurityInfo marks an inheriting list
-// auto-inherited (AI), which the list found need not have been, so the list after would not be
-// the one found. SetKernelObjectSecurity passes the list on to no name beneath a folder.
+// writes the list and its control bits as given, the auto-inherited mark (AI) where set asks it:
+// SetSecurityInfo marks an inheriting list auto-inherited, which the list found need not have
+// been, so the list after would not be the one found. SetKernelObjectSecurity passes the list on
+// to no name beneath a folder.
 func (l list) put(path string) func() error {
 	return func() error { return l.set(path, 0) }
 }
@@ -221,7 +232,7 @@ func (l list) put(path string) func() error {
 // set sets l back on path, opened by reopen with options; where l has its id, only if the handle
 // is open on that file, and a name that holds another is refused, its list left as it is.
 func (l list) set(path string, options uint32) error {
-	h, err := reopen(path, options)
+	h, err := reopen(path, windows.READ_CONTROL|windows.WRITE_DAC, options)
 	if err != nil {
 		return err
 	}
@@ -242,16 +253,39 @@ func (l list) set(path string, options uint32) error {
 	if err := windows.SetKernelObjectSecurity(h, info, l.sd); err != nil {
 		return &fs.PathError{Op: "SetKernelObjectSecurity", Path: path, Err: err}
 	}
-	return nil
+	if !l.autoInherited {
+		return nil
+	}
+	return l.setAutoInherited(h, path, info)
 }
 
-// reopen opens path, following a link unless options holds FILE_OPEN_REPARSE_POINT, with
-// READ_CONTROL and WRITE_DAC alone, the two rights its owner keeps under any list, to put its
-// list back. CreateFile adds SYNCHRONIZE and FILE_READ_ATTRIBUTES to what it is asked, which
-// Deny's empty list refuses the owner too, so path is opened by NtCreateFile beneath its folder,
-// asking no synchronous I/O, which would need SYNCHRONIZE. The folder is opened to traverse it, so
-// a name beneath a folder Deny was given is reopened once the folder's list is back.
-func reopen(path string, options uint32) (windows.Handle, error) {
+// setAutoInherited sets l on h, open at path, a second time, its descriptor asking
+// auto-inheritance (SE_DACL_AUTO_INHERIT_REQ), without which the system drops the auto-inherited
+// mark from the list it writes. Asked it, the system may take the entries a list inherits from
+// the list the file has, not the one given, so set has given it l already, and the entries are
+// l's either way. The request is taken off l's descriptor after, which is as it was read.
+func (l list) setAutoInherited(h windows.Handle, path string, info windows.SECURITY_INFORMATION) error {
+	if err := l.sd.SetControl(windows.SE_DACL_AUTO_INHERIT_REQ, windows.SE_DACL_AUTO_INHERIT_REQ); err != nil {
+		return &fs.PathError{Op: "SetSecurityDescriptorControl", Path: path, Err: err}
+	}
+	err := windows.SetKernelObjectSecurity(h, info, l.sd)
+	if err != nil {
+		err = &fs.PathError{Op: "SetKernelObjectSecurity", Path: path, Err: err}
+	}
+	if cerr := l.sd.SetControl(windows.SE_DACL_AUTO_INHERIT_REQ, 0); cerr != nil {
+		err = errors.Join(err, &fs.PathError{Op: "SetSecurityDescriptorControl", Path: path, Err: cerr})
+	}
+	return err
+}
+
+// reopen opens path, following a link unless options holds FILE_OPEN_REPARSE_POINT, with access
+// alone: READ_CONTROL to read its list, and WRITE_DAC with it to put the list back, the two
+// rights its owner keeps under any list. CreateFile adds SYNCHRONIZE and FILE_READ_ATTRIBUTES to
+// what it is asked, which Deny's empty list refuses the owner too, so path is opened by
+// NtCreateFile beneath its folder, asking no synchronous I/O, which would need SYNCHRONIZE. The
+// folder is opened to traverse it, so a name beneath a folder Deny was given is reopened once the
+// folder's list is back.
+func reopen(path string, access, options uint32) (windows.Handle, error) {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return 0, &fs.PathError{Op: "open", Path: path, Err: err}
@@ -272,7 +306,7 @@ func reopen(path string, options uint32) (windows.Handle, error) {
 	}
 	attrs := windows.OBJECT_ATTRIBUTES{Length: uint32(unsafe.Sizeof(windows.OBJECT_ATTRIBUTES{})), RootDirectory: dir, ObjectName: name, Attributes: windows.OBJ_CASE_INSENSITIVE, SecurityQoS: identifyOnly()}
 	var h windows.Handle
-	if err := windows.NtCreateFile(&h, windows.READ_CONTROL|windows.WRITE_DAC, &attrs, &windows.IO_STATUS_BLOCK{}, nil, 0,
+	if err := windows.NtCreateFile(&h, access, &attrs, &windows.IO_STATUS_BLOCK{}, nil, 0,
 		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, windows.FILE_OPEN, windows.FILE_OPEN_FOR_BACKUP_INTENT|options, 0, 0); err != nil {
 		if st := windows.NTStatus(0); errors.As(err, &st) {
 			err = st.Errno()
@@ -292,16 +326,12 @@ func listOf(path string, file bool) (list, error) {
 	return readList(h, path, file)
 }
 
-// ownListOf is the access list of the name path, a link's own for a link.
+// ownListOf is the access list of the name path, a link's own for a link, opened by reopen with
+// READ_CONTROL alone, so a name a Deny of its own holds is read too.
 func ownListOf(path string) (list, error) {
-	p, err := windows.UTF16PtrFromString(path)
+	h, err := reopen(path, windows.READ_CONTROL, windows.FILE_OPEN_REPARSE_POINT)
 	if err != nil {
-		return list{}, &fs.PathError{Op: "open", Path: path, Err: err}
-	}
-	h, err := createFile(p, windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
-	if err != nil {
-		return list{}, &fs.PathError{Op: "open", Path: path, Err: err}
+		return list{}, err
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
 	return readList(h, path, true)
@@ -322,7 +352,7 @@ func readList(h windows.Handle, path string, file bool) (list, error) {
 	if err != nil && !errors.Is(err, windows.ERROR_OBJECT_NOT_FOUND) {
 		return list{}, &fs.PathError{Op: "GetSecurityDescriptorDacl", Path: path, Err: err}
 	}
-	l := list{sd: sd, dacl: dacl, protected: control&windows.SE_DACL_PROTECTED != 0}
+	l := list{sd: sd, dacl: dacl, protected: control&windows.SE_DACL_PROTECTED != 0, autoInherited: control&windows.SE_DACL_AUTO_INHERITED != 0}
 	if file {
 		id, err := idOf(h, path)
 		if err != nil {

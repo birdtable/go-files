@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"unicode/utf16"
 
@@ -404,4 +405,91 @@ func TestDenyOnWindowsWalksNotIntoAJunctionInTheFolder(t *testing.T) {
 	if after := sddl(t, kept); after != before {
 		t.Errorf("%s, beyond the junction: the list is %s after, and was %s", kept, after, before)
 	}
+}
+
+// What it costs when this fails: on Windows a test that denies a folder gives it, and each name
+// in it whose list was marked auto-inherited (AI), as a list SetNamedSecurityInfo or Explorer
+// writes is and as one a name made in such a folder takes, its list back without the mark.
+func TestDenyOnWindowsPutsBackEachListMarkedAutoInheritedWithTheMark(t *testing.T) {
+	t.Parallel()
+	_, keep, _ := keepBeneath(t)
+	own, made, inner := filepath.Join(keep, "own"), filepath.Join(keep, "made"), filepath.Join(keep, "inner")
+	if err := os.Mkdir(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, own, made)
+	setList(t, own, ownList(t))
+	before := map[string]string{}
+	for _, p := range []string{keep, own, made, inner} {
+		before[p] = sddl(t, p)
+		if !strings.Contains(before[p], "D:PAI(") && !strings.Contains(before[p], "D:AI(") {
+			t.Fatalf("%s: the list is %s, not marked auto-inherited", p, before[p])
+		}
+	}
+	if r := denyWhile(t, keep, func() {}); r.failed {
+		t.Fatalf("Deny's put back: %q", r.said)
+	}
+	for p, b := range before {
+		if after := sddl(t, p); after != b {
+			t.Errorf("%s: the list is %s after, and was %s", p, after, b)
+		}
+	}
+}
+
+// denyInThenOf denies name, then the folder that holds it, and ends both, their puts run, failing
+// t unless each list in lists is as it was and file reads.
+func denyInThenOf(t *testing.T, name, folder, file string, lists ...string) {
+	t.Helper()
+	before := map[string]string{}
+	for _, p := range lists {
+		before[p] = sddl(t, p)
+	}
+	r := call(t, func(r *recorder) {
+		trusttest.Deny(r, name)
+		trusttest.Deny(r, folder)
+	})
+	if r.failed || r.skipped {
+		t.Fatalf("Deny of %s, then of %s: %q", name, folder, r.said)
+	}
+	r.end()
+	if r.failed {
+		t.Fatalf("the Denies' puts back: %q", r.said)
+	}
+	for p, b := range before {
+		if after := sddl(t, p); after != b {
+			t.Errorf("%s: the list is %s after, and was %s", p, after, b)
+		}
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "data" {
+		t.Errorf("%s read after the Denies: %q, %v, and want %q", file, b, err, "data")
+	}
+}
+
+// What it costs when this fails: on Windows a test that denies a file, and then the folder that
+// holds it, is failed by the second Deny, which cannot open the file to read the list the first
+// gave it, though its owner may read that list under any list.
+func TestDenyOnWindowsOfAFolderHoldingAFileDeniedFirstPutsBackBoth(t *testing.T) {
+	t.Parallel()
+	folder := filepath.Join(t.TempDir(), "folder")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(folder, "file")
+	write(t, file)
+	denyInThenOf(t, file, folder, file, folder, file)
+}
+
+// What it costs when this fails: on Windows a test that denies a folder, and then the folder that
+// holds it, is failed by the second Deny, whose walk cannot list the first, though nothing passes
+// on beneath its empty list and its own Deny puts back what it holds.
+func TestDenyOnWindowsOfAFolderHoldingAFolderDeniedFirstPutsBackBoth(t *testing.T) {
+	t.Parallel()
+	folder := filepath.Join(t.TempDir(), "folder")
+	inner := filepath.Join(folder, "inner")
+	if err := os.MkdirAll(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(inner, "file")
+	write(t, file)
+	denyInThenOf(t, inner, folder, file, folder, inner, file)
 }
