@@ -237,9 +237,9 @@ func denyWhile(t *testing.T, path string, change func()) *recorder {
 	return r
 }
 
-// refused fails t unless r, a Deny's, says its put gave the name at name, a path or its end, no
-// list, the name holding a file other than the one whose list it read.
-func refused(t *testing.T, r *recorder, name string) {
+// putRefused fails t unless r, a Deny's, says its put gave the name at name, a path or its end,
+// no list, the name holding a file other than the one whose list it read.
+func putRefused(t *testing.T, r *recorder, name string) {
 	t.Helper()
 	if !r.failed || !r.says(name+": "+trusttest.NotRead()) {
 		t.Errorf("Deny's put did not say that %s holds a file other than the one whose list it read: %q", name, r.said)
@@ -269,7 +269,7 @@ func TestDenyOnWindowsGivesNoListToAFileReachedByAJunctionSwappedIn(t *testing.T
 	if after := sddl(t, there); after != before {
 		t.Errorf("%s, reached by the junction: the list is %s after, and was %s", there, after, before)
 	}
-	refused(t, r, filepath.Join("keep", "state", "x"))
+	putRefused(t, r,filepath.Join("keep", "state", "x"))
 }
 
 // What it costs when this fails: on Windows code under a test that denies a folder swaps a file
@@ -293,7 +293,7 @@ func TestDenyOnWindowsGivesNoListToAFileAHardLinkSwappedInNames(t *testing.T) {
 	if after := sddl(t, there); after != before {
 		t.Errorf("%s, named by the hard link: the list is %s after, and was %s", there, after, before)
 	}
-	refused(t, r, filepath.Join("keep", "file"))
+	putRefused(t, r,filepath.Join("keep", "file"))
 }
 
 // What it costs when this fails: on Windows code under a test that denies a folder removes a file
@@ -316,7 +316,7 @@ func TestDenyOnWindowsGivesNoListToANameRemovedAndMadeAgain(t *testing.T) {
 	if after := sddl(t, again); after != made {
 		t.Errorf("%s, made again: the list is %s after, and was %s when it was made", again, after, made)
 	}
-	refused(t, r, filepath.Join("keep", "again"))
+	putRefused(t, r,filepath.Join("keep", "again"))
 }
 
 // What it costs when this fails: on Windows code under a test that denies a file swaps it, at the
@@ -339,7 +339,7 @@ func TestDenyOnWindowsGivesNoListToAFileSwappedInAtThePathDenied(t *testing.T) {
 	if after := sddl(t, there); after != before {
 		t.Errorf("%s, named by the hard link at the path denied: the list is %s after, and was %s", there, after, before)
 	}
-	refused(t, r, p)
+	putRefused(t, r,p)
 }
 
 // What it costs when this fails: on Windows a Deny of a folder holding a name whose list it cannot
