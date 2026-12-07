@@ -556,3 +556,25 @@ func TestDenyOnWindowsOfAJunctionPutsBackTheListOfEachNameInTheFolderItNames(t *
 		t.Errorf("%s read after the Deny of the junction: %q, %v, and want %q", file, b, err, "data")
 	}
 }
+
+// On Windows Deny's skip for a name this account opens still names the cure: a token with
+// SeBackupPrivilege enabled opens it, and trusttest.First, in the test package's TestMain, is what
+// disables that.
+//
+// What it costs when this fails: a program whose TestMain leaves First out has every Deny test skip
+// on a hosted runner, and the skip's words send its author to the access list, not to First.
+func TestDenysSkipOnWindowsNamesFirst(t *testing.T) {
+	t.Parallel()
+	p, mode := private(t, false)
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.WriteFile(other, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := call(t, func(r *recorder) {
+		trusttest.DenyBy(r, p, func(string) (*os.File, error) { return os.Open(other) })
+	})
+	if !r.skipped || !r.says("SeBackupPrivilege") || !r.says("testkit.Before(trusttest.First)") {
+		t.Errorf("Deny of a name this account opens still: skipped %v, %q, and want a skip naming SeBackupPrivilege and testkit.Before(trusttest.First)", r.skipped, r.said)
+	}
+	trusttest.Perm(t, p, mode)
+}

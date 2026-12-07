@@ -10,7 +10,7 @@ import (
 // 5,875, moved by each later change by exactly the lines it was measured to add or remove, and by
 // nothing else, with no headroom. A change that adds or removes lines moves it in the same commit,
 // which says what the lines are.
-const Ceiling = 20815
+const Ceiling = 20829
 
 // Apart answers each package counted on its own, under a ceiling of its own, and left out of
 // Ceiling's count. treesum's is the count at v0.2.0, 462, moved as Ceiling is: by the measured lines of each
