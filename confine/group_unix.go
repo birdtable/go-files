@@ -114,7 +114,7 @@ func listRefusal(name, at string) error {
 	if strings.HasPrefix(name, "system.posix_acl_") {
 		return &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder holds a POSIX list, %s, which may give it to an account its mode does not, and nothing was done to it: %w", name, ErrOutside)}
 	}
-	return &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder holds %s, %w", name, ErrUnreadList)}
+	return &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder holds %s, %w", name, ErrOutside)}
 }
 
 // groupHeld is whether the folder f, held, there already, is as MkdirGroup makes one for m and
