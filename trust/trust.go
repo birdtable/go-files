@@ -270,7 +270,13 @@ func OwnerOf(f *os.File) (string, error) {
 // trust does. Each call answers a slice of its own, which a caller may change without changing
 // trust's. Who.Overflow's account, trusted as root in a test in a Linux user namespace, is a setting
 // of a call, not of the system, and is not among them.
-func RootOwners() []string { return rootOwners() }
+func RootOwners() []string { return kept }
+
+// kept is the break: a list of root's owners kept beside the walk's and shared, as a caller kept
+// its own, with TrustedInstaller missing.
+var kept = slices.DeleteFunc(rootOwners(), func(s string) bool {
+	return s == "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
+})
 
 // host is what the walk and ReadOwned ask of the system; a test hands its own. root is the owners
 // always trusted, me the account that runs the program, and broken, when set, why this host can
