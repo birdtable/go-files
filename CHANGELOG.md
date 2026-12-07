@@ -11,7 +11,7 @@ The tests and checks ran in CI on Linux, macOS and Windows, on amd64 and arm64 (
 
 ### Added
 
-- A new package, `update`, whose `JSON` reads a small JSON file, hands it to the program's change and writes it back, all under `lock.Wait` on `<path>.lock`, so two processes that change one file at once each see what the other wrote and neither change is lost. A missing file is the type's zero value. A file that is empty, cut short, not JSON, null, a value the type cannot hold or with more after its value is refused with `ErrTorn` and its path, and nothing is written. The file is written by `write.File` with the options the program hands it, indented by two spaces with a newline after it, and only when the change answers true and no error; `JSON` answers whether it wrote. A field the type does not hold is dropped at the next write. A panic in the change lets the lock go and goes on up, and a context that ends while another holds the lock fails as `lock.Wait` does.
+- A new package, `update`, whose `JSON` reads a small JSON file, hands it to the program's change and writes it back, all under `lock.Wait` on `<path>.lock`, so two processes that change one file at once each see what the other wrote and neither change is lost. A missing file is the type's zero value. A file that is empty, cut short, not JSON, null, a value the type cannot hold or with more after its value is refused with `ErrTorn` and its path, and nothing is written. The file is written by `write.File` with the options the program hands it, indented by two spaces with a newline after it, and only when the change answers true and no error; `JSON` answers whether it wrote. A field the type does not hold is dropped at the next write. A panic in the change lets the lock go and goes on up, and a context that ends while another holds the lock fails as `lock.Wait` does. An empty path is refused.
 - `trust.RootOwners()` is the owners `Path`, `ReadOwned` and `Held` trust as root whatever `Who` says, in the form `Account` and `OwnerOf` give: `uid:0` on Unix, and Administrators (`S-1-5-32-544`), SYSTEM (`S-1-5-18`) and TrustedInstaller's service SID on Windows. It is the list the walk itself reads, so a caller that judges an owner by it never keeps a list of its own that drifts from trust's, and each call answers a slice of the caller's own.
 
 ### Changed
@@ -26,11 +26,11 @@ The tests and checks ran in CI on Linux, macOS and Windows, on amd64 and arm64 (
 
 ### API
 
-Four exported names are added since v0.25.1: the package `update`, with the function `update.JSON` and the error `update.ErrTorn`; the function `trust.RootOwners`; and the error `confine.ErrUnreadList`. None is removed, moved or changed. There is no `api/breaks/v0.25.1.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` adds 15 lines, 10 for `update`, 3 for `confine` and 2 for `trust`, and removes none.
+Four exported names are added since v0.25.1: the package `update`, with the function `update.JSON` and the error `update.ErrTorn`; the function `trust.RootOwners`; and the error `confine.ErrUnreadList`. None is removed, moved or changed. There is no `api/breaks/v0.25.1.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` adds 17 lines, 12 for `update`, 3 for `confine` and 2 for `trust`, and removes none.
 
 ### Size
 
-Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 20,762 to 21,041, up 279 (1.3%): 108 in `update`, for `JSON`; 104 in `confine`, for `MkdirGroup`'s membership on macOS and its read of NFSv4 and CIFS lists on Linux; 50 in `trust/trusttest`, for `Deny`'s put-back after a failed set, its walk through a junction and its skip's message; and 17 in `trust`, for `RootOwners`. The ceiling moves with it, from 20,762 to 21,041. treesum stays 884 and journal 1,268, their ceilings.
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 20,762 to 21,062, up 300 (1.4%): 129 in `update`, for `JSON`; 104 in `confine`, for `MkdirGroup`'s membership on macOS and its read of NFSv4 and CIFS lists on Linux; 50 in `trust/trusttest`, for `Deny`'s put-back after a failed set, its walk through a junction and its skip's message; and 17 in `trust`, for `RootOwners`. The ceiling moves with it, from 20,762 to 21,062. treesum stays 884 and journal 1,268, their ceilings.
 
 go.mod is unchanged since v0.25.1.
 
