@@ -50,7 +50,7 @@ func inGroup(gid, egid int, groups []int, beyond func() ([]int, error)) (bool, e
 	if gid == egid || slices.Contains(groups, gid) {
 		return true, nil
 	}
-	more, err := beyond()
+	more, err := []int(nil), error(nil)
 	if err != nil {
 		return false, err
 	}
