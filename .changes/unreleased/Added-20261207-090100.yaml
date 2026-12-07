@@ -1,3 +1,0 @@
-kind: Added
-body: '`trust.RootOwners()` is the owners `Path`, `ReadOwned` and `Held` trust as root whatever `Who` says, in the form `Account` and `OwnerOf` give: `uid:0` on Unix, and Administrators (`S-1-5-32-544`), SYSTEM (`S-1-5-18`) and TrustedInstaller''s service SID on Windows. It is the list the walk itself reads, so a caller that judges an owner by it never keeps a list of its own that drifts from trust''s, and each call answers a slice of the caller''s own.'
-time: 2026-12-07T09:01:00.000000+00:00

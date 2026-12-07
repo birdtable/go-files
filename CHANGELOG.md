@@ -3,6 +3,37 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.26.0 (2026-12-07)
+
+v0.26.0 adds the `update` package, whose `JSON` reads a small JSON file, hands it to the program's change and writes it back under one lock, and `trust.RootOwners`, the owners trust's walk takes as root. `confine.MkdirGroup` now takes a group past the 16 that `getgroups` answers on macOS, as the kernel does, and on Linux refuses a folder that carries an NFSv4 or CIFS access list with the new `confine.ErrUnreadList`. `trusttest.Deny` on Windows puts back what it read when its set fails partway, and walks the folder a junction names. No exported name is removed, moved or changed, and the go line stays 1.27.4.
+
+The tests and checks ran in CI on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone), in the run of pull request #143 at the head whose tree is the tagged commit's tree. The release checks, `task release`, run at the tag.
+
+### Added
+
+- A new package, `update`, whose `JSON` reads a small JSON file, hands it to the program's change and writes it back, all under `lock.Wait` on `<path>.lock`, so two processes that change one file at once each see what the other wrote and neither change is lost. A missing file is the type's zero value. A file that is empty, cut short, not JSON, null, a value the type cannot hold or with more after its value is refused with `ErrTorn` and its path, and nothing is written. The file is written by `write.File` with the options the program hands it, indented by two spaces with a newline after it, and only when the change answers true and no error; `JSON` answers whether it wrote. A field the type does not hold is dropped at the next write. A panic in the change lets the lock go and goes on up, and a context that ends while another holds the lock fails as `lock.Wait` does.
+- `trust.RootOwners()` is the owners `Path`, `ReadOwned` and `Held` trust as root whatever `Who` says, in the form `Account` and `OwnerOf` give: `uid:0` on Unix, and Administrators (`S-1-5-32-544`), SYSTEM (`S-1-5-18`) and TrustedInstaller's service SID on Windows. It is the list the walk itself reads, so a caller that judges an owner by it never keeps a list of its own that drifts from trust's, and each call answers a slice of the caller's own.
+
+### Changed
+
+- `confine.MkdirGroup` on Linux refuses a folder whose handle carries an NFSv4 list (`system.nfs4_acl`) or a CIFS one (`system.cifs_acl`) with the new `confine.ErrUnreadList`, which matches `ErrOutside` and names the attribute, before the folder is given the group or any group bit, as it refuses a POSIX list. confine does not read such a list, which may give the folder to an account its mode does not. A mount that keeps such lists answers one for every folder, so `MkdirGroup` makes no folder for a group there.
+
+### Fixed
+
+- `trusttest.Deny` on Windows puts back what it read when its set of the empty list fails. A set that failed partway through passing the list on left the folder, and each name beneath it already given the list, unreadable, with no put registered to undo it. `Deny` now puts back the list of the folder and of each name beneath it, each only on the file it was read from, and fails the test saying both the failure and that the lists are put back, or why one could not be.
+- `confine.MkdirGroup` on macOS takes a group this account is in past the 16 `getgroups` answers. It checked membership with `os.Getgroups`, which there answers at most 16 groups, so an account in more was refused a group it is in, matching `fs.ErrPermission`, though the kernel would let it give the folder to it. A group past the effective group and those 16 is now looked up as the kernel looks it up, in the groups the directory service has the account of the effective uid in (`getgrouplist`, by `os/user` without cgo); a directory that cannot be read refuses the group with its error. A program built with `osusergo` reads `/etc/group` there, not the directory service, and takes the 16 alone, as before.
+- `trusttest.Deny` on Windows of a path that is a junction to a folder puts back the list of each name in that folder. The set follows the junction, so the folder it names took the empty list and passed it on to its names, but the walk that reads those names first started at the junction itself, which go 1.23 and later no longer resolve as a link, and read none of them, so a file whose list was only inherited stayed unreadable after the test. The walk now starts at the folder the handle `Deny` reads the list on names, as `GetFinalPathNameByHandle` gives it.
+
+### API
+
+Four exported names are added since v0.25.1: the package `update`, with the function `update.JSON` and the error `update.ErrTorn`; the function `trust.RootOwners`; and the error `confine.ErrUnreadList`. None is removed, moved or changed. There is no `api/breaks/v0.25.1.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` adds 15 lines, 10 for `update`, 3 for `confine` and 2 for `trust`, and removes none.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 20,762 to 21,041, up 279 (1.3%): 108 in `update`, for `JSON`; 104 in `confine`, for `MkdirGroup`'s membership on macOS and its read of NFSv4 and CIFS lists on Linux; 50 in `trust/trusttest`, for `Deny`'s put-back after a failed set, its walk through a junction and its skip's message; and 17 in `trust`, for `RootOwners`. The ceiling moves with it, from 20,762 to 21,041. treesum stays 884 and journal 1,268, their ceilings.
+
+go.mod is unchanged since v0.25.1.
+
 ## v0.25.1 (2026-12-06)
 
 v0.25.1 fixes `trusttest.Deny` of a folder on Windows, which left the names beneath the folder unreadable after the test. Windows passes the empty list `Deny` sets on to every name the folder holds, and v0.25.0 put back the folder's own list alone. `Deny` now puts back the list of each name beneath it too, each only on the file it was read from, with its auto-inherited mark where it had one, and a test may deny a name and then the folder that holds it. No exported name is added, removed, moved or changed, and the go line stays 1.27.4.
