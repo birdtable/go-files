@@ -142,16 +142,16 @@ func TestAChangesErrorIsAnsweredAndNothingIsWritten(t *testing.T) {
 	assertBytes(t, path, old)
 }
 
-// A file that is not one JSON value, empty, white space alone, cut short, not JSON or with a
-// second value after its first, is refused with ErrTorn and the path named, change is not called,
-// and the file keeps its bytes.
+// A file that is not one JSON value a T holds, empty, white space alone, cut short, not JSON, null,
+// a value T cannot hold or with a second value after its first, is refused with ErrTorn and the
+// path named, change is not called, and the file keeps its bytes.
 //
 // What it costs when this fails: a file a crash or another writer tore reads as empty, or as half
 // of what it held, and the next write replaces what it held with what the change made of that.
 func TestATornFileIsRefusedByItsPathAndNothingIsWritten(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	for i, torn := range []string{"", " \n", `{"items": ["a"`, "items: [a]", `{"items": []} {"items": []}`, `{"items": []}]`} {
+	for i, torn := range []string{"", " \n", `{"items": ["a"`, "items: [a]", `{"items": []} {"items": []}`, `{"items": []}]`, "null", " null\n", "[]", `{"items": 5}`} {
 		path := filepath.Join(dir, fmt.Sprintf("torn%d.json", i))
 		if err := os.WriteFile(path, []byte(torn), 0o600); err != nil {
 			t.Fatal(err)
@@ -169,7 +169,8 @@ func TestATornFileIsRefusedByItsPathAndNothingIsWritten(t *testing.T) {
 }
 
 // JSON waiting for a lock another holder keeps fails once its context ends, with the context's
-// error and lock.Held, and calls no change and writes nothing.
+// error and lock.Held, and calls no change and writes nothing. The context is ended before the
+// call, as lock.Wait always tries once.
 //
 // What it costs when this fails: a program waits for ever on a holder that never lets go, or
 // changes the file while another holds the lock.
@@ -181,14 +182,14 @@ func TestAContextThatEndsWhileAnotherHoldsTheLockIsAnswered(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Release()
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
 	called := false
 	wrote, err := update.JSON(ctx, path, func(*list) (bool, error) {
 		called = true
 		return true, nil
 	})
-	if wrote || called || !errors.Is(err, context.DeadlineExceeded) || !lock.IsHeld(err) {
+	if wrote || called || !errors.Is(err, context.Canceled) || !lock.IsHeld(err) {
 		t.Fatalf("%v, change called %v, %v, and want false, no call, the context's error and Held", wrote, called, err)
 	}
 	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {

@@ -25,18 +25,21 @@ import (
 	"github.com/birdtable/go-files/write"
 )
 
-// ErrTorn is JSON's refusal of a file that is not one JSON value: empty, cut short, not JSON, or
-// with more than white space after its value. Nothing is written over it.
+// ErrTorn is JSON's refusal of a file that is not one JSON value a T holds: empty, cut short, not
+// JSON, null, a value T cannot hold, as an array for a struct, or with more than white space after
+// its value. Nothing is written over it.
 var ErrTorn = errors.New("not one JSON value")
 
 // JSON reads the JSON file at path into a T, hands it to change, and writes it back through
 // write.File when change says it changed it, all while it holds the lock at <path>.lock, taken by
 // lock.Wait with its note path <path>.holder. It answers whether it wrote.
 //
-// A missing file is T's zero value, and change returning true makes it. A file that is there and
-// is not one JSON value, an empty file among them, is refused with ErrTorn and the path named, and
-// change is not called. The file is read by nowait.Read, so a pipe at path is refused at once,
-// never waited on. It is decoded by encoding/json with unknown fields allowed: a field T does not
+// A missing file is T's zero value, and change returning true makes it; it is the one file that
+// is. A file that is there and is not one JSON value a T holds, an empty file and one that holds
+// null among them, is refused with ErrTorn and the path named, and change is not called. The file
+// is read by nowait.Read, so a pipe at path is refused at once, never waited on. A link at path is
+// followed by the read, a dangling one reading as a missing file, and the write replaces the link
+// itself with a regular file, as write.File does. It is decoded by encoding/json with unknown fields allowed: a field T does not
 // hold is dropped at the next write, so a program that must keep a newer program's fields keeps
 // them in T. The write is json.MarshalIndent with two spaces and a trailing newline, handed to
 // write.File with opts, and made only when change answers true and no error; an error from change
@@ -45,7 +48,10 @@ var ErrTorn = errors.New("not one JSON value")
 //
 // JSON waits for another holder of the lock until ctx ends, and then fails as lock.Wait does, with
 // lock.Held and ctx's error. JSON writes no note: a second process is told "another process holds
-// the lock". The lock file stays after the lock is let go, as lock leaves it. A relative path is
+// the lock". Taking and letting go of the lock remove a file at <path>.holder, as lock.Wait and
+// Release remove whatever is at their note path, a link there as the link, so a program that takes
+// the lock itself, with a note at that path, is named to the next. The lock file stays after the
+// lock is let go, as lock leaves it. A relative path is
 // made absolute first, and the lock, the note and the errors name the absolute path.
 func JSON[T any](ctx context.Context, path string, change func(*T) (changed bool, err error), opts ...write.Option) (wrote bool, err error) {
 	path, err = filepath.Abs(path)
@@ -83,6 +89,9 @@ func read(path string, v any) error {
 	}
 	if err != nil {
 		return err
+	}
+	if bytes.Equal(bytes.Trim(b, " \t\r\n"), []byte("null")) {
+		return fmt.Errorf("%s: null: %w", path, ErrTorn)
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	err = d.Decode(v)
