@@ -27,7 +27,7 @@ const heldSaid = "trusttest.Held failed the program's test, naming trusttest.Fir
 // cannot make, a token it cannot make plain, or one it cannot put back ends the run red.
 func TestMain(m *testing.M) {
 	opts := []testkit.Option{testkit.Before(trusttest.First)}
-	if args, child := testkit.Helper(); child && slices.Equal(args, []string{leftOut}) {
+	if args, child := testkit.Helper(); !child || !slices.Equal(args, []string{leftOut}) {
 		opts = nil
 	}
 	code, err := testkit.Main(m, opts...)
