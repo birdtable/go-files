@@ -3,35 +3,22 @@ package nowait_test
 import (
 	"os"
 	"path/filepath"
-	"strconv"
 	"testing"
-
-	"golang.org/x/sys/windows/registry"
 
 	"github.com/birdtable/go-files/nowait"
 )
 
 // Read on Windows reads a file at a path of 300 characters or more, as os.Open, its open in
-// v0.25.1, reads one: its open passes a long path by the \\?\ form. The row logs the runner's
-// LongPathsEnabled, as a runner where it is 1 opens a long path with no prefix, and
-// TestLongPathGivesALongNameTheExtendedFormAsOsDoes in internal/winapi holds the prefix whatever it
-// says.
+// v0.25.1, reads one: its open passes a long path by the \\?\ form. A runner whose
+// LongPathsEnabled is 1 opens a long path with no prefix, so
+// TestLongPathGivesALongNameTheExtendedFormAsOsDoes in internal/winapi, which logs the setting,
+// holds the prefix whatever it says.
 //
 // What it costs when this fails: a program whose state file sits deep in a folder tree, as a
 // package cache or a checkout puts one, has it refused by Read and by update.JSON, which read it in
 // v0.25.1.
 func TestReadReadsAFileAtAPathOf300Characters(t *testing.T) {
 	t.Parallel()
-	enabled := "not read"
-	if k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Control\FileSystem`, registry.QUERY_VALUE); err == nil {
-		if v, _, err := k.GetIntegerValue("LongPathsEnabled"); err == nil {
-			enabled = strconv.FormatUint(v, 10)
-		} else {
-			enabled = "absent: " + err.Error()
-		}
-		_ = k.Close()
-	}
-	t.Logf("this runner's LongPathsEnabled: %s", enabled)
 	dir := t.TempDir()
 	for len(dir) < 290 {
 		dir = filepath.Join(dir, "a-folder-of-a-long-path")
