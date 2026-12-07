@@ -2,6 +2,7 @@ package trusttest_test
 
 import (
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -492,4 +493,66 @@ func TestDenyOnWindowsOfAFolderHoldingAFolderDeniedFirstPutsBackBoth(t *testing.
 	file := filepath.Join(inner, "file")
 	write(t, file)
 	denyInThenOf(t, inner, folder, file, folder, inner, file)
+}
+
+// What it costs when this fails: on Windows a Deny of a folder whose empty list fails partway
+// through passing it on fails, as it says, but leaves the folder, and each name in it already given
+// the list, with the empty list and nothing to put it back, so a test after it cannot open what
+// the folder holds.
+func TestDenyOnWindowsWhoseSetFailsPartwayPutsBackWhatItRead(t *testing.T) {
+	t.Parallel()
+	folder := filepath.Join(t.TempDir(), "folder")
+	inner := filepath.Join(folder, "inner")
+	file := filepath.Join(inner, "file")
+	if err := os.MkdirAll(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, file)
+	before := map[string]string{}
+	for _, p := range []string{folder, inner, file} {
+		before[p] = sddl(t, p)
+	}
+	fail := errors.New("a failure partway")
+	err := trusttest.DenySetFailing(folder, fail)
+	if !errors.Is(err, fail) || !strings.Contains(err.Error(), "the lists it read are put back") {
+		t.Errorf("Deny whose set failed said %v, and want %v and that the lists it read are put back", err, fail)
+	}
+	for p, b := range before {
+		if after := sddl(t, p); after != b {
+			t.Errorf("%s: the list is %s after the set failed, and was %s", p, after, b)
+		}
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "data" {
+		t.Errorf("%s read after the set failed: %q, %v, and want %q", file, b, err, "data")
+	}
+}
+
+// What it costs when this fails: on Windows a test that denies a junction to a folder leaves each
+// name in the folder that only inherits its list with the empty list Windows passed on to it, so a
+// test after it cannot open what the folder holds.
+func TestDenyOnWindowsOfAJunctionPutsBackTheListOfEachNameInTheFolderItNames(t *testing.T) {
+	t.Parallel()
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.Mkdir(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(target, "file")
+	write(t, file)
+	at := filepath.Join(t.TempDir(), "junction")
+	junction(t, at, target)
+	before := map[string]string{target: sddl(t, target), file: sddl(t, file)}
+	if !strings.Contains(before[file], "(A;ID;") {
+		t.Fatalf("%s: the list is %s, which inherits no entry", file, before[file])
+	}
+	if r := denyWhile(t, at, func() {}); r.failed {
+		t.Fatalf("Deny's put back: %q", r.said)
+	}
+	for p, b := range before {
+		if after := sddl(t, p); after != b {
+			t.Errorf("%s, in the folder the junction names: the list is %s after, and was %s", p, after, b)
+		}
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "data" {
+		t.Errorf("%s read after the Deny of the junction: %q, %v, and want %q", file, b, err, "data")
+	}
 }
