@@ -177,11 +177,11 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 }
 
 // TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan holds test.yml's matrix: one, for
-// every run, a pull request's, a push to main's, a v tag's and one by hand alike, on Linux and
-// Windows on amd64 and arm64 and on macOS, every job to its end whatever another job does. The
-// push tier tests nothing, so a pull request lands on this run, and on all three systems. Its go
-// test step drops -race on Windows on any architecture but amd64, where Go has no race detector,
-// and where cgo finds no C compiler, and says why in the counts line; everywhere else it races.
+// every run, a pull request's, a v tag's and one by hand alike, on Linux and Windows on amd64 and
+// arm64 and on macOS, every job to its end whatever another job does. The push tier tests nothing,
+// so a pull request lands on this run, and on all three systems. Its go test step drops -race on
+// Windows on any architecture but amd64, where Go has no race detector, and where cgo finds no C
+// compiler, and says why in the counts line; everywhere else it races.
 //
 // What it costs when this fails: a pull request lands with no run on a system the README calls
 // tested, one red job cancels the others and hides what they would have shown, windows-11-arm goes

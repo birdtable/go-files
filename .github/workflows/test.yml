@@ -1,11 +1,13 @@
 # Runs the tests and every check a push ran before it became the leak tier, for every pull request,
-# every push to main, every v* tag, and by hand, on one matrix for each. go test, with the race
-# detector where Go has one, runs on Linux and Windows, each on amd64 and arm64, and on macOS, and
-# is the one job on macOS: macOS runners are few at once and shared across the organization. Every
-# other check (tidy, lint, the API check, the vulnerability check, vet, fmt, unread, build, size,
-# the two gitleaks members and the read of the change files) runs once, on Linux, and the ones
-# that read code for a system take each system's GOOS (lint, vet, build and the vulnerability
-# check), so no darwin or windows path goes unread. A pull request lands on this run green, on all three systems, with no run of the
+# every v* tag, and by hand, on one matrix for each. A landing on main runs nothing again: a pull
+# request lands only up to date with main, so main's tree is the head's, proved by its run, and a
+# tag cites that run. go test, with the race detector where Go has one, runs on Linux and Windows,
+# each on amd64 and arm64, and on macOS, and is the one job on macOS: macOS runners are few at once
+# and shared across the organization. Every other check (tidy, lint, the API check, the
+# vulnerability check, vet, fmt, unread, build, size, the two gitleaks members and the read of the
+# change files) runs once, on Linux, and the ones that read code for a system take each system's
+# GOOS (lint, vet, build and the vulnerability check), so no darwin or windows path goes unread. A
+# pull request lands on this run green, on all three systems, with no run of the
 # lander's own, and the push tier tests nothing. A newer run of this workflow for the same ref
 # cancels the older one, which frees its runners. A macOS job cancelled with no runner (no runner
 # name, no step run) is rerun. It holds no secret, and its token reads the repository's contents
@@ -26,7 +28,6 @@ name: test
 on:
   pull_request:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
