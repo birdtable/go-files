@@ -18,6 +18,12 @@ const (
 	everyone = "S-1-1-0"
 )
 
+// opensStill is why Deny's skip says this account still opens a name it denied, naming the cure:
+// on Windows it is mostly a token with SeBackupPrivilege enabled, as a hosted runner's elevated one
+// has, whose read-only open asks for backup semantics, and First, given to testkit.Before in the
+// test package's TestMain, disables it.
+const opensStill = "as a token with SeBackupPrivilege enabled does, as a hosted runner's has, unless the test package's TestMain gives testkit.Before(trusttest.First), or an account the list lets in"
+
 // identify is SECURITY_SQOS_PRESENT with SECURITY_IDENTIFICATION, internal/winapi's Identify, which
 // trusttest may not import: where an open lands on a named pipe, its server may learn who the
 // caller is and act as it in nothing.
