@@ -2,6 +2,7 @@ package trusttest_test
 
 import (
 	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -492,4 +493,36 @@ func TestDenyOnWindowsOfAFolderHoldingAFolderDeniedFirstPutsBackBoth(t *testing.
 	file := filepath.Join(inner, "file")
 	write(t, file)
 	denyInThenOf(t, inner, folder, file, folder, inner, file)
+}
+
+// What it costs when this fails: on Windows a Deny of a folder whose empty list fails partway
+// through passing it on fails, as it says, but leaves the folder, and each name in it already given
+// the list, with the empty list and nothing to put it back, so a test after it cannot open what
+// the folder holds.
+func TestDenyOnWindowsWhoseSetFailsPartwayPutsBackWhatItRead(t *testing.T) {
+	t.Parallel()
+	folder := filepath.Join(t.TempDir(), "folder")
+	inner := filepath.Join(folder, "inner")
+	file := filepath.Join(inner, "file")
+	if err := os.MkdirAll(inner, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	write(t, file)
+	before := map[string]string{}
+	for _, p := range []string{folder, inner, file} {
+		before[p] = sddl(t, p)
+	}
+	fail := errors.New("a failure partway")
+	err := trusttest.DenySetFailing(folder, fail)
+	if !errors.Is(err, fail) || !strings.Contains(err.Error(), "the lists it read are put back") {
+		t.Errorf("Deny whose set failed said %v, and want %v and that the lists it read are put back", err, fail)
+	}
+	for p, b := range before {
+		if after := sddl(t, p); after != b {
+			t.Errorf("%s: the list is %s after the set failed, and was %s", p, after, b)
+		}
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "data" {
+		t.Errorf("%s read after the set failed: %q, %v, and want %q", file, b, err, "data")
+	}
 }

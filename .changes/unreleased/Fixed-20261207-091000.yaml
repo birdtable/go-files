@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`trusttest.Deny` on Windows puts back what it read when its set of the empty list fails. A set that failed partway through passing the list on left the folder, and each name beneath it already given the list, unreadable, with no put registered to undo it. `Deny` now puts back the list of the folder and of each name beneath it, each only on the file it was read from, and fails the test saying both the failure and that the lists are put back, or why one could not be.'
+time: 2026-12-07T09:10:00.000000+00:00

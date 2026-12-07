@@ -92,7 +92,12 @@ func loosen(path string, who Who) (func() error, error) {
 // that sets the list it had. SetSecurityInfo passes the empty list on to each name beneath a
 // folder, so the list of each is read first, and put back after the folder's. Each list, the
 // folder's among them, is put back only on the file it was read from.
-func deny(path string) (func() error, error) {
+func deny(path string) (func() error, error) { return denyWith(path, setList) }
+
+// denyWith is deny, setting the empty list by set: setList, or in trusttest's own tests one that
+// fails once it has set it, as SetSecurityInfo may partway through passing it on. Where set
+// fails, what was read is put back at once, and the error says both.
+func denyWith(path string, set func(string, *windows.ACL, bool) error) (func() error, error) {
 	old, err := listOf(path, true)
 	if err != nil {
 		return nil, err
@@ -114,15 +119,19 @@ func deny(path string) (func() error, error) {
 	if acl == nil {
 		return nil, errors.New("an empty list: D:P read as a null list")
 	}
-	if err := setList(path, acl, true); err != nil {
-		return nil, err
-	}
-	return func() error {
+	put := func() error {
 		if err := old.set(path, 0); err != nil {
 			return err
 		}
 		return putBeneath(beneath)
-	}, nil
+	}
+	if err := set(path, acl, true); err != nil {
+		if perr := put(); perr != nil {
+			return nil, errors.Join(err, fmt.Errorf("putting back the lists it read: %w", perr))
+		}
+		return nil, fmt.Errorf("%w; the lists it read are put back", err)
+	}
+	return put, nil
 }
 
 // named is the access list of a name beneath a folder deny was given, read before the folder's
