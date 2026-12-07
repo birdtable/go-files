@@ -113,7 +113,8 @@ func denyWith(path string, set func(string, *windows.ACL, bool) error) (func() e
 	if err != nil {
 		return nil, err
 	}
-	beneath, err := listsBeneath(root)
+	beneath, err := listsBeneath(path)
+	_ = root
 	if err != nil {
 		return nil, err
 	}
