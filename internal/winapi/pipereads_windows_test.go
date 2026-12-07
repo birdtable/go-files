@@ -3,7 +3,6 @@ package winapi_test
 import (
 	"crypto/rand"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -58,8 +57,7 @@ func reached(server windows.Handle) (bool, error) {
 }
 
 // drain has server read what its client sent, as a pipe's server that means to act as the caller
-// does before it asks for the token: the system answers ERROR_CANNOT_IMPERSONATE until the server
-// has called a read on the pipe, whatever the client sent. It answers how many bytes it read; a
+// does before it asks for the token. It answers how many bytes it read; a
 // client that sent nothing answers ERROR_NO_DATA, or ERROR_BROKEN_PIPE once it has closed, and 0.
 func drain(server windows.Handle) (int, error) {
 	var n uint32
@@ -70,10 +68,13 @@ func drain(server windows.Handle) (int, error) {
 	return int(n), err
 }
 
-// levelAfter has server, whose pipe the call named by what was to reach through a link, call a read on the pipe,
-// as a server that means to act as the caller does, and answers the level at which it then takes
-// on the token of the client that opened it. The call sends the pipe nothing, and the token is the
-// server's all the same.
+// levelAfter has server, whose pipe the call named by what was to reach through a link, call a
+// read on the pipe, as a server that means to act as the caller does, and answers the level at
+// which it then takes on the token of the client that opened it and has closed. An open that asks
+// a quality of service leaves the server the level it asked for, though it sent the pipe nothing.
+// One that asks none, as Go's own, leaves it no token once closed, and the system answers
+// ERROR_CANNOT_IMPERSONATE (run 47835255980), so the level of an open of that kind is not seen
+// here.
 func levelAfter(t *testing.T, server windows.Handle, what string) (uint32, error) {
 	t.Helper()
 	if ok, err := reached(server); !ok {
@@ -85,32 +86,40 @@ func levelAfter(t *testing.T, server windows.Handle, what string) (uint32, error
 	return winapi.ClientLevel(server)
 }
 
-// control has os.Open, Go's open, which nowait.Read's was on Windows before it asked for
-// identification, open a link in dir to a pipe of its own and close it, and wants the pipe's
-// server, once it has called a read, to take on the caller's token at SecurityImpersonation, so a
-// row is seen to tell the levels apart.
+// control opens a link in dir to a pipe of its own, read-only, by CreateFile asking for
+// impersonation, SECURITY_SQOS_PRESENT with SECURITY_IMPERSONATION, the level the system gives an
+// open that asks none, and closes it, and wants the pipe's server, once it has called a read, to
+// take on the caller's token at SecurityImpersonation: a row is seen to read the level an open asked
+// through a link once the open has closed, and to tell it from identification.
 func control(t *testing.T, dir string) {
 	t.Helper()
 	link, server := pipeAtALink(t, dir, "control")
-	f, err := os.Open(link)
+	p, err := windows.UTF16PtrFromString(link)
 	if err != nil {
-		t.Fatalf("the control: os.Open of a link to a pipe: %v", err)
-	}
-	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if level, err := levelAfter(t, server, "the control's os.Open"); err != nil || level != windows.SecurityImpersonation {
-		t.Fatalf("the control: os.Open gave the pipe's server the caller's token at %s, %v, and want SecurityImpersonation, so this test cannot see the level",
+	h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING,
+		windows.SECURITY_SQOS_PRESENT|windows.SECURITY_IMPERSONATION, 0)
+	if err != nil {
+		t.Fatalf("the control: CreateFile of a link to a pipe, asking for impersonation: %v", err)
+	}
+	if err := windows.CloseHandle(h); err != nil {
+		t.Fatal(err)
+	}
+	if level, err := levelAfter(t, server, "the control's CreateFile"); err != nil || level != windows.SecurityImpersonation {
+		t.Fatalf("the control: CreateFile asking for impersonation gave the pipe's server the caller's token at %s, %v, and want SecurityImpersonation, so this test cannot see the level",
 			winapi.Levels(level), err)
 	}
 }
 
 // nowait.Read on Windows opens its file by an open that asks for identification alone, so where a
 // link at the name leads to a named pipe, the pipe's server takes on the caller's token at
-// SecurityIdentification or below: it may learn who the caller is and act as it in nothing. A
-// pipe's server is made and a link to it planted; Read is called, and refuses the pipe with
-// ErrNotRegular; and the server, which the read reached, calls a read and reads the level of the
-// caller's token, against the control. The row is here, in winapi's external tests, as
+// SecurityIdentification: it may learn who the caller is and act as it in nothing. A pipe's server
+// is made and a link to it planted; Read is called, and refuses the pipe with ErrNotRegular; and
+// the server, which the read reached, calls a read and reads the level of the caller's token,
+// against the control. It wants SecurityIdentification itself, the level Read's open asks: Go's
+// own open, Read's before, asks none, so the system's default, impersonation, was what it asked,
+// and once closed it leaves the server no token, on which this row is red. The row is here, in winapi's external tests, as
 // clientLevel's ImpersonateNamedPipeClient is the one proc go-files acquires, which the lint
 // excepts in this folder's client_windows_test.go alone.
 //
@@ -125,14 +134,14 @@ func TestReadThroughALinkToAPipeGivesItsServerIdentificationAlone(t *testing.T) 
 	if b, err := nowait.Read(link, 1<<20); len(b) != 0 || !errors.Is(err, nowait.ErrNotRegular) {
 		t.Errorf("Read of a link to a pipe: %d bytes, %v, and want none and nowait.ErrNotRegular", len(b), err)
 	}
-	if level, err := levelAfter(t, server, "Read"); err != nil || level > windows.SecurityIdentification {
-		t.Errorf("Read through a link to a pipe gave the pipe's server the caller's token at %s, %v, and want SecurityIdentification or below",
+	if level, err := levelAfter(t, server, "Read"); err != nil || level != windows.SecurityIdentification {
+		t.Errorf("Read through a link to a pipe gave the pipe's server the caller's token at %s, %v, and want SecurityIdentification, the level its open asks",
 			winapi.Levels(level), err)
 	}
 }
 
 // update.JSON reads its file by nowait.Read, so where a link at the path leads to a named pipe,
-// the pipe's server takes on the caller's token at SecurityIdentification or below, as
+// the pipe's server takes on the caller's token at SecurityIdentification, as
 // TestReadThroughALinkToAPipeGivesItsServerIdentificationAlone shows for Read: JSON is called,
 // refuses the pipe with nowait.ErrNotRegular, calls no change and writes nothing, and the server
 // reads the level, against the control.
@@ -153,8 +162,8 @@ func TestJSONThroughALinkToAPipeGivesItsServerIdentificationAlone(t *testing.T) 
 	if wrote || called || !errors.Is(err, nowait.ErrNotRegular) {
 		t.Errorf("JSON of a link to a pipe: wrote %v, change called %v, %v, and want nothing written, no call and nowait.ErrNotRegular", wrote, called, err)
 	}
-	if level, err := levelAfter(t, server, "JSON"); err != nil || level > windows.SecurityIdentification {
-		t.Errorf("JSON's read through a link to a pipe gave the pipe's server the caller's token at %s, %v, and want SecurityIdentification or below",
+	if level, err := levelAfter(t, server, "JSON"); err != nil || level != windows.SecurityIdentification {
+		t.Errorf("JSON's read through a link to a pipe gave the pipe's server the caller's token at %s, %v, and want SecurityIdentification, the level its open asks",
 			winapi.Levels(level), err)
 	}
 }

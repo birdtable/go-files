@@ -48,7 +48,7 @@ func Read(name string, limit int64) ([]byte, error) {
 	if limit < 0 {
 		return nil, &fs.PathError{Op: opRead, Path: name, Err: fmt.Errorf("a cap of %d bytes: %w", limit, fs.ErrInvalid)}
 	}
-	f, err := openRead(name)
+	f, err := openRead(name, os.O_RDONLY|noTerminal)
 	if err != nil {
 		return nil, err
 	}

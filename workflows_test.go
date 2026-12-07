@@ -352,6 +352,7 @@ func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
 func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 	t.Parallel()
 	step := regexp.MustCompile(`(?m)^      - name: build the tools\n` +
+		`        timeout-minutes: [0-9]+\n` +
 		`        env:\n` +
 		`          CGO_ENABLED: "0"\n` +
 		`        run: \|\n` +
@@ -394,6 +395,7 @@ func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 func TestTheReleaseTierWarmsTheCacheForAPIBeforeTheTier(t *testing.T) {
 	t.Parallel()
 	step := regexp.MustCompile(`(?m)^      - name: warm the build cache for api\n` +
+		`        timeout-minutes: [0-9]+\n` +
 		`        env:\n` +
 		`          CGO_ENABLED: "0"\n` +
 		`        run: \|\n` +
