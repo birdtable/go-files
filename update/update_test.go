@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the tests start this test binary again as the second process that changes the file; the module has no runner
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/birdtable/go-files/internal/childtest"
 	"github.com/birdtable/go-files/lock"
+	"github.com/birdtable/go-files/nowait"
 	"github.com/birdtable/go-files/update"
 	"github.com/birdtable/go-files/write"
 )
@@ -120,10 +122,11 @@ func TestAChangeThatAnswersFalseWritesNothing(t *testing.T) {
 	}
 }
 
-// An error from change is answered as it is, found by errors.Is, with false, and the file keeps
-// its bytes, though change changed the value and answered true.
+// An error from change is answered as it is, the same value, equal by ==, with false, and the file
+// keeps its bytes, though change changed the value and answered true.
 //
-// What it costs when this fails: a change that failed halfway is written as if it were done.
+// What it costs when this fails: a change that failed halfway is written as if it were done, or a
+// caller that compares the error, or switches on it, reads its own stop as a failure.
 func TestAChangesErrorIsAnsweredAndNothingIsWritten(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "list.json")
@@ -136,10 +139,64 @@ func TestAChangesErrorIsAnsweredAndNothingIsWritten(t *testing.T) {
 		l.Items = nil
 		return true, failed
 	})
-	if wrote || !errors.Is(err, failed) {
-		t.Fatalf("%v, %v, and want false and the change's error", wrote, err)
+	if wrote || err != failed { //nolint:errorlint // the change's error is answered as it is, not wrapped
+		t.Fatalf("%v, %v, and want false and the change's error itself", wrote, err)
 	}
 	assertBytes(t, path, old)
+}
+
+// An empty path, a setting never set, is refused matching fs.ErrInvalid, change is not called,
+// and nothing is made: no lock file or note beside the working directory, which an empty path
+// made absolute would name.
+//
+// What it costs when this fails: a program whose path was never set takes a lock named for the
+// working directory in the folder above it, removes what is at its note's name there, and is
+// told of a folder it never named.
+func TestAnEmptyPathIsRefusedAndNothingIsMade(t *testing.T) {
+	t.Parallel()
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	wrote, err := update.JSON(t.Context(), "", func(*list) (bool, error) {
+		called = true
+		return true, nil
+	})
+	if wrote || called || !errors.Is(err, fs.ErrInvalid) {
+		t.Fatalf("%v, change called %v, %v, and want false, no call and fs.ErrInvalid", wrote, called, err)
+	}
+	for _, made := range []string{wd + ".lock", wd + ".holder"} {
+		if _, err := os.Lstat(made); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s was made, or %v", made, err)
+		}
+	}
+}
+
+// A folder at the path is refused by the read, as it is: the *fs.PathError nowait.Read answers,
+// matching nowait.ErrNotRegular, change is not called, and the lock file is made beside the folder
+// first, as the doc says.
+//
+// What it costs when this fails: a caller that asserts the read's *fs.PathError, as nowait.Read
+// documents it, finds another type, or the doc's word on the lock file made first is not so.
+func TestAFolderAtThePathIsTheReadsOwnRefusal(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "list.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	wrote, err := update.JSON(t.Context(), path, func(*list) (bool, error) {
+		called = true
+		return true, nil
+	})
+	pe, ok := err.(*fs.PathError) //nolint:errorlint // the read's refusal is answered as it is, not wrapped
+	if wrote || called || !ok || pe.Path != path || !errors.Is(err, nowait.ErrNotRegular) {
+		t.Fatalf("%v, change called %v, %#v, and want false, no call and the read's *fs.PathError naming %s", wrote, called, err, path)
+	}
+	if _, err := os.Lstat(path + ".lock"); err != nil {
+		t.Fatalf("the lock file is not made beside the folder: %v", err)
+	}
 }
 
 // A file that is not one JSON value a T holds, empty, white space alone, cut short, not JSON, null,

@@ -414,6 +414,11 @@ program that needs them checked calls `Path` on the folder first.
 `OwnerOf(f)` is the owner of an open file or folder in that form, read on its descriptor and never
 by a name: `root.Open(".")` and then `OwnerOf` reads a root's owner, and a folder swapped in at
 the name after the open is not the one read. It judges nothing; `Path` and `Held` judge.
+`RootOwners()` is the owners the walk trusts as root whatever `Who` says, in that form: `uid:0` on
+Unix, and on Windows Administrators (`S-1-5-32-544`), SYSTEM (`S-1-5-18`) and TrustedInstaller's
+service SID. It is the list the walk itself reads, so a program that judges an owner by it judges as
+trust does, and each call answers a slice of the caller's own. `Who.Overflow`'s account is a setting
+of a call, and is not among them.
 
 ## Held
 
@@ -768,6 +773,7 @@ later, or a drop-in written later, can give the gid to another account.
 | on Windows, a path that names a device or a pipe (`\\.\`, or `\\?\` naming neither a drive nor a `Volume{GUID}`), as the path walked, a folder of `Who.Apart`, `ReadOwned`'s file and `MkdirPrivate`'s folder, matching `ErrNotPlain`, before anything is opened; a junction to `\??\pipe\` read, never followed, and its target refused | `TestAPathToAPipeOrADeviceIsRefusedBeforeAnyOpen` |
 | on Windows, each open trust makes of a name before it has judged the folders on the way asks for identification alone (`SECURITY_SQOS_PRESENT` with `SECURITY_IDENTIFICATION`), so a pipe a junction leads to learns who the caller is and may act as it in nothing: `MkdirPrivate`'s look for the part of its folder that is there among them, and a junction to the pipes' folder in that folder refused; a raw `CreateFile`, `NtCreateFile` or by-name `os` open is red in the lint | `TestAJunctionToAPipeInTheFolderMkdirPrivateMakesIsRefused`; the level in internal/winapi's `TestAPipeServerMayActAsTheClientOfNoOpenOfGoFiles`, read natively, and trust's and trusttest's own copies of its pair and its quality of service pinned to it by `TestTrustsOpensAskForTheSameIdentificationAloneAsWinapisDo` and `TestTrusttestsOpensAskForTheSameIdentificationAloneAsWinapisDo`; the lint's pipe-client and pipe-by-path rows |
 | on Windows, `/proc/self/uid_map` never read: the read opens nothing and answers `errors.ErrUnsupported`, where `os.ReadFile` of it would follow a junction planted in a `\proc` folder on the current drive | `TestOnWindowsReadProcOpensNothingAndAnswersErrUnsupported`; the lint's pipe-by-path row |
+| a caller's list of root's owners apart from the walk's: `RootOwners` is the list the walk's host trusts as root on this system, a file and folder of each member passes with `RootOnly` and one of another's is refused, and a caller's change to its answer changes neither a later answer nor the walk's | `TestRootOwnersAreTheOwnersTheWalkTrustsAsRoot`, `TestAChangeToRootOwnersAnswerChangesNoneOfTrusts` |
 | a name another account owns; with `RootOnly`, one of this account's | `TestEachRuleOfTheModeBitsRefusesItsNameWithItsFix`, `TestRootAloneRefusesANameOfThisAccountsOnThisDisk`, `TestRule1AFileOfThisAccountsIsRefusedWhenRootAloneIsTrusted` |
 | a name its group or others can write, each kind on a real disk, and passing once its fix is run | `TestEachRuleOfTheModeBitsRefusesItsNameWithItsFix`, `TestEachKindOnThisDiskIsRefusedByItsModeAndPassesOnceItsFixIsRun` |
 | a name its group can write, unless `Who.Group` accepts the group; always with `RootOnly` | `TestEachRuleOfTheModeBitsRefusesItsNameWithItsFix`, `TestAFolderItsGroupCanWritePassesOnlyWhenGroupLetsItsGroupIn` |

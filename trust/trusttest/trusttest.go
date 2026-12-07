@@ -70,11 +70,17 @@ func Loosen(t testing.TB, path string, who Who) {
 // the folder's too, goes back only on the file it was read from: a name since removed and made
 // again, or reached through a link or junction put on the way to it, is not given it, and the test
 // fails naming it. A name beneath whose list it cannot read fails the test, nothing yet changed.
+// A set of the empty list that fails, perhaps partway through passing it on, puts back what was
+// read, and fails the test saying both.
+// A junction at path is followed to the folder it names, whose names beneath are read.
 // A folder beneath that a Deny of its own already holds is read as itself alone: nothing passes
 // on into it, and that Deny puts back what it holds.
 // Where this account still opens path to read, as root does on Unix and an account an access list
 // lets in does on macOS, it is put back at once and the test is skipped, saying so; so is a
-// Windows volume that keeps no access lists.
+// Windows volume that keeps no access lists. On Windows a token with SeBackupPrivilege enabled, as
+// a hosted runner's elevated one has, opens it still, as a read-only open asks for backup
+// semantics, so every Deny skips there unless the test package's TestMain gives
+// testkit.Before(First), which disables it; the skip says so.
 func Deny(t testing.TB, path string) {
 	t.Helper()
 	denyBy(t, path, openRead)
@@ -103,7 +109,7 @@ func denyBy(t testing.TB, path string, open func(string) (*os.File, error)) {
 			t.Fatalf("trusttest.Deny %s: putting back what it changed: %v", path, perr)
 		}
 		if opened {
-			t.Skipf("trusttest.Deny %s: this account opens it still, as root does on Unix and an account a list lets in, so it cannot be kept out", path)
+			t.Skipf("trusttest.Deny %s: this account opens it still, %s, so it cannot be kept out", path, opensStill)
 		}
 		t.Fatalf("trusttest.Deny %s: an open of it, made unreadable, failed with %v, not a refusal of this account", path, err)
 	}
