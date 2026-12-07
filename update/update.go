@@ -2,11 +2,12 @@
 // processes that change one file each see what the other wrote, and neither change is lost.
 //
 // Built on lock.Wait, nowait.Read and write.File, which keep runs apart, read a file without
-// waiting on a pipe, and replace a file whole. It adds the one call that holds the lock over the
-// read, the change and the write. The program configures the path, the change, how long JSON waits
-// for the lock, by its context, and the write's options. The lock file's name, <path>.lock, the
-// note's, <path>.holder, and the JSON's indent of two spaces are fixed.
-// It imports the standard library, lock, nowait and write.
+// waiting on a pipe, and replace a file whole; on Windows the read is internal/winapi's open, which
+// asks for identification alone. It adds the one call that holds the lock over the read, the change
+// and the write. The program configures the path, the change, how long JSON waits for the lock, by
+// its context, and the write's options. The lock file's name, <path>.lock, the note's,
+// <path>.holder, and the JSON's indent of two spaces are fixed.
+// It imports the standard library, lock, nowait and write, and on Windows internal/winapi.
 package update
 
 import (
@@ -17,11 +18,9 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"math"
 	"path/filepath"
 
 	"github.com/birdtable/go-files/lock"
-	"github.com/birdtable/go-files/nowait"
 	"github.com/birdtable/go-files/write"
 )
 
@@ -37,7 +36,8 @@ var ErrTorn = errors.New("not one JSON value")
 // A missing file is T's zero value, and change returning true makes it; it is the one file that
 // is. A file that is there and is not one JSON value a T holds, an empty file and one that holds
 // null among them, is refused with ErrTorn and the path named, and change is not called. The file
-// is read by nowait.Read, so a pipe at path is refused at once, never waited on. A link at path is
+// is read by nowait.Read, on Windows by an open of its own, below, so a pipe at path is refused at
+// once, never waited on. A link at path is
 // followed by the read, a dangling one reading as a missing file, and the write replaces the link
 // itself with a regular file, as write.File does. It is decoded by encoding/json with unknown
 // fields allowed: a field T does not hold is dropped at the next write, so a program that must
@@ -63,10 +63,13 @@ var ErrTorn = errors.New("not one JSON value")
 // path is read, so a folder at path is refused by the read, with nowait.ErrNotRegular, once the
 // lock file is made beside it.
 //
-// On Windows the read is nowait.Read's, which follows a link at path and asks for no quality of
-// service, as nowait.Open says, so a pipe's server it reaches, at the end of a link at path, gets
-// the caller's token at impersonation, to act as the caller: a caller that does not own the
-// folder judges the path with trust first.
+// On Windows the read is not nowait.Read's, whose open asks for no quality of service, as
+// nowait.Open says. It opens path by internal/winapi's CreateFile, which asks for identification
+// alone, SECURITY_SQOS_PRESENT with SECURITY_IDENTIFICATION, as lock's own opens do, and follows a
+// link as nowait's open does: a pipe's server it reaches, through a link at path or one on the
+// way, may learn who the caller is and act as it in nothing. What it opens is read only where it
+// is a regular file, as nowait.Read reads it. SECURITY_SQOS_PRESENT is one bit with
+// FILE_FLAG_OPEN_NO_RECALL, so the open asks the system to leave a file's data in remote storage.
 func JSON[T any](ctx context.Context, path string, change func(*T) (changed bool, err error), opts ...write.Option) (wrote bool, err error) {
 	if path == "" {
 		return false, fmt.Errorf("update: an empty path: %w", fs.ErrInvalid)
@@ -104,7 +107,7 @@ func JSON[T any](ctx context.Context, path string, change func(*T) (changed bool
 
 // read decodes the file at path into v, and leaves v as it is where no file is there.
 func read(path string, v any) error {
-	b, err := nowait.Read(path, math.MaxInt64)
+	b, err := readFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}

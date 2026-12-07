@@ -43,6 +43,7 @@ func layerPlants() []layerPlant {
 		{"splice/p.go", "splice", testkit, "layer-splice"},
 		{"splice/p_test.go", "splice", lib, "layer-splice-tests"},
 		{"update/p.go", "update", testkit, "layer-update"},
+		{"update/p_windows.go", "update", testkit, "layer-update-windows"},
 		{"update/p_test.go", "update", lib, "layer-update-tests"},
 		{"fileid/p.go", "fileid", testkit, "layer-fileid"},
 		{"fileid/p_test.go", "fileid", lib, "layer-fileid-tests"},

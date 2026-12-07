@@ -250,12 +250,17 @@ linters:
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/splice$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # update imports the standard library, lock, nowait and write, which it holds, reads and
-        # writes the file through, and its tests update, lock, nowait, write, internal/testtoken,
-        # internal/childtest and testkit besides.
+        # writes the file through, its Windows files internal/winapi besides, whose open of the file
+        # asks for identification alone, and its tests update, lock, nowait, write,
+        # internal/testtoken, internal/childtest and testkit besides.
         layer-update:
-          files: ["**/update/*.go", "!$test"]
+          files: ["**/update/*.go", "!$test", "!**/update/*_windows.go"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/write$]
+        layer-update-windows:
+          files: ["**/update/*_windows.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/internal/winapi$]
         layer-update-tests:
           files: ["**/update/*_test.go"]
           list-mode: strict
@@ -360,11 +365,13 @@ linters:
           files: ["**/internal/winapi/*.go", "!$test"]
           list-mode: strict
           allow: [$gostd, golang.org/x/sys]
-        # winapi's tests start through testkit and internal/testtoken, as every package's do.
+        # winapi's tests start through testkit and internal/testtoken, as every package's do, and
+        # its external tests take winapi, update and nowait besides: update.JSON's pipe row reads the
+        # level by ImpersonateNamedPipeClient, the one proc the lint excepts, in this folder alone.
         layer-winapi-tests:
           files: ["**/internal/winapi/*_test.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/winapi$, github.com/birdtable/go-files/update$, github.com/birdtable/go-files/nowait$]
         # internal/testtoken is the tests' alone (trusttest, the tests' helpers, takes it), and
         # takes golang.org/x/sys for the token calls the standard library does not carry.
         layer-testtoken:
