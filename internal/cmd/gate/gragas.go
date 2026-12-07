@@ -72,8 +72,6 @@ func (g gate) gragas(args []string) (code int) {
 
 // gragasRun writes the settings file and makes the state and cache folders in s, and is the
 // environment that names them to gragas.
-// gragasRun writes the settings file and makes the state and cache folders in s, and is the
-// environment that names them to gragas.
 func (g gate) gragasRun(s *scratch, linter string) ([]string, error) {
 	root, err := os.Getwd()
 	if err != nil {
