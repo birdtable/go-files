@@ -12,6 +12,8 @@ import (
 // A program saves files whose names a user gives, inside its own folder and nowhere else. A name
 // through a link someone put in the folder is rejected, even a link that leads back inside. The
 // README shows this function as it is, and a test holds the two the same.
+//
+//nolint:forbidigo // cli.errors.3: an Example's output is its stdout, which go test compares with the Output line
 func ExampleOpen() {
 	dir, err := os.MkdirTemp("", "myprogram")
 	if err != nil {
@@ -33,6 +35,6 @@ func ExampleOpen() {
 	f.Close()
 	// uploads leads back to dir itself, and Open still rejects the name.
 	_, err = confine.Open(root, "uploads/notes.txt", os.O_RDWR|os.O_CREATE, 0o600)
-	fmt.Println(errors.Is(err, confine.ErrOutside)) //nolint:forbidigo // cli.errors.3: an Example's output is its stdout, which go test compares with the Output line
+	fmt.Println(errors.Is(err, confine.ErrOutside))
 	// Output: true
 }

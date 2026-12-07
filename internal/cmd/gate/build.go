@@ -158,11 +158,11 @@ func (g gate) buildTool(step, dir, tool string, build func(bin string) error) (s
 }
 
 // lintFrom is the commit lint measures from: main as go-files took gragas v0.1.0-rc.2's
-// golangci-lint preset. Its first run over the tree found 1,178 findings, so lint reports only
-// those on lines changed since, by --new-from-rev, and an older line is held when it changes. It
-// is a flag, not a key of .golangci.yml, since the plants step copies that file into a module
-// with no history to diff.
-const lintFrom = "38d06d7580dd16c88efe6bef2319f3b0ffc6e6d2"
+// golangci-lint preset, at the drain's last merge of main. Its first run over the tree found
+// 1,178 findings, so lint reports only those on lines changed since, by --new-from-rev, and an
+// older line is held when it changes. It is a flag, not a key of .golangci.yml, since the plants
+// step copies that file into a module with no history to diff.
+const lintFrom = "8465d22d2aee5b212713ac7e5d46afee579b9174"
 
 // lint builds golangci-lint into a folder of its own and runs it with .golangci.yml for each GOOS
 // args names, all at once, each linting the files that system builds: --allow-parallel-runners
