@@ -13,8 +13,11 @@ import (
 // getgrouplist(3), which os/user's GroupIds calls in libSystem without cgo. getgroups answers at
 // most 16 groups here, NGROUPS_MAX, those the kernel's credential holds, and the kernel asks the
 // directory service about a group a chown names that its credential does not hold: this asks it
-// too. A process that set its own groups (setgroups) has a credential the kernel asks no
-// directory for, and a group answered here beyond them is refused by the system at the chown.
+// too. The kernel asks about the account the credential's groups were set for (initgroups), and
+// this about the effective uid's, which differs in a setuid program; a process that set its own
+// groups (setgroups) has a credential the kernel asks no directory for. Either way, a group
+// answered here that the kernel would not take is refused by the system at the chown, matching
+// fs.ErrPermission.
 func beyondCred() ([]int, error) {
 	u, err := user.LookupId(strconv.Itoa(os.Geteuid()))
 	if err != nil {
