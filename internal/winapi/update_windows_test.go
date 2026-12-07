@@ -3,6 +3,7 @@ package winapi_test
 import (
 	"crypto/rand"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -57,9 +58,9 @@ func reached(server windows.Handle) (bool, error) {
 }
 
 // drain has server read what its client sent, as a pipe's server that means to act as the caller
-// would before it asks for the token: the system lets a server take on no token from a client
-// until it has read data that client wrote. It answers how many bytes it read; a pipe whose client
-// sent nothing answers ERROR_NO_DATA, or ERROR_BROKEN_PIPE once the client has closed, and so 0.
+// does before it asks for the token: the system answers ERROR_CANNOT_IMPERSONATE until the server
+// has called a read on the pipe, whatever the client sent. It answers how many bytes it read; a
+// client that sent nothing answers ERROR_NO_DATA, or ERROR_BROKEN_PIPE once it has closed, and 0.
 func drain(server windows.Handle) (int, error) {
 	var n uint32
 	err := windows.ReadFile(server, make([]byte, 512), &n, nil)
@@ -69,46 +70,42 @@ func drain(server windows.Handle) (int, error) {
 	return int(n), err
 }
 
-// update.JSON's read, through a link at its path to a named pipe, gives the pipe's server no token
-// of the caller's at any level: it sends the pipe nothing, and the system lets a server take on no
-// token from a client until it has read data that client wrote. A pipe's server is made and a
-// link to it planted at the path; JSON is called, and refuses the pipe with nowait.ErrNotRegular;
-// and the server, which the read reached, reads what was sent, as a server that means to act as
-// the caller would, and asks for the token, which the system refuses with ERROR_CANNOT_IMPERSONATE.
-// The control, run first, opens a link to a pipe of its own with no quality of service, as Go's
-// open and nowait.Read's ask none, writes a byte, and its server, having read it, takes on the
-// caller's token at SecurityImpersonation: the test is seen to read a level through a link, and a
-// read that sent the pipe anything would show the level its open asked. What JSON's open asks,
-// identification alone, holds by the lint's pipe-by-path row, as nothing it sends shows it here.
-// The row is in winapi's external tests, as clientLevel's ImpersonateNamedPipeClient is the one
-// proc go-files acquires, which the lint excepts in this folder's client_windows_test.go alone,
-// and winapi's own tests cannot import update.
+// update.JSON on Windows reads its file through an open that asks for identification alone, so
+// where a link at the path leads to a named pipe, the pipe's server takes on the caller's token at
+// SecurityIdentification: it may learn who the caller is and act as it in nothing. A pipe's server
+// is made and a link to it planted at the path; JSON is called, and refuses the pipe with
+// nowait.ErrNotRegular; and the server, which the read reached, calls a read on the pipe, as a
+// server that means to act as the caller does, then takes on the token of the client that opened
+// it and reads its level. The read sends the pipe nothing, and the token is the server's all the
+// same. The control, run first, is os.Open of a link to a pipe of its own and its close, Go's
+// open, which is nowait.Read's and was JSON's: it asks for no quality of service, so its server is
+// to take on the caller's token at SecurityImpersonation, and the test is seen to tell the two
+// apart. The row is here, in winapi's external tests, as clientLevel's ImpersonateNamedPipeClient
+// is the one proc go-files acquires, which the lint excepts in this folder's client_windows_test.go
+// alone, and winapi's own tests cannot import update.
 //
 // What it costs when this fails: a link a less-trusted account planted at the path of a program's
 // state file sends JSON's read to that account's pipe, whose server, holding
-// SeImpersonatePrivilege, may act as the program with every right its account holds.
-func TestJSONThroughALinkToAPipeGivesItsServerNoToken(t *testing.T) {
+// SeImpersonatePrivilege, acts as the program with every right its account holds.
+func TestJSONThroughALinkToAPipeGivesItsServerIdentificationAlone(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	link, server := pipeAtALink(t, dir, "control")
-	l, err := windows.UTF16PtrFromString(link)
+	f, err := os.Open(link)
 	if err != nil {
+		t.Fatalf("the control: os.Open of a link to a pipe: %v", err)
+	}
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	client, err := windows.CreateFile(l, windows.GENERIC_READ|windows.GENERIC_WRITE, 0, nil, windows.OPEN_EXISTING, 0, 0)
-	if err != nil {
-		t.Fatalf("the control: open the link %s to a pipe with no quality of service: %v", link, err)
+	if ok, err := reached(server); !ok {
+		t.Fatalf("the control: os.Open of the link %s reached no pipe (%v), so this test cannot see a level", link, err)
 	}
-	defer windows.CloseHandle(client)
-	var w uint32
-	if err := windows.WriteFile(client, []byte{1}, &w, nil); err != nil {
-		t.Fatalf("the control: the client's write: %v", err)
-	}
-	if n, err := drain(server); n != 1 || err != nil {
-		t.Fatalf("the control: the server read %d bytes, %v, and want the one the client wrote", n, err)
+	if n, err := drain(server); err != nil {
+		t.Fatalf("the control: the server's read: %d bytes, %v", n, err)
 	}
 	if level, err := winapi.ClientLevel(server); err != nil || level != windows.SecurityImpersonation {
-		t.Fatalf("the control: an open of a link to a pipe with no quality of service, the client having written a byte, gave the pipe's server the caller's token at %s, %v, and want SecurityImpersonation, so this test cannot see a level",
+		t.Fatalf("the control: os.Open, as nowait.Read opens, gave the pipe's server the caller's token at %s, %v, and want SecurityImpersonation, so this test cannot see the level",
 			winapi.Levels(level), err)
 	}
 	link, server = pipeAtALink(t, dir, "state.json")
@@ -121,14 +118,13 @@ func TestJSONThroughALinkToAPipeGivesItsServerNoToken(t *testing.T) {
 		t.Errorf("JSON of a link to a pipe: wrote %v, change called %v, %v, and want nothing written, no call and nowait.ErrNotRegular", wrote, called, err)
 	}
 	if ok, err := reached(server); !ok {
-		t.Fatalf("JSON's read reached no pipe through the link %s where the control's open did (%v), so this test shows nothing", link, err)
+		t.Fatalf("JSON's read reached no pipe through the link %s where os.Open's did (%v), so this test cannot see its level", link, err)
 	}
-	n, err := drain(server)
-	if err != nil {
-		t.Fatalf("the server's read of what JSON sent: %v", err)
+	if n, err := drain(server); err != nil {
+		t.Fatalf("the server's read of what JSON sent: %d bytes, %v", n, err)
 	}
-	if level, err := winapi.ClientLevel(server); !errors.Is(err, windows.ERROR_CANNOT_IMPERSONATE) {
-		t.Errorf("JSON's read through a link to a pipe sent it %d bytes and gave its server the caller's token at %s, %v, and want no token, ERROR_CANNOT_IMPERSONATE",
-			n, winapi.Levels(level), err)
+	if level, err := winapi.ClientLevel(server); err != nil || level != windows.SecurityIdentification {
+		t.Errorf("JSON's read through a link to a pipe gave the pipe's server the caller's token at %s, %v, and want SecurityIdentification",
+			winapi.Levels(level), err)
 	}
 }
