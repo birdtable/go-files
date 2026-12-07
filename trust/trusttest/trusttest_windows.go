@@ -71,7 +71,7 @@ func loosen(path string, who Who) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	old, err := listOf(path, false)
+	old, err := listOf(path)
 	if err != nil {
 		return nil, err
 	}
@@ -96,13 +96,24 @@ func deny(path string) (func() error, error) { return denyWith(path, setList) }
 
 // denyWith is deny, setting the empty list by set: setList, or in trusttest's own tests one that
 // fails once it has set it, as SetSecurityInfo may partway through passing it on. Where set
-// fails, what was read is put back at once, and the error says both.
+// fails, what was read is put back at once, and the error says both. The names beneath are those
+// of the folder the handle the list is read on names, a junction at path followed, as the set
+// follows it.
 func denyWith(path string, set func(string, *windows.ACL, bool) error) (func() error, error) {
-	old, err := listOf(path, true)
+	h, err := open(path, windows.READ_CONTROL)
 	if err != nil {
 		return nil, err
 	}
-	beneath, err := listsBeneath(path)
+	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
+	old, err := readList(h, path, true)
+	if err != nil {
+		return nil, err
+	}
+	root, err := finalPath(h, path)
+	if err != nil {
+		return nil, err
+	}
+	beneath, err := listsBeneath(root)
 	if err != nil {
 		return nil, err
 	}
@@ -134,6 +145,23 @@ func denyWith(path string, set func(string, *windows.ACL, bool) error) (func() e
 	return put, nil
 }
 
+// finalPath is the name GetFinalPathNameByHandle gives h, opened at path, in its \\?\ form, which
+// every open of a name beneath it takes as it is.
+func finalPath(h windows.Handle, path string) (string, error) {
+	const normalizedDOS = 0x0 // FILE_NAME_NORMALIZED | VOLUME_NAME_DOS, from fileapi.h, which x/sys does not name
+	for size := uint32(windows.MAX_PATH); ; {
+		buf := make([]uint16, size)
+		n, err := windows.GetFinalPathNameByHandle(h, &buf[0], size, normalizedDOS)
+		if err != nil {
+			return "", &fs.PathError{Op: "GetFinalPathNameByHandle", Path: path, Err: err}
+		}
+		if n < size {
+			return windows.UTF16ToString(buf[:n]), nil
+		}
+		size = n
+	}
+}
+
 // named is the access list of a name beneath a folder deny was given, read before the folder's
 // was set.
 type named struct {
@@ -141,18 +169,14 @@ type named struct {
 	list list
 }
 
-// listsBeneath is the access list of each name beneath path, a folder, or the folder a link at
-// path names, in the order a walk meets them: each folder before the names it holds. A link
-// beneath is read as itself, and not followed. A file has none beneath it. A folder beneath that
-// it may not list, its own list the empty one Deny sets, is a Deny's of its own: nothing passes
-// on beneath it, and that Deny puts back what it holds, so its own list alone is read.
-func listsBeneath(path string) ([]named, error) {
-	root, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return nil, err
-	}
+// listsBeneath is the access list of each name beneath root, a folder's final name, in the order a
+// walk meets them: each folder before the names it holds. A link or junction beneath is read as
+// itself, and not followed. A file has none beneath it. A folder beneath that it may not list, its
+// own list the empty one Deny sets, is a Deny's of its own: nothing passes on beneath it, and that
+// Deny puts back what it holds, so its own list alone is read.
+func listsBeneath(root string) ([]named, error) {
 	var all []named
-	err = filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
+	err := filepath.WalkDir(root, func(p string, _ fs.DirEntry, err error) error {
 		if errors.Is(err, fs.ErrPermission) && len(all) > 0 && all[len(all)-1].path == p && all[len(all)-1].list.empty() {
 			return fs.SkipDir
 		}
@@ -337,14 +361,14 @@ func ntError(path string, err error) error {
 	return &fs.PathError{Op: "NtCreateFile", Path: path, Err: err}
 }
 
-// listOf is the access list of path; where file, with the file it is read from, its put's to find.
-func listOf(path string, file bool) (list, error) {
+// listOf is the access list of path, as Loosen reads it: with no file id, its put the list alone.
+func listOf(path string) (list, error) {
 	h, err := open(path, windows.READ_CONTROL)
 	if err != nil {
 		return list{}, err
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
-	return readList(h, path, file)
+	return readList(h, path, false)
 }
 
 // ownListOf is the access list of the name path, a link's own for a link. Where its open is

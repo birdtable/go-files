@@ -72,6 +72,7 @@ func Loosen(t testing.TB, path string, who Who) {
 // fails naming it. A name beneath whose list it cannot read fails the test, nothing yet changed.
 // A set of the empty list that fails, perhaps partway through passing it on, puts back what was
 // read, and fails the test saying both.
+// A junction at path is followed to the folder it names, whose names beneath are read.
 // A folder beneath that a Deny of its own already holds is read as itself alone: nothing passes
 // on into it, and that Deny puts back what it holds.
 // Where this account still opens path to read, as root does on Unix and an account an access list
