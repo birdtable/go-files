@@ -209,3 +209,47 @@ func TestMkdirGroupReadsItsGroupBackFromTheHandle(t *testing.T) {
 		t.Errorf("the folder refused is %s, and want %s, the owner's bits alone", got, want)
 	}
 }
+
+// inGroup takes a gid that is the effective group or one of the credential's groups without asking
+// beyond, takes one past them, as an account's 17th group past the 16 macOS's getgroups answers,
+// where beyond answers it, refuses one beyond does not answer, and answers beyond's error where it
+// cannot be read, never taking the gid then.
+//
+// What it costs when this fails: on macOS an account in more than 16 groups is refused a group it
+// is in, which the kernel would let it give the folder to, or a group beyond never answers is
+// taken, or one whose directory could not be read.
+func TestInGroupAsksBeyondOnlyPastTheCredentialsGroups(t *testing.T) {
+	t.Parallel()
+	sixteen := make([]int, 16)
+	for i := range sixteen {
+		sixteen[i] = 100 + i
+	}
+	unread := errors.New("the directory could not be read")
+	cases := []struct {
+		name   string
+		gid    int
+		beyond []int
+		err    error
+		in     bool
+		asked  bool
+	}{
+		{"the effective group", 20, nil, nil, true, false},
+		{"one of the credential's groups", 115, nil, nil, true, false},
+		{"a 17th group beyond answers", 116, []int{20, 100, 116}, nil, true, true},
+		{"a group beyond does not answer", 117, []int{20, 100, 116}, nil, false, true},
+		{"a group whose directory could not be read", 116, []int{116}, unread, false, true},
+	}
+	for _, c := range cases {
+		asked := false
+		in, err := inGroup(c.gid, 20, sixteen, func() ([]int, error) {
+			asked = true
+			if c.err != nil {
+				return nil, c.err
+			}
+			return c.beyond, nil
+		})
+		if in != c.in || asked != c.asked || !errors.Is(err, c.err) || (c.err == nil) != (err == nil) {
+			t.Errorf("%s: in %t, beyond asked %t, %v, and want in %t, asked %t, %v", c.name, in, asked, err, c.in, c.asked, c.err)
+		}
+	}
+}

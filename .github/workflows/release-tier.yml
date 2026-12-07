@@ -113,6 +113,26 @@ jobs:
           sudo useradd -M -N -g nogroup go-files-out
           sudo install -d -m 0755 -o "$(id -un)" /run/go-files-group
           echo "GO_FILES_GROUP_ROW=/run/go-files-group $group go-files-in go-files-out" >> "$GITHUB_ENV"
+      # As in test.yml: the runner's account put in new groups until the directory service has it in
+      # 17 or more, for confine's row that holds MkdirGroup's membership on macOS, which fails in CI
+      # where no group of the account's is past those getgroups answers. The tests still run as the
+      # runner's own account.
+      - name: put the account in a 17th group
+        if: runner.os == 'macOS'
+        run: |
+          me=$(id -un)
+          held() { id -G "$me" | wc -w | tr -d ' '; }
+          i=0
+          while [ "$i" -eq 0 ] || [ "$(held)" -lt 17 ]; do
+            if [ "$i" -ge 20 ]; then
+              echo "$me is in $(held) groups after $i made, and the row wants 17" >&2
+              exit 1
+            fi
+            i=$((i + 1))
+            sudo dseditgroup -o create -r "go-files group row $i" "go-files-row-$i"
+            sudo dseditgroup -o edit -a "$me" -t user "go-files-row-$i"
+          done
+          echo "$me is in $(held) groups, $i of them made here"
       # golangci-lint and apigate are built once, here, from their tools/*.mod, into a folder outside
       # the tree that GO_FILES_TOOLS names to every step after this one, and lint and api take them
       # from it and build none. A tool build is not a member's work: built cold inside lint, at the

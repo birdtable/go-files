@@ -1,0 +1,3 @@
+kind: Changed
+body: '`confine.MkdirGroup` on Linux refuses a folder whose handle carries an NFSv4 list (`system.nfs4_acl`) or a CIFS one (`system.cifs_acl`) with the new `confine.ErrUnreadList`, which matches `ErrOutside` and names the attribute, before the folder is given the group or any group bit, as it refuses a POSIX list. confine does not read such a list, which may give the folder to an account its mode does not. A mount that keeps such lists answers one for every folder, so `MkdirGroup` makes no folder for a group there.'
+time: 2026-12-07T09:16:00.000000+00:00

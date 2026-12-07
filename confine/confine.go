@@ -81,6 +81,13 @@ var ErrNoFileLink = fmt.Errorf("no symbolic link to a file may be made here, and
 // as write.ErrNoMode does.
 var ErrNoMode = fmt.Errorf("a folder here has an access list and no mode, and the owner-only list it is made with cannot give this mode: %w", errors.ErrUnsupported)
 
+// ErrUnreadList is MkdirGroup's refusal on Linux of a folder whose handle carries an access list
+// confine does not read: an NFSv4 list (system.nfs4_acl) or a CIFS one (system.cifs_acl). Such a
+// list may give the folder to an account its mode does not, so the folder is given no group and
+// no group bit. A mount that keeps such lists answers one for every folder, so MkdirGroup makes no
+// folder for a group there. The attribute is named before the text. It matches ErrOutside.
+var ErrUnreadList = fmt.Errorf("an access list confine does not read, which may give it to an account its mode does not, and nothing was done to it: %w", ErrOutside)
+
 // ErrNoAccessList is Mkdir's refusal where Windows would not make a folder this account's
 // alone: a volume that keeps no access lists (FAT, exFAT), one that will not say whether it
 // does, a share that will not take this account as the owner, or a folder where this account
