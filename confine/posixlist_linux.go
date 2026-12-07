@@ -10,7 +10,7 @@ import (
 
 // listAttrs are the attributes Linux keeps a folder's access lists in: its POSIX access list, the
 // default list what is made in it inherits, an NFSv4 mount's list and a CIFS mount's list.
-var listAttrs = [...]string{"system.posix_acl_access", "system.posix_acl_default", "system.nfs4_acl", "system.cifs_acl"}
+var listAttrs = [...]string{"system.posix_acl_access", "system.posix_acl_default"}
 
 // listed is the first of listAttrs that the folder f at at holds, read on its descriptor with
 // fgetxattr, never by a name, or "" where it holds none (firstListed).
