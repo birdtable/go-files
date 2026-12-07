@@ -67,8 +67,9 @@ var ErrTorn = errors.New("not one JSON value")
 // nowait.Open says. It opens path by internal/winapi's CreateFile, which asks for identification
 // alone, SECURITY_SQOS_PRESENT with SECURITY_IDENTIFICATION, as lock's own opens do, and follows a
 // link as nowait's open does: a pipe's server it reaches, through a link at path or one on the
-// way, may learn who the caller is and act as it in nothing. What it opens is read only where it
-// is a regular file, as nowait.Read reads it. SECURITY_SQOS_PRESENT is one bit with
+// way, may learn who the caller is and act as it in nothing. The read sends a pipe nothing, so its
+// server takes on no token of the caller's at all. What it opens is read only where it is a
+// regular file, as nowait.Read reads it. SECURITY_SQOS_PRESENT is one bit with
 // FILE_FLAG_OPEN_NO_RECALL, so the open asks the system to leave a file's data in remote storage.
 func JSON[T any](ctx context.Context, path string, change func(*T) (changed bool, err error), opts ...write.Option) (wrote bool, err error) {
 	if path == "" {
