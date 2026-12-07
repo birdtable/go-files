@@ -64,9 +64,8 @@ const stepGroupOpened = "between the open of a folder made and its group set on 
 // group search, or the group reaches nothing; this call changes none. The last folder, when it is
 // there already, is taken only when it is this account's and already as this call would make it:
 // on Unix in the group, its mode perm exactly (a setgid bit aside), on Linux with no POSIX, NFSv4
-// or CIFS list either, and on Windows with exactly the owner-only list and the group's one entry. Any other is
-// refused with ErrOutside, and is
-// never given the group, a mode or a list.
+// or CIFS list either, and on Windows with exactly the owner-only list and the group's one entry.
+// Any other is refused with ErrOutside, and is never given the group, a mode or a list.
 //
 // A refusal is an *fs.PathError naming, slash-separated, the component it stopped at, or name
 // where it is refused before any component is walked.

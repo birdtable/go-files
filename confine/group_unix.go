@@ -30,13 +30,17 @@ func memberOf(g *user.Group) (*member, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the group %q has the gid %q, which is not a number: %w", g.Name, g.Gid, err)
 	}
-	groups, err := os.Getgroups()
-	if err != nil {
-		return nil, err
-	}
-	in, err := inGroup(gid, os.Getegid(), groups, beyondCred)
-	if err != nil {
-		return nil, fmt.Errorf("whether this account is in the group %q (%d) could not be read, so it gives no folder to it: %w", g.Name, gid, err)
+	egid := os.Getegid()
+	in := gid == egid
+	if !in {
+		groups, err := os.Getgroups()
+		if err != nil {
+			return nil, err
+		}
+		in, err = inGroup(gid, egid, groups, beyondCred)
+		if err != nil {
+			return nil, fmt.Errorf("whether this account is in the group %q (%d) could not be read, so it gives no folder to it: %w", g.Name, gid, err)
+		}
 	}
 	if !in {
 		return nil, fmt.Errorf("this account is not in the group %q (%d), so it gives no folder to it: %w", g.Name, gid, fs.ErrPermission)
