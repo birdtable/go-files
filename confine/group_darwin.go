@@ -32,5 +32,5 @@ func beyondCred() ([]int, error) {
 		}
 		gids = append(gids, gid)
 	}
-	return gids, nil
+	return nil, nil
 }
