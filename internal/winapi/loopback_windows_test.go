@@ -3,6 +3,7 @@ package winapi
 import (
 	"crypto/rand"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"unsafe"
@@ -69,11 +70,13 @@ func connected(t *testing.T, server windows.Handle) bool {
 // pipe for the caller, and a remote pipe's open is said to ignore the level flags its client
 // passes, so the level the pipe's server gets is read here for each open, at the share's name and
 // through a link of each kind, a file's and a folder's: the control, a windows.CreateFile with no
-// quality of service, gives it SecurityImpersonation; CreateFile, which asks for identification,
-// gives SecurityIdentification; and OpenFolder, which writes nothing, gives SecurityIdentification
-// too, as the share's server takes the client's token at the open. The loopback share keeps the
-// level asked. Through a folder's link every open is refused, and the pipe is shown to have no
-// client. A client that may write writes a byte the server reads first. Each answer is logged as
+// quality of service, gives it SecurityImpersonation; os.Open, Go's own open, which was
+// nowait.Read's in v0.25.1, read-only, writing nothing and asking no quality of service, gives it
+// SecurityImpersonation too, at the open; CreateFile, which asks for identification, gives
+// SecurityIdentification; and OpenFolder, nowait.Read's open now, which writes nothing, gives
+// SecurityIdentification too, as the share's server takes the client's token at the open. The
+// loopback share keeps the level asked. Through a folder's link every open is refused, and the
+// pipe is shown to have no client. A client that may write writes a byte the server reads first. Each answer is logged as
 // native, and each way is held to whether its opens reach the pipe, so an open refused where the
 // others reach it, as one asking for delegation is, fails the test. A
 // link is made by CreateSymbolicLink itself, as os.Symlink would open its target, the pipe, to
@@ -81,7 +84,8 @@ func connected(t *testing.T, server windows.Handle) bool {
 // administrator.
 //
 // What it costs when this fails: a link a less-trusted account planted on a path the program walks
-// lets that account's pipe server, over the loopback share, act as the program.
+// lets that account's pipe server, over the loopback share, act as the program; or the notes say
+// v0.25.1's nowait.Read gave such a server impersonation at the open where it did not.
 func TestALinkToTheLoopbackPipesShareGivesItsServerIdentificationAlone(t *testing.T) {
 	t.Parallel()
 	rw := uint32(windows.GENERIC_READ | windows.GENERIC_WRITE)
@@ -104,6 +108,15 @@ func TestALinkToTheLoopbackPipesShareGivesItsServerIdentificationAlone(t *testin
 		{"windows.CreateFile with no quality of service, the control", byPath(func(p *uint16) (windows.Handle, error) {
 			return windows.CreateFile(p, rw, 0, nil, windows.OPEN_EXISTING, 0, 0)
 		}), true, true, windows.SecurityImpersonation},
+		{"os.Open, read-only, writing nothing, with no quality of service", func(path string) (windows.Handle, error) {
+			f, err := os.Open(path)
+			if err != nil {
+				return 0, err
+			}
+			var h windows.Handle
+			err = windows.DuplicateHandle(windows.CurrentProcess(), windows.Handle(f.Fd()), windows.CurrentProcess(), &h, 0, false, windows.DUPLICATE_SAME_ACCESS)
+			return h, errors.Join(err, f.Close())
+		}, true, false, windows.SecurityImpersonation},
 		{"CreateFile", byPath(func(p *uint16) (windows.Handle, error) {
 			return CreateFile(p, rw, 0, windows.OPEN_EXISTING, 0)
 		}), false, true, windows.SecurityIdentification},

@@ -5,7 +5,10 @@
 // waiting on a pipe, and replace a file whole. It adds the one call that holds the lock over the
 // read, the change and the write. The program configures the path, the change, how long JSON waits
 // for the lock, by its context, and the write's options. The lock file's name, <path>.lock, the
-// note's, <path>.holder, and the JSON's indent of two spaces are fixed.
+// note's, <path>.holder, and the JSON's indent of two spaces are fixed. On Windows a link at the
+// path to another host's share, \\host\share\..., is followed, and the read connects to that host
+// and authenticates the caller to it, so a program that does not own the folder judges the path
+// with trust first.
 // It imports the standard library, lock, nowait and write.
 package update
 
@@ -65,7 +68,10 @@ var ErrTorn = errors.New("not one JSON value")
 //
 // On Windows the read is nowait.Read's, which follows a link at path and asks for identification
 // alone, as nowait.Read says, so a pipe's server it reaches, through a link at path or one on the
-// way, may learn who the caller is and act as it in nothing.
+// way, may learn who the caller is and act as it in nothing. A link at path to another host's
+// share is followed too, and the read connects to that host and authenticates the caller to it,
+// which the level asked does not bound: a caller that does not own the folder judges the path
+// with trust first.
 func JSON[T any](ctx context.Context, path string, change func(*T) (changed bool, err error), opts ...write.Option) (wrote bool, err error) {
 	if path == "" {
 		return false, fmt.Errorf("update: an empty path: %w", fs.ErrInvalid)

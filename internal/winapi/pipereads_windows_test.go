@@ -3,6 +3,7 @@ package winapi_test
 import (
 	"crypto/rand"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -70,11 +71,11 @@ func drain(server windows.Handle) (int, error) {
 
 // levelAfter has server, whose pipe the call named by what was to reach through a link, call a
 // read on the pipe, as a server that means to act as the caller does, and answers the level at
-// which it then takes on the token of the client that opened it and has closed. An open that asks
+// which it then takes on the token of the client that opened it, held or closed. An open that asks
 // a quality of service leaves the server the level it asked for, though it sent the pipe nothing.
-// One that asks none, as Go's own, leaves it no token once closed, and the system answers
-// ERROR_CANNOT_IMPERSONATE (run 47835255980), so the level of an open of that kind is not seen
-// here.
+// One that asks none, as Go's own, and writes nothing leaves it no token, held or closed, and
+// the system answers ERROR_CANNOT_IMPERSONATE (run 47835255980, and
+// TestGosOpenOfALinkToAPipeHeldGivesItsServerNoToken).
 func levelAfter(t *testing.T, server windows.Handle, what string) (uint32, error) {
 	t.Helper()
 	if ok, err := reached(server); !ok {
@@ -118,14 +119,15 @@ func control(t *testing.T, dir string) {
 // is made and a link to it planted; Read is called, and refuses the pipe with ErrNotRegular; and
 // the server, which the read reached, calls a read and reads the level of the caller's token,
 // against the control. It wants SecurityIdentification itself, the level Read's open asks: Go's
-// own open, Read's before, asks none, so the system's default, impersonation, was what it asked,
-// and once closed it leaves the server no token, on which this row is red. The row is here, in winapi's external tests, as
+// own open, Read's before, asks none, and writing nothing it leaves a pipe of this host no token,
+// on which this row is red. The row is here, in winapi's external tests, as
 // clientLevel's ImpersonateNamedPipeClient is the one proc go-files acquires, which the lint
 // excepts in this folder's client_windows_test.go alone.
 //
-// What it costs when this fails: a link a less-trusted account planted at a name a program reads
-// sends Read's open to that account's pipe, whose server, holding SeImpersonatePrivilege, acts as
-// the program with every right its account holds.
+// What it costs when this fails: Read's open asks a pipe's server more than identification, so a
+// link a less-trusted account planted at a name a program reads sends the open to that account's
+// pipe, whose server, holding SeImpersonatePrivilege, may act as the program with every right its
+// account holds.
 func TestReadThroughALinkToAPipeGivesItsServerIdentificationAlone(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -146,9 +148,10 @@ func TestReadThroughALinkToAPipeGivesItsServerIdentificationAlone(t *testing.T) 
 // refuses the pipe with nowait.ErrNotRegular, calls no change and writes nothing, and the server
 // reads the level, against the control.
 //
-// What it costs when this fails: a link a less-trusted account planted at the path of a program's
-// state file sends JSON's read to that account's pipe, whose server, holding
-// SeImpersonatePrivilege, acts as the program with every right its account holds.
+// What it costs when this fails: JSON's read asks a pipe's server more than identification, so a
+// link a less-trusted account planted at the path of a program's state file sends the read to that
+// account's pipe, whose server, holding SeImpersonatePrivilege, may act as the program with every
+// right its account holds.
 func TestJSONThroughALinkToAPipeGivesItsServerIdentificationAlone(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -165,5 +168,31 @@ func TestJSONThroughALinkToAPipeGivesItsServerIdentificationAlone(t *testing.T) 
 	if level, err := levelAfter(t, server, "JSON"); err != nil || level != windows.SecurityIdentification {
 		t.Errorf("JSON's read through a link to a pipe gave the pipe's server the caller's token at %s, %v, and want SecurityIdentification, the level its open asks",
 			winapi.Levels(level), err)
+	}
+}
+
+// Go's own open, nowait.Open's, which was Read's in v0.25.1, asks for no quality of service and,
+// read-only, writes nothing, so a pipe of this host it reaches through a link gives its server no
+// token of the caller's while the open is held, as once it has closed: the server, which the open
+// reached, calls a read, which answers nothing on its pipe that never waits, and asks for the
+// caller's token while the open is still held, and the system answers ERROR_CANNOT_IMPERSONATE. It
+// is a control of what the old open gave a pipe of this host, by which the notes tell it; over a
+// host's pipes share the same open gave impersonation at the open, as the os.Open row of
+// TestALinkToTheLoopbackPipesShareGivesItsServerIdentificationAlone shows.
+//
+// What it costs when this fails: the notes say v0.25.1's Read gave a pipe of this host no token of
+// the caller's, where its server took one on.
+func TestGosOpenOfALinkToAPipeHeldGivesItsServerNoToken(t *testing.T) {
+	t.Parallel()
+	link, server := pipeAtALink(t, t.TempDir(), "name")
+	f, err := nowait.Open(link, os.O_RDONLY, 0)
+	if err != nil {
+		t.Fatalf("nowait.Open of a link to a pipe: %v", err)
+	}
+	defer f.Close()
+	level, err := levelAfter(t, server, "nowait.Open, held")
+	t.Logf("native: the server of a pipe nowait.Open reached through a link, the open held, took on the caller's token at %s, %v", winapi.Levels(level), err)
+	if !errors.Is(err, windows.ERROR_CANNOT_IMPERSONATE) {
+		t.Errorf("nowait.Open of a link to a pipe, held, gave the pipe's server the caller's token at %s, %v, and want none, ERROR_CANNOT_IMPERSONATE", winapi.Levels(level), err)
 	}
 }

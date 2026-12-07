@@ -39,10 +39,13 @@ var ErrOverCap = errors.New("nowait: longer than the cap")
 // once it passes limit, and one that shrinks is answered as read.
 //
 // On Windows the open is not Open's, whose open asks for no quality of service. It is
-// internal/winapi's CreateFile, which asks for identification alone, SECURITY_SQOS_PRESENT with
-// SECURITY_IDENTIFICATION, read-only and sharing read, write and delete: a pipe's
-// server it reaches, at the name or through a link or a junction on the way, may learn who the
-// caller is and act as it in nothing. SECURITY_SQOS_PRESENT is one bit with
+// internal/winapi's OpenFolder, CreateFile asking for identification alone, SECURITY_SQOS_PRESENT
+// with SECURITY_IDENTIFICATION, read-only and sharing read, write and delete. A pipe's server it
+// reaches through a link at the name may learn who the caller is and act as it in nothing: over
+// a host's pipes share, \\host\pipe\<name>, where Open's open gave the server the caller's
+// token at impersonation as it opened, and on this host, \\.\pipe\<name>, where Open's, which
+// writes nothing, gave it none. A long path, of 248 UTF-16 units or more, is opened by its \\?\
+// form, which matters on a system before build 15063. SECURITY_SQOS_PRESENT is one bit with
 // FILE_FLAG_OPEN_NO_RECALL, so the open asks the system to leave a file's data in remote storage.
 func Read(name string, limit int64) ([]byte, error) {
 	if limit < 0 {

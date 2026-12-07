@@ -3,6 +3,9 @@
 // capped. It follows a link at any component, the last included, as os.OpenFile does, and holds the
 // path beneath no folder. Open checks nothing of what it opened; Read takes a regular file alone,
 // by the handle's Stat. A program that must follow no link opens and reads through confine instead.
+// On Windows a link at the path to another host's share, \\host\share\..., is followed too, and the
+// open connects to that host and authenticates the caller to it, so a program that does not own the
+// folder judges the path with trust first.
 //
 // Built on os.OpenFile, with O_NONBLOCK on Unix, and O_NOCTTY besides for Read; Read on Windows
 // opens by internal/winapi's CreateFile, which asks for identification alone. The program
