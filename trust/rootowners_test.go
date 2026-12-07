@@ -2,7 +2,6 @@ package trust
 
 import (
 	"errors"
-	"runtime"
 	"slices"
 	"testing"
 )
@@ -11,16 +10,13 @@ import (
 // account the walk refuses, or refuses one the walk passes, and its answer and trust's part.
 func TestRootOwnersAreTheOwnersTheWalkTrustsAsRoot(t *testing.T) {
 	t.Parallel()
-	want := []string{rootID}
-	if runtime.GOOS == "windows" {
-		want = []string{"S-1-5-32-544", "S-1-5-18", installer}
-	}
+	want := rootOwnersWant()
 	got := RootOwners()
 	if !slices.Equal(got, want) {
-		t.Errorf("RootOwners on %s answers %q, and want %q", runtime.GOOS, got, want)
+		t.Errorf("RootOwners answers %q, and want %q", got, want)
 	}
 	if h := local(); !slices.Equal(h.root, got) {
-		t.Errorf("the walk's host on %s trusts %q as root, and RootOwners answers %q", runtime.GOOS, h.root, got)
+		t.Errorf("the walk's host trusts %q as root, and RootOwners answers %q", h.root, got)
 	}
 	for _, owner := range got {
 		d := disk(map[string]node{at("p"): file(owner, 0o644)})
