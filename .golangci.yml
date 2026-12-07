@@ -229,12 +229,17 @@ linters:
           files: ["**/journal/*_test.go"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-files/internal/childtest$, github.com/birdtable/go-testkit$]
-        # nowait imports the standard library alone, and its tests nowait, internal/testtoken, testkit
-        # and internal/sockettest besides, and x/sys, to open a pty.
+        # nowait imports the standard library alone, its Windows files internal/winapi besides, whose
+        # open, asking for identification alone, Read takes there, and its tests nowait,
+        # internal/testtoken, testkit and internal/sockettest besides, and x/sys, to open a pty.
         layer-nowait:
-          files: ["**/nowait/*.go", "!$test"]
+          files: ["**/nowait/*.go", "!$test", "!**/nowait/*_windows.go"]
           list-mode: strict
           allow: [$gostd]
+        layer-nowait-windows:
+          files: ["**/nowait/*_windows.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/internal/winapi$]
         layer-nowait-tests:
           files: ["**/nowait/*_test.go"]
           list-mode: strict
@@ -250,17 +255,12 @@ linters:
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/splice$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # update imports the standard library, lock, nowait and write, which it holds, reads and
-        # writes the file through, its Windows files internal/winapi besides, whose open of the file
-        # asks for identification alone, and its tests update, lock, nowait, write,
-        # internal/testtoken, internal/childtest and testkit besides.
+        # writes the file through, and its tests update, lock, nowait, write, internal/testtoken,
+        # internal/childtest and testkit besides.
         layer-update:
-          files: ["**/update/*.go", "!$test", "!**/update/*_windows.go"]
+          files: ["**/update/*.go", "!$test"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/write$]
-        layer-update-windows:
-          files: ["**/update/*_windows.go", "!$test"]
-          list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/internal/winapi$]
         layer-update-tests:
           files: ["**/update/*_test.go"]
           list-mode: strict
@@ -366,12 +366,13 @@ linters:
           list-mode: strict
           allow: [$gostd, golang.org/x/sys]
         # winapi's tests start through testkit and internal/testtoken, as every package's do, and
-        # its external tests take winapi, update and nowait besides: update.JSON's pipe row reads the
-        # level by ImpersonateNamedPipeClient, the one proc the lint excepts, in this folder alone.
+        # its external tests take winapi, nowait and update besides: the pipe rows of nowait.Read and
+        # update.JSON read the level by ImpersonateNamedPipeClient, the one proc the lint excepts, in
+        # this folder alone.
         layer-winapi-tests:
           files: ["**/internal/winapi/*_test.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/winapi$, github.com/birdtable/go-files/update$, github.com/birdtable/go-files/nowait$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/winapi$, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/update$]
         # internal/testtoken is the tests' alone (trusttest, the tests' helpers, takes it), and
         # takes golang.org/x/sys for the token calls the standard library does not carry.
         layer-testtoken:
@@ -562,21 +563,20 @@ linters:
           msg: "register (pipe-client): open by internal/winapi's CreateFile, OpenPath or OpenAt; security: a raw open that lands on a named pipe lets its server act as the caller"
         # The register (pipe-by-path): os's calls by name (each that takes a
         # path opens it on Windows), filepath's walks and nowait.Open pass no
-        # quality of service, nor does nowait.Read, which opens as nowait.Open
-        # does, so one that lands on a named pipe, by a link or a junction on
-        # the way, lets the pipe's server act as the caller. confine, appdirs
-        # and trust look at a name by internal/winapi (trust by its own
-        # createFile) wherever no judgement has refused a folder another account
-        # may change; lock and write refuse a pipe path, and a folder on pipes,
-        # before Go's open; update reads its file on Windows by internal/winapi's
-        # open, which asks for identification alone. A file built off Windows
-        # alone, and the tests, are excluded below; a look made after trust's judgement
+        # quality of service, so one that lands on a named pipe, by a link or
+        # a junction on the way, lets the pipe's server act as the caller.
+        # confine, appdirs and trust look at a name by internal/winapi (trust
+        # by its own createFile) wherever no judgement has refused a folder
+        # another account may change; lock and write refuse a pipe path, and a
+        # folder on pipes, before Go's open; update reads its file by
+        # nowait.Read, whose Windows open asks for identification alone. A file
+        # built off Windows alone, and the tests, are excluded below; a look made after trust's judgement
         # carries a nolint that says so.
         - pattern: ^os\.(Stat|Lstat|Readlink|Open|OpenFile|OpenRoot|OpenInRoot|Create|CreateTemp|WriteFile|ReadFile|ReadDir|Mkdir|MkdirAll|MkdirTemp|Remove|RemoveAll|Rename|Truncate|Chmod|Chown|Lchown|Chtimes|Link|Symlink|Chdir|DirFS|CopyFS)$
           msg: "register (pipe-by-path): look by internal/winapi's Stat, Lstat, Readlink or OpenPath; security: os's open by name lets a pipe's server reached on the way act as the caller"
         - pattern: ^filepath\.(EvalSymlinks|Walk|WalkDir|Glob)$
           msg: "register (pipe-by-path): look by internal/winapi's Stat, Lstat, Readlink or OpenPath; security: os's open by name lets a pipe's server reached on the way act as the caller"
-        - pattern: ^nowait\.(Open|Read)$
+        - pattern: ^nowait\.Open$
           msg: "register (pipe-by-path): look by internal/winapi's Stat, Lstat, Readlink or OpenPath; security: os's open by name lets a pipe's server reached on the way act as the caller"
         # slot forbid-extra end
         # per-project (cli.errors.2, cli.look.4, cli.look.5, cli.output.5): the
@@ -811,7 +811,7 @@ linters:
       - path-except: ^(confine|appdirs|trust|lock|write|update)/[^/]+\.go$
         linters: [forbidigo]
         text: "register \\(pipe-by-path\\):"
-      - path: _test\.go$|_(linux|darwin|freebsd|netbsd)\.go$|^(appdirs/(account|free|here|temp)_unix|appdirs/account_passwd|confine/(open|rename|runnable|shared)_unix|trust/(device|trust)_unix|lock/(flock|lock_unix)|write/write_unix)\.go$|^(appdirs/(free|index|sysstat|volume)|confine/(folds|index|link|rename|resolve|sysstat)|trust/(aclmask|interpreters|maclist|mount|proc)|update/read)_other\.go$
+      - path: _test\.go$|_(linux|darwin|freebsd|netbsd)\.go$|^(appdirs/(account|free|here|temp)_unix|appdirs/account_passwd|confine/(open|rename|runnable|shared)_unix|trust/(device|trust)_unix|lock/(flock|lock_unix)|write/write_unix)\.go$|^(appdirs/(free|index|sysstat|volume)|confine/(folds|index|link|rename|resolve|sysstat)|trust/(aclmask|interpreters|maclist|mount|proc))_other\.go$
         linters: [forbidigo]
         text: "register \\(pipe-by-path\\):"
       # The no-raw-call row holds outside the one darwin

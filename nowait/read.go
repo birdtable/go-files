@@ -19,8 +19,8 @@ var ErrNotRegular = errors.New("nowait: not a regular file")
 // its bytes are answered.
 var ErrOverCap = errors.New("nowait: longer than the cap")
 
-// Read opens name as Open does, read-only: a clean absolute path, a link at any component followed,
-// and never waiting for a pipe's other end. On Unix it adds O_NOCTTY, so a terminal at the name,
+// Read opens name as Open does, read-only, but on Windows by an open of its own, below: a clean
+// absolute path, a link at any component followed, and never waiting for a pipe's other end. On Unix it adds O_NOCTTY, so a terminal at the name,
 // refused as below, never becomes the caller's controlling terminal. It answers the bytes of a
 // regular file of at most limit bytes, read from that handle alone. It waits as long as the file's
 // own read does: a regular file whose read waits, such as Linux's trace_pipe or one on a FUSE or a
@@ -36,14 +36,19 @@ var ErrOverCap = errors.New("nowait: longer than the cap")
 // read.
 //
 // The cap is on what is read, not on what Stat says: a file that grows while it is read is refused
-// once it passes limit, and one that shrinks is answered as read. On Windows a name that is a pipe,
-// or a link or a junction to one, gives the pipe's server the caller's token at the open, as Open
-// says: a caller handed a name another account chose judges it with trust first.
+// once it passes limit, and one that shrinks is answered as read.
+//
+// On Windows the open is not Open's, whose open asks for no quality of service. It is
+// internal/winapi's CreateFile, which asks for identification alone, SECURITY_SQOS_PRESENT with
+// SECURITY_IDENTIFICATION, read-only and sharing read, write and delete: a pipe's
+// server it reaches, at the name or through a link or a junction on the way, may learn who the
+// caller is and act as it in nothing. SECURITY_SQOS_PRESENT is one bit with
+// FILE_FLAG_OPEN_NO_RECALL, so the open asks the system to leave a file's data in remote storage.
 func Read(name string, limit int64) ([]byte, error) {
 	if limit < 0 {
 		return nil, &fs.PathError{Op: opRead, Path: name, Err: fmt.Errorf("a cap of %d bytes: %w", limit, fs.ErrInvalid)}
 	}
-	f, err := Open(name, os.O_RDONLY|noTerminal, 0)
+	f, err := openRead(name)
 	if err != nil {
 		return nil, err
 	}

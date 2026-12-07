@@ -17,11 +17,10 @@ The full API is on [pkg.go.dev](https://pkg.go.dev/github.com/birdtable/go-files
 
 Built on [`lock`](../lock/README.md)'s `Wait`, [`nowait`](../nowait/README.md)'s `Read` and
 [`write`](../write/README.md)'s `File`, which keep runs apart, read a file without waiting on a
-pipe, and replace a file whole; on Windows the read is `internal/winapi`'s open, which asks for
-identification alone. It adds the one call that holds the lock over the read, the change and the
-write. The program configures the path, the change, how long the call waits for the lock, by its
-context, and the write's options. The lock file's name, `<path>.lock`, the note's, `<path>.holder`,
-and the JSON's indent of two spaces are fixed.
+pipe, and replace a file whole. It adds the one call that holds the lock over the read, the change
+and the write. The program configures the path, the change, how long the call waits for the lock,
+by its context, and the write's options. The lock file's name, `<path>.lock`, the note's,
+`<path>.holder`, and the JSON's indent of two spaces are fixed.
 
 ## What it holds
 
@@ -33,8 +32,8 @@ and the JSON's indent of two spaces are fixed.
 
 | call | Linux | macOS | Windows | FreeBSD and the others |
 |---|---|---|---|---|
-| `JSON` | what `lock` and `write` do and refuse | as on Linux | as on Linux, but the read is not `nowait.Read`'s, whose open asks for no quality of service, as `nowait.Open` says: it opens the path by `internal/winapi`'s `CreateFile`, which asks for identification alone, `SECURITY_SQOS_PRESENT` with `SECURITY_IDENTIFICATION`, as `lock`'s own opens do, and follows a link as `nowait`'s open does, so a pipe's server it reaches, through a link at the path or one on the way, may learn who the caller is and act as it in nothing. What it opens is read only where it is a regular file, as `nowait.Read` reads it. `SECURITY_SQOS_PRESENT` is one bit with `FILE_FLAG_OPEN_NO_RECALL`, so the open asks the system to leave a file's data in remote storage | as on Linux, where `lock` builds |
+| `JSON` | what `lock` and `write` do and refuse | as on Linux | as on Linux, and the read is `nowait.Read`'s, which follows a link at the path and asks for identification alone, as [`nowait`](../nowait/README.md) says: a pipe's server it reaches, through a link at the path or one on the way, may learn who the caller is and act as it in nothing | as on Linux, where `lock` builds |
 
 ## What it imports
 
-The standard library, `lock`, `nowait` and `write`, and on Windows `internal/winapi`.
+The standard library, `lock`, `nowait` and `write`.
