@@ -8,9 +8,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// listAttrs are the attributes Linux keeps a folder's access lists in: its POSIX access list, the
+// listAttrs is the attributes Linux keeps a folder's access lists in: its POSIX access list, the
 // default list what is made in it inherits, an NFSv4 mount's list and a CIFS mount's list.
-var listAttrs = [...]string{"system.posix_acl_access", "system.posix_acl_default", "system.nfs4_acl", "system.cifs_acl"}
+func listAttrs() [4]string {
+	return [...]string{"system.posix_acl_access", "system.posix_acl_default", "system.nfs4_acl", "system.cifs_acl"}
+}
 
 // listed is the first of listAttrs that the folder f at at holds, read on its descriptor with
 // fgetxattr, never by a name, or "" where it holds none (firstListed).
@@ -32,7 +34,7 @@ func listed(f *os.File, at string) (string, error) {
 // for, or "" where it answers each that it is not there. No attribute, or a file system that keeps
 // none of that kind, is not there; any other error is an error, so the folder is not judged.
 func firstListed(at string, get func(name string) error) (string, error) {
-	for _, name := range listAttrs {
+	for _, name := range listAttrs() {
 		err := get(name)
 		switch {
 		case err == nil:
