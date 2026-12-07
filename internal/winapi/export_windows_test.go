@@ -8,3 +8,6 @@ func ClientLevel(server windows.Handle) (uint32, error) { return clientLevel(ser
 
 // Levels is levels, for package winapi_test.
 func Levels(level uint32) string { return levels(level) }
+
+// LongPath is longPath, for package winapi_test.
+func LongPath(path string) string { return longPath(path) }
