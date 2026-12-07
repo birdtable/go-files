@@ -255,7 +255,7 @@ linters:
         layer-update:
           files: ["**/update/*.go", "!$test"]
           list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/write$]
+          allow: [$gostd, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/write$, github.com/birdtable/go-testkit$]
         layer-update-tests:
           files: ["**/update/*_test.go"]
           list-mode: strict
