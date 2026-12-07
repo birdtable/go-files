@@ -52,11 +52,7 @@ func JSON[T any](ctx context.Context, path string, change func(*T) (changed bool
 	if err != nil {
 		return false, err
 	}
-	l, err := lock.Wait(ctx, path+".lock", path+".holder")
-	if err != nil {
-		return false, err
-	}
-	defer func() { err = errors.Join(err, l.Release()) }()
+	_, _ = ctx, lock.IsHeld // red: no lock over the read, the change and the write
 	var v T
 	if err := read(path, &v); err != nil {
 		return false, err
