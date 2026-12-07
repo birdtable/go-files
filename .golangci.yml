@@ -562,19 +562,21 @@ linters:
           msg: "register (pipe-client): open by internal/winapi's CreateFile, OpenPath or OpenAt; security: a raw open that lands on a named pipe lets its server act as the caller"
         # The register (pipe-by-path): os's calls by name (each that takes a
         # path opens it on Windows), filepath's walks and nowait.Open pass no
-        # quality of service, so one that lands on a named pipe, by a link or
-        # a junction on the way, lets the pipe's server act as the caller.
-        # confine, appdirs and trust look at a name by internal/winapi (trust
-        # by its own createFile) wherever no judgement has refused a folder
-        # another account may change; lock and write refuse a pipe path, and a
-        # folder on pipes, before Go's open. A file built off Windows alone, and the
-        # tests, are excluded below; a look made after trust's judgement
+        # quality of service, nor does nowait.Read, which opens as nowait.Open
+        # does, so one that lands on a named pipe, by a link or a junction on
+        # the way, lets the pipe's server act as the caller. confine, appdirs
+        # and trust look at a name by internal/winapi (trust by its own
+        # createFile) wherever no judgement has refused a folder another account
+        # may change; lock and write refuse a pipe path, and a folder on pipes,
+        # before Go's open; update reads its file on Windows by internal/winapi's
+        # open, which asks for identification alone. A file built off Windows
+        # alone, and the tests, are excluded below; a look made after trust's judgement
         # carries a nolint that says so.
         - pattern: ^os\.(Stat|Lstat|Readlink|Open|OpenFile|OpenRoot|OpenInRoot|Create|CreateTemp|WriteFile|ReadFile|ReadDir|Mkdir|MkdirAll|MkdirTemp|Remove|RemoveAll|Rename|Truncate|Chmod|Chown|Lchown|Chtimes|Link|Symlink|Chdir|DirFS|CopyFS)$
           msg: "register (pipe-by-path): look by internal/winapi's Stat, Lstat, Readlink or OpenPath; security: os's open by name lets a pipe's server reached on the way act as the caller"
         - pattern: ^filepath\.(EvalSymlinks|Walk|WalkDir|Glob)$
           msg: "register (pipe-by-path): look by internal/winapi's Stat, Lstat, Readlink or OpenPath; security: os's open by name lets a pipe's server reached on the way act as the caller"
-        - pattern: ^nowait\.Open$
+        - pattern: ^nowait\.(Open|Read)$
           msg: "register (pipe-by-path): look by internal/winapi's Stat, Lstat, Readlink or OpenPath; security: os's open by name lets a pipe's server reached on the way act as the caller"
         # slot forbid-extra end
         # per-project (cli.errors.2, cli.look.4, cli.look.5, cli.output.5): the
@@ -799,17 +801,17 @@ linters:
         text: "register \\(pipe-client\\):"
         source: '^\t\tif err := windows\.NtCreateFile\(&h, windows\.READ_CONTROL, &attrs, '
       # The pipe-by-path row holds in confine, appdirs, trust (not trusttest),
-      # lock and write, in a file Windows builds, outside the tests. A file
+      # lock, write and update, in a file Windows builds, outside the tests. A file
       # whose name Go reads as a system that is not Windows (_linux, _darwin,
       # _freebsd, _netbsd) is excluded by pattern. A _unix, _passwd or _other
       # file is excluded only by its exact name below, as Go reads no system
       # in those suffixes: each one's build line leaves Windows out, and any
       # other such file, which Windows may build, is held to the row. The lint
       # task's plants show a Windows-built _unix, _passwd and _other file red.
-      - path-except: ^(confine|appdirs|trust|lock|write)/[^/]+\.go$
+      - path-except: ^(confine|appdirs|trust|lock|write|update)/[^/]+\.go$
         linters: [forbidigo]
         text: "register \\(pipe-by-path\\):"
-      - path: _test\.go$|_(linux|darwin|freebsd|netbsd)\.go$|^(appdirs/(account|free|here|temp)_unix|appdirs/account_passwd|confine/(open|rename|runnable|shared)_unix|trust/(device|trust)_unix|lock/(flock|lock_unix)|write/write_unix)\.go$|^(appdirs/(free|index|sysstat|volume)|confine/(folds|index|link|rename|resolve|sysstat)|trust/(aclmask|interpreters|maclist|mount|proc))_other\.go$
+      - path: _test\.go$|_(linux|darwin|freebsd|netbsd)\.go$|^(appdirs/(account|free|here|temp)_unix|appdirs/account_passwd|confine/(open|rename|runnable|shared)_unix|trust/(device|trust)_unix|lock/(flock|lock_unix)|write/write_unix)\.go$|^(appdirs/(free|index|sysstat|volume)|confine/(folds|index|link|rename|resolve|sysstat)|trust/(aclmask|interpreters|maclist|mount|proc)|update/read)_other\.go$
         linters: [forbidigo]
         text: "register \\(pipe-by-path\\):"
       # The no-raw-call row holds outside the one darwin

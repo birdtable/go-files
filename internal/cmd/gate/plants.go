@@ -103,6 +103,7 @@ func pipePlants() []pipePlant {
 		{"lock/p_unix.go", "lock", "Unix"},
 		{"write/p.go", "write", "Plain"},
 		{"write/p_unix.go", "write", "Unix"},
+		{"update/p.go", "update", "Plain"},
 	}
 }
 
