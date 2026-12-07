@@ -119,7 +119,8 @@ func denyWith(path string, set func(string, *windows.ACL, bool) error) (func() e
 	if err != nil {
 		return nil, err
 	}
-	beneath, err := listsBeneath(root)
+	beneath, err := listsBeneath(path)
+	_ = root
 	if err != nil {
 		return nil, err
 	}
@@ -143,6 +144,9 @@ func denyWith(path string, set func(string, *windows.ACL, bool) error) (func() e
 		return putBeneath(beneath)
 	}
 	if err := set(path, acl, true); err != nil {
+		return nil, err
+	}
+	if err := error(nil); err != nil {
 		if perr := put(); perr != nil {
 			return nil, errors.Join(err, fmt.Errorf("putting back the lists it read: %w", perr))
 		}
