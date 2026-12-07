@@ -316,6 +316,17 @@ tasks:
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/size-{{.GOVERSION}}
 
+  gragas:
+    desc: gragas check holds the tree to the rulebook .gragas/pin.yaml names, fetched into a folder of the run's own (CI's checks job)
+    cmds:
+      # The gate's gragas step builds gragas from tools/gragas.mod, and golangci-lint as lint does,
+      # writes a settings file that names that linter for this tree's root alone, then runs gragas
+      # fetch --apply and gragas check with the state and cache folders of its own run. check lists
+      # its findings and ends done; it is red only where it could not judge. No tier runs it: CI's
+      # checks job runs it as a member of its own.
+      - cmd: go run ./internal/cmd/gate gragas
+        timeout: 10m
+
   tidy:
     desc: go.mod, go.sum and each tool's modfile are what go mod tidy leaves
     sources: ["**/*.go", go.mod, go.sum, "tools/*.mod", "tools/*.sum", Taskfile.yml]
@@ -323,10 +334,11 @@ tasks:
     cmds:
       - rm -f .task/pass/tidy-{{.GOVERSION}}
       # The gate's tidy step: go mod tidy -diff over go.mod and each modfile of tools/ but
-      # tools/hatch.mod, which names a module of its own that requires the published go-files.
-      # Tidied over the tree, it must resolve each package the tree imports from that release, so a
-      # package the tree adds is red until a release holds it. It is tidied alone, as the go.mod of
-      # an empty folder, and holds hatch's own closure. go.mod requires testkit for the tests, and
+      # tools/hatch.mod and tools/gragas.mod, which each name a module of their own that requires
+      # the published go-files. Tidied over the tree, each must resolve every package the tree
+      # imports from that release, so a package the tree adds is red until a release holds it. Each
+      # is tidied alone, as the go.mod of an empty folder, and holds its own program's closure.
+      # go.mod requires testkit for the tests, and
       # nothing it requires, however far down, is go-proc, out of which testkit was moved: the step
       # reads go mod graph for both. depguard's code rows refuse testkit to every package's code.
       - cmd: go run ./internal/cmd/gate tidy

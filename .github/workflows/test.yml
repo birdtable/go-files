@@ -300,12 +300,12 @@ jobs:
           for modfile in tools/*.mod; do
             [ -f "$modfile" ] || continue
             found=$((found + 1))
-            # hatch.mod names a module of its own: tidied alone, as the go.mod of an empty
-            # folder, so a package the tree adds is not looked for in the published go-files it
-            # requires
-            if [ "$modfile" = tools/hatch.mod ]; then
+            # hatch.mod and gragas.mod each name a module of their own: tidied alone, as the
+            # go.mod of an empty folder, so a package the tree adds is not looked for in the
+            # published go-files it requires
+            if [ "$modfile" = tools/hatch.mod ] || [ "$modfile" = tools/gragas.mod ]; then
               work=$(mktemp -d)
-              if ! { cp tools/hatch.mod "$work/go.mod" && cp tools/hatch.sum "$work/go.sum" \
+              if ! { cp "$modfile" "$work/go.mod" && cp "${modfile%.mod}.sum" "$work/go.sum" \
                 && go -C "$work" mod tidy -diff; }; then
                 echo "not tidy, tidied alone: $modfile" >&2
                 status=1
@@ -361,6 +361,16 @@ jobs:
           result=pass
           go tool -modfile=tools/task.mod task --force api || result=fail
           echo "api: $result" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$result" = pass ]
+      # gragas holds the tree to the rulebook .gragas/pin.yaml names: the gate's gragas step, which
+      # fetches the pinned release into a folder of its own and runs gragas check. It lists what it
+      # finds and is red only where check could not judge.
+      - name: gragas
+        if: ${{ !cancelled() }}
+        run: |
+          result=pass
+          go tool -modfile=tools/task.mod task --force gragas || result=fail
+          echo "gragas: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
       # vuln is govulncheck over the module, against the Go vulnerability database as it is today,
       # for darwin, windows and linux: the vuln member's command, built for this runner, then run

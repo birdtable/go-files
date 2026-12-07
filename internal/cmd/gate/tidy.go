@@ -5,13 +5,16 @@ import (
 	"strings"
 )
 
+// tidyAlone is each tool's modfile, by its base name, that names a module of its own, which
+// requires the published go-files: hatch's and gragas's, each a program that imports go-files.
+// Tidied over the tree, such a modfile must resolve each package the tree imports from that
+// release, so a package the tree adds is red until a release holds it. Each is tidied alone, as the
+// go.mod of an empty folder, and holds its own program's closure.
+var tidyAlone = map[string]bool{"hatch.mod": true, "gragas.mod": true}
+
 // tidy is red where go.mod and go.sum, or a tool's modfile, are not what go mod tidy leaves, and
-// where the module graph names no go-testkit or names go-proc.
-//
-// tools/hatch.mod names a module of its own, which requires the published go-files. Tidied over
-// the tree, it must resolve each package the tree imports from that release, so a package the tree
-// adds is red until a release holds it. It is tidied alone, as the go.mod of an empty folder, and
-// holds hatch's own closure.
+// where the module graph names no go-testkit or names go-proc. A modfile tidyAlone names is tidied
+// alone (tidyAloneMod).
 //
 // go.mod requires testkit for the tests, and nothing it requires, however far down, is go-proc,
 // out of which testkit was moved. depguard's code rows refuse testkit to every package's code.
@@ -23,16 +26,20 @@ func (g gate) tidy(_ []string) int {
 	if err != nil {
 		return g.code("tidy", err)
 	}
+	var alone []string
 	for _, mod := range mods {
-		if filepath.Base(mod) == "hatch.mod" {
+		if base := filepath.Base(mod); tidyAlone[base] {
+			alone = append(alone, base)
 			continue
 		}
 		if err := g.command(nil, "go", "mod", "tidy", "-modfile="+filepath.ToSlash(mod), "-diff").Run(); err != nil {
 			return g.code("tidy", err)
 		}
 	}
-	if code := g.tidyHatch(); code != 0 {
-		return code
+	for _, base := range alone {
+		if code := g.tidyAloneMod(base); code != 0 {
+			return code
+		}
 	}
 	graph, err := g.output("go", "mod", "graph")
 	if err != nil {
@@ -54,10 +61,11 @@ func (g gate) tidy(_ []string) int {
 	return 0
 }
 
-// tidyHatch tidies tools/hatch.mod and tools/hatch.sum alone, as the go.mod and go.sum of a
-// scratch folder of their own.
-func (g gate) tidyHatch() (code int) {
-	hatch, err := readTree("tools/hatch.mod", "tools/hatch.sum")
+// tidyAloneMod tidies tools/<base> and its .sum alone, as the go.mod and go.sum of a scratch
+// folder of their own.
+func (g gate) tidyAloneMod(base string) (code int) {
+	mod := "tools/" + base
+	files, err := readTree(mod, strings.TrimSuffix(mod, ".mod")+".sum")
 	if err != nil {
 		return g.code("tidy", err)
 	}
@@ -67,12 +75,12 @@ func (g gate) tidyHatch() (code int) {
 	}
 	defer func() { code = g.ended("tidy", s, code) }()
 	for i, name := range []string{"go.mod", "go.sum"} {
-		if err := s.put(name, string(hatch[i])); err != nil {
+		if err := s.put(name, string(files[i])); err != nil {
 			return g.code("tidy", err)
 		}
 	}
 	if err := g.command(nil, "go", "-C", s.dir, "mod", "tidy", "-diff").Run(); err != nil {
-		g.stderr.printf("tidy: tools/hatch.mod, tidied alone, is not tidy\n")
+		g.stderr.printf("tidy: %s, tidied alone, is not tidy\n", mod)
 		return 1
 	}
 	return 0

@@ -16,14 +16,18 @@
 //     each system given, all at once, or once for this system where none is (lint-here).
 //   - plants: the layer rows and the pipe-by-path row of .golangci.yml, each held by plants in a
 //     scratch module that the linter must report (lint).
-//   - tidy: go.mod and each tool's modfile are tidy, tools/hatch.mod tidied alone, and the module
-//     graph requires go-testkit and reaches no go-proc.
+//   - tidy: go.mod and each tool's modfile are tidy, tools/hatch.mod and tools/gragas.mod each
+//     tidied alone, and the module graph requires go-testkit and reaches no go-proc.
 //   - history: the tree has a history of its own for gitleaks to scan (secrets).
 //   - changelog -- <changie>: CHANGELOG.md is what changie merge writes, and VERSION has its notes.
 //   - test -- <hatch tests>: the tests with cgo on, go test's stream kept in build/ and printed
 //     and removed on a green, kept and read by internal/cmd/testred on a red (test).
 //   - api: go-testkit's apigate, built by go build -o from tools/apigate.mod into the run's own
 //     folder, run with -before-head over the exported surface (api).
+//   - gragas: gragas, built by go build -o from tools/gragas.mod into the run's own folder, fetches
+//     the rulebook release .gragas/pin.yaml names and checks the tree against it, with a settings
+//     file and state and cache folders of the run's own that name golangci-lint as lint builds it
+//     (gragas).
 //
 // Each line it says keeps the text the task's shell said before it, so a reader of a red run, and a
 // test that holds a task to its line, reads the same words. It starts each program with the gate's
