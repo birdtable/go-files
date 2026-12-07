@@ -138,9 +138,11 @@ func Same(f *os.File, held os.FileInfo, changed error) error {
 // own pipes share, \\localhost\pipe\<name>, the share's server opens the pipe at the level asked,
 // so its server gets identification alone
 // (TestALinkToTheLoopbackPipesShareGivesItsServerIdentificationAlone, read natively in CI run
-// 46150543409). An error is an *fs.PathError.
+// 46150543409). A file opens the same way, as os.Open opens one, and nowait.Read opens its file
+// through it. A long path is opened by its \\?\ form, as longPath gives it, so a path os.Open
+// opens where long paths are off this opens too. An error is an *fs.PathError naming path.
 func OpenFolder(path string) (*os.File, error) {
-	p, err := windows.UTF16PtrFromString(path)
+	p, err := windows.UTF16PtrFromString(longPath(path))
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: path, Err: err}
 	}

@@ -3,9 +3,14 @@
 // capped. It follows a link at any component, the last included, as os.OpenFile does, and holds the
 // path beneath no folder. Open checks nothing of what it opened; Read takes a regular file alone,
 // by the handle's Stat. A program that must follow no link opens and reads through confine instead.
+// On Windows a link at the path to another host's share, \\host\share\..., is followed too, and the
+// open connects to that host and authenticates the caller to it, so a program that does not own the
+// folder judges the path with trust first.
 //
-// Built on os.OpenFile, with O_NONBLOCK on Unix, and O_NOCTTY besides for Read. The program configures the path, the flags and
-// the mode. It imports the standard library alone.
+// Built on os.OpenFile, with O_NONBLOCK on Unix, and O_NOCTTY besides for Read; Read on Windows
+// opens by internal/winapi's CreateFile, which asks for identification alone. The program
+// configures the path, the flags and the mode. It imports the standard library alone, and on
+// Windows internal/winapi.
 package nowait
 
 import (
@@ -25,8 +30,16 @@ import (
 // caller's token at impersonation, to act as the caller with every right its account holds: a caller
 // handed a name another account chose judges it with trust first.
 func Open(name string, flag int, perm fs.FileMode) (*os.File, error) {
-	if !filepath.IsAbs(name) || filepath.Clean(name) != name {
-		return nil, &fs.PathError{Op: "open", Path: name, Err: fmt.Errorf("it is not a clean absolute path: %w", fs.ErrInvalid)}
+	if err := clean(name); err != nil {
+		return nil, err
 	}
 	return os.OpenFile(name, flag|noWait, perm) //nolint:gosec // G304: the caller names the path, which is what Open is for
+}
+
+// clean refuses name, as Open and Read refuse it, where it is not a clean absolute path.
+func clean(name string) error {
+	if !filepath.IsAbs(name) || filepath.Clean(name) != name {
+		return &fs.PathError{Op: "open", Path: name, Err: fmt.Errorf("it is not a clean absolute path: %w", fs.ErrInvalid)}
+	}
+	return nil
 }

@@ -17,12 +17,13 @@
 # one runner can be run again and again on every runner. Each input reaches a step as an environment
 # variable alone: never spliced into a script, and never written to GITHUB_ENV, where a newline in it
 # would set another variable. go test's -timeout is its 10 minutes for each run of a package's tests,
-# so a count does not end a package early, up to 25 minutes, under the job's 30. The -timeout bounds
-# each package's test binary, not the whole go test: a package that hangs from the job's start ends
+# so a count does not end a package early, up to 25 minutes, under the step's 30. The -timeout bounds
+# each package's test binary, not the whole go test: a package that hangs from the step's start ends
 # at go test's own timeout, which names the test still running, and the counts step still runs, but
-# packages run a few at once, so one that starts late can still be cut by the job's 30 minutes, and
-# a long count with no -run can reach them before any -timeout fires. The job's 30 minutes bound
-# the whole run.
+# packages run a few at once, so one that starts late can still be cut by the step's 30 minutes, and
+# a long count with no -run can reach them before any -timeout fires. The 30 minutes sit on each step
+# that runs the tests or a tool, where only the time a step runs counts. Each job's own 180 is a
+# backstop far past them, not the limit a run is held to.
 name: test
 
 on:
@@ -57,7 +58,7 @@ jobs:
         # arm64 (ubuntu-24.04-arm, windows-11-arm), and macOS on arm64.
         os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 180
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -155,6 +156,7 @@ jobs:
       # each does under any long TMPDIR on a Mac. The step stops red where the folder is shorter or
       # in the account's group.
       - name: go test
+        timeout-minutes: 30
         id: test
         env:
           GO_TEST_RUN: ${{ inputs.run }}
@@ -203,6 +205,7 @@ jobs:
       # test wrote last, which may be one that passed, so none of the lines above may hold it. awk
       # reads every line to the end, so no pipe closes early under bash's pipefail.
       - name: test counts
+        timeout-minutes: 30
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         env:
           TEST_OUTCOME: ${{ steps.test.outcome }}
@@ -270,7 +273,7 @@ jobs:
   # Every other check, once, on Linux. Each that reads code for a system takes that system's GOOS.
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 180
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -293,6 +296,7 @@ jobs:
       # go.mod and each tools/*.mod the task tooling runs through, prints every file's change
       # before it fails, and fails when no tools file is found.
       - name: go mod tidy
+        timeout-minutes: 30
         run: |
           status=0
           go mod tidy -diff || status=1
@@ -324,6 +328,7 @@ jobs:
       # from it and build none, as release-tier.yml's step of this name says why. apigate builds
       # apidiff itself, from tools/apidiff.mod; built here too, its packages are in the cache then.
       - name: build the tools
+        timeout-minutes: 30
         env:
           CGO_ENABLED: "0"
         run: |
@@ -346,6 +351,7 @@ jobs:
       # lint is golangci-lint with .golangci.yml for linux, darwin, windows, freebsd and netbsd,
       # and the depguard plants that hold the layer rows.
       - name: lint
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           result=pass
@@ -356,6 +362,7 @@ jobs:
       # api/breaks/<tag>.txt, and api/marks.txt to go doc. It reads the whole history checked out
       # above.
       - name: api
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           result=pass
@@ -376,6 +383,7 @@ jobs:
       # for darwin, windows and linux: the vuln member's command, built for this runner, then run
       # with each GOOS, since govulncheck reads the code built for that system alone.
       - name: vuln
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           result=pass
@@ -396,6 +404,7 @@ jobs:
       # secrets-tree over the tree and secrets over the whole history checked out above. Each is
       # its own task member, run as lint is, and writes its own pass or fail line.
       - name: vet
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           result=pass
@@ -403,6 +412,7 @@ jobs:
           echo "vet: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
       - name: fmt
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           result=pass
@@ -410,6 +420,7 @@ jobs:
           echo "fmt: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
       - name: unread
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           result=pass
@@ -417,6 +428,7 @@ jobs:
           echo "unread: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
       - name: build
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           result=pass
@@ -424,6 +436,7 @@ jobs:
           echo "build: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
       - name: size
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           result=pass
@@ -431,6 +444,7 @@ jobs:
           echo "size: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
       - name: secrets
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           result=pass
@@ -440,6 +454,7 @@ jobs:
       # changes reads every unreleased change file as changie does, so a file changie cannot read is
       # red here, on the pull request that adds it, and not first at a release.
       - name: changes
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           if go tool -modfile=tools/task.mod task --force changes; then result=pass; else result=fail; fi
@@ -449,6 +464,7 @@ jobs:
       # no pipe, loop, redirection, shell utility or /tmp path. It is a member of pre-commit, which
       # no push runs, so this step is where a pull request meets it.
       - name: taskfile
+        timeout-minutes: 30
         if: ${{ !cancelled() }}
         run: |
           result=pass

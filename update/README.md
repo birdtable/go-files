@@ -32,7 +32,7 @@ by its context, and the write's options. The lock file's name, `<path>.lock`, th
 
 | call | Linux | macOS | Windows | FreeBSD and the others |
 |---|---|---|---|---|
-| `JSON` | what `lock` and `write` do and refuse | as on Linux | as on Linux, and the read is `nowait.Read`'s, which follows a link at the path and asks for no quality of service, as `nowait.Open` says: a pipe's server it reaches, at the end of a link at the path, gets the caller's token at impersonation, to act as the caller, so a caller that does not own the folder judges the path with [`trust`](../trust/README.md) first | as on Linux, where `lock` builds |
+| `JSON` | what `lock` and `write` do and refuse | as on Linux | as on Linux, and the read is `nowait.Read`'s, which follows a link at the path and asks for identification alone, as [`nowait`](../nowait/README.md) says: a pipe's server it reaches, through a link at the path or one on the way, may learn who the caller is and act as it in nothing; a link at the path to another host's share is followed, and the read connects to that host and authenticates the caller to it, so a caller that does not own the folder judges the path with `trust` first | as on Linux, where `lock` builds |
 
 ## What it imports
 

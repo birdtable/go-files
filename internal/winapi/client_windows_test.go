@@ -37,8 +37,7 @@ func pipeServer(t *testing.T) (path, name string, server windows.Handle) {
 // clientLevel is the level at which server's thread takes on the token of the client at its end:
 // the thread token's TokenImpersonationLevel after ImpersonateNamedPipeClient, opened as the process,
 // as a token at identification opens to nothing else, and then reverted. The system answers
-// ERROR_CANNOT_IMPERSONATE until the server has read data the client wrote. A thread that cannot
-// revert stays locked, so the scheduler ends it rather than hand it on.
+// ERROR_CANNOT_IMPERSONATE where it holds no token of the client's for the server to take on. A thread that cannot revert stays locked, so the scheduler ends it rather than hand it on.
 //
 // ImpersonateNamedPipeClient is advapi32's, which x/sys does not wrap, and DeviceIoControl cannot
 // stand in for it, its control answering ERROR_INVALID_FUNCTION: the one proc go-files acquires,
@@ -77,6 +76,35 @@ func levelAfterAByte(t *testing.T, client, server windows.Handle) (uint32, error
 	return clientLevel(server)
 }
 
+// levelAfterClose closes client, has server call a read, as a server that means to act as its
+// client does before it asks, and answers clientLevel. The read of a client that sent nothing and
+// has closed answers 0 bytes and ERROR_BROKEN_PIPE, or ERROR_NO_DATA.
+//
+// An open that asks a quality of service leaves the server the token it asked for once the client
+// has closed. One that asks none, or opens for the attributes alone, leaves it none: the system
+// answers ERROR_CANNOT_IMPERSONATE, which atMostIdentification counts as below identification.
+func levelAfterClose(t *testing.T, client, server windows.Handle) (uint32, error) {
+	t.Helper()
+	if err := windows.CloseHandle(client); err != nil {
+		t.Fatalf("close the client end: %v", err)
+	}
+	var n uint32
+	err := windows.ReadFile(server, make([]byte, 512), &n, nil)
+	if err != nil && !errors.Is(err, windows.ERROR_BROKEN_PIPE) && !errors.Is(err, windows.ERROR_NO_DATA) {
+		t.Fatalf("the server's read: %d bytes, %v", n, err)
+	}
+	return clientLevel(server)
+}
+
+// atMostIdentification is whether a server took on its client's token at SecurityIdentification
+// or below, or took on none, the system answering ERROR_CANNOT_IMPERSONATE.
+func atMostIdentification(level uint32, err error) bool {
+	if errors.Is(err, windows.ERROR_CANNOT_IMPERSONATE) {
+		return true
+	}
+	return err == nil && level <= windows.SecurityIdentification
+}
+
 // levels names a SECURITY_IMPERSONATION_LEVEL for a message.
 func levels(level uint32) string {
 	switch level {
@@ -100,10 +128,11 @@ func levels(level uint32) string {
 // and the server then reads the level of the token it takes on: SecurityIdentification for
 // winapi.CreateFile and OpenAt, and SecurityImpersonation for the control, a windows.CreateFile with
 // no quality of service, so the test is seen to tell the two apart. An open for the attributes
-// alone, as OpenPath's and os.Stat's are, can write nothing, and the system lets a server take on
-// no token from a client that sent it nothing: those are shown refused, ERROR_CANNOT_IMPERSONATE,
-// whatever level they asked, their level being winapi.CreateFile's, read above. Each client end is
-// shown connected before the server asks, so a refusal is the level's, not a client gone.
+// alone, as OpenPath's and os.Stat's are, can write nothing: for those the client closes, the
+// server calls a read, as a server that means to act as the client does, and asks for the token,
+// and the level it takes on is held to SecurityIdentification or below, no token at all, as the
+// system then answers ERROR_CANNOT_IMPERSONATE, among them. Each client end is shown
+// connected before the server asks, so a refusal is the level's, not a client gone.
 //
 // What it costs when this fails: a path that leads to a pipe, by a link or a junction a less-trusted
 // account planted, lets that pipe's server act as the program that opened it, with every right the
@@ -184,16 +213,22 @@ func TestAPipeServerMayActAsTheClientOfNoOpenOfGoFiles(t *testing.T) {
 			t.Parallel()
 			path, name, server := pipeServer(t)
 			client := c.open(t, path, name)
-			defer windows.CloseHandle(client)
+			open := true
+			defer func() {
+				if open {
+					_ = windows.CloseHandle(client)
+				}
+			}()
 			if err := windows.ConnectNamedPipe(server, nil); !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
 				t.Fatalf("the client end is not connected: ConnectNamedPipe answered %v, not ERROR_PIPE_CONNECTED", err)
 			}
 			if !c.writes {
-				level, err := clientLevel(server)
-				if !errors.Is(err, windows.ERROR_CANNOT_IMPERSONATE) {
-					t.Fatalf("the server took on the token of a client that wrote nothing: %s, %v, and want ERROR_CANNOT_IMPERSONATE", levels(level), err)
+				open = false
+				level, err := levelAfterClose(t, client, server)
+				if !atMostIdentification(level, err) {
+					t.Fatalf("the server, once it called a read, took on the token of a client that wrote nothing at %s, %v, and want SecurityIdentification or below, or none", levels(level), err)
 				}
-				t.Logf("native: the server takes on no token from a client that wrote nothing: %v", err)
+				t.Logf("native: the server, once it called a read, took on the token of a client that wrote nothing at %s", levels(level))
 				return
 			}
 			level, err := levelAfterAByte(t, client, server)
@@ -247,7 +282,8 @@ func plantJunction(link, sub string) error {
 // whose server takes on the caller's token at SecurityImpersonation once it reads a byte), an open
 // by winapi.CreateFile through it gives the server SecurityIdentification alone, and OpenPath, which
 // Stat, Lstat and the opens of confine and appdirs that follow a path are, reaches it for the
-// attributes alone, writing nothing, so its server takes on no token at all. Where the system
+// attributes alone, writing nothing, and its server, once it has called a read after the client
+// closed, takes on the caller's token at SecurityIdentification or below, or none. Where the system
 // follows none, the control says so and nothing else is asked; the system follows the junction
 // to the pipes' own folder, its open of the name below it reaching the pipe, so there a control
 // that reaches no pipe fails the test, which cannot then see a level.
@@ -282,9 +318,9 @@ func TestAJunctionToAPipeLetsItsServerActAsNoOpenPath(t *testing.T) {
 					t.Logf("the open through the junction %s: %v", c.name, err)
 					return 0, 0, false
 				}
-				t.Cleanup(func() { _ = windows.CloseHandle(h) })
 				if err := windows.ConnectNamedPipe(server, nil); !errors.Is(err, windows.ERROR_PIPE_CONNECTED) {
 					t.Logf("the open through the junction %s reached no pipe: ConnectNamedPipe answered %v", c.name, err)
+					_ = windows.CloseHandle(h)
 					return 0, 0, false
 				}
 				return server, h, true
@@ -304,6 +340,7 @@ func TestAJunctionToAPipeLetsItsServerActAsNoOpenPath(t *testing.T) {
 				t.Logf("native: the system follows no junction %s to a pipe, so no open through one reaches it", c.name)
 				return
 			}
+			defer windows.CloseHandle(client)
 			if level, err := levelAfterAByte(t, client, server); err != nil || level != windows.SecurityImpersonation {
 				t.Fatalf("the control: the server took on the token of a client that asked for no level at %s, %v, and want SecurityImpersonation, so this test cannot see the level", levels(level), err)
 			}
@@ -318,10 +355,11 @@ func TestAJunctionToAPipeLetsItsServerActAsNoOpenPath(t *testing.T) {
 			if !ok {
 				t.Fatalf("CreateFile reached no pipe through the junction %s where the control's open did, so this test cannot see its level", c.name)
 			}
+			defer windows.CloseHandle(client)
 			if level, err := levelAfterAByte(t, client, server); err != nil || level != windows.SecurityIdentification {
 				t.Fatalf("CreateFile through the junction %s gave the pipe's server the caller's token at %s, %v, and want SecurityIdentification", c.name, levels(level), err)
 			}
-			server, _, ok = reach(t, "openpath", func(path string) (windows.Handle, error) {
+			server, client, ok = reach(t, "openpath", func(path string) (windows.Handle, error) {
 				f, err := OpenPath(path, true)
 				if err != nil {
 					return 0, err
@@ -336,9 +374,11 @@ func TestAJunctionToAPipeLetsItsServerActAsNoOpenPath(t *testing.T) {
 			if !ok {
 				t.Fatalf("OpenPath reached no pipe through the junction %s where the control's open did, so this test cannot see its level", c.name)
 			}
-			if level, err := clientLevel(server); !errors.Is(err, windows.ERROR_CANNOT_IMPERSONATE) {
-				t.Fatalf("OpenPath through the junction %s gave the pipe's server the caller's token at %s, %v, and want ERROR_CANNOT_IMPERSONATE, as it writes nothing", c.name, levels(level), err)
+			level, err := levelAfterClose(t, client, server)
+			if !atMostIdentification(level, err) {
+				t.Fatalf("OpenPath through the junction %s gave the pipe's server, once it called a read, the caller's token at %s, %v, and want SecurityIdentification or below, or none", c.name, levels(level), err)
 			}
+			t.Logf("native: OpenPath through the junction %s gave the pipe's server, once it called a read, the caller's token at %s", c.name, levels(level))
 		})
 	}
 }
