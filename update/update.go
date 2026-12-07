@@ -39,20 +39,20 @@ var ErrTorn = errors.New("not one JSON value")
 // null among them, is refused with ErrTorn and the path named, and change is not called. The file
 // is read by nowait.Read, so a pipe at path is refused at once, never waited on. A link at path is
 // followed by the read, a dangling one reading as a missing file, and the write replaces the link
-// itself with a regular file, as write.File does. It is decoded by encoding/json with unknown fields allowed: a field T does not
-// hold is dropped at the next write, so a program that must keep a newer program's fields keeps
-// them in T. The write is json.MarshalIndent with two spaces and a trailing newline, handed to
-// write.File with opts, and made only when change answers true and no error; an error from change
-// is answered as it is, and nothing is written. A panic in change lets the lock go and goes on up,
-// and nothing is written.
+// itself with a regular file, as write.File does. It is decoded by encoding/json with unknown
+// fields allowed: a field T does not hold is dropped at the next write, so a program that must
+// keep a newer program's fields keeps them in T. The write is json.MarshalIndent with two spaces
+// and a trailing newline, handed to write.File with opts, and made only when change answers true
+// and no error; an error from change is answered as it is, and nothing is written. A panic in
+// change lets the lock go and goes on up, and nothing is written.
 //
 // JSON waits for another holder of the lock until ctx ends, and then fails as lock.Wait does, with
 // lock.Held and ctx's error. JSON writes no note: a second process is told "another process holds
 // the lock". Taking and letting go of the lock remove a file at <path>.holder, as lock.Wait and
 // Release remove whatever is at their note path, a link there as the link, so a program that takes
 // the lock itself, with a note at that path, is named to the next. The lock file stays after the
-// lock is let go, as lock leaves it. A relative path is
-// made absolute first, and the lock, the note and the errors name the absolute path.
+// lock is let go, as lock leaves it. A relative path is made absolute first, and the lock, the
+// note and the errors name the absolute path.
 func JSON[T any](ctx context.Context, path string, change func(*T) (changed bool, err error), opts ...write.Option) (wrote bool, err error) {
 	path, err = filepath.Abs(path)
 	if err != nil {
