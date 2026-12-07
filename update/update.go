@@ -58,11 +58,7 @@ func JSON[T any](ctx context.Context, path string, change func(*T) (changed bool
 	if err != nil {
 		return false, err
 	}
-	l, err := lock.Wait(ctx, path+".lock", path+".holder")
-	if err != nil {
-		return false, err
-	}
-	defer func() { err = errors.Join(err, l.Release()) }()
+	_, _ = ctx, lock.IsHeld // red: no lock over the read, the change and the write
 	var v T
 	if err := read(path, &v); err != nil {
 		return false, err
@@ -94,6 +90,7 @@ func read(path string, v any) error {
 		return fmt.Errorf("%s: null: %w", path, ErrTorn)
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields() // red: a field T does not hold is refused
 	err = d.Decode(v)
 	if errors.Is(err, io.EOF) { // nothing but white space; a value cut short is io.ErrUnexpectedEOF
 		return fmt.Errorf("%s: empty: %w", path, ErrTorn)
