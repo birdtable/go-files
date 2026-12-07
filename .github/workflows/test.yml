@@ -21,10 +21,9 @@
 # each package's test binary, not the whole go test: a package that hangs from the step's start ends
 # at go test's own timeout, which names the test still running, and the counts step still runs, but
 # packages run a few at once, so one that starts late can still be cut by the step's 30 minutes, and
-# a long count with no -run can reach them before any -timeout fires. A job has no timeout-minutes of
-# its own, so GitHub's six hours apply to it and a job that waits for a runner is not cancelled
-# before it runs a step: the 30 minutes sit on each step that runs the tests or a tool, where only
-# the time a step runs counts.
+# a long count with no -run can reach them before any -timeout fires. The 30 minutes sit on each step
+# that runs the tests or a tool, where only the time a step runs counts. Each job's own 180 is a
+# backstop far past them, not the limit a run is held to.
 name: test
 
 on:
@@ -59,6 +58,7 @@ jobs:
         # arm64 (ubuntu-24.04-arm, windows-11-arm), and macOS on arm64.
         os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -273,6 +273,7 @@ jobs:
   # Every other check, once, on Linux. Each that reads code for a system takes that system's GOOS.
   checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 180
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org

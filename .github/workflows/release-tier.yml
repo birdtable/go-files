@@ -5,10 +5,10 @@
 # alone. It holds no secret. Every module is
 # fetched through the public Go module proxy alone, and nothing is kept in the Actions cache. A run
 # of one sha is the only one of that sha at a time. A hosted runner has no budget row (gate/budget.sh
-# reads GITHUB_ACTIONS first), so each step's timeout-minutes is what holds the run. The job has none of
-# its own, so GitHub's six hours apply to it, and a job that waits for a runner is not cancelled
-# before it runs a step; the minutes count only while a step runs. A macOS job the hosted pool never
-# gives a runner wants a rerun, not a debug.
+# reads GITHUB_ACTIONS first), so each step's timeout-minutes is what holds the run: 35 on each step
+# that builds the tools, warms the cache or runs the tier. The job's own 180 is a backstop far past
+# them, not the limit a run is held to. A macOS job the hosted pool never gives a runner wants a
+# rerun, not a debug.
 name: release-tier
 
 # The run is named by what it proves, its tag and its sha, since GitHub shows the head of the ref it
@@ -42,6 +42,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org

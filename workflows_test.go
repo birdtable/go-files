@@ -76,13 +76,26 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 // commit and tag and no credential kept, checked and said before the tier runs, and the run stopped
 // red when it is another; Go with no Actions cache, and every module through the public proxy; one
 // job each on Linux and Windows on amd64 and arm64, and on macOS on arm64, each to its end whatever
-// another does, with no timeout of the job's own and 35 minutes on each step that builds the tools,
+// another does, with the job's backstop of 180 minutes and 35 on each step that builds the tools,
 // warms the cache or runs the tier, runs go tool task release with the tag; nothing is published.
 //
 // What it costs when this fails: the release tier runs at a commit other than the one a run says it
 // proved, on fewer systems than a tag claims, from a cache or a proxy a user's build never sees, on
-// a push or a pull request, cut short by a later run, held for an hour and a half by a hung step,
-// cancelled red while it waits for a runner, or it publishes a tag.
+// a push or a pull request, cut short by a later run, held for hours by a hung step, or it
+// publishes a tag.
+// jobBackstop fails t unless every job of the workflow file, its text, has timeout-minutes: 180 of
+// its own, right after its runs-on, and no other: a backstop far past the minutes on its steps,
+// which are what hold a run.
+func jobBackstop(t *testing.T, file, text string) {
+	t.Helper()
+	jobs := len(regexp.MustCompile(`(?m)^    runs-on: `).FindAllStringIndex(text, -1))
+	held := len(regexp.MustCompile(`(?m)^    runs-on: [^\n]+\n    timeout-minutes: 180\n`).FindAllStringIndex(text, -1))
+	all := len(regexp.MustCompile(`(?m)^    timeout-minutes:`).FindAllStringIndex(text, -1))
+	if jobs == 0 || held != jobs || all != jobs {
+		t.Errorf("%s has %d jobs, %d with timeout-minutes: 180 after runs-on, and %d job-level timeout-minutes in all, and wants each job to have 180, and no other", file, jobs, held, all)
+	}
+}
+
 func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "release-tier.yml")
@@ -109,9 +122,7 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 			t.Errorf("release-tier.yml does not hold that it %s (/%s/)", want.what, want.re)
 		}
 	}
-	if regexp.MustCompile(`(?m)^    timeout-minutes:`).MatchString(text) {
-		t.Errorf("release-tier.yml gives its job a timeout-minutes, which cancels a job that waits for a runner")
-	}
+	jobBackstop(t, "release-tier.yml", text)
 	for _, bad := range []string{"push:", "pull_request", "schedule:", "workflow_run", "gh release", "git push", "git tag", "gh api", "upload-artifact", "continue-on-error", "cancel-in-progress: true", "GOPRIVATE", "GONOSUMDB", "GOFLAGS: -insecure"} {
 		if strings.Contains(text, bad) {
 			t.Errorf("release-tier.yml names %q: it starts on more than a hand, publishes, or fetches past the proxy", bad)
@@ -126,15 +137,15 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 // expression that names inputs, one in a comment included, and none is written to GITHUB_ENV; a
 // count that is not a whole number from 1 to 1000, or has a leading 0, fails the step; go test has
 // 10 minutes for each run of a package's tests, up to 25, so a package that hangs from the step's
-// start ends at its own timeout before the step's 30 and names the test still running; no job has
-// a timeout of its own, and the go test and lint steps have 30 minutes each; a test red in any run
+// start ends at its own timeout before the step's 30 and names the test still running; each job
+// has a backstop of 180 minutes, and the go test and lint steps have 30 minutes each; a test red in any run
 // is never printed as passed; a run that names tests is not red for no test passed, as a system may
 // have none of them; and the counts line says what ran.
 //
 // What it costs when this fails: a test red on one runner is run again only by a push; a count ends
 // a package at go test's 10 minutes, or the step ends before any package's timeout and cancels the
-// run, so no step names the test that hung; a job that waits for a runner is cancelled red before
-// it runs a step; a test red in one run is printed as passed; an input
+// run, so no step names the test that hung; a hung job holds a runner for hours; a test red in
+// one run is printed as passed; an input
 // runs as shell on a runner, or a newline in one sets another variable for the steps after it; a
 // count the shell cannot compare runs go test without end; or one with a leading 0 runs as octal,
 // "010" eight times, and is said as ten.
@@ -159,9 +170,7 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
 		}
 	}
-	if regexp.MustCompile(`(?m)^    timeout-minutes:`).MatchString(text) {
-		t.Errorf("test.yml gives a job a timeout-minutes, which cancels a job that waits for a runner")
-	}
+	jobBackstop(t, "test.yml", text)
 	// Actions expands an expression wherever it stands, a shell comment inside a script included, so
 	// every ${{ }} of the file as written is read, and any that names inputs, in any form
 	// (inputs.run, inputs['run'], toJSON(inputs), github.event.inputs), stands on an env line alone.
