@@ -18,7 +18,7 @@ const gragasPkg = "github.com/birdtable/gragas/cmd/gragas"
 // tools/hatch.mod does: gragas imports go-files, and is built against the release it requires.
 func (g gate) buildGragas(step, dir string) (string, bool) {
 	return g.buildTool(step, dir, "gragas", func(bin string) error {
-		return g.command([]string{"GOOS=", "GOARCH="}, "go", "build", "-modfile=tools/gragas.mod", "-o", bin, gragasPkg).Run()
+		return g.command([]string{"GOOS=", "GOARCH="}, "go", "tool", "-modfile=tools/gragas.mod", "-n", "gragas").Run()
 	})
 }
 
