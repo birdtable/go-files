@@ -42,6 +42,8 @@ func layerPlants() []layerPlant {
 		{"nowait/p_test.go", "nowait", lib, "layer-nowait-tests"},
 		{"splice/p.go", "splice", testkit, "layer-splice"},
 		{"splice/p_test.go", "splice", lib, "layer-splice-tests"},
+		{"update/p.go", "update", testkit, "layer-update"},
+		{"update/p_test.go", "update", lib, "layer-update-tests"},
 		{"fileid/p.go", "fileid", testkit, "layer-fileid"},
 		{"fileid/p_test.go", "fileid", lib, "layer-fileid-tests"},
 		{"lock/p.go", "lock", testkit, "layer-lock"},
