@@ -42,8 +42,12 @@ func createFile(name *uint16, access, share, disposition, flags uint32, template
 func local() host {
 	me, err := self()
 	return host{look: look, ident: ident, readlink: os.Readlink, open: openRead, stat: statFile, //nolint:forbidigo // the walk reads a link in a folder it has judged, by an open of the link itself, never through it
-		root: []string{administrators, system, trustedInstaller}, me: me, broken: err, proc: readProc}
+		root: rootOwners(), me: me, broken: err, proc: readProc}
 }
+
+// rootOwners is the owners the walk trusts as root on Windows, whatever Who says: Administrators,
+// SYSTEM and TrustedInstaller, in a slice of its own each call. RootOwners answers it.
+func rootOwners() []string { return []string{administrators, system, trustedInstaller} }
 
 func self() (string, error) {
 	u, err := windows.GetCurrentProcessToken().GetTokenUser()

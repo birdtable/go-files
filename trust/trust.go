@@ -65,7 +65,7 @@ const (
 )
 
 // Who is whom the walk trusts. Root, or on Windows Administrators, SYSTEM and TrustedInstaller, is
-// always trusted; so is the account that runs the program, unless RootOnly.
+// always trusted, as RootOwners names them; so is the account that runs the program, unless RootOnly.
 type Who struct {
 	// RootOnly trusts root alone: not this account, no group, no sticky folder and no link.
 	RootOnly bool
@@ -262,6 +262,15 @@ func OwnerOf(f *os.File) (string, error) {
 	}
 	return owner, nil
 }
+
+// RootOwners is the owners Path, ReadOwned and Held trust as root on this system, whatever Who
+// says, in the form Account and OwnerOf give: "uid:0" on Unix, and on Windows the Administrators
+// group (S-1-5-32-544), SYSTEM (S-1-5-18) and TrustedInstaller's service SID. It is the list the
+// walk itself reads, written once per system, so a caller that judges an owner by it judges as
+// trust does. Each call answers a slice of its own, which a caller may change without changing
+// trust's. Who.Overflow's account, trusted as root in a test in a Linux user namespace, is a setting
+// of a call, not of the system, and is not among them.
+func RootOwners() []string { return rootOwners() }
 
 // host is what the walk and ReadOwned ask of the system; a test hands its own. root is the owners
 // always trusted, me the account that runs the program, and broken, when set, why this host can
