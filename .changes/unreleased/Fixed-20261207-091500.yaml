@@ -1,0 +1,3 @@
+kind: Fixed
+body: '`confine.MkdirGroup` on macOS takes a group this account is in past the 16 `getgroups` answers. It checked membership with `os.Getgroups`, which there answers at most 16 groups, so an account in more was refused a group it is in, matching `fs.ErrPermission`, though the kernel would let it give the folder to it. A group past the effective group and those 16 is now looked up as the kernel looks it up, in the groups the directory service has the account of the effective uid in (`getgrouplist`, by `os/user` without cgo); a directory that cannot be read refuses the group with its error. A program built with `osusergo` reads `/etc/group` there, not the directory service, and takes the 16 alone, as before.'
+time: 2026-12-07T09:15:00.000000+00:00

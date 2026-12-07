@@ -10,6 +10,7 @@ import (
 	"os/user"
 	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -19,26 +20,41 @@ type member struct {
 	gid  int
 }
 
-// memberOf is g as a member, where this account is in it: g's gid is its effective group or one of
-// os.Getgroups. Any other is refused, matching fs.ErrPermission and naming the group, as the
-// kernel would refuse the chown: root is held to the same rule.
+// memberOf is g as a member, where this account is in it (inGroup): g's gid is its effective group,
+// one of os.Getgroups, or one beyond them that the system's kernel asks its directory about
+// (beyondCred). Any other is refused, matching fs.ErrPermission and naming the group, as the
+// kernel would refuse the chown: root is held to the same rule. A directory that cannot be read
+// refuses the group too, with its error, naming the group.
 func memberOf(g *user.Group) (*member, error) {
 	gid, err := strconv.Atoi(g.Gid)
 	if err != nil {
 		return nil, fmt.Errorf("the group %q has the gid %q, which is not a number: %w", g.Name, g.Gid, err)
 	}
-	in := gid == os.Getegid()
-	if !in {
-		groups, err := os.Getgroups()
-		if err != nil {
-			return nil, err
-		}
-		in = slices.Contains(groups, gid)
+	groups, err := os.Getgroups()
+	if err != nil {
+		return nil, err
+	}
+	in, err := inGroup(gid, os.Getegid(), groups, beyondCred)
+	if err != nil {
+		return nil, fmt.Errorf("whether this account is in the group %q (%d) could not be read, so it gives no folder to it: %w", g.Name, gid, err)
 	}
 	if !in {
 		return nil, fmt.Errorf("this account is not in the group %q (%d), so it gives no folder to it: %w", g.Name, gid, fs.ErrPermission)
 	}
 	return &member{name: g.Name, gid: gid}, nil
+}
+
+// inGroup is whether gid is egid or one of groups, the credential's groups as getgroups answers
+// them, or else one of the groups beyond answers, which is asked only then.
+func inGroup(gid, egid int, groups []int, beyond func() ([]int, error)) (bool, error) {
+	if gid == egid || slices.Contains(groups, gid) {
+		return true, nil
+	}
+	more, err := beyond()
+	if err != nil {
+		return false, err
+	}
+	return slices.Contains(more, gid), nil
 }
 
 // noneMapped is false: LookupGroup answers a name no group has here as UnknownGroupError alone.
@@ -51,12 +67,12 @@ const stepGroupSet = "between the group set on a folder made's handle and its re
 // folderGroup gives f, the folder made at at, to w's group by fchown on its handle, the owner left
 // as it is, and reads the group back from the handle (fstat): any other gid, as a mount that
 // answers nil to a chown it does not make leaves, is refused with ErrOutside, naming the gid read.
-// A folder that holds a POSIX list (noPosixList) is refused first, before it is given the group.
+// A folder that holds an access list (noList) is refused first, before it is given the group.
 // The system's refusal matches fs.ErrPermission, as EPERM does, and names the group. Each way, the
 // folder is left with the owner's bits alone.
 func folderGroup(f *os.File, at string, w walk) error {
 	m := w.group
-	if err := noPosixList(f, at); err != nil {
+	if err := noList(f, at); err != nil {
 		return err
 	}
 	if err := f.Chown(-1, m.gid); err != nil {
@@ -80,15 +96,25 @@ func folderGroup(f *os.File, at string, w walk) error {
 	return nil
 }
 
-// noPosixList refuses with ErrOutside the folder f at at where it holds a POSIX access list or a
-// default one (posixListed): a list may name an account the mode does not, its group bits are then
-// the list's mask and not the group's, and a default list reaches what is made in the folder.
-func noPosixList(f *os.File, at string) error {
-	name, err := posixListed(f, at)
+// noList refuses the folder f at at where it holds an access list (listed), by listRefusal.
+func noList(f *os.File, at string) error {
+	name, err := listed(f, at)
 	if err != nil || name == "" {
 		return err
 	}
-	return &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder holds a POSIX list, %s, which may give it to an account its mode does not, and nothing was done to it: %w", name, ErrOutside)}
+	return listRefusal(name, at)
+}
+
+// listRefusal is the refusal of the folder at at, which holds the access list kept in the attribute
+// name. A POSIX access list or default one is refused with ErrOutside: a list may name an account
+// the mode does not, its group bits are then the list's mask and not the group's, and a default
+// list reaches what is made in the folder. Any other list, an NFSv4 or a CIFS one, is one confine
+// does not read, and is refused with ErrUnreadList, which matches ErrOutside.
+func listRefusal(name, at string) error {
+	if strings.HasPrefix(name, "system.posix_acl_") {
+		return &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder holds a POSIX list, %s, which may give it to an account its mode does not, and nothing was done to it: %w", name, ErrOutside)}
+	}
+	return &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder holds %s, %w", name, ErrUnreadList)}
 }
 
 // groupHeld is whether the folder f, held, there already, is as MkdirGroup makes one for m and

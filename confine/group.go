@@ -19,8 +19,11 @@ const stepGroupOpened = "between the open of a folder made and its group set on 
 // every system; a name no group has is refused with an error matching fs.ErrNotExist, and a group
 // this account is not in (its effective group and os.Getgroups on Unix, the token's enabled
 // groups on Windows) with one matching fs.ErrPermission, both naming the group, before anything
-// is made. On macOS os.Getgroups answers at most 16 groups, so a group this account is in beyond
-// them is refused that way too, though the system would let it give the folder to it.
+// is made. On macOS, whose getgroups answers at most 16 groups, a group past them is looked up as
+// the kernel looks it up: in the groups the directory service has the account of the effective
+// uid in (getgrouplist, by os/user without cgo), and a directory that cannot be read refuses the
+// group with its error. A program built with osusergo reads /etc/group there, not the directory
+// service, so it takes the 16 alone and refuses any group past them with fs.ErrPermission.
 //
 // perm is 0o750, the group reads and searches, or 0o710, the group searches alone; nothing is
 // given to other accounts. Any other perm is refused with fs.ErrInvalid before anything is made,
@@ -42,9 +45,12 @@ const stepGroupOpened = "between the open of a folder made and its group set on 
 // list or a default one (system.posix_acl_access or system.posix_acl_default, read by fgetxattr),
 // as one made takes from a default list on the folder above, is refused with ErrOutside before it
 // is given the group or any group bit: a list may name an account the mode does not, the mode's
-// group bits are then its mask, and a default list reaches what is made in the folder. Other Unix
-// systems are taken as they are: confine reads no NFSv4 or macOS list there, and such a list is
-// the caller's layout.
+// group bits are then its mask, and a default list reaches what is made in the folder. On Linux a
+// folder whose handle carries an NFSv4 list (system.nfs4_acl) or a CIFS one (system.cifs_acl),
+// which confine does not read, is refused the same way, with ErrUnreadList, which matches
+// ErrOutside: such a mount answers a list for every folder, so MkdirGroup makes no folder for a
+// group there. Other Unix systems are taken as they are: confine reads no NFSv4 or macOS list
+// there, and such a list is the caller's layout.
 // On Windows each folder is made by one call with the owner-only list Mkdir makes and one entry
 // more, for the group's SID: read, list and traverse for 0o750, traverse alone for 0o710. The
 // entry is inherited by nothing the folder holds, so what is made in it has the owner-only list
@@ -57,8 +63,8 @@ const stepGroupOpened = "between the open of a folder made and its group set on 
 // taken as Mkdir takes it: it is the caller's layout, and every folder above the last must let the
 // group search, or the group reaches nothing; this call changes none. The last folder, when it is
 // there already, is taken only when it is this account's and already as this call would make it:
-// on Unix in the group, its mode perm exactly (a setgid bit aside), on Linux with no POSIX list
-// either, and on Windows with exactly the owner-only list and the group's one entry. Any other is
+// on Unix in the group, its mode perm exactly (a setgid bit aside), on Linux with no POSIX, NFSv4
+// or CIFS list either, and on Windows with exactly the owner-only list and the group's one entry. Any other is
 // refused with ErrOutside, and is
 // never given the group, a mode or a list.
 //
@@ -121,8 +127,8 @@ func groupMade(f *os.File, at string, w walk) error {
 }
 
 // lastHeld refuses f, the folder that was already at at, with ErrOutside where at is w's last and w
-// has a group, unless it is already as MkdirGroup would make it (groupHeld) and holds no POSIX list
-// (noPosixList).
+// has a group, unless it is already as MkdirGroup would make it (groupHeld) and holds no access
+// list (noList), which refuses it with ErrOutside or ErrUnreadList.
 func lastHeld(f *os.File, held fs.FileInfo, at string, w walk) error {
 	if w.group == nil || at != w.last {
 		return nil
@@ -132,7 +138,7 @@ func lastHeld(f *os.File, held fs.FileInfo, at string, w walk) error {
 		err = &fs.PathError{Op: opWalk, Path: at, Err: fmt.Errorf("the folder there already is not this account's in the group %q with the mode %v alone, as MkdirGroup takes the last folder, and nothing was done to it: %w", w.group.name, w.perm, ErrOutside)}
 	}
 	if err == nil {
-		err = noPosixList(f, at)
+		err = noList(f, at)
 	}
 	return err
 }
