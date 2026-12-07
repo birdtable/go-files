@@ -22,7 +22,6 @@ Write, lock and open files safely when another account on the machine may be wor
 - `write` replaces a file whole, on Windows too: a reader sees the old file or the new one, and a power cut leaves one of the two.
 - `lock` keeps two runs of your program apart, and tells the second run who holds the lock.
 - `treesum` pins a folder tree by one digest, links included, so you can check it before you run from it.
-- Every package works on Linux, macOS and Windows. You choose every name, path and mode.
 
 ## Install
 
@@ -30,8 +29,7 @@ Write, lock and open files safely when another account on the machine may be wor
 go get github.com/birdtable/go-files@latest
 ```
 
-You need Go 1.27.4 or later. Import only the packages you use, such as
-`github.com/birdtable/go-files/write`.
+You need Go 1.27.4 or later. Import only the packages you use, such as `github.com/birdtable/go-files/write`.
 
 ## Quick start
 
@@ -87,10 +85,36 @@ func ExampleTake() {
 }
 ```
 
-Each is an `Example` in its package's `example_test.go`, so `go test` runs it and checks what it
-prints. Keep your files in a folder of your own, as these do. In a shared folder such as `/tmp`,
-another account could make the file first or put a link at its name.
-[`appdirs`](https://pkg.go.dev/github.com/birdtable/go-files/appdirs) names the folders to use.
+Open a name a user gave you inside your folder. A link there is rejected, even one that leads back inside:
+
+```go
+func ExampleOpen() {
+	dir, err := os.MkdirTemp("", "myprogram")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	root, err := os.OpenRoot(dir)
+	if err == nil {
+		err = confine.LinkFolder(root, dir, "uploads")
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer root.Close()
+	f, err := confine.Open(root, "notes.txt", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		log.Fatal(err)
+	}
+	f.Close()
+	// uploads leads back to dir itself, and Open still rejects the name.
+	_, err = confine.Open(root, "uploads/notes.txt", os.O_RDWR|os.O_CREATE, 0o600)
+	fmt.Println(errors.Is(err, confine.ErrOutside))
+	// Output: true
+}
+```
+
+`go test` runs each of these and checks what it prints. Keep your files in a folder of your own, as these do, not in a shared one such as `/tmp`, where another account could make the file first. [`appdirs`](https://pkg.go.dev/github.com/birdtable/go-files/appdirs) names the folders to use.
 
 ## Packages
 
@@ -110,10 +134,9 @@ another account could make the file first or put a link at its name.
 | [`appdirs`](https://pkg.go.dev/github.com/birdtable/go-files/appdirs) | Names your program's config, state, cache, run and data folders on each system, makes a private temp folder, and says how much room a folder has. |
 | [`filestest`](https://pkg.go.dev/github.com/birdtable/go-files/filestest) | For tests: writes a file or a program, copies a fixture tree, holds a log open, and checks names against every system's rules. |
 
-Each package stands alone, so take one or several. A package's folder has a README that says
-what its calls promise on each system.
+Each package stands alone, and its folder's README says what its calls promise on each system. go-files is built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the system calls and [`golang.org/x/text`](https://pkg.go.dev/golang.org/x/text) for `confine`'s checks of a name. [`go-testkit`](https://github.com/birdtable/go-testkit) is for its own tests only, and no public package imports it.
 
-## Systems
+## Platforms
 
 | System | Architecture | What CI proves |
 |---|---|---|
@@ -125,28 +148,19 @@ what its calls promise on each system.
 | macOS | amd64 | built and vetted, not tested |
 | Linux | 386, arm | vetted, not tested |
 
-What differs:
-
-- **Linux** needs 5.8 or later for `trust` to read a mount's type. Below it, `trust` turns down
-  every name on tmpfs, overlayfs, FUSE, NFS, 9p, btrfs and ZFS.
-- **Windows** has access lists, not modes. By default, a file or folder you make gets a list that
-  only your account and SYSTEM reach. On FAT and exFAT, which keep no lists, you get `ErrNoAccessList`.
-- **FreeBSD, NetBSD and other Unix systems** aren't built or tested. `trust` reads no access
-  list there, so it turns down every name, and `lock` doesn't build on AIX or Solaris.
+- **Linux** needs 5.8 or later for `trust` to read a mount's type. Below it, `trust` turns down every name on tmpfs, overlayfs, FUSE, NFS, 9p, btrfs and ZFS.
+- **Windows** has access lists, not modes. By default, a file or folder you make gets a list that only your account and SYSTEM reach. On FAT and exFAT, which keep no lists, you get `ErrNoAccessList`.
+- **Other Unix systems** aren't built or tested. `trust` turns down every name there, and `lock` doesn't build on AIX or Solaris.
 
 ## Compared with
 
-- **`os.Root`**: if a relative link that stays inside the folder is fine, use it. `confine` is
-  built on it, and adds no link followed at all, renames that never replace, and tree copies.
-- [**`google/renameio`**](https://github.com/google/renameio): the same temp-file-and-rename write
-  on Unix. It exports nothing on Windows, so pick it when you don't need Windows.
-- [**`gofrs/flock`**](https://github.com/gofrs/flock): the same kernel lock, plus shared read
-  locks. Pick it when several readers may hold a lock at once.
+- **`os.Root`**: if a relative link that stays inside the folder is fine, use it. `confine` is built on it, and adds no link followed at all, renames that never replace, and tree copies.
+- [**`google/renameio`**](https://github.com/google/renameio): the same temp-file-and-rename write on Unix. It exports nothing on Windows, so pick it when you don't need Windows.
+- [**`gofrs/flock`**](https://github.com/gofrs/flock): the same kernel lock, plus shared read locks. Pick it when several readers may hold a lock at once.
 
 ## Status
 
-go-files is v0, so the API may still change between minor versions. Every change is listed in
-the [CHANGELOG](CHANGELOG.md) and on the [releases page](https://github.com/birdtable/go-files/releases).
+go-files is v0, so the API may still change between minor versions. Every change is listed in the [CHANGELOG](CHANGELOG.md) and on the [releases page](https://github.com/birdtable/go-files/releases).
 
 ## Docs
 

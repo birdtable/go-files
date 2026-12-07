@@ -239,7 +239,7 @@ func TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts(t *testi
 	}
 }
 
-// TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves holds each row of the README's Systems table to
+// TestTheREADMEsPlatformsTableClaimsOnlyWhatCIProves holds each row of the README's Platforms table to
 // the job or the check that proves it. A "tested" row names a hosted runner of that system and
 // architecture, and both test.yml and release-tier.yml run on it. A "built and vetted" row is in
 // both build's and vet's systems in Taskfile.yml, and a "vetted" row is in vet's. A runner may join
@@ -247,15 +247,15 @@ func TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts(t *testi
 //
 // What it costs when this fails: the README tells a reader that a system is tested when no job runs
 // the tests there, or built when nothing builds for it.
-func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
+func TestTheREADMEsPlatformsTableClaimsOnlyWhatCIProves(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("README.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n## Systems\n")
+	_, section, ok := strings.Cut(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n## Platforms\n")
 	if !ok {
-		t.Fatal("README.md has no Systems section")
+		t.Fatal("README.md has no Platforms section")
 	}
 	section, _, _ = strings.Cut(section, "\n## ")
 	taskfile, err := os.ReadFile("Taskfile.yml")
@@ -296,7 +296,7 @@ func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
 		}
 		rows++
 		if goos[system] == "" {
-			t.Errorf("the Systems table names %s, which is not Linux, macOS or Windows", system)
+			t.Errorf("the Platforms table names %s, which is not Linux, macOS or Windows", system)
 			continue
 		}
 		for arch := range strings.SplitSeq(strings.TrimSpace(m[2]), ", ") {
@@ -305,28 +305,28 @@ func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
 			case tested.MatchString(claim):
 				runner := tested.FindStringSubmatch(claim)[1]
 				if runners[runner] != target {
-					t.Errorf("the Systems table says %s is tested on %s, which runs %q", target, runner, runners[runner])
+					t.Errorf("the Platforms table says %s is tested on %s, which runs %q", target, runner, runners[runner])
 				}
 				for name, list := range matrix {
 					if !strings.Contains(list, `"`+runner+`"`) && !regexp.MustCompile(`[\[ ]`+regexp.QuoteMeta(runner)+`[,\]]`).MatchString(list) {
-						t.Errorf("the Systems table says %s is tested on %s, and %s does not run there", target, runner, name)
+						t.Errorf("the Platforms table says %s is tested on %s, and %s does not run there", target, runner, name)
 					}
 				}
 			case claim == "built and vetted, not tested":
 				if !build[target] || !vet[target] {
-					t.Errorf("the Systems table says %s is built and vetted, and build has it %v, vet %v", target, build[target], vet[target])
+					t.Errorf("the Platforms table says %s is built and vetted, and build has it %v, vet %v", target, build[target], vet[target])
 				}
 			case claim == "vetted, not tested":
 				if !vet[target] {
-					t.Errorf("the Systems table says %s is vetted, and vet does not name it", target)
+					t.Errorf("the Platforms table says %s is vetted, and vet does not name it", target)
 				}
 			default:
-				t.Errorf("the Systems table says %q of %s, and wants tested on a runner, built and vetted, or vetted", claim, target)
+				t.Errorf("the Platforms table says %q of %s, and wants tested on a runner, built and vetted, or vetted", claim, target)
 			}
 		}
 	}
 	if rows == 0 {
-		t.Error("the README's Systems section has no table rows")
+		t.Error("the README's Platforms section has no table rows")
 	}
 }
 
