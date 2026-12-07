@@ -15,19 +15,20 @@ import (
 // its package, a word every literal that names it holds, and its modfile.
 type builtTool struct{ fn, pkg, word, modfile string }
 
-// builtTools is golangci-lint, built by the lint and plants steps, and apigate, built by the api
-// step.
+// builtTools is golangci-lint, built by the lint, plants and gragas steps, apigate, built by the
+// api step, and gragas, built by the gragas step.
 func builtTools() []builtTool {
 	return []builtTool{
 		{"buildLinter", "golangciLint", "golangci-lint", "-modfile=tools/golangci-lint.mod"},
 		{"buildAPIGate", "apigatePkg", "apigate", "-modfile=tools/apigate.mod"},
+		{"buildGragas", "gragasPkg", "gragas", "-modfile=tools/gragas.mod"},
 	}
 }
 
-// TestTheToolsAreBuiltByGoBuildOAndNeverByGoTool reads the gate's own code and holds buildLinter
-// and buildAPIGate each to one command that builds its tool, go build -o, with the tool's modfile
-// and package, and holds every file of the gate to no command that names go tool or go run beside
-// golangci-lint or apigate. Taskfile.yml's TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool
+// TestTheToolsAreBuiltByGoBuildOAndNeverByGoTool reads the gate's own code and holds buildLinter,
+// buildAPIGate and buildGragas each to one command that builds its tool, go build -o, with the
+// tool's modfile and package, and holds every file of the gate to no command that names go tool or
+// go run beside golangci-lint, apigate or gragas. Taskfile.yml's TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool
 // and TestTheAPITaskRunsTheGatesAPIStepAndNoGoTool hold the tasks to the steps; this holds the steps
 // to the build.
 //

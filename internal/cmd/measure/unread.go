@@ -23,7 +23,7 @@ import (
 var linted = regexp.MustCompile(`(?m)^ +- cmd: go run \./internal/cmd/gate lint ([a-z0-9 ]+)$`)
 
 // arches are the architectures lint may run for. It runs for the host's alone, and the module's
-// hosts are amd64 and arm64 (README.md, Systems), so a Go file must be read on each, whichever host
+// hosts are amd64 and arm64 (README.md, Platforms), so a Go file must be read on each, whichever host
 // runs the tier.
 func arches() []string { return []string{"amd64", "arm64"} }
 

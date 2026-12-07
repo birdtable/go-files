@@ -24,7 +24,7 @@ import (
 // longPath's form.
 //
 // What it costs when this fails: nowait.Read, and update.JSON through it, refuse a file at a path
-// of 260 or more characters that os.Open, Read's open in v0.25.1, opens where long paths are off;
+// of 248 or more UTF-16 units that os.Open, Read's open in v0.25.1, opens where long paths are off;
 // or a path is opened by a name other than the one it spells.
 func TestLongPathGivesALongNameTheExtendedFormAsOsDoes(t *testing.T) {
 	t.Parallel()

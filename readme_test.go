@@ -19,6 +19,7 @@ func shown() map[string][][2]string {
 		"README.md": {
 			{"write/example_test.go", "ExampleFile"},
 			{"lock/example_test.go", "ExampleTake"},
+			{"confine/example_test.go", "ExampleOpen"},
 		},
 		"lock/README.md": {
 			{"lock/example_test.go", "sweep"},
