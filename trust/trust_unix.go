@@ -15,12 +15,16 @@ import (
 // waiting, root and this account's effective id trusted; on Linux, the overflow account, never this one.
 func local() host {
 	h := host{look: look, ident: ident, readlink: os.Readlink, open: openRead, stat: statFile, mask: aclMaskFile, mountRoot: mountRoot,
-		root: []string{"uid:0"}, me: "uid:" + strconv.Itoa(os.Geteuid()), proc: readProc}
+		root: rootOwners(), me: "uid:" + strconv.Itoa(os.Geteuid()), proc: readProc}
 	if overflowUID != "" {
 		h.overflow, h.broken = overflowOf(h.me, overflowUID, h.read)
 	}
 	return h
 }
+
+// rootOwners is the owners the walk trusts as root on Unix, whatever Who says: root's uid, in a
+// slice of its own each call. RootOwners answers it.
+func rootOwners() []string { return []string{"uid:0"} }
 
 // look reads the facts of the one name path, following no link: on macOS its access list and
 // whether its volume ignores ownership, and on Linux, for a name its group can write and others
