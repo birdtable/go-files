@@ -33,6 +33,6 @@ func ExampleOpen() {
 	f.Close()
 	// uploads leads back to dir itself, and Open still rejects the name.
 	_, err = confine.Open(root, "uploads/notes.txt", os.O_RDWR|os.O_CREATE, 0o600)
-	fmt.Println(errors.Is(err, confine.ErrOutside))
+	fmt.Println(errors.Is(err, confine.ErrOutside)) //nolint:forbidigo // cli.errors.3: an Example's output is its stdout, which go test compares with the Output line
 	// Output: true
 }
