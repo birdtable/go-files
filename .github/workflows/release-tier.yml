@@ -5,8 +5,10 @@
 # alone. It holds no secret. Every module is
 # fetched through the public Go module proxy alone, and nothing is kept in the Actions cache. A run
 # of one sha is the only one of that sha at a time. A hosted runner has no budget row (gate/budget.sh
-# reads GITHUB_ACTIONS first), so the job's timeout-minutes is what holds the run. A macOS job the
-# hosted pool never gives a runner ends cancelled with no step run; it wants a rerun, not a debug.
+# reads GITHUB_ACTIONS first), so each step's timeout-minutes is what holds the run: 35 on each step
+# that builds the tools, warms the cache or runs the tier. The job's own 180 is a backstop far past
+# them, not the limit a run is held to. A macOS job the hosted pool never gives a runner wants a
+# rerun, not a debug.
 name: release-tier
 
 # The run is named by what it proves, its tag and its sha, since GitHub shows the head of the ref it
@@ -40,9 +42,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
     runs-on: ${{ matrix.os }}
-    # About three times the slowest job of the first run green on all three (macOS, 11m11s). Set once,
-    # and never raised for one slow run: a run that meets it is a finding, with the job's time.
-    timeout-minutes: 35
+    timeout-minutes: 180
     env:
       GOFLAGS: -mod=mod
       GOPROXY: https://proxy.golang.org
@@ -141,6 +141,7 @@ jobs:
       # apigate builds apidiff itself, from tools/apidiff.mod, with cgo off; built here too, with
       # cgo off, its packages are in the cache then, and api's own build of it only links.
       - name: build the tools
+        timeout-minutes: 35
         env:
           CGO_ENABLED: "0"
         run: |
@@ -157,14 +158,19 @@ jobs:
       # This builds the tree for each system here, before the tier, into the build cache api reads.
       # As with the tools, each member's own timeout is unchanged.
       - name: warm the build cache for api
+        timeout-minutes: 35
         env:
           CGO_ENABLED: "0"
         run: |
           for goos in darwin linux windows; do
             GOOS=$goos go build ./...
           done
-      # The tier through the pinned go-task, as a person runs it: every member, none skipped.
+      # The tier through the pinned go-task, as a person runs it: every member, none skipped. Its 35
+      # minutes are about three times the slowest job of the first run green on all three (macOS,
+      # 11m11s), set once and never raised for one slow run: a run that meets them is a finding, with
+      # the step's time. The tools and the cache steps before it have the same 35.
       - name: release
+        timeout-minutes: 35
         env:
           VERSION: ${{ inputs.version }}
         run: go tool -modfile=tools/task.mod task release VERSION="$VERSION"

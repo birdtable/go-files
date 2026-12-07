@@ -76,13 +76,26 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 // commit and tag and no credential kept, checked and said before the tier runs, and the run stopped
 // red when it is another; Go with no Actions cache, and every module through the public proxy; one
 // job each on Linux and Windows on amd64 and arm64, and on macOS on arm64, each to its end whatever
-// another does, under a 35-minute timeout, runs go tool task release with the tag; nothing is
-// published.
+// another does, with the job's backstop of 180 minutes and 35 on each step that builds the tools,
+// warms the cache or runs the tier, runs go tool task release with the tag; nothing is published.
 //
 // What it costs when this fails: the release tier runs at a commit other than the one a run says it
 // proved, on fewer systems than a tag claims, from a cache or a proxy a user's build never sees, on
-// a push or a pull request, cut short by a later run, held for an hour and a half by a hung job,
-// or it publishes a tag.
+// a push or a pull request, cut short by a later run, held for hours by a hung step, or it
+// publishes a tag.
+// jobBackstop fails t unless every job of the workflow file, its text, has timeout-minutes: 180 of
+// its own, right after its runs-on, and no other: a backstop far past the minutes on its steps,
+// which are what hold a run.
+func jobBackstop(t *testing.T, file, text string) {
+	t.Helper()
+	jobs := len(regexp.MustCompile(`(?m)^    runs-on: `).FindAllStringIndex(text, -1))
+	held := len(regexp.MustCompile(`(?m)^    runs-on: [^\n]+\n    timeout-minutes: 180\n`).FindAllStringIndex(text, -1))
+	all := len(regexp.MustCompile(`(?m)^    timeout-minutes:`).FindAllStringIndex(text, -1))
+	if jobs == 0 || held != jobs || all != jobs {
+		t.Errorf("%s has %d jobs, %d with timeout-minutes: 180 after runs-on, and %d job-level timeout-minutes in all, and wants each job to have 180, and no other", file, jobs, held, all)
+	}
+}
+
 func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "release-tier.yml")
@@ -94,7 +107,7 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 		{"is one run of a sha at a time, never cancelled", `(?m)^concurrency:\n  group: release-tier-\$\{\{ inputs\.sha \}\}\n  cancel-in-progress: false\n`},
 		{"runs on Linux and Windows on amd64 and arm64, and on macOS", `(?m)^        os: \[ubuntu-latest, windows-latest, ubuntu-24\.04-arm, windows-11-arm, macos-latest\]$`},
 		{"runs every job to its end whatever another job does", `(?m)^      fail-fast: false$`},
-		{"has a job timeout of 35 minutes", `(?m)^    timeout-minutes: 35$`},
+		{"gives the tools, the cache and the tier 35 minutes each", `(?m)^      - name: build the tools\n        timeout-minutes: 35\n(?s:.*)^      - name: warm the build cache for api\n        timeout-minutes: 35\n(?s:.*)^      - name: release\n        timeout-minutes: 35\n`},
 		{"fetches modules through the public proxy alone", `(?m)^      GOPROXY: https://proxy\.golang\.org$`},
 		{"checks out the sha asked for", `(?m)^          ref: \$\{\{ inputs\.sha \}\}$`},
 		{"keeps no credential in the checkout", `(?m)^          persist-credentials: false$`},
@@ -109,6 +122,7 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 			t.Errorf("release-tier.yml does not hold that it %s (/%s/)", want.what, want.re)
 		}
 	}
+	jobBackstop(t, "release-tier.yml", text)
 	for _, bad := range []string{"push:", "pull_request", "schedule:", "workflow_run", "gh release", "git push", "git tag", "gh api", "upload-artifact", "continue-on-error", "cancel-in-progress: true", "GOPRIVATE", "GONOSUMDB", "GOFLAGS: -insecure"} {
 		if strings.Contains(text, bad) {
 			t.Errorf("release-tier.yml names %q: it starts on more than a hand, publishes, or fetches past the proxy", bad)
@@ -122,14 +136,16 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 // Each input reaches a step through its environment alone, never spliced into a script, by any
 // expression that names inputs, one in a comment included, and none is written to GITHUB_ENV; a
 // count that is not a whole number from 1 to 1000, or has a leading 0, fails the step; go test has
-// 10 minutes for each run of a package's tests, up to 25, so a package that hangs from the job's
-// start ends at its own timeout before the job's 30 and names the test still running; a test red
-// in any run is never printed as passed; a run that names tests is not red for no test passed, as a
-// system may have none of them; and the counts line says what ran.
+// 10 minutes for each run of a package's tests, up to 25, so a package that hangs from the step's
+// start ends at its own timeout before the step's 30 and names the test still running; each job
+// has a backstop of 180 minutes, and the go test and lint steps have 30 minutes each; a test red in any run
+// is never printed as passed; a run that names tests is not red for no test passed, as a system may
+// have none of them; and the counts line says what ran.
 //
 // What it costs when this fails: a test red on one runner is run again only by a push; a count ends
-// a package at go test's 10 minutes, or the job ends before any package's timeout and cancels the
-// run, so no step names the test that hung; a test red in one run is printed as passed; an input
+// a package at go test's 10 minutes, or the step ends before any package's timeout and cancels the
+// run, so no step names the test that hung; a hung job holds a runner for hours; a test red in
+// one run is printed as passed; an input
 // runs as shell on a runner, or a newline in one sets another variable for the steps after it; a
 // count the shell cannot compare runs go test without end; or one with a leading 0 runs as octal,
 // "010" eight times, and is said as ten.
@@ -144,8 +160,9 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 		{"fails on a count under 1 or over 1000", `(?m)^          if \[ "\$count" -lt 1 \] \|\| \[ "\$count" -gt 1000 \]; then\n            echo "count: \$count is not a whole number from 1 to 1000" >&2; exit 1\n          fi$`},
 		{"hands the counts line its inputs through the environment", `(?m)^          TEST_OUTCOME: \$\{\{ steps\.test\.outcome \}\}\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ inputs\.repeat \}\}$`},
 		{"is not red on no test passed when a run by hand names tests, which a system may not have", `\{ \[ "\$passed" -eq 0 \] && \[ -z "\$GO_TEST_RUN" \]; \}`},
-		{"gives go test 10 minutes for each run of a package's tests, up to 25, under the job's 30", `(?m)^          timeout=\$\(\(count \* 10\)\)\n          if \[ "\$timeout" -gt 25 \]; then timeout=25; fi\n          go test [^\n]* -count="\$count" -timeout="\$\{timeout\}m" `},
-		{"has a job timeout of 30 minutes, past go test's 25", `(?m)^    timeout-minutes: 30$`},
+		{"gives go test 10 minutes for each run of a package's tests, up to 25, under the step's 30", `(?m)^          timeout=\$\(\(count \* 10\)\)\n          if \[ "\$timeout" -gt 25 \]; then timeout=25; fi\n          go test [^\n]* -count="\$count" -timeout="\$\{timeout\}m" `},
+		{"gives the go test step 30 minutes, past go test's 25", `(?m)^      - name: go test\n        timeout-minutes: 30\n`},
+		{"gives the lint step 30 minutes", `(?m)^      - name: lint\n        timeout-minutes: 30\n`},
 		{"prints a test failed or skipped in any run with the failures alone", `any\(\$good\[\]; \. == \$k\) and \(any\(\$bad\[\]; \. == \$k\) \| not\)`},
 		{"says in the counts line what ran", `(?m); count \$\{GO_TEST_COUNT:-1\}\$\{GO_TEST_RUN:\+, run \$GO_TEST_RUN\}\)"$`},
 	} {
@@ -153,6 +170,7 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
 		}
 	}
+	jobBackstop(t, "test.yml", text)
 	// Actions expands an expression wherever it stands, a shell comment inside a script included, so
 	// every ${{ }} of the file as written is read, and any that names inputs, in any form
 	// (inputs.run, inputs['run'], toJSON(inputs), github.event.inputs), stands on an env line alone.
@@ -343,6 +361,7 @@ func TestTheREADMEsSystemsTableClaimsOnlyWhatCIProves(t *testing.T) {
 func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 	t.Parallel()
 	step := regexp.MustCompile(`(?m)^      - name: build the tools\n` +
+		`        timeout-minutes: [0-9]+\n` +
 		`        env:\n` +
 		`          CGO_ENABLED: "0"\n` +
 		`        run: \|\n` +
@@ -385,6 +404,7 @@ func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 func TestTheReleaseTierWarmsTheCacheForAPIBeforeTheTier(t *testing.T) {
 	t.Parallel()
 	step := regexp.MustCompile(`(?m)^      - name: warm the build cache for api\n` +
+		`        timeout-minutes: [0-9]+\n` +
 		`        env:\n` +
 		`          CGO_ENABLED: "0"\n` +
 		`        run: \|\n` +

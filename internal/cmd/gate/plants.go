@@ -39,6 +39,7 @@ func layerPlants() []layerPlant {
 		{"journal/p.go", "journal", testkit, "layer-journal"},
 		{"journal/p_test.go", "journal", lib, "layer-journal-tests"},
 		{"nowait/p.go", "nowait", testkit, "layer-nowait"},
+		{"nowait/p_windows.go", "nowait", testkit, "layer-nowait-windows"},
 		{"nowait/p_test.go", "nowait", lib, "layer-nowait-tests"},
 		{"splice/p.go", "splice", testkit, "layer-splice"},
 		{"splice/p_test.go", "splice", lib, "layer-splice-tests"},
@@ -102,6 +103,7 @@ func pipePlants() []pipePlant {
 		{"lock/p_unix.go", "lock", "Unix"},
 		{"write/p.go", "write", "Plain"},
 		{"write/p_unix.go", "write", "Unix"},
+		{"update/p.go", "update", "Plain"},
 	}
 }
 
