@@ -62,20 +62,22 @@ func JSON[T any](ctx context.Context, path string, change func(*T) (changed bool
 	if err != nil {
 		return false, err
 	}
-	defer func() { err = errors.Join(err, l.Release()) }()
+	defer func() {
+		if r := recover(); r != nil {
+			panic(r) // red: a panic keeps the lock
+		}
+		err = errors.Join(err, l.Release())
+	}()
 	var v T
-	if err := read(path, &v); err != nil {
+	if err := read(path, &v); err != nil && !errors.Is(err, ErrTorn) { // red: a torn file is the zero value
 		return false, err
 	}
-	changed, err := change(&v)
-	if err != nil || !changed {
-		return false, err
-	}
+	_, _ = change(&v) // red: written whatever change answers
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return false, fmt.Errorf("%s: %w", path, err)
 	}
-	if err := write.File(path, append(b, '\n'), opts...); err != nil {
+	if err := write.File(path, append(b, '\n')); err != nil { // red: the options are dropped
 		return false, err
 	}
 	return true, nil
