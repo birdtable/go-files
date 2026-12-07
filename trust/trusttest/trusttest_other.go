@@ -11,6 +11,10 @@ import (
 // special is the mode bits beside the nine that os.Chmod sets, which a change keeps as they are.
 const special = fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
 
+// opensStill is why Deny's skip says this account still opens a name it denied: on Unix, root,
+// or on macOS an account an access list lets in.
+const opensStill = "as root does on Unix and an account a list lets in"
+
 // bit is the one mode bit that lets who in.
 func bit(who Who) fs.FileMode {
 	switch who {

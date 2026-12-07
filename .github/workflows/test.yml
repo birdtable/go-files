@@ -1,11 +1,13 @@
 # Runs the tests and every check a push ran before it became the leak tier, for every pull request,
-# every push to main, every v* tag, and by hand, on one matrix for each. go test, with the race
-# detector where Go has one, runs on Linux and Windows, each on amd64 and arm64, and on macOS, and
-# is the one job on macOS: macOS runners are few at once and shared across the organization. Every
-# other check (tidy, lint, the API check, the vulnerability check, vet, fmt, unread, build, size,
-# the two gitleaks members and the read of the change files) runs once, on Linux, and the ones
-# that read code for a system take each system's GOOS (lint, vet, build and the vulnerability
-# check), so no darwin or windows path goes unread. A pull request lands on this run green, on all three systems, with no run of the
+# every v* tag, and by hand, on one matrix for each. A landing on main runs nothing again: a pull
+# request lands only up to date with main, so main's tree is the head's, proved by its run, and a
+# tag cites that run. go test, with the race detector where Go has one, runs on Linux and Windows,
+# each on amd64 and arm64, and on macOS, and is the one job on macOS: macOS runners are few at once
+# and shared across the organization. Every other check (tidy, lint, the API check, the
+# vulnerability check, vet, fmt, unread, build, size, the two gitleaks members and the read of the
+# change files) runs once, on Linux, and the ones that read code for a system take each system's
+# GOOS (lint, vet, build and the vulnerability check), so no darwin or windows path goes unread. A
+# pull request lands on this run green, on all three systems, with no run of the
 # lander's own, and the push tier tests nothing. A newer run of this workflow for the same ref
 # cancels the older one, which frees its runners. A macOS job cancelled with no runner (no runner
 # name, no step run) is rerun. It holds no secret, and its token reads the repository's contents
@@ -26,7 +28,6 @@ name: test
 on:
   pull_request:
   push:
-    branches: [main]
     tags: ['v*']
   workflow_dispatch:
     inputs:
@@ -118,6 +119,29 @@ jobs:
           sudo useradd -M -N -g nogroup go-files-out
           sudo install -d -m 0755 -o "$(id -un)" /run/go-files-group
           echo "GO_FILES_GROUP_ROW=/run/go-files-group $group go-files-in go-files-out" >> "$GITHUB_ENV"
+      # New groups for confine's row that holds MkdirGroup's membership on macOS: the runner's
+      # account is put in groups made here until the directory service has it in 17 or more, so one
+      # is past the 16 getgroups answers, and each is made after the job's processes started, so
+      # their credential holds none of them. MkdirGroup reads them from the directory service, as
+      # the kernel does, and the row fails in CI where no such group is found. Twenty groups made
+      # and the account still in fewer than 17 stops the step red. The tests still run as the
+      # runner's own account.
+      - name: put the account in a 17th group
+        if: runner.os == 'macOS'
+        run: |
+          me=$(id -un)
+          held() { id -G "$me" | wc -w | tr -d ' '; }
+          i=0
+          while [ "$i" -eq 0 ] || [ "$(held)" -lt 17 ]; do
+            if [ "$i" -ge 20 ]; then
+              echo "$me is in $(held) groups after $i made, and the row wants 17" >&2
+              exit 1
+            fi
+            i=$((i + 1))
+            sudo dseditgroup -o create -r "go-files group row $i" "go-files-row-$i"
+            sudo dseditgroup -o edit -a "$me" -t user "go-files-row-$i"
+          done
+          echo "$me is in $(held) groups, $i of them made here"
       # go test runs as the release tier runs it, with the race detector, in shuffled order and
       # never from the test cache, and writes its events as JSON for the step after it to count. It
       # races where Go has a race detector and cgo a C compiler: not on windows/arm64, where Go has

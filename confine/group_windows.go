@@ -44,9 +44,9 @@ func noneMapped(err error) bool { return errors.Is(err, windows.ERROR_NONE_MAPPE
 // listedAs held it to that list.
 func folderGroup(*os.File, string, walk) error { return nil }
 
-// noPosixList is nothing: a folder's list here is read whole, by groupHeld for the last folder
-// there already and by listedAs for one made.
-func noPosixList(*os.File, string) error { return nil }
+// noList is nothing: a folder's list here is read whole, by groupHeld for the last folder there
+// already and by listedAs for one made.
+func noList(*os.File, string) error { return nil }
 
 // groupRights is the group's entry's rights for perm: read, list and traverse, as Windows' read and
 // execute, for 0o750; traverse alone for 0o710.

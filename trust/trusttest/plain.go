@@ -10,9 +10,10 @@ import (
 // own tests take it: before the process is isolated and before any test, it disables
 // SeBackupPrivilege and SeRestorePrivilege in the process's token where they are enabled, as a
 // hosted runner's elevated token has them, and every process a test starts takes the token as it
-// is left. On Windows a read-only open asks for backup semantics, so with either privilege enabled
-// a name Deny keeps from this account is opened still, and Deny's test skips; on a plain token
-// Deny holds. Elsewhere it changes nothing. When it cannot, it ends the run with code 1 and the
+// is left. On Windows a read-only open asks for backup semantics, so with SeBackupPrivilege
+// enabled a name Deny keeps from this account is opened to read still, and Deny's test skips;
+// SeRestorePrivilege gives the rights to write it, and to make a name with an owner no token
+// holds, as internal/testtoken tells the two apart. On a plain token Deny holds. Elsewhere it changes nothing. When it cannot, it ends the run with code 1 and the
 // reason before any test has run; nothing is skipped. It reads nothing of the environment.
 func First(start []string) (code int, done bool, err error) {
 	return testtoken.First(start)
