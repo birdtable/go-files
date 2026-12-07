@@ -5,16 +5,18 @@ import (
 	"strings"
 )
 
-// tidyAlone is each tool's modfile, by its base name, that names a module of its own, which
-// requires the published go-files: hatch's and gragas's, each a program that imports go-files.
-// Tidied over the tree, such a modfile must resolve each package the tree imports from that
-// release, so a package the tree adds is red until a release holds it. Each is tidied alone, as the
-// go.mod of an empty folder, and holds its own program's closure.
-var tidyAlone = map[string]bool{"hatch.mod": true, "gragas.mod": true}
+// tidiedAlone is whether the tool's modfile base names a module of its own, which requires the
+// published go-files: hatch's and gragas's, each a program that imports go-files. Tidied over the
+// tree, such a modfile must resolve each package the tree imports from that release, so a package
+// the tree adds is red until a release holds it. Each is tidied alone, as the go.mod of an empty
+// folder, and holds its own program's closure.
+func tidiedAlone(base string) bool {
+	return base == "hatch.mod" || base == "gragas.mod"
+}
 
 // tidy is red where go.mod and go.sum, or a tool's modfile, are not what go mod tidy leaves, and
-// where the module graph names no go-testkit or names go-proc. A modfile tidyAlone names is tidied
-// alone (tidyAloneMod).
+// where the module graph names no go-testkit or names go-proc. A modfile tidiedAlone answers for is
+// tidied alone (tidyAloneMod).
 //
 // go.mod requires testkit for the tests, and nothing it requires, however far down, is go-proc,
 // out of which testkit was moved. depguard's code rows refuse testkit to every package's code.
@@ -28,7 +30,7 @@ func (g gate) tidy(_ []string) int {
 	}
 	var alone []string
 	for _, mod := range mods {
-		if base := filepath.Base(mod); tidyAlone[base] {
+		if base := filepath.Base(mod); tidiedAlone(base) {
 			alone = append(alone, base)
 			continue
 		}

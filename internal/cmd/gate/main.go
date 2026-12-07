@@ -13,7 +13,8 @@
 //   - tools: go tool -n for each tool tools/*.mod pins, with cgo off and then on (warm).
 //   - measure: internal/cmd/measure built by go run and given no word, which it says it wants (warm).
 //   - lint [<GOOS...>]: golangci-lint built by go build -o into the run's own folder, then run for
-//     each system given, all at once, or once for this system where none is (lint-here).
+//     each system given, all at once, or once for this system where none is (lint-here), reporting
+//     the lines changed since lintFrom.
 //   - plants: the layer rows and the pipe-by-path row of .golangci.yml, each held by plants in a
 //     scratch module that the linter must report (lint).
 //   - tidy: go.mod and each tool's modfile are tidy, tools/hatch.mod and tools/gragas.mod each

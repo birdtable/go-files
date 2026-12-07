@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,20 +72,22 @@ func (g gate) gragas(args []string) (code int) {
 
 // gragasRun writes the settings file and makes the state and cache folders in s, and is the
 // environment that names them to gragas.
+// gragasRun writes the settings file and makes the state and cache folders in s, and is the
+// environment that names them to gragas.
 func (g gate) gragasRun(s *scratch, linter string) ([]string, error) {
 	root, err := os.Getwd()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the tree's root: %w", err)
 	}
 	if root, err = filepath.EvalSymlinks(root); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("the tree's root, its links followed: %w", err)
 	}
 	git, err := exec.LookPath("git")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("git, which the settings name: %w", err)
 	}
 	if git, err = filepath.Abs(git); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("git's absolute path: %w", err)
 	}
 	version, err := g.output("go", "list", "-modfile=tools/golangci-lint.mod", "-m", "-f", "{{.Version}}", "github.com/golangci/golangci-lint/v2")
 	if err != nil {
@@ -99,7 +102,7 @@ func (g gate) gragasRun(s *scratch, linter string) ([]string, error) {
 	}
 	for _, dir := range []string{"state", "cache"} {
 		if err := s.root.Mkdir(dir, 0o700); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("gragas's %s folder: %w", dir, err)
 		}
 	}
 	g.stdout.printf("gragas: %s is %s, for %s\n", tool, linter, root)
