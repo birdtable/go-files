@@ -510,12 +510,15 @@ jobs:
           go tool -modfile=tools/task.mod task --force taskfile || result=fail
           echo "taskfile: $result" | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$result" = pass ]
-      # As the test job's last step: the cache, written only on main's own commit run by hand, and
-      # only when every check above passed.
+      # As the test job's: the checks job's last step, the cache, written only on main's own commit run
+      # by hand, and only when every check above passed.
       - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # setup-go-lib, birdtable/.github#15
 
   # The one check of this workflow that main's rules require, beside public-text. Red unless every job is green, or
-  # unless the pull request changes only the changelog and scope skipped the rest.
+  # unless the pull request changes only the changelog and scope skipped the rest. A run by hand with
+  # run set is always red: it runs the tests run names and no other, and a run by hand on a pull
+  # request's branch puts its verdict on that head, where a green one would stand for the whole run
+  # main's rules require. Red, not skipped: a skipped verdict might be read as passed.
   verdict:
     if: ${{ always() }}
     needs: [scope, test, checks]
@@ -529,7 +532,11 @@ jobs:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           SCOPE: ${{ needs.scope.result }}
           CODE: ${{ needs.scope.outputs.code }}
+          GO_TEST_RUN: ${{ inputs.run }}
         run: |
+          if [ -n "$GO_TEST_RUN" ]; then
+            echo "a run by hand with run set ran only the tests it names, so it gives no verdict"; exit 1
+          fi
           if [ "$CODE" = false ] && [ "$SCOPE" = success ]; then
             echo "only the changelog changed: no other job ran"; exit 0
           fi

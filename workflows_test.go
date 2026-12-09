@@ -2,6 +2,7 @@ package gofiles_test
 
 import (
 	"os"
+	"os/exec" //nolint:depguard // cli.process.1: the test runs the verdict step's script under bash, as its runner runs it; the module has no runner
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -522,5 +523,62 @@ func TestTheScopeJobListsBothNamesOfARename(t *testing.T) {
 	want := `(?m)^            files=\$\(git diff --no-renames --name-only HEAD\^1 HEAD\) \|\| files=$`
 	if !regexp.MustCompile(want).MatchString(text) {
 		t.Errorf("test.yml's scope job does not list both names of a rename (/%s/)", want)
+	}
+}
+
+// TestTheVerdictOfARunByHandThatNamesTestsIsRed runs test.yml's verdict step, the check main's
+// rules require, under bash: a run by hand with run set ran only the tests run names, and on a pull
+// request's branch its verdict stands on that head, so it exits 1 there, every job green or the
+// pull request's change the changelog alone, and never skips; without run, it is green on every
+// job green, or on scope's changelog-only skip, and red on any other job's red. The step reads run
+// by its environment, from inputs.run.
+//
+// What it costs when this fails: a run by hand that names one test puts a green verdict on a pull
+// request's head, and the pull request lands on that test alone, with no other test or check run.
+func TestTheVerdictOfARunByHandThatNamesTestsIsRed(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "test.yml")
+	_, job, ok := strings.Cut(text, "\n  verdict:\n")
+	if !ok {
+		t.Fatal("test.yml has no verdict job")
+	}
+	if !regexp.MustCompile(`(?m)^          GO_TEST_RUN: \$\{\{ inputs\.run \}\}$`).MatchString(job) {
+		t.Error("test.yml's verdict step does not read run from inputs.run as GO_TEST_RUN")
+	}
+	_, block, ok := strings.Cut(job, "\n        run: |\n")
+	if !ok {
+		t.Fatal("test.yml's verdict job has no run: | step")
+	}
+	var script strings.Builder
+	for line := range strings.Lines(block) {
+		body, ok := strings.CutPrefix(line, "          ")
+		if !ok && strings.TrimSpace(line) != "" {
+			break
+		}
+		script.WriteString(body)
+	}
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("bash, which runs the verdict step on its runner: %v", err)
+	}
+	for _, c := range []struct {
+		run, scope, code, results string
+		green                     bool
+	}{
+		{"TestX", "success", "true", "success success success", false},
+		{"TestX", "success", "false", "success skipped skipped", false},
+		{"TestX", "failure", "", "failure skipped skipped", false},
+		{"", "success", "true", "success success success", true},
+		{"", "success", "false", "success skipped skipped", true},
+		{"", "success", "true", "success failure success", false},
+		{"", "success", "true", "success success cancelled", false},
+		{"", "failure", "", "failure skipped skipped", false},
+	} {
+		cmd := exec.CommandContext(t.Context(), bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script.String()) //nolint:gosec // G204: bash on the committed workflow's script, with the environment each case spells out
+		cmd.Env = append(os.Environ(), "GO_TEST_RUN="+c.run, "SCOPE="+c.scope, "CODE="+c.code, "RESULTS="+c.results)
+		out, err := cmd.CombinedOutput()
+		if green := err == nil; green != c.green {
+			t.Errorf("verdict with run %q, scope %s, code %q, results %q: green %t, and wants %t (%v):\n%s", c.run, c.scope, c.code, c.results, green, c.green, err, out)
+		}
 	}
 }
