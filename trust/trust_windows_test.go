@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -24,6 +25,9 @@ import (
 
 // everyone is the SID of Everyone, the account each rule's list lets in.
 const everyone = "S-1-1-0"
+
+// inheritedACE is INHERITED_ACE, the flag of an entry a name took from its folder's list.
+const inheritedACE = windows.INHERITED_ACE
 
 // me is the SID of the account that runs the tests, which must be read.
 func me(t *testing.T) string {
@@ -481,6 +485,112 @@ func TestReadOwnedOnWindowsReadsOnlyWhatItsOwnerAloneMayChange(t *testing.T) {
 	if _, err := ReadOwned(p, me(t), true, 5); err != nil {
 		t.Errorf("an AppContainer may write and read it, private: %v", err)
 	}
+}
+
+// What it costs when this fails: ReadOwned on Windows refuses an elevated process's own file,
+// owned by Administrators with the caller's own entry inherited; or it takes a group the caller is
+// in, or another account, for the caller, and hands it what any member wrote. The opener is read
+// from this test's own token, and each group from the same token.
+func TestReadOwnedTrustsTheOpenersOwnUserSIDAndNoneOfItsGroups(t *testing.T) {
+	t.Parallel()
+	h := local()
+	if h.broken != nil {
+		t.Fatal(h.broken)
+	}
+	if h.opener != me(t) {
+		t.Fatalf("the opener's SID is %q, and want this account's own, %s", h.opener, me(t))
+	}
+	p := at("f")
+	cases := []struct {
+		name, owner string
+		n           node
+		r           refusal
+	}{
+		{"an elevated process's own file: Administrators', its own entry inherited", administrators,
+			winFile(administrators, allow(me(t), full, inheritedACE), allow("S-1-5-18", full, inheritedACE), allow(administrators, full, inheritedACE)), refusal{}},
+		{"another account may write", administrators,
+			winFile(administrators, allow(me(t), full, inheritedACE), allow(evilSID, 0x2, 0)), refusal{ErrOthersWrite, removeGrant(p, evilSID), "lets " + evilSID + " change it"}},
+		{"its own entry denied, another's allowed", administrators,
+			winFile(administrators, deny(me(t), 0x2), allow(evilSID, 0x2, 0)), refusal{ErrOthersWrite, removeGrant(p, evilSID), "lets " + evilSID + " change it"}},
+		{"the caller is the owner asked for", me(t), winFile(me(t), allow(me(t), full, 0)), refusal{}},
+		{"the caller is the owner asked for, and Administrators own it", me(t),
+			winFile(administrators, allow(me(t), full, inheritedACE)), refusal{ErrNotOwners, Fix{}, "not by " + me(t)}},
+	}
+	groups, err := windows.GetCurrentThreadEffectiveToken().GetTokenGroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups.AllGroups() {
+		s, err := sidText(g.Sid, "a group's SID")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s == administrators {
+			continue // root's, trusted on every name
+		}
+		cases = append(cases, struct {
+			name, owner string
+			n           node
+			r           refusal
+		}{"a group of the caller's may write: " + s, administrators,
+			winFile(administrators, allow(me(t), full, inheritedACE), allow(s, 0x2, 0)), refusal{ErrOthersWrite, removeGrant(p, s), "lets " + s + " change it"}})
+	}
+	if len(cases) < 7 {
+		t.Fatalf("%d cases, and want the token's groups among them, Users and Authenticated Users at least", len(cases))
+	}
+	for _, c := range cases {
+		wantRefused(t, c.name, judgeRead(c.n, p, c.owner, false, 10, h), c.r)
+	}
+}
+
+// What it costs when this fails: a thread that impersonates reads no opener from its own token,
+// so ReadOwned refuses the caller's own entry wherever the caller impersonates. The thread takes a
+// copy of its own account's token, the one other token a test can take without a password, so
+// this shows the token is read, not which one: that is GetCurrentThreadEffectiveToken's contract.
+func TestTheOpenerOfAnImpersonatingThreadIsItsTokensUser(t *testing.T) {
+	t.Parallel()
+	runtime.LockOSThread() // the thread keeps its token while it is locked, and ends with the test
+	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
+		t.Fatal(err)
+	}
+	var tok windows.Token
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &tok); err != nil {
+		t.Fatalf("the thread's own token, which ImpersonateSelf set: %v", err)
+	}
+	if err := tok.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := local().opener; got != me(t) {
+		t.Errorf("the opener of an impersonating thread is %q, and want its token's user, %s", got, me(t))
+	}
+}
+
+// What it costs when this fails: an elevated process's own file under its profile, owned by
+// Administrators with its own account's entry inherited, is refused by ReadOwned on the real file.
+// Only an elevated process may name Administrators the owner; anywhere else the case is not run,
+// as the fix steps of commands_windows_test.go are not.
+func TestReadOwnedReadsAnElevatedProcesssOwnFile(t *testing.T) {
+	t.Parallel()
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Logf("only an elevated process may name Administrators a file's owner, and this is not one: not run")
+		return
+	}
+	d := nativeDir(t)
+	p := filepath.Join(d, "f")
+	newFile(t, p) // its list is inherited from d: this account, SYSTEM and Administrators, in full
+	admins, err := windows.StringToSid(administrators)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.SetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION, admins, nil, nil, nil); err != nil {
+		t.Fatalf("name Administrators the owner of %s: %v", p, err)
+	}
+	if b, err := ReadOwned(p, administrators, false, 5); err != nil || string(b) != "hello" {
+		t.Errorf("Administrators' file, this account's entry inherited: %q, %v", b, err)
+	}
+	setList(t, p, grant(me(t), full), grant(authed, windows.FILE_GENERIC_WRITE))
+	_, err = ReadOwned(p, administrators, false, 5)
+	wantRefused(t, "Authenticated Users may write it", err, refusal{want: ErrOthersWrite, fix: removeGrant(p, authed), says: authed})
 }
 
 // What it costs when this fails: an access entry whose size runs past its list, or cuts its SID

@@ -14,8 +14,11 @@ import (
 // refused at once) and never through a link at the name, and checked on the descriptor opened,
 // never on the name, so a file swapped in at path after the open is not the one read. The file
 // must be a regular file owner owns, "uid:1000" on Unix and a SID such as "S-1-5-18" on Windows;
-// no other account may write it, nor read it when private; and it may hold at most limit bytes. A
-// file over the limit, or one that grows past it while it is read, is refused whole, never cut
+// no other account may write it, nor read it when private; and it may hold at most limit bytes. On
+// Windows the account the open runs as is not another: the user SID of its token, the thread's
+// while it impersonates and the process's otherwise, may hold an allow entry, as an elevated
+// process's own file under its profile does, owned by Administrators. A group it is in is another
+// account, Users and Authenticated Users among them. A file over the limit, or one that grows past it while it is read, is refused whole, never cut
 // short. On macOS, where the list is read by the name, a file replaced at path after the open is
 // opened and checked again, and one replaced at each try is refused with ErrReplaced. Each refusal
 // is an *Unsafe matching its own error. A file on a mount whose owners are not judged is refused
@@ -154,11 +157,12 @@ func othersMode(n node, path string, private bool) error {
 	return nil
 }
 
-// othersACL refuses a file whose access list lets an account besides owner and root's write it,
-// or read it when private, by judgeEntries. An AppContainer's entry is not judged, as in judgeACL.
+// othersACL refuses a file whose access list lets an account besides owner, root's and the one
+// the open runs as (h.opener, its token's user alone) write it, or read it when private, by
+// judgeEntries. An AppContainer's entry is not judged, as in judgeACL.
 func othersACL(n node, path, owner string, private bool, h host) error {
 	return judgeEntries(n.dacl, path, private, false, func(e ace) bool {
-		return e.sandbox || e.sid == owner || trusted(e.sid, Who{RootOnly: true}, h)
+		return e.sandbox || e.sid == owner || h.opener != "" && e.sid == h.opener || trusted(e.sid, Who{RootOnly: true}, h)
 	})
 }
 
