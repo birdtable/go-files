@@ -151,14 +151,15 @@ func NoLinks(root *os.Root, name string) (fs.FileInfo, error) {
 }
 
 // escapes is whether err is os.Root's refusal of a path that leads outside it. os.Root does not
-// export that error, and gives the same one for "..", with no look at the disk.
+// export that error, and gives the same one for "..", with no look at the disk. A closed root
+// answers fs.ErrClosed to the probe as to the open, and that is no escape.
 func escapes(root *os.Root, err error) bool {
 	if err == nil {
 		return false
 	}
 	_, probe := root.Lstat("..")
 	pe, ok := errors.AsType[*fs.PathError](probe)
-	return ok && pe.Err != nil && errors.Is(err, pe.Err)
+	return ok && pe.Err != nil && !errors.Is(pe.Err, fs.ErrClosed) && errors.Is(err, pe.Err)
 }
 
 func clean(name string) error {

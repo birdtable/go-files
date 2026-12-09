@@ -172,3 +172,31 @@ func TestOpenNoWaitAnswersAMissingNameAsAPathErrorOfThatName(t *testing.T) {
 		}
 	}
 }
+
+// OpenNoWait, Open and NoLinks of a name in a root already closed each answer an error matching
+// fs.ErrClosed and not ErrOutside, on every system: a use after close is the caller's mistake, not
+// a name that leads outside the folder.
+//
+// What it costs when this fails: a caller that reads ErrOutside as a link planted to lead out of
+// the folder reports one, and refuses the name, for a root it closed itself.
+func TestAClosedRootIsAnsweredAsClosedAndNotAsOutside(t *testing.T) {
+	t.Parallel()
+	root, _ := plainFolder(t)
+	if err := root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for what, open := range map[string]func(*os.Root, string, int, fs.FileMode) (*os.File, error){
+		"OpenNoWait": confine.OpenNoWait, "Open": confine.Open,
+	} {
+		f, err := open(root, "beside.txt", os.O_RDONLY, 0)
+		if f != nil {
+			_ = f.Close()
+		}
+		if !errors.Is(err, fs.ErrClosed) || errors.Is(err, confine.ErrOutside) {
+			t.Errorf("%s(beside.txt) on a closed root = %v, want fs.ErrClosed and not ErrOutside", what, err)
+		}
+	}
+	if _, err := confine.NoLinks(root, "beside.txt"); !errors.Is(err, fs.ErrClosed) || errors.Is(err, confine.ErrOutside) {
+		t.Errorf("NoLinks(beside.txt) on a closed root = %v, want fs.ErrClosed and not ErrOutside", err)
+	}
+}
