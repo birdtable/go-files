@@ -1,6 +1,7 @@
 package confine
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -14,7 +15,9 @@ import (
 // beside it, as .env to .env.local, where Open, which refuses that link, is for a name an
 // untrusted hand may have planted a link at. Like os.Root, and unlike Open, it opens a file with
 // a second name, a hard link, to be written, and takes a name os.Root takes. A name with a
-// file's fork in it (..namedfork, in any case) is refused, as by every call of confine.
+// file's fork in it (..namedfork, in any case) is refused, as by every call of confine. Any other
+// error is an *fs.PathError of op open naming name, holding the system's error, so a missing name
+// matches fs.ErrNotExist.
 //
 // The open never waits: on Unix it is made with O_NONBLOCK, as Open's is, so a pipe at the name,
 // or at the end of an in-root link, opens at once to be read, or is refused at once (ENXIO) to be
@@ -32,5 +35,11 @@ func OpenNoWait(root *os.Root, name string, flag int, perm fs.FileMode) (*os.Fil
 	if escapes(root, err) {
 		return nil, &fs.PathError{Op: opOpen, Path: filepath.ToSlash(name), Err: fmt.Errorf("it leads outside the folder, by its name or a link: %w", ErrOutside)}
 	}
-	return f, err
+	if err != nil {
+		if pe, ok := errors.AsType[*fs.PathError](err); ok {
+			err = pe.Err
+		}
+		return nil, &fs.PathError{Op: opOpen, Path: filepath.ToSlash(name), Err: err}
+	}
+	return f, nil
 }

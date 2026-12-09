@@ -3,6 +3,7 @@ package confine_test
 import (
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -137,5 +138,37 @@ func TestOpenNoWaitRefusesALinkChainThatEndsOutsideTheRoot(t *testing.T) {
 
 	for _, name := range []string{"first", "deep", filepath.Join("via", "out")} {
 		refusedNoWait(t, root, name, os.O_RDONLY)
+	}
+}
+
+// OpenNoWait of a name that is not there, at the root and in a folder through a link inside it,
+// answers an *fs.PathError of op open naming the name as given, in slash form, holding the
+// system's error, so it matches fs.ErrNotExist and not ErrOutside.
+//
+// What it costs when this fails: a caller that tells a missing file from a refused one by
+// errors.Is, or names the file from the error, reads os.Root's own error and its own words.
+func TestOpenNoWaitAnswersAMissingNameAsAPathErrorOfThatName(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "conf"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	confine.PlantLink(t, "conf", filepath.Join(dir, "settings"))
+	root := openRoot(t, dir)
+
+	for _, name := range []string{"missing", filepath.Join("settings", "missing")} {
+		f, err := confine.OpenNoWait(root, name, os.O_RDONLY, 0)
+		if f != nil {
+			_ = f.Close()
+		}
+		var pe *fs.PathError
+		switch {
+		case !errors.As(err, &pe):
+			t.Errorf("OpenNoWait(%q): %v, and want an *fs.PathError", name, err)
+		case pe.Op != "open" || pe.Path != filepath.ToSlash(name):
+			t.Errorf("OpenNoWait(%q): op %q, path %q, and want op open, path %q", name, pe.Op, pe.Path, filepath.ToSlash(name))
+		case !errors.Is(err, fs.ErrNotExist) || errors.Is(err, confine.ErrOutside):
+			t.Errorf("OpenNoWait(%q): %v, and want fs.ErrNotExist alone, not ErrOutside", name, err)
+		}
 	}
 }

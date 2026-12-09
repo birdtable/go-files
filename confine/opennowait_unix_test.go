@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.24: confine is the platform library that holds each system's calls, and its test makes a pipe and reads ENXIO by them
 )
 
 // OpenNoWait of a pipe never waits for its other end: at the name, and at the end of a link
