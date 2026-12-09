@@ -334,7 +334,7 @@ func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) 
 			t.Errorf("test.yml's ci job sets %s, and wants go-lib's own: the four systems of os-pr and one macOS job on every run", bad)
 		}
 	}
-	if !strings.Contains(job, "      race: linux\n") {
+	if !strings.Contains(job, "      race: legs\n") {
 		t.Error("test.yml's ci job does not hand go-lib its race setting")
 	}
 	matrix := regexp.MustCompile(`(?m)^        os: (.*)$`).FindAllStringSubmatch(text, -1)
