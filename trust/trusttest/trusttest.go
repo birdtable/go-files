@@ -10,6 +10,13 @@
 // A test imports this package itself: no other module forwards its names.
 // First, given to testkit.Before in a test package's TestMain, makes the token plain, so Deny holds
 // on a runner whose token has the backup and restore privileges enabled; Held checks it ran.
+//
+// Built on testing.TB's Cleanup, os.Chmod and os.Chown on Unix, open_tree and move_mount on Linux
+// for Bind, and golang.org/x/sys/windows' access lists on Windows. It adds one intent per helper on
+// every system, what it changed put back when the test ends, and a skip that says why where this
+// system or account cannot make the change. The program configures the path and the intent: whom
+// Loosen lets in, the mode Perm wants, the group GiveGroup gives, and how Bind binds.
+//
 // It imports the standard library, golang.org/x/sys, trust and internal/testtoken.
 package trusttest
 

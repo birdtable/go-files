@@ -23,7 +23,8 @@
 // down root's or this account's and writable by no other, read through the standard library and
 // golang.org/x/sys. It adds that rule written once for every system, the access lists of Linux,
 // macOS and Windows, and the fix as data. The program configures whom it trusts (Who: RootOnly,
-// NoLinks, Group, Apart), the Kind of each path, and ReadOwned's owner, privacy and limit.
+// NoLinks, Group, Overflow, OverflowAbove, Apart, FileSystems, Mounts), the Kind of each path, and
+// ReadOwned's owner, privacy and limit.
 //
 // It imports the standard library, golang.org/x/sys, confine, internal/fileid and internal/procfs.
 package trust

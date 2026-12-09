@@ -1,7 +1,8 @@
 # confine
 
 `confine` lets a Go program act on a file named by untrusted input, inside one folder, with no
-link followed on the way. It imports the standard library and `golang.org/x/sys` alone.
+link followed on the way. It imports the standard library, `golang.org/x/sys` and
+`golang.org/x/text/unicode/norm` alone.
 
 ## Install
 

@@ -6,6 +6,10 @@
 // files on ReFS, whose real ID is 128-bit), is refused with ErrNoFileIndex, as write, confine and
 // lock refuse it, since every such file would read one ID. The package builds on Unix and Windows
 // alone, as trust does: plan9, js and wasip1 have no Of. Experimental.
+//
+// Built on os.File's Stat and syscall's Stat_t on Unix, and syscall's GetFileInformationByHandle on
+// Windows. It adds the identity as one comparable value on both, and the refusal of an index that
+// tells a file from no other. The program configures nothing: it hands Of an open file.
 package fileid
 
 import (

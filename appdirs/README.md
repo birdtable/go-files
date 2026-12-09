@@ -3,7 +3,7 @@
 `appdirs` names the folders a Go program keeps its files in, on Linux, FreeBSD, macOS and
 Windows, says how much room a folder has and what kind of volume holds it, and makes the one
 folder that is hard to make safely: the program's own temp folder. It imports the standard
-library, `golang.org/x/sys` and this module's `trust`, which judges that folder.
+library, `golang.org/x/sys` and this module's `trust`, which judges that folder, and `confine`, whose `Portable` checks a program's name.
 
 ## Install
 
@@ -381,9 +381,9 @@ So a caller that must not run on a sync folder learns from `Volume` only what th
 File Provider domain or a Cloud Files sync root it can read, and on macOS an unmarked
 `Library/CloudStorage` or `Library/Mobile Documents` folder, however the path spells it, which reads
 `Unknown`. It does not learn of a whole-file sync client or a block device the network serves.
-Until the run of [go-files#19](https://github.com/birdtable/go-files/issues/19) proves the
-detection on both systems, that caller should take `SyncPlaceholder` on macOS and Windows as best
-effort.
+No run proves the detection on a real sync root of either system, and none is planned
+([go-files#19](https://github.com/birdtable/go-files/issues/19) was closed as not planned), so that
+caller should take `SyncPlaceholder` on macOS and Windows as best effort.
 
 ### Each of `Volume`'s guards and its test
 

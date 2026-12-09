@@ -15,5 +15,5 @@ func openRead(name string, _ int) (*os.File, error) {
 	if err := clean(name); err != nil {
 		return nil, err
 	}
-	return winapi.OpenFolder(name)
+	return winapi.OpenFolder(name) //nolint:wrapcheck // go.errors.2: OpenFolder's error is os.Open's own *fs.PathError, op "open" and the name, which Read hands on as it hands on Open's on Unix
 }
