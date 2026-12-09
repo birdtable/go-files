@@ -542,6 +542,13 @@ func rootCalls(disk, linked *os.Root) []rootCall {
 			}
 			return err
 		}},
+		{"OpenNoWait", func(r *os.Root, n string) error {
+			f, err := OpenNoWait(r, n, os.O_RDWR, 0)
+			if f != nil {
+				err = errors.Join(err, f.Close())
+			}
+			return err
+		}},
 		{"ReadCapped", func(r *os.Root, n string) error { _, err := ReadCapped(r, n, 1); return err }},
 		{"IsRunnable", func(r *os.Root, n string) error { _, err := IsRunnable(r, n); return err }},
 		{"Names", func(r *os.Root, n string) error { _, err := Names(r, n); return err }},

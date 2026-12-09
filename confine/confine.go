@@ -9,7 +9,11 @@
 // step under the same refusals, LinkFolder makes a link to a folder, a junction on Windows, and
 // CopyTree copies a tree root to root, making each link inside it again and refusing one that leads
 // outside. Final answers the system's own name for a folder or file, read from a handle open on it,
-// so two spellings of one file answer the same bytes. The README says how, on each system.
+// so two spellings of one file answer the same bytes. OpenNoWait is the one call that keeps
+// os.Root's rule for links: it follows a link that stays inside the root, as .env to .env.local,
+// and refuses one that leads out, and opens a pipe without waiting, for a name in the program's own
+// tree; Open is for a name an untrusted hand may have planted a link at. The README says how, on
+// each system.
 //
 // On Windows a path that names a device or a pipe (\\.\, or \\?\ or \??\ naming neither a drive nor
 // a Volume{GUID}), and a path or a root on a host's pipes share, IPC$ or pipe, in any spelling, are
