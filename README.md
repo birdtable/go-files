@@ -123,7 +123,7 @@ func ExampleOpen() {
 | [`write`](https://pkg.go.dev/github.com/birdtable/go-files/write) | Replaces a file whole, power cut included. Also keeps a log under a size cap, keeps a copy and puts it back, and swaps in a new copy of a running program. |
 | [`lock`](https://pkg.go.dev/github.com/birdtable/go-files/lock) | Keeps two runs of a program apart. The kernel drops the lock when the holder exits, and the second run learns who holds it. It's between processes: for goroutines, use `sync.Mutex`. |
 | [`update`](https://pkg.go.dev/github.com/birdtable/go-files/update) | Reads a small JSON file, changes it and writes it back under `lock`, so two runs at once lose neither change. It updates a file, not your program. |
-| [`confine`](https://pkg.go.dev/github.com/birdtable/go-files/confine) | Keeps a path beneath one folder, with no link followed. Also renames that never replace, tree copies, and folders made for one group. It isn't a sandbox: it holds paths, not your process. |
+| [`confine`](https://pkg.go.dev/github.com/birdtable/go-files/confine) | Keeps a path beneath one folder, with no link followed. Also renames that never replace, tree copies, folders made for one group, and an open that follows only links that stay inside the folder and never waits on a pipe. It isn't a sandbox: it holds paths, not your process. |
 | [`trust`](https://pkg.go.dev/github.com/birdtable/go-files/trust) | Says whether you may believe a path, given who owns and can write it and each folder above it. `RootOwners` lists the owners it counts as root on this system. It's about owners, not signatures. |
 | [`trust/trusttest`](https://pkg.go.dev/github.com/birdtable/go-files/trust/trusttest) | For tests: changes who may read or write a path, and puts it back when the test ends. |
 | [`treesum`](https://pkg.go.dev/github.com/birdtable/go-files/treesum) | Pins a folder tree by one SHA-256 digest, each link taken as its text, and checks a tree against it. |
@@ -132,7 +132,7 @@ func ExampleOpen() {
 | [`nowait`](https://pkg.go.dev/github.com/birdtable/go-files/nowait) | Opens a file as `os.OpenFile` does, but never hangs on a pipe with nobody at the other end. Nothing here is asynchronous. |
 | [`splice`](https://pkg.go.dev/github.com/birdtable/go-files/splice) | Replaces the text between two marker lines, as a pure function over bytes. It has nothing to do with Linux's `splice(2)`. |
 | [`appdirs`](https://pkg.go.dev/github.com/birdtable/go-files/appdirs) | Names your program's config, state, cache, run and data folders on each system, makes a private temp folder, and says how much room a folder has. |
-| [`filestest`](https://pkg.go.dev/github.com/birdtable/go-files/filestest) | For tests: writes a file or a program, copies a fixture tree, holds a log open, and checks names against every system's rules. |
+| [`filestest`](https://pkg.go.dev/github.com/birdtable/go-files/filestest) | For tests: writes a file or a program, copies a fixture tree, holds a log open, makes a named pipe, and checks names against every system's rules. |
 
 Each package stands alone, and its folder's README says what its calls promise on each system. go-files is built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the system calls and [`golang.org/x/text`](https://pkg.go.dev/golang.org/x/text) for `confine`'s checks of a name. [`go-testkit`](https://github.com/birdtable/go-testkit) is for its own tests only, and no public package imports it.
 

@@ -165,7 +165,7 @@ func (g gate) buildTool(step, dir, tool string, build func(bin string) error) (s
 // findings were fixed in a later pull request. lintFrom is main at that pull request's base, so it
 // holds at most the 1,178 and no other. It is a flag, not a key of .golangci.yml,
 // since the plants step copies that file into a module with no history to diff.
-const lintFrom = "5c5cfe774238defba9fd1b450bafe13df8756b5c"
+const lintFrom = "86c01a35cf9ae9d43f451c2eaac990686326114b"
 
 // lint builds golangci-lint into a folder of its own and runs it with .golangci.yml for each GOOS
 // args names, all at once, each linting the files that system builds: --allow-parallel-runners

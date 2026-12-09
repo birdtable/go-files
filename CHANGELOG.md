@@ -3,11 +3,37 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.27.0 (2026-12-09)
+
+v0.27.0 adds `confine.OpenNoWait`, an open beneath a folder that follows a link only while it stays inside the folder and never waits on a pipe, for a name in the program's own tree that may be a link to a file beside it. It adds `filestest.Pipe` and `filestest.PipeIn`, which make a named pipe for a test with no build tag and no `syscall` in the test, and `trust.GroupOf`, an open file's group read on its handle, beside `trust.OwnerOf`, and `trust.OwnerOf` of a nil file now answers an error where it panicked. No exported name is removed, moved or changed, and the go line stays 1.27.4.
+
+### Added
+
+- `confine.OpenNoWait(root, name, flag, perm)` opens a name as `root.OpenFile` does, by `os.Root`'s rule for links rather than `Open`'s: a link at any component that stays inside the root is followed, so `.env -> .env.local` opens `.env.local`, and one that leads outside it, by a relative or an absolute target, or a chain whose last link leads out, is refused matching `ErrOutside`, as is a name that climbs out. The open never waits: on Unix it is made with `O_NONBLOCK`, so a pipe at the name or at the end of a link inside the root opens at once to be read, or is refused at once (`ENXIO`) to be written with no reader; elsewhere it is the plain open, and on Windows a root on a host's pipes is refused first, as by `Open`. A name with `..namedfork` in it is refused, as by every call of `confine`. `Open` still follows no link at all: it is for a name an untrusted hand may have planted a link at, and `OpenNoWait` for a name in the program's own tree that may be a link to a file beside it. Any other error is an `*fs.PathError` of op `open` naming the name, so a missing name matches `fs.ErrNotExist`, and a root already closed matches `fs.ErrClosed` and not `ErrOutside`. That speaks of the open alone: on some systems, macOS among them, a read of a pipe it opened, while a writer holds it and has written nothing yet, may return at once with `EAGAIN` where Linux waits.
+- `filestest.Pipe(t, path, perm)` and `filestest.PipeIn(t, root, name, perm)` make a named pipe, a FIFO, for a test of a read that must never wait, so the test needs no build tag and no `syscall` of its own. The pipe has the permission bits of `perm` less the umask, and nothing writes it, so a read-only open with `O_NONBLOCK` opens it at once and reads to its end. `Pipe` makes it at a path by `mkfifo`. `PipeIn` opens the folder of `name` through `root`, by `os.Root`'s rule for links, and makes the pipe at that folder's handle by `mkfifoat` on Linux, NetBSD and OpenBSD. On macOS and FreeBSD, where `golang.org/x/sys` holds no `mkfifoat`, it makes the pipe by the folder's path and then checks from the folder's handle that the pipe is there, and fails the test before anything is made in a root opened by a path that is not absolute, which a change of the working folder would send elsewhere. Each fails the test, saying the path or the name, for a name already there, a link among them, or a missing folder. `PipeIn` also fails it for a name that is absolute, climbs out by `..` or leads outside the root through a link, and checks the name before anything else on every system. On Windows, which keeps its named pipes on a device of their own and not in a folder, each skips the test with a reason that names Windows.
+- `trust.GroupOf(f)` is the group of an open file or folder, read on its descriptor and never by a name, as `OwnerOf` reads its owner, so a program that checks a file's group names no `syscall` of its own. On Unix it answers the gid with `ok` true, and an error with `ok` false where the descriptor cannot be read, a closed file's among them, and an error matching `os.ErrInvalid` for a nil file. Windows gives a file no gid, and there `ok` is false and the error nil, with nothing read. Like `OwnerOf`, it judges nothing.
+
+### Fixed
+
+- `trust.OwnerOf(nil)` answers an error matching `os.ErrInvalid`, with nothing read, where it panicked on reading the nil file's name. `GroupOf(nil)` answers the same on Unix, with `ok` false.
+
+### API
+
+Four exported names are added since v0.26.0: the function `confine.OpenNoWait`, the functions `filestest.Pipe` and `filestest.PipeIn`, and the function `trust.GroupOf`. None is removed, moved or changed. There is no `api/breaks/v0.26.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` adds 14 lines, 6 for `confine`, 5 for `filestest` and 3 for `trust`, and removes none.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 21,165 to 21,419, up 254 (1.2%): 171 in `filestest`, for `Pipe` and `PipeIn` and the per-system files that make the pipe; 53 in `confine`, for `OpenNoWait`; and 30 in `trust`, for `GroupOf` and the check of a nil file in `OwnerOf` and `GroupOf`.
+
+go.mod is unchanged since v0.26.0.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says.
+
 ## v0.26.0 (2026-12-07)
 
 v0.26.0 adds the `update` package, whose `JSON` reads a small JSON file, hands it to the program's change and writes it back under one lock, and `trust.RootOwners`, the owners trust's walk takes as root. `confine.MkdirGroup` now takes a group past the 16 that `getgroups` answers on macOS, as the kernel does, and on Linux refuses a folder that carries an NFSv4 or CIFS access list with the new `confine.ErrUnreadList`. `trusttest.Deny` on Windows puts back what it read when its set fails partway, and walks the folder a junction names. On Windows `nowait.Read`, and `update.JSON` through it, open by an open that asks for identification alone, so a named pipe's server reached through a link over a host's pipes share may no longer act as the caller. No exported name is removed, moved or changed, and the go line stays 1.27.4.
 
-The tests and checks ran in CI on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone), in the run of pull request #146 at the head whose tree is the tagged commit's tree. The release checks, `task release`, run at the tag.
+The tests and checks ran in CI on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone), in the run of pull request #145 (run 47871810494) at the head whose tree is the tagged commit's tree. The release checks, `task release`, run at the tag.
 
 ### Added
 

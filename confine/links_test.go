@@ -283,8 +283,8 @@ func TestAMissingFileIsMadeOnlyWhenAskedFor(t *testing.T) {
 	unchanged(t, dir)
 }
 
-// A name with a component ..namedfork, in any case, is refused by NoLinks, by Open however the file
-// is opened, and by both renames, matching ErrOutside, on every system: macOS reads
+// A name with a component ..namedfork, in any case, is refused by NoLinks, by Open and OpenNoWait
+// however the file is opened, and by both renames, matching ErrOutside, on every system: macOS reads
 // beside.txt/..namedfork/rsrc as beside.txt's resource fork, which its kernel open serves with no
 // link on the way. beside.txt keeps its bytes, and no fork is written to it.
 //
@@ -307,6 +307,14 @@ func TestANamedForkIsRefusedOnEverySystem(t *testing.T) {
 			}
 			if !errors.Is(err, confine.ErrOutside) {
 				t.Errorf("Open(%s) to %s = %v, want ErrOutside", p, how, err)
+			}
+			f, err = confine.OpenNoWait(root, name, flag|os.O_CREATE, 0o644)
+			if f != nil {
+				_, _ = f.WriteString("fork")
+				_ = f.Close()
+			}
+			if !errors.Is(err, confine.ErrOutside) {
+				t.Errorf("OpenNoWait(%s) to %s = %v, want ErrOutside", p, how, err)
 			}
 			tried++
 		}

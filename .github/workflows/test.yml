@@ -1,7 +1,7 @@
-# Runs the tests and every check a push ran before it became the leak tier, for every pull request,
-# every v* tag, and by hand, on one matrix for each. A landing on main runs nothing again: a pull
-# request lands only up to date with main, so main's tree is the head's, proved by its run, and a
-# tag cites that run. go test, with the race detector where Go has one, runs on Linux and Windows,
+# Runs the tests and every check a push ran before it became the leak tier, for every pull request
+# and by hand, on one matrix for each. A landing on main runs nothing again, nor does a tag's push:
+# a pull request lands only up to date with main, so main's tree is the head's, proved by its run,
+# and a tag cites that run. go test, with the race detector where Go has one, runs on Linux and Windows,
 # each on amd64 and arm64, and on macOS, and is the one job on macOS: macOS runners are few at once
 # and shared across the organization. Every other check (tidy, lint, the API check, the
 # vulnerability check, vet, fmt, unread, build, size, the two gitleaks members and the read of the

@@ -271,6 +271,9 @@ func ownerOf(f *os.File) (string, error) {
 	return n.owner, err
 }
 
+// gidOf answers no group: Windows gives a file an owner and an access list, and no gid.
+func gidOf(*os.File) (uint32, bool, error) { return 0, false, nil }
+
 // bySpelling is true: the system cleans a path by its spelling before it opens it, and takes a .. in
 // a relative link's target against the link's own folder, so the walk cleans them so too.
 const bySpelling = true
