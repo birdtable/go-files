@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# What go-files' tests need on a runner, run by go-lib.yml before each of its test jobs, and by
+# test.yml's hunt job. What it writes to GITHUB_ENV holds for the steps after it.
+set -euo pipefail
+
+# Every module is read as the pull request's own go.mod and go.sum may need it, and fetched through
+# the public Go module proxy alone, as a program that imports go-files fetches them.
+echo "GOFLAGS=-mod=mod" >> "$GITHUB_ENV"
+echo "GOPROXY=https://proxy.golang.org" >> "$GITHUB_ENV"
+# go-lib's checkout of the tree is one commit: the tests read the history and its tags.
+if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+  git fetch --quiet --unshallow --tags origin
+fi
+
+case "$RUNNER_OS" in
+  Linux)
+    # Ubuntu refuses unprivileged user namespaces by AppArmor: confine's ResolveVia row walks one.
+    sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+    # An automount point for that row.
+    sudo systemd-mount --automount=yes --type=tmpfs tmpfs /run/go-files-automount
+    echo "GO_FILES_AUTOMOUNT=/run/go-files-automount" >> "$GITHUB_ENV"
+    # Two accounts for confine's MkdirGroup row: one in a group of the runner's account, one not.
+    primary=$(id -gn)
+    group=
+    for g in $(id -Gn); do
+      case "$g" in "$primary"|root|sudo|wheel|admin|docker|lxd) continue;; esac
+      if [ "$g" = users ]; then
+        group=users
+        break
+      fi
+      [ -n "$group" ] || group=$g
+    done
+    if [ -z "$group" ]; then
+      echo "the runner's account is in no group beside $primary to give the row's folder to: $(id -Gn)" >&2
+      exit 1
+    fi
+    sudo useradd -M -N -g nogroup -G "$group" go-files-in
+    sudo useradd -M -N -g nogroup go-files-out
+    sudo install -d -m 0755 -o "$(id -un)" /run/go-files-group
+    echo "GO_FILES_GROUP_ROW=/run/go-files-group $group go-files-in go-files-out" >> "$GITHUB_ENV"
+    ;;
+  macOS)
+    # The membership row wants the account in 17 groups or more.
+    me=$(id -un)
+    held() { id -G "$me" | wc -w | tr -d ' '; }
+    i=0
+    while [ "$i" -eq 0 ] || [ "$(held)" -lt 17 ]; do
+      if [ "$i" -ge 20 ]; then
+        echo "$me is in $(held) groups after $i made, and the row wants 17" >&2
+        exit 1
+      fi
+      i=$((i + 1))
+      sudo dseditgroup -o create -r "go-files group row $i" "go-files-row-$i"
+      sudo dseditgroup -o edit -a "$me" -t user "go-files-row-$i"
+    done
+    echo "$me is in $(held) groups, $i of them made here"
+    # A temp folder whose path is 90 bytes or more, past darwin's sun_path, in a group not the
+    # account's: a Mac's TMPDIR may be both.
+    TMPDIR=$(mktemp -d /private/tmp/go-test-runs-in-a-temp-folder-whose-path-is-past-ninety-bytes-and-whose-group-is-wheel.XXXXXX)
+    if [ "${#TMPDIR}" -lt 90 ] || [ "$(stat -f %g "$TMPDIR")" = "$(id -g)" ]; then
+      echo "the temp folder $TMPDIR is ${#TMPDIR} bytes in the group $(stat -f %g "$TMPDIR"), and wants 90 or more in a group not $(id -g)" >&2
+      exit 1
+    fi
+    echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
+    echo "go test's TMPDIR is $TMPDIR, ${#TMPDIR} bytes in the group $(stat -f %g "$TMPDIR")"
+    ;;
+esac
