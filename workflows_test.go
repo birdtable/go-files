@@ -609,8 +609,8 @@ func TestTheVerdictOfARunByHandThatNamesTestsIsRed(t *testing.T) {
 // does, -e and -o pipefail, with git a bash function in front of the script that prints a file
 // list, and reads the code the step writes to GITHUB_OUTPUT. It is true on one code path among ten
 // thousand changelog paths, before or after them, alone, and on no path; on an image beside a code
-// path, an image under testdata/, a Go file whose name holds .svg or docs/mark, and a text file in
-// docs/mark/; and when grep fails, through a grep function in front of the script that exits 2. It
+// path, an image under testdata/, a Go file whose name holds .svg or docs/mark, and a Go or text
+// file in docs/mark/; and when grep fails, through a grep function in front of the script that exits 2. It
 // is false on changelog paths alone, on docs/mark's five marks, and on an image of each kind
 // outside testdata/.
 //
@@ -654,6 +654,7 @@ func TestTheScopeStepFindsCodeInALongFileList(t *testing.T) {
 		{"an image under testdata/", "nowait/testdata/golden.png", "true", false},
 		{"a Go file named x.svg.go", "x.svg.go", "true", false},
 		{"a Go file named docs/mark.go", "docs/mark.go", "true", false},
+		{"a Go file in docs/mark/", "docs/mark/x.go", "true", false},
 		{"a text file in docs/mark/", "docs/mark/README.md", "true", false},
 		{"docs/mark's five marks, with grep failing", marks, "true", true},
 	} {
