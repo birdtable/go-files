@@ -524,7 +524,7 @@ jobs:
       - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # setup-go-lib, birdtable/.github#15
 
   # The one check of this workflow that main's rules require, beside public-text. Red unless every job is green, or
-  # unless the pull request changes only the changelog and scope skipped the rest. A run by hand with
+  # unless the pull request changes only the changelog or images and scope skipped the rest. A run by hand with
   # run set is always red: it runs the tests run names and no other, and a run by hand on a pull
   # request's branch puts its verdict on that head, where a green one would stand for the whole run
   # main's rules require. Red, not skipped: a skipped verdict might be read as passed.
@@ -547,7 +547,7 @@ jobs:
             echo "a run by hand with run set ran only the tests it names, so it gives no verdict"; exit 1
           fi
           if [ "$CODE" = false ] && [ "$SCOPE" = success ]; then
-            echo "only the changelog changed: no other job ran"; exit 0
+            echo "only the changelog or images changed: no other job ran"; exit 0
           fi
           echo "results: $RESULTS"
           for r in $RESULTS; do
