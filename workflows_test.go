@@ -2,7 +2,7 @@ package gofiles_test
 
 import (
 	"os"
-	"os/exec" //nolint:depguard // cli.process.1: the test runs the verdict step's script under bash, as its runner runs it; the module has no runner
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
