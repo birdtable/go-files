@@ -104,8 +104,8 @@ func (v VolumeInfo) Local() bool { return v.Kind == Local }
 // File Provider or Cloud Files mark, and a network behind the block device, are not seen. Neither
 // macOS's File Provider detection nor Windows' Cloud Files detection is yet proved on a real
 // domain or sync root, iCloud's Desktop and Documents sync among them, which keeps ~/Desktop and
-// ~/Documents outside Library; until go-files#19's run proves them, take SyncPlaceholder on either
-// as best effort.
+// ~/Documents outside Library, and no run on one is planned (go-files#19 was closed as not
+// planned), so take SyncPlaceholder on either as best effort.
 func Volume(path string) (VolumeInfo, error) {
 	if err := notDevice(opVolume, path); err != nil {
 		return VolumeInfo{}, err

@@ -7,6 +7,11 @@ does not answer. On Unix the `ID` is the device and inode of the file's stat; on
 volume's serial number and the file's 64-bit index. It imports the standard library alone, with
 the refusal `write`, `confine` and `lock` share.
 
+Built on `os.File`'s `Stat` and `syscall`'s `Stat_t` on Unix, and `syscall`'s
+`GetFileInformationByHandle` on Windows. It adds the identity as one comparable value on both, and
+the refusal of an index that tells a file from no other. The program configures nothing: it hands
+`Of` an open file.
+
 ## Install
 
 ```sh

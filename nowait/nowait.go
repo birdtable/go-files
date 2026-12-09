@@ -8,9 +8,9 @@
 // folder judges the path with trust first.
 //
 // Built on os.OpenFile, with O_NONBLOCK on Unix, and O_NOCTTY besides for Read; Read on Windows
-// opens by internal/winapi's CreateFile, which asks for identification alone. The program
-// configures the path, the flags and the mode. It imports the standard library alone, and on
-// Windows internal/winapi.
+// opens by internal/winapi's OpenFolder, a CreateFile that asks for identification alone. The
+// program configures the path, Open's flags and mode, and Read's cap. It imports the standard
+// library alone, and on Windows internal/winapi.
 package nowait
 
 import (
