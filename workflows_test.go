@@ -1,6 +1,7 @@
 package gofiles_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +19,14 @@ func workflowText(t *testing.T, name string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return withoutComments(string(raw))
+}
+
+// withoutComments is a workflow's text with its comments cut: a line whose first word starts with
+// #, and the rest of a line from a # that follows a space. A # inside a word is code.
+func withoutComments(raw string) string {
 	var b strings.Builder
-	for line := range strings.Lines(strings.ReplaceAll(string(raw), "\r\n", "\n")) {
+	for line := range strings.Lines(strings.ReplaceAll(raw, "\r\n", "\n")) {
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
@@ -558,22 +565,7 @@ func TestTheVerdictOfARunByHandThatNamesTestsIsRed(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^          GO_TEST_RUN: \$\{\{ inputs\.run \}\}$`).MatchString(job) {
 		t.Error("test.yml's verdict step does not read run from inputs.run as GO_TEST_RUN")
 	}
-	_, block, ok := strings.Cut(job, "\n        run: |\n")
-	if !ok {
-		t.Fatal("test.yml's verdict job has no run: | step")
-	}
-	var script strings.Builder
-	for line := range strings.Lines(block) {
-		body, ok := strings.CutPrefix(line, "          ")
-		if !ok && strings.TrimSpace(line) != "" {
-			break
-		}
-		script.WriteString(body)
-	}
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Fatalf("bash, which runs the verdict step on its runner: %v", err)
-	}
+	script := stepScript(t, "verdict", job)
 	for _, c := range []struct {
 		run, scope, code, results string
 		green                     bool
@@ -587,11 +579,112 @@ func TestTheVerdictOfARunByHandThatNamesTestsIsRed(t *testing.T) {
 		{"", "success", "true", "success success cancelled", false},
 		{"", "failure", "", "failure skipped skipped", false},
 	} {
-		cmd := exec.CommandContext(t.Context(), bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script.String()) //nolint:gosec // G204: bash on the committed workflow's script, with the environment each case spells out
-		cmd.Env = append(os.Environ(), "GO_TEST_RUN="+c.run, "SCOPE="+c.scope, "CODE="+c.code, "RESULTS="+c.results)
-		out, err := cmd.CombinedOutput()
+		out, err := runStep(t, script, "GO_TEST_RUN="+c.run, "SCOPE="+c.scope, "CODE="+c.code, "RESULTS="+c.results)
 		if green := err == nil; green != c.green {
 			t.Errorf("verdict with run %q, scope %s, code %q, results %q: green %t, and wants %t (%v):\n%s", c.run, c.scope, c.code, c.results, green, c.green, err, out)
 		}
 	}
+}
+
+// TestTheScopeStepFindsCodeInALongFileList runs test.yml's scope step under bash as its runner
+// does, -e and -o pipefail, with git a bash function in front of the script that prints a file
+// list, and reads the code the step writes to GITHUB_OUTPUT: true on one code path among ten
+// thousand changelog paths, before or after them, alone, and on no path; false on changelog paths
+// alone.
+//
+// What it costs when this fails: a filter that pipes the list into grep -q fails open. grep stops at
+// the first code path, the printf left writing the rest dies on the closed pipe, pipefail fails the
+// pipeline, and its ! reads that as a changelog-only change: a pull request with one code path among
+// a few thousand others runs no test and no checks job, and verdict passes it.
+func TestTheScopeStepFindsCodeInALongFileList(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "test.yml")
+	from, to := strings.Index(text, "\n  scope:\n"), strings.Index(text, "\n  test:\n")
+	if from < 0 || to < from {
+		t.Fatal("test.yml has no scope job ahead of its test job")
+	}
+	script := `git() { printf '%s\n' "$(<"$FILES")"; }` + "\n" + stepScript(t, "scope", text[from:to])
+	changelog := make([]string, 10000)
+	for i := range changelog {
+		changelog[i] = fmt.Sprintf(".changes/unreleased/Fixed-%05d.yaml", i)
+	}
+	long := strings.Join(changelog, "\n")
+	for _, c := range []struct {
+		name, files, code string
+	}{
+		{"one code path, then ten thousand changelog paths", "nowait/read_windows.go\n" + long, "true"},
+		{"ten thousand changelog paths, then one code path", long + "\nnowait/read_windows.go", "true"},
+		{"one code path alone", "nowait/read_windows.go", "true"},
+		{"ten thousand changelog paths and CHANGELOG.md", long + "\nCHANGELOG.md", "false"},
+		{"no path", "", "true"},
+	} {
+		dir := t.TempDir()
+		files, output := filepath.Join(dir, "files"), filepath.Join(dir, "output")
+		if err := os.WriteFile(files, []byte(c.files), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := runStep(t, script, "EVENT=pull_request", "FILES="+filepath.ToSlash(files), "GITHUB_OUTPUT="+filepath.ToSlash(output))
+		if err != nil {
+			t.Errorf("scope on %s: exits %v, and wants 0: ...%s", c.name, err, out[max(0, len(out)-200):])
+			continue
+		}
+		got, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "code=" + c.code + "\n"; string(got) != want {
+			t.Errorf("scope on %s: writes %q to GITHUB_OUTPUT, and wants %q: ...%s", c.name, got, want, out[max(0, len(out)-200):])
+		}
+	}
+}
+
+// TestWorkflowTextCutsACommentAtASpaceAlone holds workflowText to YAML's comment: a # that starts
+// the line, after its indent, or follows a space. A # inside a word stays code.
+//
+// What it costs when this fails: workflowText cuts a line at a # inside a word, as in
+// "$GITHUB_OUTPUT"#$(...), and a row that reads workflowText's text, the inputs and GITHUB_ENV rows
+// among them, never sees what follows it, though Actions and bash run it.
+func TestWorkflowTextCutsACommentAtASpaceAlone(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"  # a comment line\n":                                         "",
+		"        run: echo x # a comment\n":                            "        run: echo x\n",
+		`          echo "x=1" >> "$GITHUB_OUTPUT"#$(cat input)` + "\n": `          echo "x=1" >> "$GITHUB_OUTPUT"#$(cat input)` + "\n",
+		"      - uses: a/b@0123 # v1\r\n":                              "      - uses: a/b@0123\n",
+	} {
+		if got := withoutComments(in); got != want {
+			t.Errorf("withoutComments(%q) = %q, and wants %q", in, got, want)
+		}
+	}
+}
+
+// stepScript is the script of the one run: | step in a workflow job's text, its indent taken off.
+func stepScript(t *testing.T, name, job string) string {
+	t.Helper()
+	_, block, ok := strings.Cut(job, "\n        run: |\n")
+	if !ok {
+		t.Fatalf("test.yml's %s job has no run: | step", name)
+	}
+	var script strings.Builder
+	for line := range strings.Lines(block) {
+		body, ok := strings.CutPrefix(line, "          ")
+		if !ok && strings.TrimSpace(line) != "" {
+			break
+		}
+		script.WriteString(body)
+	}
+	return script.String()
+}
+
+// runStep runs a step's script under bash as an Actions runner runs a bash step, with env added to
+// the test's environment, and returns its output and its exit.
+func runStep(t *testing.T, script string, env ...string) ([]byte, error) {
+	t.Helper()
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Fatalf("bash, which runs the step on its runner: %v", err)
+	}
+	cmd := exec.CommandContext(t.Context(), bash, "--noprofile", "--norc", "-e", "-o", "pipefail", "-c", script) //nolint:gosec // G204: bash on the committed workflow's script, with the environment each case spells out
+	cmd.Env = append(os.Environ(), env...)
+	return cmd.CombinedOutput() //nolint:wrapcheck // the test reads the exit itself, and wraps nothing
 }
