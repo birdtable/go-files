@@ -607,14 +607,20 @@ func TestTheVerdictOfARunByHandThatNamesTestsIsRed(t *testing.T) {
 
 // TestTheScopeStepFindsCodeInALongFileList runs test.yml's scope step under bash as its runner
 // does, -e and -o pipefail, with git a bash function in front of the script that prints a file
-// list, and reads the code the step writes to GITHUB_OUTPUT: true on one code path among ten
-// thousand changelog paths, before or after them, alone, and on no path; false on changelog paths
-// alone.
+// list, and reads the code the step writes to GITHUB_OUTPUT. It is true on one code path among ten
+// thousand changelog paths, before or after them, alone, and on no path; on an image beside a code
+// path, an image under testdata/, a Go file whose name holds .svg or docs/mark, and a Go or text
+// file in docs/mark/; and when grep fails, through a grep function in front of the script that exits 2. It
+// is false on changelog paths alone, on docs/mark's five marks, and on an image of each kind
+// outside testdata/.
 //
 // What it costs when this fails: a filter that pipes the list into grep -q fails open. grep stops at
 // the first code path, the printf left writing the rest dies on the closed pipe, pipefail fails the
 // pipeline, and its ! reads that as a changelog-only change: a pull request with one code path among
-// a few thousand others runs no test and no checks job, and verdict passes it.
+// a few thousand others runs no test and no checks job, and verdict passes it. A filter that reads
+// any image as no code, or that reads grep's exit 2 as "no code path", passes a code change the same
+// way; and one that reads no image as no code runs every job on a change of marks alone, and verdict
+// waits on the slowest runner for a change no test reads.
 func TestTheScopeStepFindsCodeInALongFileList(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
@@ -622,7 +628,11 @@ func TestTheScopeStepFindsCodeInALongFileList(t *testing.T) {
 	if from < 0 || to < from {
 		t.Fatal("test.yml has no scope job ahead of its test job")
 	}
-	script := `git() { printf '%s\n' "$(<"$FILES")"; }` + "\n" + stepScript(t, "scope", text[from:to])
+	script := `git() { printf '%s\n' "$(<"$FILES")"; }` + "\n" +
+		`grep() { if [ -n "${GREP_FAILS-}" ]; then return 2; fi; command grep "$@"; }` + "\n" +
+		stepScript(t, "scope", text[from:to])
+	marks := "docs/mark/go-files-banner-dark.svg\ndocs/mark/go-files-banner-light.svg\ndocs/mark/go-files-dark.svg\n" +
+		"docs/mark/go-files-light.svg\ndocs/mark/go-files-small.svg"
 	changelog := make([]string, 10000)
 	for i := range changelog {
 		changelog[i] = fmt.Sprintf(".changes/unreleased/Fixed-%05d.yaml", i)
@@ -630,19 +640,34 @@ func TestTheScopeStepFindsCodeInALongFileList(t *testing.T) {
 	long := strings.Join(changelog, "\n")
 	for _, c := range []struct {
 		name, files, code string
+		grepFails         bool
 	}{
-		{"one code path, then ten thousand changelog paths", "nowait/read_windows.go\n" + long, "true"},
-		{"ten thousand changelog paths, then one code path", long + "\nnowait/read_windows.go", "true"},
-		{"one code path alone", "nowait/read_windows.go", "true"},
-		{"ten thousand changelog paths and CHANGELOG.md", long + "\nCHANGELOG.md", "false"},
-		{"no path", "", "true"},
+		{"one code path, then ten thousand changelog paths", "nowait/read_windows.go\n" + long, "true", false},
+		{"ten thousand changelog paths, then one code path", long + "\nnowait/read_windows.go", "true", false},
+		{"one code path alone", "nowait/read_windows.go", "true", false},
+		{"ten thousand changelog paths and CHANGELOG.md", long + "\nCHANGELOG.md", "false", false},
+		{"no path", "", "true", false},
+		{"docs/mark's five marks", marks, "false", false},
+		{"docs/mark's five marks and CHANGELOG.md", marks + "\nCHANGELOG.md", "false", false},
+		{"an image of each kind outside testdata/", "a.svg\nb/c.png\nd.jpg\ne/f.jpeg\ng.gif\nh/i.webp", "false", false},
+		{"an SVG and one code path", "docs/mark/go-files-light.svg\nnowait/read_windows.go", "true", false},
+		{"an image under testdata/", "nowait/testdata/golden.png", "true", false},
+		{"a Go file named x.svg.go", "x.svg.go", "true", false},
+		{"a Go file named docs/mark.go", "docs/mark.go", "true", false},
+		{"a Go file in docs/mark/", "docs/mark/x.go", "true", false},
+		{"a text file in docs/mark/", "docs/mark/README.md", "true", false},
+		{"docs/mark's five marks, with grep failing", marks, "true", true},
 	} {
 		dir := t.TempDir()
 		files, output := filepath.Join(dir, "files"), filepath.Join(dir, "output")
 		if err := os.WriteFile(files, []byte(c.files), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		out, err := runStep(t, script, "EVENT=pull_request", "FILES="+filepath.ToSlash(files), "GITHUB_OUTPUT="+filepath.ToSlash(output))
+		env := []string{"EVENT=pull_request", "FILES=" + filepath.ToSlash(files), "GITHUB_OUTPUT=" + filepath.ToSlash(output)}
+		if c.grepFails {
+			env = append(env, "GREP_FAILS=1")
+		}
+		out, err := runStep(t, script, env...)
 		if err != nil {
 			t.Errorf("scope on %s: exits %v, and wants 0: ...%s", c.name, err, out[max(0, len(out)-200):])
 			continue
