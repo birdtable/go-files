@@ -18,11 +18,13 @@ import (
 // Windows the process's own account is not another: the user SID of the process token may hold an
 // allow entry, as an elevated process's own file under its profile does, owned by Administrators.
 // A thread's impersonation token is not read, so a client it acts for is another account, and so
-// is a group the process is in, Users and Authenticated Users among them. A file over the limit,
-// or one that grows past it while it is read, is refused whole, never cut short. On macOS, where
-// the list is read by the name, a file replaced at path after the open is opened and checked
-// again, and one replaced at each try is refused with ErrReplaced. Each refusal is an *Unsafe
-// matching its own error. A file on a mount whose owners are not judged is refused
+// is a group the process is in, Users and Authenticated Users among them. The cost: the account
+// unelevated may write that file too, so a pass with Administrators the owner does not mean only
+// elevated code wrote it, and Path or Held with Who{RootOnly: true} is the stricter rule. A file
+// over the limit, or one that grows past it while it is read, is refused whole, never cut short. On
+// macOS, where the list is read by the name, a file replaced at path after the open is opened and
+// checked again, and one replaced at each try is refused with ErrReplaced. Each refusal is an
+// *Unsafe matching its own error. A file on a mount whose owners are not judged is refused
 // with ErrMount, as by Path, and of each of mounts only FileSystems, Mounts, Overflow and
 // OverflowAbove are read: a folder of Mounts is judged as Path judges it, before the file is
 // opened, and refused with ErrMountEntry, the names above it walked with the overflow account
