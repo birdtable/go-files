@@ -1403,11 +1403,12 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 }
 
 // TestCIRunsOneMacOSJobAndCancelsASupersededRun reads .github/workflows/test.yml: a macOS runner
-// is named once, in the test job's matrix, whose steps are the checkout, Go and its cache by
-// setup-go-lib, the Linux namespace rule, the Linux automount point confine's ResolveVia row walks,
-// the two Linux accounts confine's MkdirGroup row runs as, the macOS groups its membership row
-// takes, go test with the race detector and its counts, setup-go-lib's save, and nothing else; and the workflow, which runs on pull requests, has one concurrency group, of the workflow and the ref, that cancels the
-// run in progress. A step's script that asks whether it runs on macOS names no runner.
+// is named once, in the hunt job's matrix, and the ci job, go-lib's call, which never runs beside
+// hunt, sets no macos, so go-lib's default, always, gives a run its one macOS test job; hunt's steps
+// are the checkout, Go and its cache by setup-go-lib, .github/ci/prepare.sh, go test with the race
+// detector, setup-go-lib's save, and nothing else; and the workflow, which runs on pull requests,
+// has one concurrency group, of the workflow and the ref, that cancels the run in progress. A step's
+// script that asks whether it runs on macOS names no runner.
 //
 // What it costs when this fails: a run takes more than one of the few macOS runners the
 // organization shares at once, so the library's runs and every other repository's queue behind it,
@@ -1458,12 +1459,21 @@ func TestCIRunsOneMacOSJobAndCancelsASupersededRun(t *testing.T) {
 			mac = append(mac, fmt.Sprintf("%s (%d)", j, n))
 		}
 	}
-	if !slices.Equal(mac, []string{"test (1)"}) {
-		t.Errorf("test.yml names a macOS runner in %q, and want it once, in the test job's matrix", mac)
+	if !slices.Equal(mac, []string{"hunt (1)"}) {
+		t.Errorf("test.yml names a macOS runner in %q, and want it once, in the hunt job's matrix", mac)
+	}
+	for _, line := range jobs["ci"] {
+		if strings.HasPrefix(line, "      macos:") {
+			t.Errorf("test.yml's ci job sets go-lib's macos (%q), and wants its default, one macOS job on every run", strings.TrimSpace(line))
+		}
+	}
+	if !slices.Contains(jobs["ci"], "    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}") ||
+		!slices.Contains(jobs["hunt"], "    if: ${{ inputs.run }}") {
+		t.Error("test.yml's ci job does not run on !inputs.run and hunt on inputs.run: each would take a macOS runner in one run")
 	}
 	var steps []string
 	race := false
-	for _, line := range jobs["test"] {
+	for _, line := range jobs["hunt"] {
 		if strings.Contains(line, "race=-race") {
 			race = true
 		}
@@ -1478,9 +1488,9 @@ func TestCIRunsOneMacOSJobAndCancelsASupersededRun(t *testing.T) {
 		}
 		steps = append(steps, s)
 	}
-	want := []string{"actions/checkout", "birdtable/.github/.github/actions/setup-go-lib", "allow unprivileged user namespaces", "make an automount point", "make two accounts for the group row", "put the account in a 17th group", "go test", "test counts", "birdtable/.github/.github/actions/setup-go-lib/save"}
+	want := []string{"actions/checkout", "birdtable/.github/.github/actions/setup-go-lib", "prepare", "go test", "birdtable/.github/.github/actions/setup-go-lib/save"}
 	if !slices.Equal(steps, want) || !race {
-		t.Errorf("the test job runs %q (race=-race %v), and want %q alone, go test with the race detector", steps, race, want)
+		t.Errorf("the hunt job runs %q (race=-race %v), and want %q alone, go test with the race detector", steps, race, want)
 	}
 }
 
