@@ -236,6 +236,8 @@ trust	TestAWalkCutShortByAnythingButANameNotThereIsAnsweredAsItRefused	darwin,li
 trust	TestAnOwnerOrAnAccountOfNoNameIsNeverTrusted	all	An owner or an account of no name is never trusted.
 trust	TestEachRuleOfTheModeBitsRefusesItsNameWithItsFix	all	Each rule of the mode bits refuses a name another account owns or its group or others can write, and a key or private folder they can read, with its error and its fix.
 trust	TestEachWindowsRuleRefusesItsNameWithItsFix	all	Each Windows rule refuses a name another account owns, a list that lets another account change it or read a key or private folder, and a null list, with its error and its fix.
+trust	TestGroupOfAnswersNoGroupOnWindows	windows	GroupOf on Windows answers 0, false and no error for an open file and folder, and reads nothing.
+trust	TestGroupOfReadsTheGidOfAnOpenFolderAndFile	darwin,linux	GroupOf reads the gid os.Chown gave an open folder, a root's included, and an open file, with ok true, and answers an error with ok false for a closed file.
 trust	TestMakersOfOneFolderAtOnceEachAnswerIt	all	Eight MkdirPrivate calls of one folder at once each answer that folder.
 trust	TestMkdirPrivateMakesEachMissingFolderPrivateAndAnswersTheLastAsARoot	all	MkdirPrivate makes each missing folder private, answers the last as a root that is the folder named, and answers the private folder that was there again.
 trust	TestMkdirPrivateMakesNothingBelowAFolderAboveItRefuses	all	MkdirPrivate makes nothing below a folder others can write, through a link with NoLinks, or where a link to a name not there points.

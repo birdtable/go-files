@@ -1,0 +1,3 @@
+kind: Added
+body: '`trust.GroupOf(f)` is the group of an open file or folder, read on its descriptor and never by a name, as `OwnerOf` reads its owner, so a program that checks a file''s group names no `syscall` of its own. On Unix it answers the gid with `ok` true, and an error with `ok` false where the descriptor cannot be read, a closed file''s among them. Windows gives a file no gid, and there `ok` is false and the error nil, with nothing read. Like `OwnerOf`, it judges nothing.'
+time: 2026-12-09T11:00:00.000000+00:00

@@ -119,6 +119,19 @@ func ownerOf(f *os.File) (string, error) {
 	return n.owner, err
 }
 
+// gidOf is f's gid, from the stat of its descriptor.
+func gidOf(f *os.File) (uint32, bool, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return 0, false, fmt.Errorf("the group of %s: %w", f.Name(), err)
+	}
+	n, err := nodeOf(info, f.Name())
+	if err != nil {
+		return 0, false, fmt.Errorf("the group of %s: %w", f.Name(), err)
+	}
+	return n.gid, true, nil
+}
+
 // bySpelling is false: a .. in a link's target, or after a link, goes up from the folder the walk
 // reached through the link, so no path is cleaned before its links are read.
 const bySpelling = false

@@ -263,6 +263,13 @@ func OwnerOf(f *os.File) (string, error) {
 	return owner, nil
 }
 
+// GroupOf is the group of the open file or folder f, read on its handle and never by a name, as
+// OwnerOf reads its owner: on Unix the file's gid, with ok true, and an error, with ok false, where
+// the handle cannot be read, a closed file's among them. Windows gives a file no group of that kind,
+// and there ok is false and err nil, with nothing read. It judges nothing: Path and Held judge a
+// folder's group, by its write bit.
+func GroupOf(f *os.File) (gid uint32, ok bool, err error) { return gidOf(f) }
+
 // RootOwners is the owners Path, ReadOwned and Held trust as root on this system, whatever Who
 // says, in the form Account and OwnerOf give: "uid:0" on Unix, and on Windows the Administrators
 // group (S-1-5-32-544), SYSTEM (S-1-5-18) and TrustedInstaller's service SID. It is the list the
