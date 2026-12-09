@@ -14,8 +14,13 @@ import (
 // golang.org/x/sys holds no mkfifoat: by the path dir was opened by, and then looked at from dir's
 // handle, with no link followed, and from the path. A pipe not at base in dir, or another file
 // there than at the path, was made elsewhere, as a folder on the way changed, and is refused. A
-// name already at base, a link among them, is refused (EEXIST).
+// name already at base, a link among them, is refused (EEXIST). A folder whose path is not
+// absolute, as a root opened by a relative name gives, is refused before anything is made: a change
+// of the working folder after the open would send that path to another place.
 func mkfifoIn(dir *os.File, base string, perm uint32) error {
+	if !filepath.IsAbs(dir.Name()) {
+		return fmt.Errorf("the folder's path, %s, is not absolute, and this system makes the pipe by that path; open the root by an absolute path", dir.Name())
+	}
 	path := filepath.Join(dir.Name(), base)
 	if err := unix.Mkfifo(path, perm); err != nil {
 		return fmt.Errorf("mkfifo: %w", err)

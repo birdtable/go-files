@@ -27,7 +27,8 @@ func Pipe(t testing.TB, path string, perm fs.FileMode) {
 // one that leads outside it is refused, and the pipe is made at that folder's handle (mkfifoat), not
 // by a path. On macOS, FreeBSD and the others whose mkfifoat golang.org/x/sys does not hold, it is
 // made by the path of that folder and then looked at from the folder's handle, and a pipe that is
-// not there, made elsewhere as a folder on the way changed, fails the test. It fails the test,
+// not there, made elsewhere as a folder on the way changed, fails the test; a root opened by a path
+// that is not absolute fails it there before anything is made. It fails the test,
 // saying name and root, for a name that is not local (an absolute name, or one that climbs out by
 // ..), for a folder of name that leads outside the root or is missing, and for a name already
 // there, a link among them, before it makes anything. The name is checked first, on every system,

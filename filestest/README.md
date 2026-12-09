@@ -47,6 +47,7 @@ Built on the standard library's `testing.T` and on this module's own calls, `wri
 | `Pipe` or `PipeIn` with a name already there, a link among them, or a missing folder | `Fatalf`, saying the path, or the name and `root`; what is at the name is left as it was |
 | `PipeIn` with a name that is not local (absolute, or climbing out by `..`), or whose folder leads outside the root through a link | `Fatalf`, saying the name and `root`, before the skip on Windows; nothing is made |
 | `PipeIn` on macOS, FreeBSD and the others, where the pipe made by the path of its folder is not at the name in the folder opened through `root`, as a folder on the way changed | `Fatalf`, saying the path; the pipe stays where it was made |
+| `PipeIn` on macOS, FreeBSD and the others, in a root opened by a path that is not absolute, which a change of the working folder would send elsewhere | `Fatalf`, saying the folder's path; nothing is made |
 
 ## Per system
 
