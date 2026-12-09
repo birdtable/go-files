@@ -6,6 +6,10 @@ import (
 	"testing"
 )
 
+// groupOfNilFails is whether GroupOf of a nil file answers an error: not on Windows, where it
+// reads nothing for any file.
+const groupOfNilFails = false
+
 // GroupOf on Windows, which gives a file no gid, answers ok false and no error for an open file and
 // folder, and reads nothing.
 //

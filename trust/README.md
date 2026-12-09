@@ -413,11 +413,13 @@ program that needs them checked calls `Path` on the folder first.
 `Account()` is this account in that form, the one the walk trusts, so a program names itself as `owner`.
 `OwnerOf(f)` is the owner of an open file or folder in that form, read on its descriptor and never
 by a name: `root.Open(".")` and then `OwnerOf` reads a root's owner, and a folder swapped in at
-the name after the open is not the one read. It judges nothing; `Path` and `Held` judge.
+the name after the open is not the one read. A nil file is an error matching `os.ErrInvalid`. It
+judges nothing; `Path` and `Held` judge.
 `GroupOf(f)` is the group of an open file or folder, read on its descriptor and never by a name, as
 `OwnerOf` reads its owner: on Unix its gid with `ok` true, and an error with `ok` false where the
-descriptor cannot be read, a closed file's among them. Windows gives a file no gid, and there `ok` is
-false and the error nil, with nothing read. It judges nothing either.
+descriptor cannot be read, a closed file's among them, and for a nil file, matching `os.ErrInvalid`.
+Windows gives a file no gid, and there `ok` is false and the error nil, with nothing read. It judges
+nothing either.
 `RootOwners()` is the owners the walk trusts as root whatever `Who` says, in that form: `uid:0` on
 Unix, and on Windows Administrators (`S-1-5-32-544`), SYSTEM (`S-1-5-18`) and TrustedInstaller's
 service SID. It is the list the walk itself reads, so a program that judges an owner by it judges as

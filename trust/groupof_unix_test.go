@@ -8,6 +8,10 @@ import (
 	"testing"
 )
 
+// groupOfNilFails is whether GroupOf of a nil file answers an error: on Unix, where it reads a
+// descriptor.
+const groupOfNilFails = true
+
 // GroupOf reads the gid of an open folder, a root's included, and of an open file, with ok true:
 // each name is given each of this account's groups in turn by os.Chown, and GroupOf of a handle
 // opened after it reads that group. A closed file is an error with ok false, never a group.
