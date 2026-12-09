@@ -550,12 +550,10 @@ const networkService = "S-1-5-20"
 // entry on a file it reads for itself as its own account's, and hands it what the client wrote (a
 // confused deputy). The thread impersonates NetworkService: SYSTEM's token, taken from a SYSTEM
 // process with SeDebugPrivilege, may take a NetworkService process's, with no password. Only an
-// elevated process holds SeDebugPrivilege; anywhere else the case is not run, as the fix steps of
-// commands_windows_test.go are not.
+// elevated process holds SeDebugPrivilege, so elevated says whether the case runs.
 func TestReadOwnedTakesAnImpersonatedClientForAnotherAccount(t *testing.T) {
 	t.Parallel()
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		t.Logf("only an elevated process may take another account's token, and this is not one: not run")
+	if !elevated(t, "only an elevated process may take another account's token") {
 		return
 	}
 	mine := me(t)
@@ -652,14 +650,28 @@ func tokenOf(pid uint32, sid string) (windows.Token, bool) {
 	return dup, true
 }
 
+// elevated reports whether this process is elevated, as the two cases that guard ReadOwned's opener
+// on a real token need. Where it is not, a case logs that it is not run and returns, as the fix
+// steps of commands_windows_test.go do, but a run of CI's fails: its Windows runners are elevated,
+// and one that is not would pass both cases unrun while the count says 0 skipped.
+func elevated(t *testing.T, why string) bool {
+	t.Helper()
+	if windows.GetCurrentProcessToken().IsElevated() {
+		return true
+	}
+	if os.Getenv("CI") != "" {
+		t.Fatalf("%s, and this is not one, in a run of CI's, whose runners are elevated", why)
+	}
+	t.Logf("%s, and this is not one: not run", why)
+	return false
+}
+
 // What it costs when this fails: an elevated process's own file under its profile, owned by
 // Administrators with its own account's entry inherited, is refused by ReadOwned on the real file.
-// Only an elevated process may name Administrators the owner; anywhere else the case is not run,
-// as the fix steps of commands_windows_test.go are not.
+// Only an elevated process may name Administrators the owner, so elevated says whether it runs.
 func TestReadOwnedReadsAnElevatedProcesssOwnFile(t *testing.T) {
 	t.Parallel()
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		t.Logf("only an elevated process may name Administrators a file's owner, and this is not one: not run")
+	if !elevated(t, "only an elevated process may name Administrators a file's owner") {
 		return
 	}
 	d := nativeDir(t)

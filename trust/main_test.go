@@ -11,11 +11,12 @@ import (
 
 // TestMain starts the tests on a plain token (testtoken.First) from the environment testkit.Main
 // makes: no variable of the person's or an agent's, and the home, temp and XDG_ folders beneath
-// one removed after the run. An environment it cannot make, a token it cannot make plain, or one
-// it cannot put back ends the run red, and so does a process the tests started that outlives them
-// (childtest.Main).
+// one removed after the run. CI, by which the Windows cases that need an elevated process know a
+// run is CI's and fail where it is not elevated, is kept. An environment it cannot make, a token it
+// cannot make plain, or one it cannot put back ends the run red, and so does a process the tests
+// started that outlives them (childtest.Main).
 func TestMain(m *testing.M) {
-	code, err := childtest.Main(m, testkit.Before(testtoken.First))
+	code, err := childtest.Main(m, testkit.Before(testtoken.First), testkit.Keep("CI"))
 	if err != nil {
 		panic(err)
 	}
