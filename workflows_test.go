@@ -258,13 +258,15 @@ func ciJob(t *testing.T, text string) string {
 // go-lib.yml, called once at a full commit sha with # main beside it, and its verdict job to that
 // commit's verdict action. The call hands on no secret (no secrets: inherit, no secrets: at all),
 // sets no permissions, cache or concurrency of its own, tests every package whatever a pull request
-// changes, treats a draft as ready, runs .github/ci/prepare.sh before its tests, and leaves the API
-// check and gragas to the checks job, which runs both members.
+// changes, treats a draft as ready, runs .github/ci/prepare.sh before its tests, lints from the
+// gate's own baseline, lintFrom, as task lint does, and leaves the API check and gragas to the
+// checks job, which runs both members.
 //
 // What it costs when this fails: a moved branch of birdtable/ci runs other code in CI, the verdict
 // reads a call of another commit, a secret reaches the shared workflow, a pull request is tested on
 // the packages its diff reaches alone, a draft lands unrun, the tests run on a runner without the
-// accounts, groups and temp folder they need, or the API check reads an intended break as red.
+// accounts, groups and temp folder they need, go-lib's lint reads the findings older than lintFrom
+// as red, or the API check reads an intended break as red.
 func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
@@ -290,6 +292,7 @@ func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
 		"      api: false\n",
 		"      gragas: 'off'\n",
 		"      draft: full\n",
+		"      lint-new-from-rev: " + gateLintFrom(t) + "\n",
 	} {
 		if !strings.Contains(job, want) {
 			t.Errorf("test.yml's ci job does not hand go-lib %s", strings.TrimSpace(want))
@@ -616,30 +619,25 @@ func TestTheReleaseTierWarmsTheCacheForAPIBeforeTheTier(t *testing.T) {
 	}
 }
 
-// setupGoLib is the commit of birdtable/.github whose setup-go-lib and setup-go-lib/save test.yml
-// runs: both from one commit, as the save reads what that setup restored.
-const setupGoLib = "555e3ef446310518b460e1b35c00c69d382aaaf0"
+// gateLintFrom is the gate's lint baseline, the lintFrom constant of internal/cmd/gate/build.go,
+// which go-lib's lint-new-from-rev must equal.
+func gateLintFrom(t *testing.T) string {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join("internal", "cmd", "gate", "build.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^const lintFrom = "([0-9a-f]{40})"$`).FindStringSubmatch(string(src))
+	if m == nil {
+		t.Fatal("internal/cmd/gate/build.go holds no const lintFrom of a full commit sha")
+	}
+	return m[1]
+}
 
-// TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther holds test.yml's cache: each job of its
-// own that runs Go, hunt and checks, sets Go up by setup-go-lib, right after its checkout, and ends
-// with setup-go-lib/save, both at setupGoLib, so the cache is written by that save alone, whose gate
-// writes only on main's own commit on a schedule or by hand; the jobs that run no Go, scope and
-// verdict, name neither; and ci, go-lib's call, hands it no cache setting, so go-lib's own, read and
-// never written (its rules.sh refuses a save), holds. No step sets Go up another way or names
-// actions/cache, which would read or write a cache past that gate. release-tier.yml names neither
-// and keeps cache: false, so a tag is proved from what a program's build fetches, not from a cache.
-//
-// What it costs when this fails: a pull request's run writes a cache main's runs then read, so code
-// a branch built runs in a later run, or a job sets up Go cold, or the release tier proves a tag
-// from a cache a user's build never sees.
-func TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther(t *testing.T) {
-	t.Parallel()
-	setup := "uses: birdtable/.github/.github/actions/setup-go-lib@" + setupGoLib
-	save := "uses: birdtable/.github/.github/actions/setup-go-lib/save@" + setupGoLib
-	text := workflowText(t, "test.yml")
-	// Each job's steps, by its name: a step is its first line, "- " cut, and trailing space cut.
-	steps := map[string][]string{}
-	var jobs []string
+// jobStepLines reads a workflow's jobs, in order, and each job's steps by its name: a step is its
+// first line, "- " cut, and trailing space cut.
+func jobStepLines(text string) (jobs []string, steps map[string][]string) {
+	steps = map[string][]string{}
 	job, in := "", false
 	for line := range strings.Lines(text) {
 		line = strings.TrimRight(line, " \n")
@@ -662,6 +660,31 @@ func TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther(t *testing.T) {
 			steps[job] = append(steps[job], s)
 		}
 	}
+	return jobs, steps
+}
+
+// setupGoLib is the commit of birdtable/.github whose setup-go-lib and setup-go-lib/save test.yml
+// runs: both from one commit, as the save reads what that setup restored.
+const setupGoLib = "555e3ef446310518b460e1b35c00c69d382aaaf0"
+
+// TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther holds test.yml's cache: each job of its
+// own that runs Go, hunt and checks, sets Go up by setup-go-lib, right after its checkout, and ends
+// with setup-go-lib/save, both at setupGoLib, so the cache is written by that save alone, whose gate
+// writes only on main's own commit on a schedule or by hand; the jobs that run no Go, scope and
+// verdict, name neither; and ci, go-lib's call, hands it no cache setting, so go-lib's own, read and
+// never written (its rules.sh refuses a save), holds. No step sets Go up another way or names
+// actions/cache, which would read or write a cache past that gate. release-tier.yml names neither
+// and keeps cache: false, so a tag is proved from what a program's build fetches, not from a cache.
+//
+// What it costs when this fails: a pull request's run writes a cache main's runs then read, so code
+// a branch built runs in a later run, or a job sets up Go cold, or the release tier proves a tag
+// from a cache a user's build never sees.
+func TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther(t *testing.T) {
+	t.Parallel()
+	setup := "uses: birdtable/.github/.github/actions/setup-go-lib@" + setupGoLib
+	save := "uses: birdtable/.github/.github/actions/setup-go-lib/save@" + setupGoLib
+	text := workflowText(t, "test.yml")
+	jobs, steps := jobStepLines(text)
 	if !slices.Equal(jobs, []string{"scope", "ci", "hunt", "checks", "verdict"}) {
 		t.Fatalf("test.yml's jobs are %q, and want scope, ci, hunt, checks and verdict", jobs)
 	}

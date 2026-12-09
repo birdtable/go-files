@@ -122,6 +122,9 @@ jobs:
       test-timeout: ${{ needs.scope.outputs.timeout }}
       no-test-packages: '["github.com/birdtable/go-files/internal/loghold", "github.com/birdtable/go-files/internal/procfs"]'
       api: false
+      # golangci-lint reports only findings newer than the gate's own lint baseline, lintFrom in
+      # internal/cmd/gate/build.go, as task lint in checks does.
+      lint-new-from-rev: 86c01a35cf9ae9d43f451c2eaac990686326114b
       # task gragas, in checks, is red on a finding.
       gragas: 'off'
       draft: full
