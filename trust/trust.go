@@ -310,8 +310,8 @@ type host struct {
 	above  []string
 	mounts Who // ReadOwned's, of which only FileSystems and Mounts are read
 
-	// opener is the user SID of the token ReadOwned's open runs under, whose own allow entry on
-	// the file is no other account's; Windows alone sets it, and "" trusts no entry.
+	// opener is the user SID of the process token, whose own allow entry on a file ReadOwned
+	// reads is no other account's; Windows alone sets it, and "" trusts no entry.
 	opener string
 }
 

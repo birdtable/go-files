@@ -490,7 +490,7 @@ func TestReadOwnedOnWindowsReadsOnlyWhatItsOwnerAloneMayChange(t *testing.T) {
 // What it costs when this fails: ReadOwned on Windows refuses an elevated process's own file,
 // owned by Administrators with the caller's own entry inherited; or it takes a group the caller is
 // in, or another account, for the caller, and hands it what any member wrote. The opener is read
-// from this test's own token, and each group from the same token.
+// from the process token, and each group from the same token.
 func TestReadOwnedTrustsTheOpenersOwnUserSIDAndNoneOfItsGroups(t *testing.T) {
 	t.Parallel()
 	h := local()
@@ -516,7 +516,7 @@ func TestReadOwnedTrustsTheOpenersOwnUserSIDAndNoneOfItsGroups(t *testing.T) {
 		{"the caller is the owner asked for, and Administrators own it", me(t),
 			winFile(administrators, allow(me(t), full, inheritedACE)), refusal{ErrNotOwners, Fix{}, "not by " + me(t)}},
 	}
-	groups, err := windows.GetCurrentThreadEffectiveToken().GetTokenGroups()
+	groups, err := windows.GetCurrentProcessToken().GetTokenGroups()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -543,26 +543,113 @@ func TestReadOwnedTrustsTheOpenersOwnUserSIDAndNoneOfItsGroups(t *testing.T) {
 	}
 }
 
-// What it costs when this fails: a thread that impersonates reads no opener from its own token,
-// so ReadOwned refuses the caller's own entry wherever the caller impersonates. The thread takes a
-// copy of its own account's token, the one other token a test can take without a password, so
-// this shows the token is read, not which one: that is GetCurrentThreadEffectiveToken's contract.
-func TestTheOpenerOfAnImpersonatingThreadIsItsTokensUser(t *testing.T) {
+// networkService is NetworkService's SID, an account no rule of trust's trusts.
+const networkService = "S-1-5-20"
+
+// What it costs when this fails: a service that impersonates a client takes the client's own write
+// entry on a file it reads for itself as its own account's, and hands it what the client wrote (a
+// confused deputy). The thread impersonates NetworkService: SYSTEM's token, taken from a SYSTEM
+// process with SeDebugPrivilege, may take a NetworkService process's, with no password. Only an
+// elevated process holds SeDebugPrivilege; anywhere else the case is not run, as the fix steps of
+// commands_windows_test.go are not.
+func TestReadOwnedTakesAnImpersonatedClientForAnotherAccount(t *testing.T) {
 	t.Parallel()
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Logf("only an elevated process may take another account's token, and this is not one: not run")
+		return
+	}
+	mine := me(t)
 	runtime.LockOSThread() // the thread keeps its token while it is locked, and ends with the test
+	debugPrivilege(t)
+	impersonate(t, system)
+	impersonate(t, networkService)
+	if u, err := windows.GetCurrentThreadEffectiveToken().GetTokenUser(); err != nil || u.User.Sid.String() != networkService {
+		t.Fatalf("the thread impersonates %v, %v, and want %s", u, err, networkService)
+	}
+	h := local()
+	if h.broken != nil {
+		t.Fatal(h.broken)
+	}
+	if h.opener != mine {
+		t.Errorf("the opener of a thread that impersonates %s is %q, and want the process's account, %s", networkService, h.opener, mine)
+	}
+	p := at("f")
+	wantRefused(t, "the impersonated client may write", judgeRead(winFile(mine, allow(mine, full, 0), allow(networkService, 0x2, 0)), p, mine, false, 10, h),
+		refusal{ErrOthersWrite, removeGrant(p, networkService), "lets " + networkService + " change it"})
+}
+
+// debugPrivilege gives the locked thread a copy of the process's token with SeDebugPrivilege
+// enabled, so it may open another account's process and token; the process's own is untouched.
+func debugPrivilege(t *testing.T) {
+	t.Helper()
 	if err := windows.ImpersonateSelf(windows.SecurityImpersonation); err != nil {
 		t.Fatal(err)
 	}
 	var tok windows.Token
-	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_QUERY, true, &tok); err != nil {
-		t.Fatalf("the thread's own token, which ImpersonateSelf set: %v", err)
+	if err := windows.OpenThreadToken(windows.CurrentThread(), windows.TOKEN_ADJUST_PRIVILEGES|windows.TOKEN_QUERY, false, &tok); err != nil {
+		t.Fatalf("the thread's own token: %v", err)
 	}
-	if err := tok.Close(); err != nil {
+	defer func() { _ = tok.Close() }()
+	name, err := windows.UTF16PtrFromString("SeDebugPrivilege")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := local().opener; got != me(t) {
-		t.Errorf("the opener of an impersonating thread is %q, and want its token's user, %s", got, me(t))
+	var luid windows.LUID
+	if err := windows.LookupPrivilegeValue(nil, name, &luid); err != nil {
+		t.Fatal(err)
 	}
+	p := windows.Tokenprivileges{PrivilegeCount: 1, Privileges: [1]windows.LUIDAndAttributes{{Luid: luid, Attributes: windows.SE_PRIVILEGE_ENABLED}}}
+	if err := windows.AdjustTokenPrivileges(tok, false, &p, 0, nil, nil); err != nil {
+		t.Fatalf("enable SeDebugPrivilege: %v", err)
+	}
+}
+
+// impersonate sets the locked thread's token to a copy of the token of the first process whose
+// user is sid and whose token the thread may duplicate, and fails the test when there is none.
+func impersonate(t *testing.T, sid string) {
+	t.Helper()
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = windows.CloseHandle(snap) }()
+	e := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
+	for err = windows.Process32First(snap, &e); err == nil; err = windows.Process32Next(snap, &e) {
+		if dup, ok := tokenOf(e.ProcessID, sid); ok {
+			defer func() { _ = dup.Close() }()
+			if err := windows.SetThreadToken(nil, dup); err != nil {
+				t.Fatalf("impersonate %s: %v", sid, err)
+			}
+			return
+		}
+	}
+	t.Fatalf("no process of %s's whose token this thread may take: %v", sid, err)
+}
+
+// tokenOf is an impersonation copy of process pid's token when its user is sid and the thread
+// may open and duplicate it.
+func tokenOf(pid uint32, sid string) (windows.Token, bool) {
+	if pid == 0 || pid == 4 {
+		return 0, false // the idle and System processes, whose tokens are not opened
+	}
+	ph, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return 0, false
+	}
+	defer func() { _ = windows.CloseHandle(ph) }()
+	var tok windows.Token
+	if windows.OpenProcessToken(ph, windows.TOKEN_DUPLICATE|windows.TOKEN_QUERY, &tok) != nil {
+		return 0, false
+	}
+	defer func() { _ = tok.Close() }()
+	if u, err := tok.GetTokenUser(); err != nil || u.User.Sid.String() != sid {
+		return 0, false
+	}
+	var dup windows.Token
+	if windows.DuplicateTokenEx(tok, windows.TOKEN_IMPERSONATE|windows.TOKEN_QUERY, nil, windows.SecurityImpersonation, windows.TokenImpersonation, &dup) != nil {
+		return 0, false
+	}
+	return dup, true
 }
 
 // What it costs when this fails: an elevated process's own file under its profile, owned by

@@ -38,28 +38,13 @@ func createFile(name *uint16, access, share, disposition, flags uint32, template
 }
 
 // local is this system's host: each name read from a handle opened on the name itself, the owners
-// above and this account trusted, and broken when this account's own SID cannot be read.
+// above and this account trusted, and broken when this account's own SID cannot be read. The
+// opener ReadOwned trusts on a file's list is this account: the process token's user alone, never
+// a thread's impersonation token, which would trust a client's own entry, nor any group.
 func local() host {
 	me, err := self()
 	return host{look: look, ident: ident, readlink: os.Readlink, open: openRead, stat: statFile, //nolint:forbidigo // the walk reads a link in a folder it has judged, by an open of the link itself, never through it
-		root: rootOwners(), me: me, broken: err, proc: readProc, opener: opener()}
-}
-
-// opener is the user SID of the token this thread's opens run under, which ReadOwned trusts on a
-// file's access list: the thread's own token while it impersonates, the process's otherwise, as
-// GetCurrentThreadEffectiveToken answers. Only the token's user is read, never its groups, since a
-// group the caller is in holds other accounts too. A SID that cannot be read is "", and then no
-// entry is trusted by it.
-func opener() string {
-	u, err := windows.GetCurrentThreadEffectiveToken().GetTokenUser()
-	if err != nil {
-		return ""
-	}
-	s, err := sidText(u.User.Sid, "the opener's SID")
-	if err != nil {
-		return ""
-	}
-	return s
+		root: rootOwners(), me: me, broken: err, proc: readProc, opener: me}
 }
 
 // rootOwners is the owners the walk trusts as root on Windows, whatever Who says: Administrators,

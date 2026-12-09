@@ -15,13 +15,14 @@ import (
 // never on the name, so a file swapped in at path after the open is not the one read. The file
 // must be a regular file owner owns, "uid:1000" on Unix and a SID such as "S-1-5-18" on Windows;
 // no other account may write it, nor read it when private; and it may hold at most limit bytes. On
-// Windows the account the open runs as is not another: the user SID of its token, the thread's
-// while it impersonates and the process's otherwise, may hold an allow entry, as an elevated
-// process's own file under its profile does, owned by Administrators. A group it is in is another
-// account, Users and Authenticated Users among them. A file over the limit, or one that grows past it while it is read, is refused whole, never cut
-// short. On macOS, where the list is read by the name, a file replaced at path after the open is
-// opened and checked again, and one replaced at each try is refused with ErrReplaced. Each refusal
-// is an *Unsafe matching its own error. A file on a mount whose owners are not judged is refused
+// Windows the process's own account is not another: the user SID of the process token may hold an
+// allow entry, as an elevated process's own file under its profile does, owned by Administrators.
+// A thread's impersonation token is not read, so a client it acts for is another account, and so
+// is a group the process is in, Users and Authenticated Users among them. A file over the limit,
+// or one that grows past it while it is read, is refused whole, never cut short. On macOS, where
+// the list is read by the name, a file replaced at path after the open is opened and checked
+// again, and one replaced at each try is refused with ErrReplaced. Each refusal is an *Unsafe
+// matching its own error. A file on a mount whose owners are not judged is refused
 // with ErrMount, as by Path, and of each of mounts only FileSystems, Mounts, Overflow and
 // OverflowAbove are read: a folder of Mounts is judged as Path judges it, before the file is
 // opened, and refused with ErrMountEntry, the names above it walked with the overflow account
@@ -158,7 +159,7 @@ func othersMode(n node, path string, private bool) error {
 }
 
 // othersACL refuses a file whose access list lets an account besides owner, root's and the one
-// the open runs as (h.opener, its token's user alone) write it, or read it when private, by
+// the process runs as (h.opener, its token's user alone) write it, or read it when private, by
 // judgeEntries. An AppContainer's entry is not judged, as in judgeACL.
 func othersACL(n node, path, owner string, private bool, h host) error {
 	return judgeEntries(n.dacl, path, private, false, func(e ace) bool {
