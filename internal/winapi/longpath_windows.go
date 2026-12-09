@@ -1,6 +1,6 @@
 package winapi
 
-import "golang.org/x/sys/windows"
+import "golang.org/x/sys/windows" //nolint:depguard // arch.ports.24: go-files is a platform library and internal/winapi its folder for x/sys (layer-winapi); the preset has no place for a platform library yet
 
 // longName is the length, in UTF-16 units, at which longPath gives a name the \\?\ form: MAX_PATH
 // less the 12 a folder's name leaves for an 8.3 name in it, as os counts a name too long.

@@ -3,11 +3,12 @@ package winapi_test
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 
-	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.24: go-files is a platform library and internal/winapi its folder for x/sys (layer-winapi); the preset has no place for a platform library yet
 
 	"github.com/birdtable/go-files/internal/winapi"
 	"github.com/birdtable/go-files/nowait"
@@ -54,7 +55,7 @@ func reached(server windows.Handle) (bool, error) {
 	case errors.Is(err, windows.ERROR_PIPE_LISTENING):
 		return false, nil
 	}
-	return false, err
+	return false, fmt.Errorf("ConnectNamedPipe: %w", err)
 }
 
 // drain has server read what its client sent, as a pipe's server that means to act as the caller
@@ -84,7 +85,11 @@ func levelAfter(t *testing.T, server windows.Handle, what string) (uint32, error
 	if n, err := drain(server); err != nil {
 		t.Fatalf("the server's read after %s: %d bytes, %v", what, n, err)
 	}
-	return winapi.ClientLevel(server)
+	level, err := winapi.ClientLevel(server)
+	if err != nil {
+		return 0, fmt.Errorf("the server's level after %s: %w", what, err)
+	}
+	return level, nil
 }
 
 // control opens a link in dir to a pipe of its own, read-only, by CreateFile asking for

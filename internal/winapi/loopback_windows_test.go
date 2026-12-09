@@ -3,6 +3,7 @@ package winapi
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -111,7 +112,7 @@ func TestALinkToTheLoopbackPipesShareGivesItsServerIdentificationAlone(t *testin
 		{"os.Open, read-only, writing nothing, with no quality of service", func(path string) (windows.Handle, error) {
 			f, err := os.Open(path)
 			if err != nil {
-				return 0, err
+				return 0, fmt.Errorf("os.Open: %w", err)
 			}
 			var h windows.Handle
 			err = windows.DuplicateHandle(windows.CurrentProcess(), windows.Handle(f.Fd()), windows.CurrentProcess(), &h, 0, false, windows.DUPLICATE_SAME_ACCESS)

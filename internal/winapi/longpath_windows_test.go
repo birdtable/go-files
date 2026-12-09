@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
+	"golang.org/x/sys/windows"          //nolint:depguard // arch.ports.24: go-files is a platform library and internal/winapi its folder for x/sys (layer-winapi); the preset has no place for a platform library yet
+	"golang.org/x/sys/windows/registry" //nolint:depguard // arch.ports.24: go-files is a platform library and internal/winapi its folder for x/sys (layer-winapi); the preset has no place for a platform library yet
 
 	"github.com/birdtable/go-files/internal/winapi"
 )
