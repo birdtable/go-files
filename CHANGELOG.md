@@ -7,7 +7,7 @@ What each release of go-files changed. Made by changie from the files in .change
 
 v0.26.0 adds the `update` package, whose `JSON` reads a small JSON file, hands it to the program's change and writes it back under one lock, and `trust.RootOwners`, the owners trust's walk takes as root. `confine.MkdirGroup` now takes a group past the 16 that `getgroups` answers on macOS, as the kernel does, and on Linux refuses a folder that carries an NFSv4 or CIFS access list with the new `confine.ErrUnreadList`. `trusttest.Deny` on Windows puts back what it read when its set fails partway, and walks the folder a junction names. On Windows `nowait.Read`, and `update.JSON` through it, open by an open that asks for identification alone, so a named pipe's server reached through a link over a host's pipes share may no longer act as the caller. No exported name is removed, moved or changed, and the go line stays 1.27.4.
 
-The tests and checks ran in CI on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone), in the run of pull request #146 at the head whose tree is the tagged commit's tree. The release checks, `task release`, run at the tag.
+The tests and checks ran in CI on Linux, macOS and Windows, on amd64 and arm64 (macOS on arm64 alone), in the run of pull request #145 (run 47871810494) at the head whose tree is the tagged commit's tree. The release checks, `task release`, run at the tag.
 
 ### Added
 
