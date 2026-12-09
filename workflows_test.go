@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -418,5 +419,88 @@ func TestTheReleaseTierWarmsTheCacheForAPIBeforeTheTier(t *testing.T) {
 	}
 	if next := strings.Index(text, "      - name: release\n"); next < at[0][1] {
 		t.Errorf("release-tier.yml warms the cache for api at byte %d, and its step \"- name: release\" is at byte %d: the cache is warmed before it", at[0][0], next)
+	}
+}
+
+// setupGoLib is the commit of birdtable/.github whose setup-go-lib and setup-go-lib/save test.yml
+// runs: both from one commit, as the save reads what that setup restored.
+const setupGoLib = "555e3ef446310518b460e1b35c00c69d382aaaf0"
+
+// TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther holds test.yml's cache: each job that
+// runs Go, test and checks, sets Go up by setup-go-lib, right after its checkout, and ends with
+// setup-go-lib/save, both at setupGoLib, so the cache is written by that save alone, whose gate
+// writes only on main's own commit on a schedule or by hand; the jobs that run no Go, scope and
+// verdict, name neither. No step sets Go up another way or names actions/cache, which would read
+// or write a cache past that gate. release-tier.yml names neither and keeps cache: false, so a tag
+// is proved from what a program's build fetches, not from a cache.
+//
+// What it costs when this fails: a pull request's run writes a cache main's runs then read, so code
+// a branch built runs in a later run, or a job sets up Go cold, or the release tier proves a tag
+// from a cache a user's build never sees.
+func TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther(t *testing.T) {
+	t.Parallel()
+	setup := "uses: birdtable/.github/.github/actions/setup-go-lib@" + setupGoLib
+	save := "uses: birdtable/.github/.github/actions/setup-go-lib/save@" + setupGoLib
+	text := workflowText(t, "test.yml")
+	// Each job's steps, by its name: a step is its first line, "- " cut, and trailing space cut.
+	steps := map[string][]string{}
+	var jobs []string
+	job, in := "", false
+	for line := range strings.Lines(text) {
+		line = strings.TrimRight(line, " \n")
+		switch {
+		case line == "jobs:":
+			in = true
+			continue
+		case line != "" && !strings.HasPrefix(line, " "):
+			in = false
+		}
+		if !in {
+			continue
+		}
+		if j, ok := strings.CutSuffix(strings.TrimPrefix(line, "  "), ":"); ok && strings.HasPrefix(line, "  ") && !strings.HasPrefix(line, "   ") {
+			job = j
+			jobs = append(jobs, j)
+			continue
+		}
+		if s, ok := strings.CutPrefix(line, "      - "); ok {
+			steps[job] = append(steps[job], s)
+		}
+	}
+	if !slices.Equal(jobs, []string{"scope", "test", "checks", "verdict"}) {
+		t.Fatalf("test.yml's jobs are %q, and want scope, test, checks and verdict", jobs)
+	}
+	for _, j := range []string{"test", "checks"} {
+		s := steps[j]
+		if len(s) < 3 || !strings.HasPrefix(s[0], "uses: actions/checkout@") || s[1] != setup || s[len(s)-1] != save {
+			t.Errorf("test.yml's %s job runs %q, and wants the checkout, then %q, and %q last", j, s, setup, save)
+		}
+		for i, step := range s {
+			if (step == setup && i != 1) || (step == save && i != len(s)-1) {
+				t.Errorf("test.yml's %s job runs %q again at step %d", j, step, i+1)
+			}
+		}
+	}
+	for _, j := range []string{"scope", "verdict"} {
+		if strings.Contains(strings.Join(steps[j], "\n"), "setup-go-lib") {
+			t.Errorf("test.yml's %s job runs no Go, and names setup-go-lib: %q", j, steps[j])
+		}
+	}
+	if n, m := strings.Count(text, "setup-go-lib@"), strings.Count(text, "setup-go-lib/save@"); n != 2 || m != 2 {
+		t.Errorf("test.yml names setup-go-lib %d times and its save %d times, and wants each twice, in test and checks", n, m)
+	}
+	for _, bad := range []string{"actions/setup-go@", "actions/cache", "cache: true"} {
+		if strings.Contains(text, bad) {
+			t.Errorf("test.yml names %q: Go set up, or a cache read or written, past setup-go-lib's gate", bad)
+		}
+	}
+	tier := workflowText(t, "release-tier.yml")
+	for _, bad := range []string{"setup-go-lib", "actions/cache", "cache: true"} {
+		if strings.Contains(tier, bad) {
+			t.Errorf("release-tier.yml names %q: a tag proved from a cache", bad)
+		}
+	}
+	if !regexp.MustCompile(`(?m)^          cache: false$`).MatchString(tier) {
+		t.Error("release-tier.yml sets up Go with no cache: false")
 	}
 }
