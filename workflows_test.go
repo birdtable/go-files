@@ -22,16 +22,35 @@ func workflowText(t *testing.T, name string) string {
 	return withoutComments(string(raw))
 }
 
+// blockScalar is a key whose value is a block scalar (run: |, script: >-), its comment cut: group 1
+// is the key's indent, group 2 the "- " of a list item in front of it.
+var blockScalar = regexp.MustCompile(`^( *)(- )?[^ #:][^:]*: [|>][1-9+-]{0,2}$`)
+
 // withoutComments is a workflow's text with its comments cut: a line whose first word starts with
-// #, and the rest of a line from a # that follows a space. A # inside a word is code.
+// #, and the rest of a line from a # that follows a space. A # inside a word is code, and a block
+// scalar's lines, each one indented past its key or blank, are read whole: YAML has no comment
+// inside one.
 func withoutComments(raw string) string {
 	var b strings.Builder
+	key := -1 // the column of the key whose block scalar the lines are in, or -1
 	for line := range strings.Lines(strings.ReplaceAll(raw, "\r\n", "\n")) {
+		line = strings.TrimRight(line, "\n")
+		if key >= 0 {
+			if strings.TrimSpace(line) == "" || len(line)-len(strings.TrimLeft(line, " ")) > key {
+				b.WriteString(line + "\n")
+				continue
+			}
+			key = -1
+		}
 		if strings.HasPrefix(strings.TrimSpace(line), "#") {
 			continue
 		}
 		code, _, _ := strings.Cut(line, " #")
-		b.WriteString(strings.TrimRight(code, "\n") + "\n")
+		code = strings.TrimRight(code, " ")
+		if m := blockScalar.FindStringSubmatch(code); m != nil {
+			key = len(m[1]) + len(m[2])
+		}
+		b.WriteString(code + "\n")
 	}
 	return b.String()
 }
@@ -638,19 +657,40 @@ func TestTheScopeStepFindsCodeInALongFileList(t *testing.T) {
 	}
 }
 
-// TestWorkflowTextCutsACommentAtASpaceAlone holds workflowText to YAML's comment: a # that starts
-// the line, after its indent, or follows a space. A # inside a word stays code.
+// TestWorkflowTextCutsACommentOutsideABlockAlone holds workflowText to YAML's comment: a # that
+// starts the line, after its indent, or follows a space, outside a block scalar (run: | and the
+// like). A # inside a word stays code, and a block scalar's lines are read whole, since YAML has no
+// comment inside one: what bash reads there as a comment, or as a quoted #, is the script's text.
 //
 // What it costs when this fails: workflowText cuts a line at a # inside a word, as in
-// "$GITHUB_OUTPUT"#$(...), and a row that reads workflowText's text, the inputs and GITHUB_ENV rows
-// among them, never sees what follows it, though Actions and bash run it.
-func TestWorkflowTextCutsACommentAtASpaceAlone(t *testing.T) {
+// "$GITHUB_OUTPUT"#$(...), or at a quoted ' #' in a run block, as in echo "a #"; echo ... >>
+// "$GITHUB_ENV", and a row that reads workflowText's text for what must be absent, the GITHUB_ENV
+// row among them, never sees what follows it, though Actions and bash run it.
+func TestWorkflowTextCutsACommentOutsideABlockAlone(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
 		"  # a comment line\n":                                         "",
 		"        run: echo x # a comment\n":                            "        run: echo x\n",
 		`          echo "x=1" >> "$GITHUB_OUTPUT"#$(cat input)` + "\n": `          echo "x=1" >> "$GITHUB_OUTPUT"#$(cat input)` + "\n",
 		"      - uses: a/b@0123 # v1\r\n":                              "      - uses: a/b@0123\n",
+		"        run: |\n" +
+			`          echo "a #"; echo "GO_TEST_RUN=$GO_TEST_RUN" >> "$GITHUB_ENV"` + "\n" +
+			"          # a shell comment, which YAML keeps\n" +
+			"        env: # a comment\n" +
+			"          A: b # a comment\n": "        run: |\n" +
+			`          echo "a #"; echo "GO_TEST_RUN=$GO_TEST_RUN" >> "$GITHUB_ENV"` + "\n" +
+			"          # a shell comment, which YAML keeps\n" +
+			"        env:\n" +
+			"          A: b\n",
+		"      - run: |- # a comment\n" +
+			`          echo "b #$(cat input)"` + "\n" +
+			"\n" +
+			"          echo c # in the block\n" +
+			"      - uses: a/b@0123 # v1\n": "      - run: |-\n" +
+			`          echo "b #$(cat input)"` + "\n" +
+			"\n" +
+			"          echo c # in the block\n" +
+			"      - uses: a/b@0123\n",
 	} {
 		if got := withoutComments(in); got != want {
 			t.Errorf("withoutComments(%q) = %q, and wants %q", in, got, want)
