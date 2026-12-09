@@ -85,14 +85,20 @@ func TestEveryWorkflowIsPinnedReadOnlyAndHoldsNoSecret(t *testing.T) {
 // publishes a tag.
 // jobBackstop fails t unless every job of the workflow file, its text, has timeout-minutes: 180 of
 // its own, right after its runs-on, and no other: a backstop far past the minutes on its steps,
-// which are what hold a run.
-func jobBackstop(t *testing.T, file, text string) {
+// which are what hold a run. A job spares names, by its name, has 10 in its place: test.yml's
+// scope and verdict, which run no Go, only a git diff and a read of the other jobs' results.
+func jobBackstop(t *testing.T, file, text string, spares ...string) {
 	t.Helper()
 	jobs := len(regexp.MustCompile(`(?m)^    runs-on: `).FindAllStringIndex(text, -1))
 	held := len(regexp.MustCompile(`(?m)^    runs-on: [^\n]+\n    timeout-minutes: 180\n`).FindAllStringIndex(text, -1))
 	all := len(regexp.MustCompile(`(?m)^    timeout-minutes:`).FindAllStringIndex(text, -1))
-	if jobs == 0 || held != jobs || all != jobs {
-		t.Errorf("%s has %d jobs, %d with timeout-minutes: 180 after runs-on, and %d job-level timeout-minutes in all, and wants each job to have 180, and no other", file, jobs, held, all)
+	for _, spare := range spares {
+		if !regexp.MustCompile(`(?m)^  ` + regexp.QuoteMeta(spare) + `:\n(?:    [^\n]*\n)*?    runs-on: [^\n]+\n    timeout-minutes: 10\n`).MatchString(text) {
+			t.Errorf("%s has no job %s with timeout-minutes: 10 right after its runs-on", file, spare)
+		}
+	}
+	if jobs == 0 || held != jobs-len(spares) || all != jobs {
+		t.Errorf("%s has %d jobs, %d with timeout-minutes: 180 after runs-on, and %d job-level timeout-minutes in all, and wants each job but %q to have 180, and no other", file, jobs, held, all, spares)
 	}
 }
 
@@ -138,7 +144,7 @@ func TestTheReleaseTierWorkflowRunsTheTierByHandAtOneShaAndPublishesNothing(t *t
 // count that is not a whole number from 1 to 1000, or has a leading 0, fails the step; go test has
 // 10 minutes for each run of a package's tests, up to 25, so a package that hangs from the step's
 // start ends at its own timeout before the step's 30 and names the test still running; each job
-// has a backstop of 180 minutes, and the go test and lint steps have 30 minutes each; a test red in any run
+// has a backstop of 180 minutes, but scope and verdict, which run no Go, 10, and the go test and lint steps have 30 minutes each; a test red in any run
 // is never printed as passed; a run that names tests is not red for no test passed, as a system may
 // have none of them; and the counts line says what ran.
 //
@@ -170,7 +176,7 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
 		}
 	}
-	jobBackstop(t, "test.yml", text)
+	jobBackstop(t, "test.yml", text, "scope", "verdict")
 	// Actions expands an expression wherever it stands, a shell comment inside a script included, so
 	// every ${{ }} of the file as written is read, and any that names inputs, in any form
 	// (inputs.run, inputs['run'], toJSON(inputs), github.event.inputs), stands on an env line alone.
@@ -195,7 +201,7 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 }
 
 // TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan holds test.yml's matrix: one, for
-// every run, a pull request's, a v tag's and one by hand alike, on Linux and Windows on amd64 and
+// every run, a pull request's and one by hand alike, on Linux and Windows on amd64 and
 // arm64 and on macOS, every job to its end whatever another job does. The push tier tests nothing,
 // so a pull request lands on this run, and on all three systems. Its go test step drops -race on
 // Windows on any architecture but amd64, where Go has no race detector, and where cgo finds no C
@@ -215,9 +221,16 @@ func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) 
 	if got, want := matrix[0][1], "[ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]"; got != want {
 		t.Errorf("test.yml runs on %s, and wants %s for every run", got, want)
 	}
+	// The scope job alone may read the event: it diffs a pull request's files, checked out on a
+	// pull request alone, and no runner or matrix hangs on it. Every other job, from test on, is
+	// held to name it nowhere.
+	from, to := strings.Index(text, "\n  scope:\n"), strings.Index(text, "\n  test:\n")
+	if from < 0 || to < from {
+		t.Fatal("test.yml has no scope job ahead of its test job")
+	}
 	for _, bad := range []string{"github.event_name", "fromJSON"} {
-		if strings.Contains(text, bad) {
-			t.Errorf("test.yml names %s: its runners hang on what started the run, and want one matrix for every run", bad)
+		if strings.Contains(text[:from]+text[to:], bad) {
+			t.Errorf("test.yml names %s outside its scope job: its runners hang on what started the run, and want one matrix for every run", bad)
 		}
 	}
 	for _, want := range []struct{ what, re string }{

@@ -24,10 +24,11 @@ import (
 
 // recorder is a testing.TB that keeps what a helper says and the cleanups it asks for, so a test
 // reads a failure the helper would have made. Its TB may be nil, in a helper process: the helpers
-// call Helper, Errorf, Fatalf and Cleanup alone.
+// call Helper, Errorf, Fatalf, Skipf and Cleanup alone.
 type recorder struct {
 	testing.TB
 	failed   bool
+	skipped  bool
 	said     []string
 	cleanups []func()
 }
@@ -41,6 +42,13 @@ func (r *recorder) Errorf(format string, args ...any) {
 
 func (r *recorder) Fatalf(format string, args ...any) {
 	r.Errorf(format, args...)
+	runtime.Goexit()
+}
+
+// Skipf keeps what a helper says as it skips, and ends the helper as a test's skip ends it.
+func (r *recorder) Skipf(format string, args ...any) {
+	r.skipped = true
+	r.said = append(r.said, fmt.Sprintf(format, args...))
 	runtime.Goexit()
 }
 

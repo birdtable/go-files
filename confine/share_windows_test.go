@@ -64,6 +64,13 @@ func TestARootOnAShareOfThisMachinesOwnDiskIsNotRefused(t *testing.T) {
 			}
 			return err
 		}},
+		{"OpenNoWait", func() error {
+			f, err := OpenNoWait(root, "file", os.O_RDONLY, 0)
+			if f != nil {
+				err = errors.Join(err, f.Close())
+			}
+			return err
+		}},
 		{"ReadCapped", func() error { _, err := ReadCapped(root, "file", 1); return err }},
 		{"IsRunnable", func() error { _, err := IsRunnable(root, "file"); return err }},
 		{"Names", func() error { _, err := Names(root, "file"); return err }},
