@@ -504,3 +504,23 @@ func TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther(t *testing.T) {
 		t.Error("release-tier.yml sets up Go with no cache: false")
 	}
 }
+
+// TestTheScopeJobListsBothNamesOfARename holds test.yml's scope job to git diff --no-renames: its
+// one git diff, the pull request's merge commit against main, lists a renamed file under its old
+// name and its new, so a code file renamed into .changes/ is read as code and every job runs. With
+// git's default rename detection, --name-only prints the new name alone, .changes/ the only folder
+// it names, and scope skips every job while verdict passes.
+//
+// What it costs when this fails: a pull request that moves code into .changes/, or into
+// CHANGELOG.md, lands on a green verdict with no test or check run.
+func TestTheScopeJobListsBothNamesOfARename(t *testing.T) {
+	t.Parallel()
+	text := workflowText(t, "test.yml")
+	if n := strings.Count(text, "git diff"); n != 1 {
+		t.Errorf("test.yml runs git diff %d times, and wants once, in its scope job", n)
+	}
+	want := `(?m)^            files=\$\(git diff --no-renames --name-only HEAD\^1 HEAD\) \|\| files=$`
+	if !regexp.MustCompile(want).MatchString(text) {
+		t.Errorf("test.yml's scope job does not list both names of a rename (/%s/)", want)
+	}
+}
