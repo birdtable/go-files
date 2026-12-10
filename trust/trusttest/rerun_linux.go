@@ -61,10 +61,10 @@ func startOf(getenv func(string) string) start {
 // rerun is whether the test is done with in this process, run again in a namespace of its own and
 // its result made t's, body never reached here. In the child it records t's result at t's end for
 // the parent, and is false; it is false too where this process may mount already, in which BindRun
-// binds here, as Bind does. Root that may not mount here, in the first user namespace or in one
-// whose mount namespace is not its own, may not in a run again either: that run maps root's uid,
-// 0, and Bind mounts only in a namespace that maps no root, where trust's Who.Overflow holds. So
-// root fails the test under CI and skips it elsewhere, saying why, as a kernel's refusal does.
+// binds here, as Bind does. Root binds nowhere: Bind mounts only in a namespace that maps no root,
+// where trust's Who.Overflow holds, and root's namespace maps root, whether it may mount there or
+// not, as would a run again's, which maps root's uid, 0. So root fails the test under CI and skips
+// it elsewhere, saying why, as a kernel's refusal does, before it is asked whether it may mount.
 // h.again changes it, for a test of the package.
 func rerun(t testing.TB, h hook) bool {
 	t.Helper()
@@ -75,11 +75,11 @@ func rerun(t testing.TB, h hook) bool {
 	if _, done := reran.Load(t); done {
 		return true
 	}
+	if os.Getuid() == 0 { //nolint:forbidigo // arch.ports.24: trust is this library; root's namespace, and a run again's, maps root, which Bind refuses
+		unable(t, "root may not bind: Bind mounts only in a namespace that maps no root, where trust.Who.Overflow holds, and root's maps root, as a run again's would; run the test as an account not root")
+	}
 	if forced := h.again.rerun && testing.Testing(); !forced && mountable() {
 		return false
-	}
-	if os.Getuid() == 0 { //nolint:forbidigo // arch.ports.24: trust is this library; the run again's map would name root's uid, which Bind refuses
-		unable(t, "root may not mount here, and its run again would map root, where Bind, whose trust.Who.Overflow holds only in a namespace that maps no root, may not mount either; run the test as an account not root")
 	}
 	why := refused()
 	if h.again.refuse != "" && testing.Testing() {

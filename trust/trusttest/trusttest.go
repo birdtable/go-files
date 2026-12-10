@@ -253,10 +253,10 @@ func Bind(t testing.TB, how Bound) (entry, dir string) {
 // a later call in the same test, in this process, runs nothing, its body run in the child.
 //
 // Where this process may mount already, as in unshare --user --map-current-user --mount
-// --keep-caps, and off Linux, BindRun is Bind, then body, and skips where Bind skips. Root that may
-// not mount, in the first user namespace or in one whose mount namespace is not its own, may not in
-// a run again either, which would map root, as Bind refuses: BindRun as root there skips saying
-// so, but under CI it fails.
+// --keep-caps, and off Linux, BindRun is Bind, then body, and skips where Bind skips. On Linux,
+// root binds nowhere, whether it may mount or not: its namespace maps root, as a run again's would,
+// and Bind refuses a namespace that maps root. BindRun as root skips saying so, but under CI it
+// fails.
 func BindRun(t testing.TB, how Bound, body func(entry, dir string)) {
 	t.Helper()
 	bindRun(t, how, body, hook{})

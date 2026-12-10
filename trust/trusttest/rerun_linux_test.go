@@ -25,14 +25,16 @@ const (
 	refusal  = "user.max_user_namespaces is 0, as the row says"
 )
 
-// mayMount is unshare's flags for a namespace where the row's run may mount, and asRoot for one
-// where it runs as root, in a mount namespace not its own; rootSays is what BindRun says there.
+// mayMount is unshare's flags for a namespace where the row's run may mount; asRoot for one where
+// it runs as root, in a mount namespace not its own, and asRootMayMount for one where it runs as
+// root and may mount. rootSays is what BindRun says as root.
 var (
-	mayMount = []string{"--user", "--map-current-user", "--mount", "--keep-caps"} //nolint:gochecknoglobals // the rows' unshare flags
-	asRoot   = []string{"--user", "--map-root-user"}                              //nolint:gochecknoglobals // the rows' unshare flags
+	mayMount       = []string{"--user", "--map-current-user", "--mount", "--keep-caps"} //nolint:gochecknoglobals // the rows' unshare flags
+	asRoot         = []string{"--user", "--map-root-user"}                              //nolint:gochecknoglobals // the rows' unshare flags
+	asRootMayMount = []string{"--user", "--map-root-user", "--mount", "--keep-caps"}    //nolint:gochecknoglobals // the rows' unshare flags
 )
 
-const rootSays = "root may not mount here, and its run again would map root"
+const rootSays = "root may not bind: Bind mounts only in a namespace that maps no root"
 
 // bindRunRows are BindRun's rows: each runs its test again in a namespace of its own, whatever this
 // process may do, with no CAP_SYS_ADMIN where noCaps, taking the kernel to refuse a user namespace
@@ -85,7 +87,7 @@ var bindRunRows = []struct { //nolint:gochecknoglobals // the rows TestBindRunRo
 		t.Helper()
 		t.Log("the body ran in the run again, and not in its parent")
 	}},
-	// Root in a user namespace whose mount namespace is not its own may not mount there, nor in a
+	// Root binds nowhere, whether it may mount, in a mount namespace of its own, or not, nor in a
 	// run again, which would map root: it skips saying so, and under CI fails.
 	{name: "root", want: "skip", says: rootSays, unshare: asRoot, plain: true, body: func(t *testing.T, _, _ string) {
 		t.Helper()
@@ -94,6 +96,14 @@ var bindRunRows = []struct { //nolint:gochecknoglobals // the rows TestBindRunRo
 	{name: "root-under-CI", want: "fail", says: "run the test as an account not root; under CI that fails", unshare: asRoot, plain: true, ci: true, body: func(t *testing.T, _, _ string) {
 		t.Helper()
 		t.Error("the body ran as root, where Bind may not mount, under CI")
+	}},
+	{name: "root-may-mount", want: "skip", says: rootSays, unshare: asRootMayMount, plain: true, body: func(t *testing.T, _, _ string) {
+		t.Helper()
+		t.Error("the body ran as root that may mount, where Bind may not bind")
+	}},
+	{name: "root-may-mount-under-CI", want: "fail", says: "run the test as an account not root; under CI that fails", unshare: asRootMayMount, plain: true, ci: true, body: func(t *testing.T, _, _ string) {
+		t.Helper()
+		t.Error("the body ran as root that may mount, where Bind may not bind, under CI")
 	}},
 	{name: "refused", want: "skip", says: "the kernel refuses this account a user namespace: " + refusal, refuse: refusal, body: func(t *testing.T, _, _ string) {
 		t.Helper()
