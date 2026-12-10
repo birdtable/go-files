@@ -25,8 +25,14 @@ const (
 	refusal  = "user.max_user_namespaces is 0, as the row says"
 )
 
-// mayMount is unshare's flags for a namespace where the row's run may mount.
-var mayMount = []string{"--user", "--map-current-user", "--mount", "--keep-caps"} //nolint:gochecknoglobals // the rows' unshare flags
+// mayMount is unshare's flags for a namespace where the row's run may mount, and asRoot for one
+// where it runs as root, in a mount namespace not its own; rootSays is what BindRun says there.
+var (
+	mayMount = []string{"--user", "--map-current-user", "--mount", "--keep-caps"} //nolint:gochecknoglobals // the rows' unshare flags
+	asRoot   = []string{"--user", "--map-root-user"}                              //nolint:gochecknoglobals // the rows' unshare flags
+)
+
+const rootSays = "root may not mount here, and its run again would map root"
 
 // bindRunRows are BindRun's rows: each runs its test again in a namespace of its own, whatever this
 // process may do, with no CAP_SYS_ADMIN where noCaps, taking the kernel to refuse a user namespace
@@ -79,13 +85,15 @@ var bindRunRows = []struct { //nolint:gochecknoglobals // the rows TestBindRunRo
 		t.Helper()
 		t.Log("the body ran in the run again, and not in its parent")
 	}},
-	// Root in a user namespace whose mount namespace is not its own may not mount there, and runs
-	// the test again, mapping 0 alone, where it may.
-	{name: "root-may-not-mount", want: "pass", says: "the body ran in root's run again", unshare: []string{"--user", "--map-root-user"}, plain: true, body: func(t *testing.T, entry, dir string) {
+	// Root in a user namespace whose mount namespace is not its own may not mount there, nor in a
+	// run again, which would map root: it skips saying so, and under CI fails.
+	{name: "root", want: "skip", says: rootSays, unshare: asRoot, plain: true, body: func(t *testing.T, _, _ string) {
 		t.Helper()
-		judgeBound(t, entry, dir, unix.ST_NOSUID, 0)
-		judgeRunAgain(t, `-test.run=^TestBindRunRows$/^root-may-not-mount$`)
-		t.Log("the body ran in root's run again")
+		t.Error("the body ran as root, where Bind may not mount")
+	}},
+	{name: "root-under-CI", want: "fail", says: rootSays + "; under CI that fails", unshare: asRoot, plain: true, ci: true, body: func(t *testing.T, _, _ string) {
+		t.Helper()
+		t.Error("the body ran as root, where Bind may not mount, under CI")
 	}},
 	{name: "refused", want: "skip", says: "the kernel refuses this account a user namespace: " + refusal, refuse: refusal, body: func(t *testing.T, _, _ string) {
 		t.Helper()
@@ -143,8 +151,8 @@ func TestBindRunRows(t *testing.T) {
 // setgroups denied, CAP_SYS_ADMIN alone; this process's environment and the marker, once, which
 // carries CI. A run again that fails fails the test, one that skips skips it, saying why, unless
 // under CI, where it fails, and one that still may not mount fails, never running again itself.
-// Root that may not mount runs the test again too. Where the kernel refuses a user namespace,
-// BindRun skips, naming the setting, but under CI it fails.
+// Root that may not mount, and the kernel's refusal of a user namespace, skip saying why, naming
+// the setting, but under CI they fail.
 //
 // What it costs when this fails: a test of a nosuid or noexec disk passes having run nothing, or
 // runs its body on the host, outside the namespace, or skips under CI, or as root, where it is to
@@ -244,25 +252,11 @@ func judgeRunAgain(t *testing.T, run string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	caps := map[string]uint64{}
 	for line := range strings.Lines(string(status)) {
-		if k, v, ok := strings.Cut(line, ":"); ok && strings.HasPrefix(k, "Cap") {
-			n, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64)
-			if err != nil {
-				t.Fatalf("%s is %s: %v", k, strings.TrimSpace(v), err)
+		if k, v, ok := strings.Cut(line, ":"); ok && (k == "CapEff" || k == "CapPrm") {
+			if n, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64); err != nil || n != 1<<unix.CAP_SYS_ADMIN {
+				t.Errorf("%s is %s, and want CAP_SYS_ADMIN alone", k, strings.TrimSpace(v))
 			}
-			caps[k] = n
-		}
-	}
-	// Root's run again, as uid 0, holds every capability of its own namespace, which the kernel
-	// gives uid 0 at its exec; any other, CAP_SYS_ADMIN alone.
-	want1, says := uint64(1)<<unix.CAP_SYS_ADMIN, "CAP_SYS_ADMIN alone"
-	if os.Getuid() == 0 { //nolint:forbidigo // arch.ports.24: trust is the library that covers it; root's run again holds what the kernel gives uid 0
-		want1, says = caps["CapBnd"], "its bounding set, "+strconv.FormatUint(caps["CapBnd"], 16)
-	}
-	for _, k := range []string{"CapEff", "CapPrm"} {
-		if got, ok := caps[k]; !ok || got != want1 {
-			t.Errorf("%s is %x, and want %s", k, got, says)
 		}
 	}
 	env, err := os.ReadFile("/proc/self/environ")

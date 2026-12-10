@@ -61,9 +61,11 @@ func startOf(getenv func(string) string) start {
 // rerun is whether the test is done with in this process, run again in a namespace of its own and
 // its result made t's, body never reached here. In the child it records t's result at t's end for
 // the parent, and is false; it is false too where this process may mount already, in which BindRun
-// binds here, as Bind does. Root is no exception: in the first user namespace, or in one whose
-// mount namespace is not its own, Bind may not mount, and root's run again may. h.again changes
-// it, for a test of the package.
+// binds here, as Bind does. Root that may not mount here, in the first user namespace or in one
+// whose mount namespace is not its own, may not in a run again either: that run maps root's uid,
+// 0, and Bind mounts only in a namespace that maps no root, where trust's Who.Overflow holds. So
+// root fails the test under CI and skips it elsewhere, saying why, as a kernel's refusal does.
+// h.again changes it, for a test of the package.
 func rerun(t testing.TB, h hook) bool {
 	t.Helper()
 	if started.child {
@@ -75,6 +77,9 @@ func rerun(t testing.TB, h hook) bool {
 	}
 	if forced := h.again.rerun && testing.Testing(); !forced && mountable() {
 		return false
+	}
+	if os.Getuid() == 0 { //nolint:forbidigo // arch.ports.24: trust is this library; the run again's map would name root's uid, which Bind refuses
+		unable(t, "root may not mount here, and its run again would map root, where Bind, whose trust.Who.Overflow holds only in a namespace that maps no root, may not mount either; run the test as an account not root")
 	}
 	why := refused()
 	if h.again.refuse != "" && testing.Testing() {
@@ -112,9 +117,7 @@ func rerun(t testing.TB, h hook) bool {
 
 // attr is the child's: a user and a mount namespace of its own, which maps this account's uid and
 // gid alone, setgroups denied, and CAP_SYS_ADMIN in that namespace, kept through its exec, and no
-// other capability; with noCaps, none. A child whose uid is 0, root's, holds at its exec every
-// capability of its own namespace, as the kernel gives uid 0, and none outside it, so none its
-// parent, root, did not.
+// other capability; with noCaps, none. Root makes no child: its map would name uid 0.
 func attr(noCaps bool) *syscall.SysProcAttr {
 	uid, gid := os.Getuid(), os.Getgid() //nolint:forbidigo // arch.ports.24: trust is this library; the run again's maps name this account's own uid and gid, and no other
 	a := &syscall.SysProcAttr{
@@ -190,6 +193,16 @@ func record(t testing.TB) {
 	if err := os.WriteFile(started.out, []byte(res), 0o600); err != nil {
 		t.Errorf("trusttest.BindRun: write the result for the parent: %v", err)
 	}
+}
+
+// unable fails t where BindRun may bind neither here nor in a run again, for why, under CI, whose
+// runner is to run the test as an account Bind may mount for; elsewhere it skips t, saying why.
+func unable(t testing.TB, why string) {
+	t.Helper()
+	if started.ci {
+		t.Fatalf("trusttest.BindRun: %s; under CI that fails", why)
+	}
+	t.Skipf("trusttest.BindRun: %s", why)
 }
 
 // refuse fails t where the kernel refuses this account a user namespace, for why, under CI, whose
