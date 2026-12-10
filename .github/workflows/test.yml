@@ -112,7 +112,7 @@ jobs:
   ci:
     needs: scope
     if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@7cdf144875f8465b2e891dfa0898b90b08fae51b # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@03c9721cd71015be68597765a2bd77c5fd997d0b # main
     with:
       select: 'off'
       os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
@@ -132,43 +132,21 @@ jobs:
       extra-checks: '[{"task":"ci-checks","timeout":10,"paths":["**"]}]'
 
   # A run by hand that names tests: those, on every system, as many times as repeat says, under the
-  # race detector where Go has one. Its verdict is red whatever it finds.
+  # race detector where Go has one (go-flake-hunt has none on windows-11-arm). Its verdict is red
+  # whatever it finds.
   hunt:
     needs: scope
     if: ${{ inputs.run }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 180
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # setup-go-lib, birdtable/.github#15
-      - name: prepare
-        timeout-minutes: 10
-        run: bash .github/ci/prepare.sh
-      - name: go test
-        timeout-minutes: 30
-        env:
-          GO_TEST_RUN: ${{ inputs.run }}
-          GO_TEST_COUNT: ${{ needs.scope.outputs.count }}
-          GO_TEST_TIMEOUT: ${{ needs.scope.outputs.timeout }}
-        run: |
-          race=-race
-          if [ "$RUNNER_OS" = Windows ] && [ "$(go env GOARCH | tr -d '\r')" != amd64 ]; then
-            race=
-          fi
-          go test $race -shuffle=on -count="$GO_TEST_COUNT" -timeout="$GO_TEST_TIMEOUT" -run "$GO_TEST_RUN" ./...
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # setup-go-lib, birdtable/.github#15
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@03c9721cd71015be68597765a2bd77c5fd997d0b # main
+    with:
+      test: ${{ inputs.run }}
+      count: ${{ needs.scope.outputs.count }}
+      systems: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]'
+      race: true
+      prepare: .github/ci/prepare.sh
+      fetch-depth: 0
 
-  # Every other check, once, on Linux. Each that reads code for a system takes that system's GOOS.
+  # Every other check, once, on Linux (ci-checks, go-lib's extra check). Each that reads code for a system takes that system's GOOS.
   # verdict is the run's one answer, the check main requires beside public-text: it runs whatever
   # happened to the others and is red unless every one of them is green. A change of the changelog or
   # of images alone skips ci and checks by design, and hunt runs only in a run by hand with run set,
@@ -180,7 +158,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: birdtable/ci/actions/verdict@7cdf144875f8465b2e891dfa0898b90b08fae51b # main
+      - uses: birdtable/ci/actions/verdict@03c9721cd71015be68597765a2bd77c5fd997d0b # main
         with:
           needs: ${{ toJSON(needs) }}
           may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","hunt"]' || '["hunt"]' }}

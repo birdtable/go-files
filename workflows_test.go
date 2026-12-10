@@ -197,11 +197,8 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 		{"gives go test 10 minutes for each run of a package's tests, up to 25, under the step's 30", `(?m)^          timeout=\$\(\(count \* 10\)\)\n          if \[ "\$timeout" -gt 25 \]; then timeout=25; fi\n(?:          [^\n]*\n)*?          echo "count=\$count" >> "\$GITHUB_OUTPUT"\n          echo "timeout=\$\{timeout\}m" >> "\$GITHUB_OUTPUT"$`},
 		{"names scope's count and timeout as its outputs", `(?m)^    outputs:\n      code: \$\{\{ steps\.diff\.outputs\.code \}\}\n      count: \$\{\{ steps\.count\.outputs\.count \}\}\n      timeout: \$\{\{ steps\.count\.outputs\.timeout \}\}$`},
 		{"hands ci scope's count and timeout", `(?m)^      count: \$\{\{ needs\.scope\.outputs\.count \}\}\n      test-timeout: \$\{\{ needs\.scope\.outputs\.timeout \}\}$`},
-		{"hands hunt's go test its inputs through the environment", `(?m)^        env:\n          GO_TEST_RUN: \$\{\{ inputs\.run \}\}\n          GO_TEST_COUNT: \$\{\{ needs\.scope\.outputs\.count \}\}\n          GO_TEST_TIMEOUT: \$\{\{ needs\.scope\.outputs\.timeout \}\}\n        run: \|$`},
-		{"runs hunt's go test with them", `(?m)^          go test \$race -shuffle=on -count="\$GO_TEST_COUNT" -timeout="\$GO_TEST_TIMEOUT" -run "\$GO_TEST_RUN" \./\.\.\.$`},
 		{"runs ci when no tests are named, and hunt when they are", `(?m)^  ci:\n    needs: scope\n    if: \$\{\{ needs\.scope\.outputs\.code == 'true' && !inputs\.run \}\}\n(?s:.*)^  hunt:\n    needs: scope\n    if: \$\{\{ inputs\.run \}\}\n`},
 		{"names the packages with no test that passes on every system", `(?m)^      no-test-packages: '\["github\.com/birdtable/go-files/internal/loghold", "github\.com/birdtable/go-files/internal/procfs"\]'$`},
-		{"gives the go test step 30 minutes, past go test's 25", `(?m)^      - name: go test\n        timeout-minutes: 30\n`},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(text) {
 			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
@@ -211,7 +208,7 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 	// Actions expands an expression wherever it stands, a shell comment inside a script included, so
 	// every ${{ }} of the file as written is read, and any that names inputs, in any form
 	// (inputs.run, inputs['run'], toJSON(inputs), github.event.inputs), stands on an env line alone,
-	// or is one of the three lines Actions reads as a value: ci's if:, hunt's if: and verdict's hunt.
+	// or is one of the four lines Actions reads as a value: ci's if:, hunt's if: and test: (go-flake-hunt's input, never a script) and verdict's hunt.
 	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
 	if err != nil {
 		t.Fatal(err)
@@ -223,6 +220,7 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 		"    if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}",
 		"    if: ${{ inputs.run }}",
 		"          hunt: ${{ inputs.run }}",
+		"      test: ${{ inputs.run }}",
 	}
 	names := regexp.MustCompile(`\binputs\b`)
 	for _, at := range regexp.MustCompile(`(?s)\$\{\{.*?\}\}`).FindAllStringIndex(written, -1) {
@@ -239,6 +237,19 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 
 // goLibPin is test.yml's call of birdtable/ci's go-lib.yml, at a full commit sha (group 1).
 var goLibPin = regexp.MustCompile(`(?m)^    uses: birdtable/ci/\.github/workflows/go-lib\.yml@([0-9a-f]{40})$`)
+
+// huntJob is test.yml's hunt job, its text from its name's line to the next job's.
+func huntJob(t *testing.T, text string) string {
+	t.Helper()
+	_, job, ok := strings.Cut(text, "\n  hunt:\n")
+	if !ok {
+		t.Fatal("test.yml has no hunt job")
+	}
+	if end := regexp.MustCompile(`\n  [^ \n]`).FindStringIndex(job); end != nil {
+		job = job[:end[0]]
+	}
+	return job
+}
 
 // ciJob is test.yml's ci job, its text from its name's line to the next job's, comments left out.
 func ciJob(t *testing.T, text string) string {
@@ -270,8 +281,8 @@ func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
 	t.Parallel()
 	text := workflowText(t, "test.yml")
 	pins := goLibPin.FindAllStringSubmatch(text, -1)
-	if calls := strings.Count(text, "birdtable/ci/.github/workflows/"); len(pins) != 1 || calls != 1 {
-		t.Fatalf("test.yml calls go-lib.yml %d times at a full sha, and names birdtable/ci's workflows %d times, and wants one call", len(pins), calls)
+	if calls := strings.Count(text, "birdtable/ci/.github/workflows/"); len(pins) != 1 || calls != 2 {
+		t.Fatalf("test.yml calls go-lib.yml %d times at a full sha, and names birdtable/ci's workflows %d times, and wants go-lib once and go-flake-hunt once", len(pins), calls)
 	}
 	sha := pins[0][1]
 	raw, err := os.ReadFile(filepath.Join(".github", "workflows", "test.yml"))
@@ -280,6 +291,9 @@ func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), "    uses: birdtable/ci/.github/workflows/go-lib.yml@"+sha+" # main\n") {
 		t.Errorf("test.yml's call of go-lib.yml at %s does not say # main beside it, the branch the commit is on", sha)
+	}
+	if !strings.Contains(string(raw), "    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@"+sha+" # main\n") {
+		t.Errorf("test.yml's hunt job does not call go-flake-hunt.yml at go-lib.yml's commit %s, with # main beside it", sha)
 	}
 	job := ciJob(t, text)
 	if !strings.HasPrefix(job, "    needs: scope\n") {
@@ -346,12 +360,14 @@ func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) 
 	if !strings.Contains(job, "      race: legs\n") {
 		t.Error("test.yml's ci job does not hand go-lib its race setting")
 	}
-	matrix := regexp.MustCompile(`(?m)^        os: (.*)$`).FindAllStringSubmatch(text, -1)
-	if len(matrix) != 1 {
-		t.Fatalf("test.yml has %d os lines in a matrix, and wants one, hunt's", len(matrix))
-	}
-	if got, want := matrix[0][1], "[ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]"; got != want {
-		t.Errorf("test.yml's hunt runs on %s, and wants %s", got, want)
+	hunt := huntJob(t, text)
+	for _, want := range []string{
+		"      systems: '[\"ubuntu-latest\", \"windows-latest\", \"ubuntu-24.04-arm\", \"windows-11-arm\", \"macos-latest\"]'\n",
+		"      race: true\n",
+	} {
+		if !strings.Contains(hunt, want) {
+			t.Errorf("test.yml's hunt job does not hand go-flake-hunt %s (it leaves race off on windows-11-arm itself)", strings.TrimSpace(want))
+		}
 	}
 	// The scope job alone may read the event: it diffs a pull request's files, checked out on a
 	// pull request alone, and no runner or matrix hangs on it. Every other job, from ci on, is held
@@ -363,15 +379,6 @@ func TestTheTestWorkflowRunsOnBothArchitecturesAndRacesWhereGoCan(t *testing.T) 
 	for _, bad := range []string{"github.event_name", "fromJSON"} {
 		if strings.Contains(text[:from]+text[to:], bad) {
 			t.Errorf("test.yml names %s outside its scope job: its runners hang on what started the run", bad)
-		}
-	}
-	for _, want := range []struct{ what, re string }{
-		{"runs every hunt job to its end whatever another job does", `(?m)^      fail-fast: false$`},
-		{"races by default", `(?m)^          race=-race$`},
-		{"drops -race on Windows on any architecture but amd64", `(?m)^          if \[ "\$RUNNER_OS" = Windows \] && \[ "\$\(go env GOARCH \| tr -d '\\r'\)" != amd64 \]; then\n            race=\n          fi$`},
-	} {
-		if !regexp.MustCompile(want.re).MatchString(text) {
-			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
 		}
 	}
 }
@@ -412,8 +419,8 @@ func TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts(t *testi
 	if !strings.Contains(ciJob(t, wf), "      prepare: .github/ci/prepare.sh\n") {
 		t.Error("test.yml's ci job does not run .github/ci/prepare.sh before its tests")
 	}
-	if !regexp.MustCompile(`(?m)^      - name: prepare\n        timeout-minutes: 10\n        run: bash \.github/ci/prepare\.sh\n      - name: go test\n`).MatchString(wf) {
-		t.Error("test.yml's hunt does not run .github/ci/prepare.sh right before its go test")
+	if !strings.Contains(huntJob(t, wf), "      prepare: .github/ci/prepare.sh\n") {
+		t.Error("test.yml's hunt job does not hand go-flake-hunt .github/ci/prepare.sh")
 	}
 }
 
@@ -697,7 +704,7 @@ func TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther(t *testing.T) {
 	if len(steps["ci"]) != 0 || strings.Contains(ciJob(t, text), "cache") {
 		t.Errorf("test.yml's ci job, go-lib's call, has steps %q or hands it a cache setting", steps["ci"])
 	}
-	for _, j := range []string{"hunt"} {
+	for _, j := range []string{} {
 		s := steps[j]
 		if len(s) < 3 || !strings.HasPrefix(s[0], "uses: actions/checkout@") || s[1] != setup || s[len(s)-1] != save {
 			t.Errorf("test.yml's %s job runs %q, and wants the checkout, then %q, and %q last", j, s, setup, save)
@@ -713,8 +720,8 @@ func TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther(t *testing.T) {
 			t.Errorf("test.yml's %s job runs no Go, and names setup-go-lib: %q", j, steps[j])
 		}
 	}
-	if n, m := strings.Count(text, "setup-go-lib@"), strings.Count(text, "setup-go-lib/save@"); n != 1 || m != 1 {
-		t.Errorf("test.yml names setup-go-lib %d times and its save %d times, and wants each once, in hunt", n, m)
+	if n, m := strings.Count(text, "setup-go-lib@"), strings.Count(text, "setup-go-lib/save@"); n != 0 || m != 0 {
+		t.Errorf("test.yml names setup-go-lib %d times and its save %d times, and wants neither: go-lib's and go-flake-hunt's own setup read the cache", n, m)
 	}
 	for _, bad := range []string{"actions/setup-go@", "actions/cache", "cache: true"} {
 		if strings.Contains(text, bad) {

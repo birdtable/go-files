@@ -1471,26 +1471,13 @@ func TestCIRunsOneMacOSJobAndCancelsASupersededRun(t *testing.T) {
 		!slices.Contains(jobs["hunt"], "    if: ${{ inputs.run }}") {
 		t.Error("test.yml's ci job does not run on !inputs.run and hunt on inputs.run: each would take a macOS runner in one run")
 	}
-	var steps []string
-	race := false
+	race, call := false, false
 	for _, line := range jobs["hunt"] {
-		if strings.Contains(line, "race=-race") {
-			race = true
-		}
-		s, ok := strings.CutPrefix(line, "      - ")
-		if !ok {
-			continue
-		}
-		if u, ok := strings.CutPrefix(s, "uses: "); ok {
-			s, _, _ = strings.Cut(u, "@")
-		} else {
-			s = strings.TrimPrefix(s, "name: ")
-		}
-		steps = append(steps, s)
+		race = race || line == "      race: true"
+		call = call || (strings.HasPrefix(line, "    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@") && strings.HasSuffix(line, " # main"))
 	}
-	want := []string{"actions/checkout", "birdtable/.github/.github/actions/setup-go-lib", "prepare", "go test", "birdtable/.github/.github/actions/setup-go-lib/save"}
-	if !slices.Equal(steps, want) || !race {
-		t.Errorf("the hunt job runs %q (race=-race %v), and want %q alone, go test with the race detector", steps, race, want)
+	if !race || !call {
+		t.Errorf("the hunt job calls go-flake-hunt.yml at a commit of main (%v) with race true (%v), and wants both", call, race)
 	}
 }
 
