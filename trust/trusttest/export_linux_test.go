@@ -1,6 +1,10 @@
 package trusttest
 
-import "golang.org/x/sys/unix"
+import (
+	"testing"
+
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; MountID builds the statx result Bind reads
+)
 
 // BoundIn is whether mountinfo, the text of /proc/self/mountinfo, shows a Bind's mount at e, as
 // Bind's taken reads it, so a test of package trusttest_test reaches the split of a line. It is
@@ -32,3 +36,29 @@ func DetachBy(fd int, id string, unmount func() error, mountinfo func() string) 
 func MountID(mask uint32, id uint64, err error) (string, error) {
 	return mountID(unix.Statx_t{Mask: mask, Mnt_id: id}, err)
 }
+
+// BindRunHooked is BindRun that runs the test again in a namespace of its own whatever this process
+// may do, and, with noCaps, gives that run no CAP_SYS_ADMIN, so a test of package trusttest_test
+// reaches the run again where this process may mount, and a run again that still may not. It is
+// built into the test binary only.
+func BindRunHooked(t testing.TB, how Bound, noCaps bool, body func(entry, dir string)) {
+	t.Helper()
+	bindRun(t, how, body, hook{again: again{rerun: true, noCaps: noCaps}})
+}
+
+// UnderCI is whether BindRun takes this process to run under CI, so a test of package
+// trusttest_test sees what a run again was told. It is built into the test binary only.
+func UnderCI() bool { return started.ci }
+
+// InRerun is whether this process is a run again BindRun started, so a test of package
+// trusttest_test knows where its body runs. It is built into the test binary only.
+func InRerun() bool { return started.child }
+
+// Refused is the setting by which the kernel refuses this account a user namespace, or "", as
+// BindRun reads it, so a test of package trusttest_test skips where BindRun would. It is built
+// into the test binary only.
+func Refused() string { return refused() }
+
+// RerunVar is the name of the marker BindRun gives a run again. It is built into the test binary
+// only.
+const RerunVar = rerunVar
