@@ -253,8 +253,10 @@ func Bind(t testing.TB, how Bound) (entry, dir string) {
 // a later call in the same test, in this process, runs nothing, its body run in the child.
 //
 // Where this process may mount already, as in unshare --user --map-current-user --mount
-// --keep-caps, or runs as root, and off Linux, BindRun is Bind, then body, and skips where Bind
-// skips.
+// --keep-caps, and off Linux, BindRun is Bind, then body, and skips where Bind skips. Root is no
+// exception: root in the first user namespace, or in one whose mount namespace is not its own, may
+// not mount there, and runs the test again, mapping 0 alone; that run, as uid 0, holds every
+// capability of its own namespace and none outside it.
 func BindRun(t testing.TB, how Bound, body func(entry, dir string)) {
 	t.Helper()
 	bindRun(t, how, body, hook{})

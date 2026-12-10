@@ -38,12 +38,13 @@ func MountID(mask uint32, id uint64, err error) (string, error) {
 }
 
 // BindRunHooked is BindRun that runs the test again in a namespace of its own whatever this process
-// may do, and, with noCaps, gives that run no CAP_SYS_ADMIN, so a test of package trusttest_test
-// reaches the run again where this process may mount, and a run again that still may not. It is
-// built into the test binary only.
-func BindRunHooked(t testing.TB, how Bound, noCaps bool, body func(entry, dir string)) {
+// may do, and, with noCaps, gives that run no CAP_SYS_ADMIN, and, where refuse is not "", takes it
+// for the setting by which the kernel refuses this account a user namespace, so a test of package
+// trusttest_test reaches the run again where this process may mount, a run again that still may
+// not, and the refusal. It is built into the test binary only.
+func BindRunHooked(t testing.TB, how Bound, noCaps bool, refuse string, body func(entry, dir string)) {
 	t.Helper()
-	bindRun(t, how, body, hook{again: again{rerun: true, noCaps: noCaps}})
+	bindRun(t, how, body, hook{again: again{rerun: true, noCaps: noCaps, refuse: refuse}})
 }
 
 // UnderCI is whether BindRun takes this process to run under CI, so a test of package

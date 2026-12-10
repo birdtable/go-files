@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; the test reads the mount's flags and CAP_SYS_ADMIN's bit by them
 
@@ -18,23 +17,28 @@ import (
 )
 
 // rowsTest is the test that holds BindRun's rows, run by TestBindRunMakesTheRunAgainsResultTheTests
-// with rowsArg, one row a run, and by BindRun again in the namespace it makes; rowTimeout is the
-// -test.timeout of a row's run, which BindRun gives its run again.
+// with rowsArg, one row a run, and by BindRun again in the namespace it makes; refusal is the
+// setting a refused row has BindRun take the kernel to refuse a user namespace by.
 const (
-	rowsTest   = "TestBindRunRows"
-	rowsArg    = "trusttest-bindrun-rows"
-	rowTimeout = 4 * time.Minute
+	rowsTest = "TestBindRunRows"
+	rowsArg  = "trusttest-bindrun-rows"
+	refusal  = "user.max_user_namespaces is 0, as the row says"
 )
 
+// mayMount is unshare's flags for a namespace where the row's run may mount.
+var mayMount = []string{"--user", "--map-current-user", "--mount", "--keep-caps"} //nolint:gochecknoglobals // the rows' unshare flags
+
 // bindRunRows are BindRun's rows: each runs its test again in a namespace of its own, whatever this
-// process may do, with no CAP_SYS_ADMIN where noCaps, under CI where ci, and body is its body there;
-// an inPlace row calls BindRun itself, which binds here where this process may mount. An unshare
-// row's run is in the namespace unshare --user --map-current-user --mount --keep-caps makes, where
-// it may mount. want is the run's result, and says what its output holds.
+// process may do, with no CAP_SYS_ADMIN where noCaps, taking the kernel to refuse a user namespace
+// for refuse where it is not "", under CI where ci, and body is its body there. A plain row calls
+// BindRun itself, which binds here where this process may mount and runs the test again where it
+// may not; a here row's body is to run here. An unshare row's run is in the namespace unshare makes
+// with those flags. want is the run's result, and says what its output holds.
 var bindRunRows = []struct { //nolint:gochecknoglobals // the rows TestBindRunRows runs and TestBindRunMakesTheRunAgainsResultTheTests judges
-	name, want, says             string
-	ci, noCaps, unshare, inPlace bool
-	body                         func(t *testing.T, entry, dir string)
+	name, want, says, refuse string
+	ci, noCaps, plain, here  bool
+	unshare                  []string
+	body                     func(t *testing.T, entry, dir string)
 }{
 	// The name is a pattern unquoted: -test.run must quote it to match this row alone.
 	{name: `pass(a|b)[c]+`, want: "pass", says: "the body ran in the run again", body: func(t *testing.T, entry, dir string) {
@@ -71,11 +75,27 @@ var bindRunRows = []struct { //nolint:gochecknoglobals // the rows TestBindRunRo
 	}},
 	// Its parent may mount, in unshare's namespace, and runs the test again all the same: the body
 	// is to run there alone, though here it could.
-	{name: "body-not-in-parent", want: "pass", says: "the body ran in the run again, and not in its parent", unshare: true, body: func(t *testing.T, _, _ string) {
+	{name: "body-not-in-parent", want: "pass", says: "the body ran in the run again, and not in its parent", unshare: mayMount, body: func(t *testing.T, _, _ string) {
 		t.Helper()
 		t.Log("the body ran in the run again, and not in its parent")
 	}},
-	{name: "in-place", want: "pass", says: "the body ran here, where this process may mount", unshare: true, inPlace: true, body: func(t *testing.T, entry, dir string) {
+	// Root in a user namespace whose mount namespace is not its own may not mount there, and runs
+	// the test again, mapping 0 alone, where it may.
+	{name: "root-may-not-mount", want: "pass", says: "the body ran in root's run again", unshare: []string{"--user", "--map-root-user"}, plain: true, body: func(t *testing.T, entry, dir string) {
+		t.Helper()
+		judgeBound(t, entry, dir, unix.ST_NOSUID, 0)
+		judgeRunAgain(t, `-test.run=^TestBindRunRows$/^root-may-not-mount$`)
+		t.Log("the body ran in root's run again")
+	}},
+	{name: "refused", want: "skip", says: "the kernel refuses this account a user namespace: " + refusal, refuse: refusal, body: func(t *testing.T, _, _ string) {
+		t.Helper()
+		t.Error("the body ran where the kernel refuses a user namespace")
+	}},
+	{name: "refused-under-CI", want: "fail", says: "(" + refusal + "), and under CI, whose runner is to allow one, that fails", refuse: refusal, ci: true, body: func(t *testing.T, _, _ string) {
+		t.Helper()
+		t.Error("the body ran where the kernel refuses a user namespace, under CI")
+	}},
+	{name: "in-place", want: "pass", says: "the body ran here, where this process may mount", unshare: mayMount, plain: true, here: true, body: func(t *testing.T, entry, dir string) {
 		t.Helper()
 		judgeBound(t, entry, dir, unix.ST_NOSUID, 0)
 		if trusttest.InRerun() {
@@ -101,15 +121,15 @@ func TestBindRunRows(t *testing.T) {
 				ran = true
 				r.body(t, entry, dir)
 			}
-			if r.inPlace {
+			if r.plain {
 				trusttest.BindRun(t, trusttest.Nosuid, body)
 			} else {
-				trusttest.BindRunHooked(t, trusttest.Nosuid, r.noCaps, body)
+				trusttest.BindRunHooked(t, trusttest.Nosuid, r.noCaps, r.refuse, body)
 			}
 			switch {
-			case r.inPlace && !ran:
+			case r.here && !ran:
 				t.Error("BindRun, where this process may mount, did not run the body here")
-			case !r.inPlace && ran && !trusttest.InRerun():
+			case !r.here && ran && !trusttest.InRerun():
 				t.Error("the body ran in the parent, outside the namespace made for it")
 			}
 		})
@@ -123,10 +143,12 @@ func TestBindRunRows(t *testing.T) {
 // setgroups denied, CAP_SYS_ADMIN alone; this process's environment and the marker, once, which
 // carries CI. A run again that fails fails the test, one that skips skips it, saying why, unless
 // under CI, where it fails, and one that still may not mount fails, never running again itself.
+// Root that may not mount runs the test again too. Where the kernel refuses a user namespace,
+// BindRun skips, naming the setting, but under CI it fails.
 //
 // What it costs when this fails: a test of a nosuid or noexec disk passes having run nothing, or
-// runs its body on the host, outside the namespace, or skips under CI where it is to run; or a
-// run again runs other tests, or loops, or holds more than it needs.
+// runs its body on the host, outside the namespace, or skips under CI, or as root, where it is to
+// run; or a run again runs other tests, or loops, or holds more than it needs.
 func TestBindRunMakesTheRunAgainsResultTheTests(t *testing.T) {
 	t.Parallel()
 	if why := trusttest.Refused(); why != "" && !trusttest.UnderCI() {
@@ -144,9 +166,9 @@ func TestBindRunMakesTheRunAgainsResultTheTests(t *testing.T) {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 			args := []string{exe, "-test.run=^" + rowsTest + "$/^" + regexp.QuoteMeta(r.name) + "$", "-test.count=1", "-test.v=true",
-				"-test.timeout=" + rowTimeout.String(), "-test.cpuprofile=" + filepath.Join(t.TempDir(), "cpu.out"), rowsArg}
-			if r.unshare {
-				args = append([]string{"unshare", "--user", "--map-current-user", "--mount", "--keep-caps"}, args...)
+				"-test.timeout=0", "-test.cpuprofile=" + filepath.Join(t.TempDir(), "cpu.out"), rowsArg}
+			if r.unshare != nil {
+				args = append(append([]string{"unshare"}, r.unshare...), args...)
 			}
 			cmd := exec.CommandContext(t.Context(), args[0], args[1:]...) //nolint:gosec // G204: this test binary, in unshare or not, running one row, its name quoted
 			env := slices.DeleteFunc(cmd.Environ(), func(e string) bool {
@@ -204,7 +226,7 @@ func judgeRunAgain(t *testing.T, run string) {
 	if !trusttest.InRerun() {
 		t.Fatal("the body ran outside a run again")
 	}
-	want := []string{run, "-test.count=1", "-test.v=true", "-test.timeout=" + rowTimeout.String()}
+	want := []string{run, "-test.count=1", "-test.v=true", "-test.timeout=0s"}
 	if got := os.Args[1:]; !slices.Equal(got, want) {
 		t.Errorf("the run again's arguments are %q, and want %q", got, want)
 	}
@@ -222,11 +244,25 @@ func judgeRunAgain(t *testing.T, run string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	caps := map[string]uint64{}
 	for line := range strings.Lines(string(status)) {
-		if k, v, ok := strings.Cut(line, ":"); ok && (k == "CapEff" || k == "CapPrm") {
-			if n, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64); err != nil || n != 1<<unix.CAP_SYS_ADMIN {
-				t.Errorf("%s is %s, and want CAP_SYS_ADMIN alone", k, strings.TrimSpace(v))
+		if k, v, ok := strings.Cut(line, ":"); ok && strings.HasPrefix(k, "Cap") {
+			n, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64)
+			if err != nil {
+				t.Fatalf("%s is %s: %v", k, strings.TrimSpace(v), err)
 			}
+			caps[k] = n
+		}
+	}
+	// Root's run again, as uid 0, holds every capability of its own namespace, which the kernel
+	// gives uid 0 at its exec; any other, CAP_SYS_ADMIN alone.
+	want1, says := uint64(1)<<unix.CAP_SYS_ADMIN, "CAP_SYS_ADMIN alone"
+	if os.Getuid() == 0 { //nolint:forbidigo // arch.ports.24: trust is the library that covers it; root's run again holds what the kernel gives uid 0
+		want1, says = caps["CapBnd"], "its bounding set, "+strconv.FormatUint(caps["CapBnd"], 16)
+	}
+	for _, k := range []string{"CapEff", "CapPrm"} {
+		if got, ok := caps[k]; !ok || got != want1 {
+			t.Errorf("%s is %x, and want %s", k, got, says)
 		}
 	}
 	env, err := os.ReadFile("/proc/self/environ")

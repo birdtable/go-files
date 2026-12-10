@@ -36,9 +36,13 @@ type start struct {
 var started = startOf(os.Getenv) //nolint:gochecknoglobals,forbidigo // cli.config.3: read once, at init, before a TestMain takes CI and BindRun's marker out of the environment; trusttest has no config package
 
 // again is what a test of the package changes in BindRun, read only under testing.Testing():
-// rerun runs the test again in a namespace of its own though this process may mount, and noCaps
-// gives that run again no CAP_SYS_ADMIN, so it may not mount there.
-type again struct{ rerun, noCaps bool }
+// rerun runs the test again in a namespace of its own though this process may mount, noCaps
+// gives that run again no CAP_SYS_ADMIN, so it may not mount there, and refuse, where not "", is
+// the setting by which BindRun takes the kernel to refuse this account a user namespace.
+type again struct {
+	rerun, noCaps bool
+	refuse        string
+}
 
 // reran holds each test this process's BindRun ran again, until the test ends, so a later BindRun
 // of the same test runs nothing: the child ran the whole test.
@@ -56,9 +60,10 @@ func startOf(getenv func(string) string) start {
 
 // rerun is whether the test is done with in this process, run again in a namespace of its own and
 // its result made t's, body never reached here. In the child it records t's result at t's end for
-// the parent, and is false; it is false too where this process may mount already, or runs as root,
-// in which BindRun binds here, as Bind does. h.rerun runs the test again whatever this process may
-// do, and h.noCaps gives the child no CAP_SYS_ADMIN.
+// the parent, and is false; it is false too where this process may mount already, in which BindRun
+// binds here, as Bind does. Root is no exception: in the first user namespace, or in one whose
+// mount namespace is not its own, Bind may not mount, and root's run again may. h.again changes
+// it, for a test of the package.
 func rerun(t testing.TB, h hook) bool {
 	t.Helper()
 	if started.child {
@@ -68,10 +73,14 @@ func rerun(t testing.TB, h hook) bool {
 	if _, done := reran.Load(t); done {
 		return true
 	}
-	if forced := h.again.rerun && testing.Testing(); !forced && (os.Geteuid() == 0 || mountable()) { //nolint:forbidigo // arch.ports.24: trust is this library; root, which a run again would map, binds here, as Bind does
+	if forced := h.again.rerun && testing.Testing(); !forced && mountable() {
 		return false
 	}
-	if why := refused(); why != "" {
+	why := refused()
+	if h.again.refuse != "" && testing.Testing() {
+		why = h.again.refuse
+	}
+	if why != "" {
 		refuse(t, why)
 	}
 	reran.Store(t, true)
@@ -103,7 +112,9 @@ func rerun(t testing.TB, h hook) bool {
 
 // attr is the child's: a user and a mount namespace of its own, which maps this account's uid and
 // gid alone, setgroups denied, and CAP_SYS_ADMIN in that namespace, kept through its exec, and no
-// other capability; with noCaps, none.
+// other capability; with noCaps, none. A child whose uid is 0, root's, holds at its exec every
+// capability of its own namespace, as the kernel gives uid 0, and none outside it, so none its
+// parent, root, did not.
 func attr(noCaps bool) *syscall.SysProcAttr {
 	uid, gid := os.Getuid(), os.Getgid() //nolint:forbidigo // arch.ports.24: trust is this library; the run again's maps name this account's own uid and gid, and no other
 	a := &syscall.SysProcAttr{
