@@ -437,6 +437,12 @@ tasks:
       - cmd: go -C tools/taskfile test -count=1 ./...
         timeout: 10m
 
+  # The jobs birdtable/ci tools/callers moved out of the workflows, each run by go-lib's extra-checks.
+  ci-checks:
+    desc: 'test.yml''s checks job, as birdtable/ci tools/callers moved it'
+    cmds:
+      - bash .github/ci/ci-checks.sh
+
   hooks:
     desc: run the committed hooks folder's pre-push at each push, once per clone
     # core.hooksPath names the tree's hooks folder, so git runs hooks/pre-push as committed, and a
