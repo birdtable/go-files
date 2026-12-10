@@ -91,7 +91,7 @@ var bindRunRows = []struct { //nolint:gochecknoglobals // the rows TestBindRunRo
 		t.Helper()
 		t.Error("the body ran as root, where Bind may not mount")
 	}},
-	{name: "root-under-CI", want: "fail", says: rootSays + "; under CI that fails", unshare: asRoot, plain: true, ci: true, body: func(t *testing.T, _, _ string) {
+	{name: "root-under-CI", want: "fail", says: "run the test as an account not root; under CI that fails", unshare: asRoot, plain: true, ci: true, body: func(t *testing.T, _, _ string) {
 		t.Helper()
 		t.Error("the body ran as root, where Bind may not mount, under CI")
 	}},
