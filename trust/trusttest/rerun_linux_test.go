@@ -41,12 +41,14 @@ const rootSays = "root may not bind: Bind mounts only in a namespace that maps n
 // for refuse where it is not "", under CI where ci, and body is its body there. A plain row calls
 // BindRun itself, which binds here where this process may mount and runs the test again where it
 // may not; a here row's body is to run here. An unshare row's run is in the namespace unshare makes
-// with those flags. want is the run's result, and says what its output holds.
+// with those flags, and a tmpfs row's temp folders are on a tmpfs. sub, where not nil, runs after
+// BindRun returns. want is the run's result, and says what its output holds.
 var bindRunRows = []struct { //nolint:gochecknoglobals // the rows TestBindRunRows runs and TestBindRunMakesTheRunAgainsResultTheTests judges
-	name, want, says, refuse string
-	ci, noCaps, plain, here  bool
-	unshare                  []string
-	body                     func(t *testing.T, entry, dir string)
+	name, want, says, refuse       string
+	ci, noCaps, plain, here, tmpfs bool
+	unshare                        []string
+	body                           func(t *testing.T, entry, dir string)
+	sub                            func(t *testing.T)
 }{
 	// The name is a pattern unquoted: -test.run must quote it to match this row alone.
 	{name: `pass(a|b)[c]+`, want: "pass", says: "the body ran in the run again", body: func(t *testing.T, entry, dir string) {
@@ -121,6 +123,38 @@ var bindRunRows = []struct { //nolint:gochecknoglobals // the rows TestBindRunRo
 		}
 		t.Log("the body ran here, where this process may mount")
 	}},
+	// In place a Bind that skips, as on a tmpfs temp folder, skips the test, but under CI fails it,
+	// as in a run again.
+	{name: "in-place-skip", want: "skip", says: "whose flags trust does not judge", unshare: mayMount, plain: true, tmpfs: true, body: func(t *testing.T, _, _ string) {
+		t.Helper()
+		t.Error("the body ran where the temp folder is on a tmpfs")
+	}},
+	{name: "in-place-skip-under-CI", want: "fail", says: "where BindRun binds in place, and under CI", unshare: mayMount, plain: true, tmpfs: true, ci: true, body: func(t *testing.T, _, _ string) {
+		t.Helper()
+		t.Error("the body ran where the temp folder is on a tmpfs, under CI")
+	}},
+	// A subtest's BindRun, after the test's own, is run again for itself, and the test's own
+	// result in its run again never stands for the subtest's: one whose body skips there skips here.
+	{name: "subtest", want: "pass", says: "the subtest skipped here, as its body did in its run again", body: func(t *testing.T, _, _ string) {
+		t.Helper()
+		t.Log("the test's own body ran in its run again")
+	}, sub: func(t *testing.T) {
+		t.Helper()
+		var st testing.TB
+		t.Run("sub", func(t *testing.T) {
+			st = t
+			trusttest.BindRunHooked(t, trusttest.Nosuid, false, "", func(_, _ string) {
+				t.Skip("the subtest's body skipped in its run again") //nolint:forbidigo // tests.admission.5: the row's subtest skips in its run again, for its parent to skip with it; the run TestBindRunMakesTheRunAgainsResultTheTests judges is its own, not CI's
+			})
+		})
+		switch {
+		case trusttest.InRerun():
+		case !st.Skipped():
+			t.Error("the subtest passed here, and its body skipped in its run again")
+		default:
+			t.Log("the subtest skipped here, as its body did in its run again")
+		}
+	}},
 }
 
 // TestBindRunRows holds BindRun's rows, which run only where TestBindRunMakesTheRunAgainsResultTheTests
@@ -149,6 +183,9 @@ func TestBindRunRows(t *testing.T) {
 				t.Error("BindRun, where this process may mount, did not run the body here")
 			case !r.here && ran && !trusttest.InRerun():
 				t.Error("the body ran in the parent, outside the namespace made for it")
+			}
+			if r.sub != nil {
+				r.sub(t)
 			}
 		})
 	}
@@ -192,7 +229,11 @@ func TestBindRunMakesTheRunAgainsResultTheTests(t *testing.T) {
 			env := slices.DeleteFunc(cmd.Environ(), func(e string) bool {
 				return strings.HasPrefix(e, "CI=") || strings.HasPrefix(e, trusttest.RerunVar+"=") || strings.HasPrefix(e, "TMPDIR=")
 			})
-			env = append(env, "TMPDIR="+tmp)
+			if r.tmpfs {
+				env = append(env, "TMPDIR="+tmpfsTemp(t))
+			} else {
+				env = append(env, "TMPDIR="+tmp)
+			}
 			if r.ci {
 				env = append(env, "CI=true")
 			}
@@ -234,6 +275,26 @@ func TestBindRunBindsEachBoundWhereTheTestRuns(t *testing.T) {
 			trusttest.BindRun(t, c.how, func(entry, dir string) { judgeBound(t, entry, dir, c.set, c.not) })
 		})
 	}
+}
+
+// tmpfsTemp is a folder of the test's on /dev/shm, a tmpfs, whose flags trust does not judge, for
+// a row whose Bind is to skip; a /dev/shm that is no tmpfs fails the test.
+func tmpfsTemp(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("/dev/shm", "bindrun-")
+	if err != nil {
+		t.Fatalf("a folder on /dev/shm, for a temp folder on a tmpfs: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := os.RemoveAll(d); err != nil {
+			t.Errorf("remove %s: %v", d, err)
+		}
+	})
+	var sf unix.Statfs_t
+	if err := unix.Statfs(d, &sf); err != nil || sf.Type != unix.TMPFS_MAGIC {
+		t.Fatalf("%s is on no tmpfs (%v), and the row wants one", d, err)
+	}
+	return d
 }
 
 // judgeRunAgain fails t unless this process is a run again BindRun started with run as its

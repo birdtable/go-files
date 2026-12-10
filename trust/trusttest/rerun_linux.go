@@ -19,15 +19,17 @@ import (
 )
 
 // rerunVar marks the child BindRun starts, which never runs a test again: its value is "1:" where
-// the parent started under CI, "0:" where not, then the file the child writes its test's result to.
+// the parent started under CI, "0:" where not, then the full name of the test it was run for, a
+// newline, which no test's name holds, and the file the child writes that test's result to.
 const rerunVar = "GO_FILES_TRUSTTEST_BINDRUN"
 
 // start is what this process started with, as BindRun reads it: whether it is a BindRun's child,
 // whether it runs under CI, as CI said where it started or, in a child, its marker, and, in a
-// child, the file its test's result goes to.
+// child, the test it was run for and the file that test's result goes to.
 type start struct {
 	child bool
 	ci    bool
+	name  string
 	out   string
 }
 
@@ -52,24 +54,31 @@ var reran sync.Map //nolint:gochecknoglobals // the tests of one process share i
 // malformed never leads to a run again.
 func startOf(getenv func(string) string) start {
 	if v := getenv(rerunVar); v != "" {
-		ci, out, _ := strings.Cut(v, ":")
-		return start{child: true, ci: ci == "1", out: out}
+		ci, rest, _ := strings.Cut(v, ":")
+		name, out, _ := strings.Cut(rest, "\n")
+		return start{child: true, ci: ci == "1", name: name, out: out}
 	}
 	return start{ci: getenv("CI") != ""}
 }
 
 // rerun is whether the test is done with in this process, run again in a namespace of its own and
-// its result made t's, body never reached here. In the child it records t's result at t's end for
-// the parent, and is false; it is false too where this process may mount already, in which BindRun
-// binds here, as Bind does. Root binds nowhere: Bind mounts only in a namespace that maps no root,
+// its result made t's, body never reached here. In the child it is false: there it records t's
+// result at t's end for the parent where t is the test the child was run for, and any other test,
+// as a subtest of it, binds there and records nothing. It is false too where this process may
+// mount already, in which BindRun binds here, as Bind does. Where it is false a skip under CI fails
+// t at its end, so under CI no BindRun test ends skipped. Root binds nowhere: Bind mounts only in a namespace that maps no root,
 // where trust's Who.Overflow holds, and root's namespace maps root, whether it may mount there or
 // not, as would a run again's, which maps root's uid, 0. So root fails the test under CI and skips
 // it elsewhere, saying why, as a kernel's refusal does, before it is asked whether it may mount.
 // h.again changes it, for a test of the package.
 func rerun(t testing.TB, h hook) bool {
 	t.Helper()
-	if started.child {
+	if started.child && t.Name() == started.name {
 		t.Cleanup(func() { record(t) }) // before Bind's own, so after them: its unmount's failure is the test's
+		return false
+	}
+	if started.child {
+		t.Cleanup(func() { skipFails(t) }) // a test the child was not run for records nothing
 		return false
 	}
 	if _, done := reran.Load(t); done {
@@ -79,6 +88,7 @@ func rerun(t testing.TB, h hook) bool {
 		unable(t, "root may not bind: Bind mounts only in a namespace that maps no root, where trust.Who.Overflow holds, and root's maps root, as a run again's would; run the test as an account not root")
 	}
 	if forced := h.again.rerun && testing.Testing(); !forced && mountable() {
+		t.Cleanup(func() { skipFails(t) }) // before Bind's own, so after them, as a Bind's skip is
 		return false
 	}
 	why := refused()
@@ -100,7 +110,7 @@ func rerun(t testing.TB, h hook) bool {
 		ci = "1"
 	}
 	cmd := exec.CommandContext(t.Context(), exe, runArgs(t.Name(), flag.Lookup)...) //nolint:gosec,forbidigo // G204, cli.process.1: this test binary again, running the calling test alone, its name quoted
-	cmd.Env = append(os.Environ(), rerunVar+"="+ci+":"+out)                         //nolint:forbidigo // cli.config.3: the run again's environment is this process's and the marker, no more
+	cmd.Env = append(os.Environ(), rerunVar+"="+ci+":"+t.Name()+"\n"+out)           //nolint:forbidigo // cli.config.3: the run again's environment is this process's and the marker, no more
 	cmd.SysProcAttr = attr(h.again.noCaps && testing.Testing())
 	var b bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &b, &b
@@ -192,6 +202,15 @@ func record(t testing.TB) {
 	}
 	if err := os.WriteFile(started.out, []byte(res), 0o600); err != nil {
 		t.Errorf("trusttest.BindRun: write the result for the parent: %v", err)
+	}
+}
+
+// skipFails fails t, at its end, where it skipped under CI, as this process started: BindRun binds
+// here, in place or in a run again for a test it was not run for, and under CI a skip fails.
+func skipFails(t testing.TB) {
+	t.Helper()
+	if t.Skipped() && !t.Failed() && started.ci {
+		t.Errorf("trusttest.BindRun: the test skipped where BindRun binds in place, and under CI, as this process started, a skip fails")
 	}
 }
 

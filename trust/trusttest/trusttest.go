@@ -250,10 +250,13 @@ func Bind(t testing.TB, how Bound) (entry, dir string) {
 // kernel.unprivileged_userns_clone 0 or kernel.apparmor_restrict_unprivileged_userns 1) BindRun
 // skips saying which, but under CI, whose runner is to allow one, it fails. CI is read as the test
 // binary started, before a TestMain takes it out of the environment. A test calls BindRun once:
-// a later call in the same test, in this process, runs nothing, its body run in the child.
+// a later call in the same test, in this process, runs nothing, its body run in the child. The
+// child records the result of the test it was run for alone: a subtest's BindRun there binds in
+// place and records nothing, and is run again for itself where the subtest runs here.
 //
 // Where this process may mount already, as in unshare --user --map-current-user --mount
-// --keep-caps, and off Linux, BindRun is Bind, then body, and skips where Bind skips. On Linux,
+// --keep-caps, BindRun is Bind, then body, and skips where Bind skips, but under CI, where a skip
+// fails, as in the child. Off Linux, BindRun is Bind, then body, and skips where Bind skips. On Linux,
 // root binds nowhere, whether it may mount or not: its namespace maps root, as a run again's would,
 // and Bind refuses a namespace that maps root. BindRun as root skips saying so, but under CI it
 // fails.
