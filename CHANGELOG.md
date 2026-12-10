@@ -3,6 +3,31 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.27.3 (2026-12-10)
+
+v0.27.3 adds `trusttest.BindRun`, so a test of a nosuid or noexec disk runs as a plain `go test` on Linux, with no `unshare` around it, and can't pass unless its body ran where the disk is mounted. `Bind` and every other exported name are unchanged, and the go line stays 1.27.4.
+
+### Added
+
+- `trusttest.BindRun(t, how, body)` calls `body` with `Bind`'s entry and folder only where `Bind` has mounted, and never in a process that can't mount.
+  - On Linux, when the test isn't already in a user and mount namespace it may mount in, it runs the calling test again, alone, in a namespace of its own. That namespace maps only this account's uid and gid, with setgroups denied and `CAP_SYS_ADMIN` alone.
+  - The run again's result is the test's own. It records only the test it was run for, never a subtest, and a run again that still can't mount fails rather than running again.
+  - It skips, saying why, where the kernel refuses a user namespace, where the test runs as root (whose namespace would map root, where `Bind` never binds), or where `Bind` itself skips.
+  - On Linux under CI, every one of those skips is a failure, so a CI run can't pass a test whose body never ran. Off Linux it is `Bind`, then `body`, and since `Bind` mounts on Linux alone, it skips there, under CI too.
+  - `Bind` is unchanged.
+
+### API
+
+One exported name is added since v0.27.2, the function `trusttest.BindRun`, and none is removed, moved or changed. There is no `api/breaks/v0.27.2.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` is unchanged.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 21,444 to 21,804, up 360 (1.68%), all in `trust/trusttest`: 289 in `rerun_linux.go`, the run again on Linux; 47 in `trusttest.go`, `BindRun`'s doc and code and one field of the test hook; 14 in `rerun_other.go`, the run again's stub off Linux; and 10 in `bind_linux.go`, where `Bind`'s refusals to mount fail in the run again rather than skip. The ceiling moves with it, from 21,444 to 21,804. treesum stays 884 and journal 1,268, their ceilings.
+
+go.mod is unchanged since v0.27.2.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says.
+
 ## v0.27.2 (2026-12-10)
 
 v0.27.2 narrows what `trust.ReadOwned` on Windows counts as another account. The user SID of the process token is no longer one, and every group in the token, and every client a thread impersonates, still is. An elevated process's own file under its profile is now read where it was refused. Unix is unchanged. No exported name is added, removed, moved or changed, and the go line stays 1.27.4.
