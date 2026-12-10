@@ -112,7 +112,7 @@ jobs:
   ci:
     needs: scope
     if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@9176098b95dcb3402cf1a70c9c262b9e1e43dc42 # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@7cdf144875f8465b2e891dfa0898b90b08fae51b # main
     with:
       select: 'off'
       os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
@@ -128,6 +128,8 @@ jobs:
       # task gragas, in checks, is red on a finding.
       gragas: 'off'
       draft: full
+      fetch-depth: 0
+      extra-checks: '[{"task":"ci-checks","timeout":10,"paths":["**"]}]'
 
   # A run by hand that names tests: those, on every system, as many times as repeat says, under the
   # race detector where Go has one. Its verdict is red whatever it finds.
@@ -167,212 +169,6 @@ jobs:
       - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # setup-go-lib, birdtable/.github#15
 
   # Every other check, once, on Linux. Each that reads code for a system takes that system's GOOS.
-  checks:
-    needs: scope
-    if: ${{ needs.scope.outputs.code == 'true' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    env:
-      GOFLAGS: -mod=mod
-      GOPROXY: https://proxy.golang.org
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The API check and secrets read the last release tag and the whole history, so the
-          # checkout fetches the whole history and its tags, not one commit.
-          fetch-depth: 0
-      # Go from go.mod's go line, and the module and build cache main's run wrote for this job, system
-      # and architecture. It takes no tools: there is no tools.lock, and each tool builds from its
-      # tools/*.mod, its packages in the cache.
-      - uses: birdtable/.github/.github/actions/setup-go-lib@555e3ef446310518b460e1b35c00c69d382aaaf0 # setup-go-lib, birdtable/.github#15
-      # GOFLAGS=-mod=mod would let go vet and go test pass on a go.mod or go.sum that is not tidy,
-      # so this step fails on any change go mod tidy would make, and prints it. It checks the root
-      # go.mod and each tools/*.mod the task tooling runs through, prints every file's change
-      # before it fails, and fails when no tools file is found.
-      - name: go mod tidy
-        timeout-minutes: 30
-        run: |
-          status=0
-          go mod tidy -diff || status=1
-          found=0
-          for modfile in tools/*.mod; do
-            [ -f "$modfile" ] || continue
-            found=$((found + 1))
-            # hatch.mod and gragas.mod each name a module of their own: tidied alone, as the
-            # go.mod of an empty folder, so a package the tree adds is not looked for in the
-            # published go-files it requires
-            if [ "$modfile" = tools/hatch.mod ] || [ "$modfile" = tools/gragas.mod ]; then
-              work=$(mktemp -d)
-              if ! { cp "$modfile" "$work/go.mod" && cp "${modfile%.mod}.sum" "$work/go.sum" \
-                && go -C "$work" mod tidy -diff; }; then
-                echo "not tidy, tidied alone: $modfile" >&2
-                status=1
-              fi
-              continue
-            fi
-            go mod tidy -diff -modfile="$modfile" || { echo "not tidy: $modfile" >&2; status=1; }
-          done
-          if [ "$found" -eq 0 ]; then
-            echo "no tools/*.mod found" >&2
-            status=1
-          fi
-          exit "$status"
-      # golangci-lint and apigate are built once, here, from their tools/*.mod, into a folder outside
-      # the tree that GO_FILES_TOOLS names to every step after this one, and lint and api take them
-      # from it and build none, as release-tier.yml's step of this name says why. apigate builds
-      # apidiff itself, from tools/apidiff.mod; built here too, its packages are in the cache then.
-      - name: build the tools
-        timeout-minutes: 30
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          tools="$RUNNER_TEMP/go-files-tools"
-          mkdir -p "$tools"
-          exe=$(go env GOEXE | tr -d '\r')
-          go build -modfile=tools/golangci-lint.mod -o "$tools/golangci-lint$exe" github.com/golangci/golangci-lint/v2/cmd/golangci-lint
-          go build -modfile=tools/apigate.mod -o "$tools/apigate$exe" github.com/birdtable/go-testkit/cmd/apigate
-          go build -modfile=tools/apidiff.mod -o "$tools/apidiff$exe" golang.org/x/exp/cmd/apidiff
-          echo "GO_FILES_TOOLS=$tools" >> "$GITHUB_ENV"
-      # Lint, the API check and the rest run through the repository's own task tooling, each as
-      # its own task member, so CI and the local tiers run the same checks. A member called alone
-      # is not a tier, so no wall-clock budget is timed: on a hosted runner it would measure the
-      # runner, not the code. Each runs whatever the steps before it did, and writes its own pass
-      # or fail line to the job summary.
-      # A member that reads only the tree skips on a stamp and checksum under .task/ that match the
-      # tree, and a skip exits 0, so each member here runs with --force: whatever .task/ holds,
-      # the check runs. TestNoTaskStateIsTracked, in go test, fails on any tracked file under
-      # .task/.
-      # lint is golangci-lint with .golangci.yml for linux, darwin, windows, freebsd and netbsd,
-      # and the depguard plants that hold the layer rows.
-      - name: lint
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          result=pass
-          go tool -modfile=tools/task.mod task --force lint || result=fail
-          echo "lint: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      # api holds the three systems' surfaces to api/systems.txt, the breaks since the last tag to
-      # api/breaks/<tag>.txt, and api/marks.txt to go doc. It reads the whole history checked out
-      # above.
-      - name: api
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          result=pass
-          go tool -modfile=tools/task.mod task --force api || result=fail
-          echo "api: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      # gragas holds the tree to the rulebook .gragas/pin.yaml names: the gate's gragas step, which
-      # fetches the pinned release into a folder of its own and runs gragas check. It lists what it
-      # finds and is red only where check could not judge.
-      - name: gragas
-        if: ${{ !cancelled() }}
-        run: |
-          result=pass
-          go tool -modfile=tools/task.mod task --force gragas || result=fail
-          echo "gragas: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      # vuln is govulncheck over the module, against the Go vulnerability database as it is today,
-      # for darwin, windows and linux: the vuln member's command, built for this runner, then run
-      # with each GOOS, since govulncheck reads the code built for that system alone.
-      - name: vuln
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          result=pass
-          if bin=$(go tool -modfile=tools/govulncheck.mod -n govulncheck); then
-            for os in darwin windows linux; do
-              echo "govulncheck, GOOS=$os"
-              GOOS=$os "$bin" ./... || result=fail
-            done
-          else
-            result=fail
-          fi
-          echo "vuln: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      # What the push tier ran before it became the leak tier, and CI ran no step for: vet (the
-      # vet member's eight targets, linux, darwin and windows among them), fmt (gofmt), unread (no
-      # file the go command builds and lint does not read), build (each system the build member
-      # names), size (the non-test lines against the ceiling), and the two gitleaks members,
-      # secrets-tree over the tree and secrets over the whole history checked out above. Each is
-      # its own task member, run as lint is, and writes its own pass or fail line.
-      - name: vet
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          result=pass
-          go tool -modfile=tools/task.mod task --force vet || result=fail
-          echo "vet: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      - name: fmt
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          result=pass
-          go tool -modfile=tools/task.mod task --force fmt || result=fail
-          echo "fmt: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      - name: unread
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          result=pass
-          go tool -modfile=tools/task.mod task --force unread || result=fail
-          echo "unread: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      - name: build
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          result=pass
-          go tool -modfile=tools/task.mod task --force build || result=fail
-          echo "build: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      - name: size
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          result=pass
-          go tool -modfile=tools/task.mod task --force size || result=fail
-          echo "size: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      - name: secrets
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          result=pass
-          go tool -modfile=tools/task.mod task --force secrets-tree secrets || result=fail
-          echo "secrets: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      # changes reads every unreleased change file as changie does, so a file changie cannot read is
-      # red here, on the pull request that adds it, and not first at a release.
-      - name: changes
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          if go tool -modfile=tools/task.mod task --force changes; then result=pass; else result=fail; fi
-          echo "changes: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      # taskfile is testkit's Taskfile lint over Taskfile.yml: each command calls a program, with
-      # no pipe, loop, redirection, shell utility or /tmp path. It is a member of pre-commit, which
-      # no push runs, so this step is where a pull request meets it.
-      - name: taskfile
-        timeout-minutes: 30
-        if: ${{ !cancelled() }}
-        run: |
-          result=pass
-          go tool -modfile=tools/task.mod task --force taskfile || result=fail
-          echo "taskfile: $result" | tee -a "$GITHUB_STEP_SUMMARY"
-          [ "$result" = pass ]
-      # As the hunt job's: the checks job's last step, the cache, written only on main's own commit run
-      # by hand, and only when every check above passed.
-      - uses: birdtable/.github/.github/actions/setup-go-lib/save@555e3ef446310518b460e1b35c00c69d382aaaf0 # setup-go-lib, birdtable/.github#15
-
   # verdict is the run's one answer, the check main requires beside public-text: it runs whatever
   # happened to the others and is red unless every one of them is green. A change of the changelog or
   # of images alone skips ci and checks by design, and hunt runs only in a run by hand with run set,
@@ -380,12 +176,12 @@ jobs:
   # head, where a green one would stand for the whole run. A new job of this workflow joins needs.
   verdict:
     if: ${{ always() }}
-    needs: [scope, ci, checks, hunt]
+    needs: [scope, ci, hunt]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: birdtable/ci/actions/verdict@9176098b95dcb3402cf1a70c9c262b9e1e43dc42 # main
+      - uses: birdtable/ci/actions/verdict@7cdf144875f8465b2e891dfa0898b90b08fae51b # main
         with:
           needs: ${{ toJSON(needs) }}
-          may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","checks","hunt"]' || '["hunt"]' }}
+          may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","hunt"]' || '["hunt"]' }}
           hunt: ${{ inputs.run }}

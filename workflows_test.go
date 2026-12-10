@@ -202,7 +202,6 @@ func TestTheTestWorkflowRepeatsATestByHandThroughTheEnvironment(t *testing.T) {
 		{"runs ci when no tests are named, and hunt when they are", `(?m)^  ci:\n    needs: scope\n    if: \$\{\{ needs\.scope\.outputs\.code == 'true' && !inputs\.run \}\}\n(?s:.*)^  hunt:\n    needs: scope\n    if: \$\{\{ inputs\.run \}\}\n`},
 		{"names the packages with no test that passes on every system", `(?m)^      no-test-packages: '\["github\.com/birdtable/go-files/internal/loghold", "github\.com/birdtable/go-files/internal/procfs"\]'$`},
 		{"gives the go test step 30 minutes, past go test's 25", `(?m)^      - name: go test\n        timeout-minutes: 30\n`},
-		{"gives the lint step 30 minutes", `(?m)^      - name: lint\n        timeout-minutes: 30\n`},
 	} {
 		if !regexp.MustCompile(want.re).MatchString(text) {
 			t.Errorf("test.yml does not hold that it %s (/%s/)", want.what, want.re)
@@ -260,7 +259,7 @@ func ciJob(t *testing.T, text string) string {
 // sets no permissions, cache or concurrency of its own, tests every package whatever a pull request
 // changes, treats a draft as ready, runs .github/ci/prepare.sh before its tests, lints from the
 // gate's own baseline, lintFrom, as task lint does, and leaves the API check and gragas to the
-// checks job, which runs both members.
+// ci-checks task, which runs both members.
 //
 // What it costs when this fails: a moved branch of birdtable/ci runs other code in CI, the verdict
 // reads a call of another commit, a secret reaches the shared workflow, a pull request is tested on
@@ -303,10 +302,17 @@ func TestTheTestWorkflowCallsGoLibAtOneCommitOfMain(t *testing.T) {
 			t.Errorf("test.yml's ci job names %q: a secret handed on, a token's rights or a cache of its own", bad)
 		}
 	}
-	for _, member := range []string{"task --force api ", "task --force gragas "} {
-		if !strings.Contains(text, member) {
-			t.Errorf("test.yml hands go-lib api false and gragas off, and its checks job runs no %s", strings.TrimSpace(member))
+	script, err := os.ReadFile(filepath.Join(".github", "ci", "ci-checks.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, member := range []string{"result api member api\n", "result gragas member gragas\n"} {
+		if !strings.Contains(string(script), member) {
+			t.Errorf("test.yml hands go-lib api false and gragas off, and .github/ci/ci-checks.sh runs no %s", strings.TrimSpace(member))
 		}
+	}
+	if !strings.Contains(job, "      extra-checks: '[{\"task\":\"ci-checks\",\"timeout\":10,\"paths\":[\"**\"]}]'\n") {
+		t.Error("test.yml's ci job does not hand go-lib the ci-checks task as an extra check, at 10 minutes, on every path")
 	}
 	if verdict := "      - uses: birdtable/ci/actions/verdict@" + sha + "\n"; strings.Count(text, verdict) != 1 || strings.Count(text, "birdtable/ci/actions/") != 1 {
 		t.Errorf("test.yml does not run birdtable/ci's verdict action once, at go-lib.yml's commit %s", sha)
@@ -668,7 +674,7 @@ func jobStepLines(text string) (jobs []string, steps map[string][]string) {
 const setupGoLib = "555e3ef446310518b460e1b35c00c69d382aaaf0"
 
 // TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther holds test.yml's cache: each job of its
-// own that runs Go, hunt and checks, sets Go up by setup-go-lib, right after its checkout, and ends
+// own that runs Go, hunt, sets Go up by setup-go-lib, right after its checkout, and ends
 // with setup-go-lib/save, both at setupGoLib, so the cache is written by that save alone, whose gate
 // writes only on main's own commit on a schedule or by hand; the jobs that run no Go, scope and
 // verdict, name neither; and ci, go-lib's call, hands it no cache setting, so go-lib's own, read and
@@ -685,13 +691,13 @@ func TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther(t *testing.T) {
 	save := "uses: birdtable/.github/.github/actions/setup-go-lib/save@" + setupGoLib
 	text := workflowText(t, "test.yml")
 	jobs, steps := jobStepLines(text)
-	if !slices.Equal(jobs, []string{"scope", "ci", "hunt", "checks", "verdict"}) {
-		t.Fatalf("test.yml's jobs are %q, and want scope, ci, hunt, checks and verdict", jobs)
+	if !slices.Equal(jobs, []string{"scope", "ci", "hunt", "verdict"}) {
+		t.Fatalf("test.yml's jobs are %q, and want scope, ci, hunt and verdict", jobs)
 	}
 	if len(steps["ci"]) != 0 || strings.Contains(ciJob(t, text), "cache") {
 		t.Errorf("test.yml's ci job, go-lib's call, has steps %q or hands it a cache setting", steps["ci"])
 	}
-	for _, j := range []string{"hunt", "checks"} {
+	for _, j := range []string{"hunt"} {
 		s := steps[j]
 		if len(s) < 3 || !strings.HasPrefix(s[0], "uses: actions/checkout@") || s[1] != setup || s[len(s)-1] != save {
 			t.Errorf("test.yml's %s job runs %q, and wants the checkout, then %q, and %q last", j, s, setup, save)
@@ -707,8 +713,8 @@ func TestTheTestWorkflowReadsTheCacheMainWritesAndWritesNoOther(t *testing.T) {
 			t.Errorf("test.yml's %s job runs no Go, and names setup-go-lib: %q", j, steps[j])
 		}
 	}
-	if n, m := strings.Count(text, "setup-go-lib@"), strings.Count(text, "setup-go-lib/save@"); n != 2 || m != 2 {
-		t.Errorf("test.yml names setup-go-lib %d times and its save %d times, and wants each twice, in hunt and checks", n, m)
+	if n, m := strings.Count(text, "setup-go-lib@"), strings.Count(text, "setup-go-lib/save@"); n != 1 || m != 1 {
+		t.Errorf("test.yml names setup-go-lib %d times and its save %d times, and wants each once, in hunt", n, m)
 	}
 	for _, bad := range []string{"actions/setup-go@", "actions/cache", "cache: true"} {
 		if strings.Contains(text, bad) {
@@ -751,7 +757,7 @@ func TestTheScopeJobListsBothNamesOfARename(t *testing.T) {
 // other jobs, needs every one of them, hands the action their results, and hands it run as hunt, so
 // a run by hand with run set, which ran only the tests run names and on a pull request's branch
 // stands on that head, is red there whatever its jobs did (the action's run.sh exits 1 on hunt, held
-// by birdtable/ci's tests/verdict/hunt.json); without run it may skip hunt alone, or ci, checks and
+// by birdtable/ci's tests/verdict/hunt.json); without run it may skip hunt alone, or ci and
 // hunt on scope's changelog-only skip, and is red on any other job's red or skip.
 //
 // What it costs when this fails: a run by hand that names one test puts a green verdict on a pull
@@ -769,14 +775,14 @@ func TestTheVerdictOfARunByHandThatNamesTestsIsRed(t *testing.T) {
 		t.Fatal("test.yml does not call go-lib.yml at a full sha")
 	}
 	want := "    if: ${{ always() }}\n" +
-		"    needs: [scope, ci, checks, hunt]\n" +
+		"    needs: [scope, ci, hunt]\n" +
 		"    runs-on: ubuntu-latest\n" +
 		"    timeout-minutes: 10\n" +
 		"    steps:\n" +
 		"      - uses: birdtable/ci/actions/verdict@" + pins[1] + "\n" +
 		"        with:\n" +
 		"          needs: ${{ toJSON(needs) }}\n" +
-		`          may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","checks","hunt"]' || '["hunt"]' }}` + "\n" +
+		`          may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","hunt"]' || '["hunt"]' }}` + "\n" +
 		"          hunt: ${{ inputs.run }}\n"
 	if job != want {
 		t.Errorf("test.yml's verdict job is\n%s\nand wants\n%s", job, want)
@@ -784,7 +790,7 @@ func TestTheVerdictOfARunByHandThatNamesTestsIsRed(t *testing.T) {
 	// Every other job is among verdict's needs, so a job that joins the workflow joins them too.
 	_, jobs, _ := strings.Cut(text, "\njobs:\n")
 	for _, name := range regexp.MustCompile(`(?m)^  ([a-z-]+):$`).FindAllStringSubmatch(jobs, -1) {
-		if name[1] != "verdict" && !slices.Contains([]string{"scope", "ci", "checks", "hunt"}, name[1]) {
+		if name[1] != "verdict" && !slices.Contains([]string{"scope", "ci", "hunt"}, name[1]) {
 			t.Errorf("test.yml's verdict job does not need its job %s", name[1])
 		}
 	}
