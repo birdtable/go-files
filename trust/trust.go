@@ -309,6 +309,10 @@ type host struct {
 	// above is the folders of Who.OverflowAbove taken, on whose way the overflow account owns as root.
 	above  []string
 	mounts Who // ReadOwned's, of which only FileSystems and Mounts are read
+
+	// opener is the user SID of the process token, whose own allow entry on a file ReadOwned
+	// reads is no other account's; Windows alone sets it, and "" trusts no entry.
+	opener string
 }
 
 // node is what the walk reads of one name, without following it. typ is its type bits, 0 for a

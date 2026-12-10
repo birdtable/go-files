@@ -401,7 +401,8 @@ drive's current folder, is not.
 refused at once) and never through a link at the name, and checks it on the descriptor opened,
 never on the name, so a file swapped in at the name after the open is not the one read. The file
 must be a regular file `owner` owns, `uid:1000` on Unix and a SID such as `S-1-5-18` on Windows; no
-other account but root's may write it, nor read it when `private`; and it may hold at most `limit`
+other account but root's may write it, nor read it when `private` (on Windows the process's own
+account is not another, below); and it may hold at most `limit`
 bytes. A file over the limit, or one that grows past it while it is read, is refused whole, never
 cut short. A limit of 0 or less, and an owner in neither form, are refused before anything is
 opened. On Linux a file on a mount `Path` does not judge, by its type or a disk mounted `nosuid`, or `noexec` without it, is refused with `ErrMount`, unless one of the `Who` values given after `limit` names the type or the mount, of which only `FileSystems`, `Mounts`, `Overflow` and `OverflowAbove` are read, `Overflow` refused with `ErrOverflow`, reading nothing, outside its gates, and the `OverflowAbove` of each taken for the walk above each `Mounts` entry. On macOS a file on a volume that ignores ownership is refused with `ErrOwnersIgnored`, read
@@ -410,6 +411,15 @@ name, held to the descriptor by its device and inode: when a file is swapped in 
 the open, the name is opened again and the new descriptor checked whole, as a second call would,
 up to eight tries, and a name swapped at each of them is refused with `ErrReplaced`, never read. `ReadOwned` does not walk the folders above the file; a
 program that needs them checked calls `Path` on the folder first.
+
+On Windows the process's own account is not another account. The user SID of the process token
+may hold an allow entry on the file, as an elevated process's own file under its profile does,
+owned by Administrators with the account's own entry inherited. Only that one SID: never a group
+in the token, Users and Authenticated Users among them, and never a client a thread impersonates,
+whose token is not read, so an allow entry with write for either is still another account's. The
+cost: the same account unelevated may write that file too, so a pass with Administrators as
+`owner` does not mean only elevated code wrote it. `Path` or `Held` with `Who{RootOnly: true}` is
+the stricter rule, and refuses the account's own entry.
 `Account()` is this account in that form, the one the walk trusts, so a program names itself as `owner`.
 `OwnerOf(f)` is the owner of an open file or folder in that form, read on its descriptor and never
 by a name: `root.Open(".")` and then `OwnerOf` reads a root's owner, and a folder swapped in at
@@ -824,6 +834,7 @@ later, or a drop-in written later, can give the gid to another account.
 | Windows rule 6: an entry neither allow nor deny | `TestEachWindowsRuleRefusesItsNameWithItsFix` |
 | ReadOwned: a link, a folder, a socket or a pipe at the name, at once | `TestReadOwnedRefusesEachFileItMustNotRead`, `TestRule5AJunctionIsALinkFollowedOrRefusedAsAsked`, `TestReadOwnedOnWindowsReadsOnlyWhatItsOwnerAloneMayChange` |
 | ReadOwned: another owner; a file another can write, or read when private | `TestReadOwnedRefusesEachFileItMustNotRead`, `TestReadOwnedJudgesAWindowsListOnItsDescriptor`, `TestReadOwnedOnWindowsReadsOnlyWhatItsOwnerAloneMayChange` |
+| ReadOwned on Windows: the process token's own user SID may hold an allow entry, on the file an elevated process makes under its profile too; an allow entry with write for a group in the token, a client the thread impersonates, or another account, still refused, and so is the account's own deny entry beside another's allow; the owner asked for is still the owner | `TestReadOwnedTrustsTheOpenersOwnUserSIDAndNoneOfItsGroups`, `TestReadOwnedReadsAnElevatedProcesssOwnFile`, `TestReadOwnedTakesAnImpersonatedClientForAnotherAccount` |
 | ReadOwned: no limit, or an owner in neither form | `TestReadOwnedRefusesEachFileItMustNotRead` |
 | ReadOwned: the smallest file over the limit, and one that grows past it while it is read | `TestReadOwnedRefusesTheSmallestFileOverItsLimit`, `TestReadOwnedRefusesAFileThatGrowsPastItsLimitWhileItIsRead`, `TestReadOwnedOnWindowsReadsOnlyWhatItsOwnerAloneMayChange` |
 | ReadOwned: a file planted at the name after the open, either way round; on macOS, the name opened again and the planted file judged | `TestReadOwnedReadsOnlyTheFileItCheckedWhenOneIsPlantedAfterTheOpen` |

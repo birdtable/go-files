@@ -38,11 +38,13 @@ func createFile(name *uint16, access, share, disposition, flags uint32, template
 }
 
 // local is this system's host: each name read from a handle opened on the name itself, the owners
-// above and this account trusted, and broken when this account's own SID cannot be read.
+// above and this account trusted, and broken when this account's own SID cannot be read. The
+// opener ReadOwned trusts on a file's list is this account: the process token's user alone, never
+// a thread's impersonation token, which would trust a client's own entry, nor any group.
 func local() host {
 	me, err := self()
 	return host{look: look, ident: ident, readlink: os.Readlink, open: openRead, stat: statFile, //nolint:forbidigo // the walk reads a link in a folder it has judged, by an open of the link itself, never through it
-		root: rootOwners(), me: me, broken: err, proc: readProc}
+		root: rootOwners(), me: me, broken: err, proc: readProc, opener: me}
 }
 
 // rootOwners is the owners the walk trusts as root on Windows, whatever Who says: Administrators,

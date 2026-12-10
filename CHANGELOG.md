@@ -3,6 +3,26 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.27.2 (2026-12-10)
+
+v0.27.2 narrows what `trust.ReadOwned` on Windows counts as another account. The user SID of the process token is no longer one, and every group in the token, and every client a thread impersonates, still is. An elevated process's own file under its profile is now read where it was refused. Unix is unchanged. No exported name is added, removed, moved or changed, and the go line stays 1.27.4.
+
+### Security
+
+- `trust.ReadOwned` on Windows no longer takes the process's own account for another account. The user SID of the process token may hold an allow entry on the file, so an elevated process's own file under its profile, owned by Administrators with the account's own entry inherited, is read where it was refused with `ErrOthersWrite`. The trust goes to that one user SID alone. A thread's impersonation token is never read, so a client a service impersonates is another account, and so is every group in the token: an allow entry with write for the client, Users, Authenticated Users, the logon SID, Everyone or any other group still gives `ErrOthersWrite`, as one for another account does. The cost: the same account unelevated may write such a file too, so a pass with Administrators as the owner does not mean only elevated code wrote it, and `Path` or `Held` with `Who{RootOnly: true}` is the stricter rule. The owner asked for is still the owner, and Unix is unchanged.
+
+### API
+
+No exported name is added, removed, moved or changed since v0.27.1. There is no `api/breaks/v0.27.1.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` is unchanged.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 21,431 to 21,444, up 13 (0.06%): 7 in `trust`'s `read.go`, 4 in `trust.go` and 2 in `trust_windows.go`, all doc comments but one field and one clause. The ceiling moves with it, from 21,431 to 21,444. treesum stays 884 and journal 1,268, their ceilings.
+
+go.mod is unchanged since v0.27.1.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says.
+
 ## v0.27.1 (2026-12-09)
 
 v0.27.1 fixes the docs where they said other than what the code does, in `write`, `confine`, `appdirs`, `nowait`, `trust`, `fileid` and `trust/trusttest`. No code a program builds changes: the 14 lint findings in v0.26.0's Windows read of `nowait` are fixed by a lint note or a test's wrapped error, and CI's own checks are tightened, neither of which a program builds. No exported name is added, removed, moved or changed, and the go line stays 1.27.4.
