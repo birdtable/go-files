@@ -1397,8 +1397,13 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Contains(wf, []byte("task --force size")) {
-		t.Error(".github/workflows/test.yml runs no task --force size, so a pull request lands past the ceiling unseen")
+	script, err := os.ReadFile(filepath.Join(".github", "ci", "ci-checks.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(script, []byte("result size member size\n")) ||
+		!bytes.Contains(wf, []byte("\"task\":\"ci-checks\"")) {
+		t.Error("test.yml hands go-lib no ci-checks extra check, or .github/ci/ci-checks.sh runs no size member, so a pull request lands past the ceiling unseen")
 	}
 }
 

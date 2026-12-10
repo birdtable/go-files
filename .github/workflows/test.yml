@@ -112,7 +112,7 @@ jobs:
   ci:
     needs: scope
     if: ${{ needs.scope.outputs.code == 'true' && !inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@03c9721cd71015be68597765a2bd77c5fd997d0b # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
     with:
       select: 'off'
       os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
@@ -137,7 +137,7 @@ jobs:
   hunt:
     needs: scope
     if: ${{ inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@03c9721cd71015be68597765a2bd77c5fd997d0b # main
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
     with:
       test: ${{ inputs.run }}
       count: ${{ needs.scope.outputs.count }}
@@ -158,7 +158,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: birdtable/ci/actions/verdict@03c9721cd71015be68597765a2bd77c5fd997d0b # main
+      - uses: birdtable/ci/actions/verdict@c8493bcb74495357f34b48b5a1d465ade96298e0 # main
         with:
           needs: ${{ toJSON(needs) }}
           may-skip: ${{ needs.scope.outputs.code == 'false' && '["ci","hunt"]' || '["hunt"]' }}

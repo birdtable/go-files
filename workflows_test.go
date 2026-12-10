@@ -588,7 +588,6 @@ func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 		before []string
 	}{
 		{"release-tier.yml", []string{"      - name: release\n"}},
-		{"test.yml", []string{"      - name: lint\n", "      - name: api\n"}},
 	} {
 		text := workflowText(t, w.file)
 		at := step.FindAllStringIndex(text, -1)
@@ -601,6 +600,43 @@ func TestTheWorkflowsBuildTheToolsBeforeTheTierAndLint(t *testing.T) {
 				t.Errorf("%s builds the tools at byte %d, and its step %q is at byte %d: the tools are built before it", w.file, at[0][0], strings.TrimSpace(before), next)
 			}
 		}
+	}
+}
+
+// TestTheCIChecksScriptBuildsTheToolsBeforeLintAndAPI holds .github/ci/ci-checks.sh, which runs test.yml's
+// checks, to the same build: golangci-lint, apigate and apidiff, with cgo off, from their tools/*.mod
+// into a folder below the runner's temp folder that GO_FILES_TOOLS names, all before the lint and
+// api members run.
+//
+// What it costs when this fails: lint and the API gate build their tools cold inside their own
+// timeouts, as the release tier once did (run 46765442913).
+func TestTheCIChecksScriptBuildsTheToolsBeforeLintAndAPI(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile(filepath.Join(".github", "ci", "ci-checks.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(raw)
+	last := -1
+	for _, want := range []string{
+		"tools=\"$RUNNER_TEMP/go-files-tools\"\n",
+		"export CGO_ENABLED=0\n",
+		"go build -modfile=tools/golangci-lint.mod -o \"$tools/golangci-lint$exe\" github.com/golangci/golangci-lint/v2/cmd/golangci-lint || exit 1\n",
+		"go build -modfile=tools/apigate.mod -o \"$tools/apigate$exe\" github.com/birdtable/go-testkit/cmd/apigate || exit 1\n",
+		"go build -modfile=tools/apidiff.mod -o \"$tools/apidiff$exe\" golang.org/x/exp/cmd/apidiff || exit 1\n",
+		"export GO_FILES_TOOLS=\"$tools\"\n",
+		"result lint member lint\n",
+		"result api member api\n",
+	} {
+		at := strings.Index(script, want)
+		if at < 0 {
+			t.Errorf(".github/ci/ci-checks.sh has no line %q", strings.TrimSpace(want))
+			continue
+		}
+		if at < last {
+			t.Errorf(".github/ci/ci-checks.sh has %q before an earlier step of the build, lint and api order", strings.TrimSpace(want))
+		}
+		last = at
 	}
 }
 
