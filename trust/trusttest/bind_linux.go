@@ -22,6 +22,16 @@ const notHere = "not in a mount namespace this process may mount in"
 // it, where a mount would be the system's.
 const firstNamespace = "this is the first user namespace, whose mounts are the system's"
 
+// cannot skips t where Bind may not mount, saying why, as format and args say; in the child
+// BindRun starts, made to mount, it fails t, which would otherwise skip, or loop where run again.
+func cannot(t testing.TB, format string, args ...any) {
+	t.Helper()
+	if started.child {
+		t.Fatalf("in the user and mount namespace trusttest.BindRun made for this test, which is to mount: "+format, args...)
+	}
+	t.Skipf(format, args...)
+}
+
 // marker is the name of the folder Bind binds: a mount at an entry whose root, as mountinfo gives
 // it, ends in a folder so named is a Bind's, whichever process made it.
 const marker = "trusttest-bind"
@@ -34,10 +44,10 @@ func bind(t testing.TB, how Bound, entries []string, h hook) (entry, dir string)
 		attr = unix.MOUNT_ATTR_NOEXEC | unix.MOUNT_ATTR_NODEV
 	}
 	if m, err := os.ReadFile("/proc/self/uid_map"); err != nil || slices.Equal(strings.Fields(string(m)), []string{"0", "0", "4294967295"}) {
-		t.Skipf("trusttest.Bind: %s: %s, as /proc/self/uid_map, which maps every id to itself, says (%q, %v)", notHere, firstNamespace, m, err)
+		cannot(t, "trusttest.Bind: %s: %s, as /proc/self/uid_map, which maps every id to itself, says (%q, %v)", notHere, firstNamespace, m, err)
 	}
 	if _, err := trust.Path("/", trust.Folder, trust.Who{Overflow: true}); errors.Is(err, trust.ErrOverflow) {
-		t.Skipf("trusttest.Bind: %s, one unshare --user --map-current-user makes, mapping this account and no root: %v", notHere, err)
+		cannot(t, "trusttest.Bind: %s, one unshare --user --map-current-user makes, mapping this account and no root: %v", notHere, err)
 	}
 	src := filepath.Join(t.TempDir(), marker)
 	if err := os.MkdirAll(filepath.Join(src, "dir"), 0o700); err != nil { // dir before the mount, so each Bind's shows the same
@@ -150,10 +160,10 @@ func mountOver(t testing.TB, src string, attr uint64, e string) (fd int, id stri
 	t.Helper()
 	fd, err := unix.OpenTree(unix.AT_FDCWD, src, unix.OPEN_TREE_CLONE|unix.OPEN_TREE_CLOEXEC)
 	if err != nil {
-		t.Skipf("trusttest.Bind: %s: open_tree of %s, which Linux 5.2 has and a seccomp profile older than its kernel may refuse: %s, %v", notHere, src, errnoOf(err), err)
+		cannot(t, "trusttest.Bind: %s: open_tree of %s, which Linux 5.2 has and a seccomp profile older than its kernel may refuse: %s, %v", notHere, src, errnoOf(err), err)
 	}
 	if err = unix.MountSetattr(fd, "", unix.AT_EMPTY_PATH, &unix.MountAttr{Attr_set: attr}); err != nil {
-		t.Skipf("trusttest.Bind: %s: mount_setattr of the copy of %s, which Linux 5.12 has and a seccomp profile older than its kernel may refuse: %s, %v", notHere, src, errnoOf(err), errors.Join(err, unix.Close(fd)))
+		cannot(t, "trusttest.Bind: %s: mount_setattr of the copy of %s, which Linux 5.12 has and a seccomp profile older than its kernel may refuse: %s, %v", notHere, src, errnoOf(err), errors.Join(err, unix.Close(fd)))
 	}
 	var sx unix.Statx_t // the copy's id is its own from open_tree on, and move_mount keeps it
 	err = unix.Statx(fd, "", unix.AT_EMPTY_PATH, unix.STATX_MNT_ID, &sx)
@@ -161,7 +171,7 @@ func mountOver(t testing.TB, src string, attr uint64, e string) (fd int, id stri
 		t.Fatalf("trusttest.Bind: statx of the copy of %s: %v", src, errors.Join(err, unix.Close(fd)))
 	}
 	if err = unix.MoveMount(fd, "", unix.AT_FDCWD, e, unix.MOVE_MOUNT_F_EMPTY_PATH); err != nil {
-		t.Skipf("trusttest.Bind: %s: move_mount of the copy of %s over %s, which Linux 5.12 has and a seccomp profile older than its kernel may refuse: %s, %v", notHere, src, e, errnoOf(err), errors.Join(err, unix.Close(fd)))
+		cannot(t, "trusttest.Bind: %s: move_mount of the copy of %s over %s, which Linux 5.12 has and a seccomp profile older than its kernel may refuse: %s, %v", notHere, src, e, errnoOf(err), errors.Join(err, unix.Close(fd)))
 	}
 	return fd, id
 }

@@ -232,12 +232,59 @@ func Bind(t testing.TB, how Bound) (entry, dir string) {
 	return bind(t, how, []string{"/mnt", "/srv"}, hook{})
 }
 
+// BindRun is Bind for a test run anywhere, as by go test with no unshare around it: it calls body
+// with Bind's entry and dir where Bind mounts, and nowhere else. Body holds what the test does with
+// the mount; what the test does after BindRun returns runs whether or not body ran.
+//
+// On Linux, where this process is not in a user and mount namespace it may mount in, BindRun runs
+// the test binary again, exactly the calling test (-test.run anchored and quoted at each level,
+// -test.count=1 and this run's -test.v and -test.timeout, no profile), in a user and mount
+// namespace of its own that maps this account's uid and gid alone, setgroups denied, with no
+// capability but CAP_SYS_ADMIN, which the mount needs, in that namespace alone. The child's
+// environment is this process's and one variable that marks it the re-run, which no child runs
+// again, and that carries whether this process started under CI. There Bind mounts and body runs,
+// and the test's result is the child's: a pass passes, a failure fails with the child's output, and
+// a skip skips with it, but under CI, where a skip fails, in the child and here. In the child, a
+// namespace Bind still may not mount in fails the test. Where the kernel refuses this account a user
+// namespace (clone's EPERM or ENOSPC, user.max_user_namespaces 0,
+// kernel.unprivileged_userns_clone 0 or kernel.apparmor_restrict_unprivileged_userns 1) BindRun
+// skips saying which, but under CI, whose runner is to allow one, it fails. CI is read as the test
+// binary started, before a TestMain takes it out of the environment. A test calls BindRun once:
+// a later call in the same test, in this process, runs nothing, its body run in the child. The
+// child records the result of the test it was run for alone: a subtest's BindRun there binds in
+// place and records nothing, and is run again for itself where the subtest runs here.
+//
+// Where this process may mount already, as in unshare --user --map-current-user --mount
+// --keep-caps, BindRun is Bind, then body, and skips where Bind skips, but under CI, where a skip
+// fails, as in the child. Off Linux, BindRun is Bind, then body, and skips where Bind skips. On Linux,
+// root binds nowhere, whether it may mount or not: its namespace maps root, as a run again's would,
+// and Bind refuses a namespace that maps root. BindRun as root skips saying so, but under CI it
+// fails.
+func BindRun(t testing.TB, how Bound, body func(entry, dir string)) {
+	t.Helper()
+	bindRun(t, how, body, hook{})
+}
+
+// bindRun is BindRun with h.
+func bindRun(t testing.TB, how Bound, body func(entry, dir string), h hook) {
+	t.Helper()
+	if how != Nosuid && how != NoexecWithoutNosuid {
+		t.Fatalf("trusttest.BindRun: %d is no Bound", how)
+	}
+	if rerun(t, h) {
+		return
+	}
+	body(bind(t, how, []string{"/mnt", "/srv"}, h))
+}
+
 // hook is what a test of the package changes in a Bind, read only under testing.Testing(): blind
 // drops the checks before the mount, as a Bind's whose read came before another's mount, and
 // between runs after the mount and before the check after it. between must return: it runs with
 // Bind's lock let go and its mount placed, so one that ends its goroutine, as t.FailNow does,
-// would leave the mount and unlock the lock again, which Go stops as a fatal error.
+// would leave the mount and unlock the lock again, which Go stops as a fatal error. again is what
+// it changes in BindRun's run again, which Linux alone has.
 type hook struct {
 	blind   bool
 	between func()
+	again   again
 }
