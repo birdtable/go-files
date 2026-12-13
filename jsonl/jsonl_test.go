@@ -626,3 +626,52 @@ func TestADeepRecordIsSortedAtEveryDepth(t *testing.T) {
 		t.Fatalf("Marshal of a deep line = %v; want each level sorted", err)
 	}
 }
+
+// TestACanonicalReadRefusesTheFirstNameOutOfOrderBeforeCanonicalizing reads, under Canonical,
+// lines of objects nested 9990 deep, near jsontext's depth limit, with a 4 MiB string at the
+// bottom: one out of order at every level, and one out of order at the deepest level alone. Each
+// is refused as not canonical, on its line, at the byte where its first name out of order ends,
+// which the size of the string does not move: that offset is the count of the line's bytes the
+// read took to refuse it. The same deep line in order is read. Canonicalize copies each object out
+// of order at every depth, so a read that handed it these lines would do the depth times the
+// line's length, 1.83 s for the first line on one core, and it names no offset.
+//
+// What it costs when this fails: one line of a rule file, which a pull request can bring, holds a
+// canonical read for seconds of CPU, and longer the longer MaxLine is.
+func TestACanonicalReadRefusesTheFirstNameOutOfOrderBeforeCanonicalizing(t *testing.T) {
+	t.Parallel()
+	const depth = 9990
+	tail := `"` + strings.Repeat("x", 4<<20) + `"`
+	nest := func(open, last, closing string) string {
+		var b strings.Builder
+		for range depth - 1 {
+			b.WriteString(open)
+		}
+		b.WriteString(last)
+		for range depth - 1 {
+			b.WriteString(closing)
+		}
+		return b.String() + "\n"
+	}
+	for _, c := range []struct {
+		name, line string
+		end        int // where the first name out of order ends; 0 for a line in order
+	}{
+		{"out of order at every level", nest(`{"b":0,"a":`, `{"b":0,"a":`+tail+`}`, `}`), len(`{"b":0,"a"`)},
+		{"out of order at the deepest level alone", nest(`{"a":`, `{"b":0,"a":`+tail+`}`, `}`), 5*(depth-1) + len(`{"b":0,"a"`)},
+		{"in order", nest(`{"a":`, `{"a":`+tail+`,"b":0}`, `}`), 0},
+	} {
+		_, err := readAll[jsontext.Value](c.line, jsonl.Canonical())
+		if c.end == 0 {
+			if !errors.Is(err, io.EOF) {
+				t.Errorf("%s: a canonical read = %v, want io.EOF", c.name, err)
+			}
+			continue
+		}
+		le := (*jsonl.LineError)(nil)
+		want := fmt.Sprintf("line 1: %v: the member name that ends at byte %d is out of order", jsonl.ErrNotCanonical, c.end)
+		if !errors.Is(err, jsonl.ErrNotCanonical) || !errors.As(err, &le) || le.Line != 1 || err.Error() != want {
+			t.Errorf("%s: a canonical read = %v, want %q", c.name, err, want)
+		}
+	}
+}

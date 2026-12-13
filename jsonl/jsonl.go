@@ -22,12 +22,15 @@ package jsonl
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
+	"unicode/utf16"
+	"unicode/utf8"
 )
 
 var (
@@ -150,6 +153,12 @@ type readConfig struct {
 // ErrNotCanonical: one with white space outside its strings, members out of order, a string
 // escaped in a longer form than the shortest, a number in another form than RFC 8785's, or no
 // '\n' after it. A line it takes is written again with the same bytes.
+//
+// A line's member order is checked first, in one pass over its tokens, and the first name out of
+// order is refused there, naming the byte offset where it ends. Only a line in order goes on to
+// jsontext.Value.Canonicalize, for its numbers and strings: Canonicalize copies each object out of
+// order at every depth, so on a line of deep objects out of order its work would be the depth
+// times the line's length, and a line comes from whoever wrote the file.
 func Canonical() ReadOption {
 	return ReadOption{func(c *readConfig) { c.canonical = true }}
 }
@@ -244,6 +253,9 @@ func (r *Reader) record(line []byte, ended bool) (jsontext.Value, error) {
 	if !r.cfg.canonical {
 		return format(line)
 	}
+	if err := inOrder(line); err != nil {
+		return nil, err
+	}
 	value, err := canonical(line)
 	if err != nil {
 		return nil, err
@@ -318,6 +330,67 @@ func format(b []byte) (jsontext.Value, error) {
 		return nil, ErrNotObject
 	}
 	return value, nil
+}
+
+// inOrder refuses, with ErrNotCanonical and the byte offset where the name ends, the first member name of
+// line that does not follow its object's last one in RFC 8785's order, by UTF-16 code units. It is
+// one pass over line's tokens, which keeps the last name of each open object, and it stops at the
+// first name out of order. Canonicalize copies each object out of order, at every depth, so on a
+// line of deep objects out of order its work is the depth times the line's length; a canonical
+// read runs it only on a line this has passed, where it copies nothing. A line this cannot decode
+// is left to canonical, which names its refusal.
+func inOrder(line []byte) error {
+	dec := jsontext.NewDecoder(bytes.NewReader(line), strict()...)
+	var last []string // the last name of each open object; "" before its first
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return nil //nolint:nilerr // canonical decodes the line again and names its refusal
+		}
+		if tok.Kind() == '{' {
+			last = append(last, "")
+			continue
+		}
+		if tok.Kind() == '}' {
+			last = last[:len(last)-1]
+			continue
+		}
+		depth := dec.StackDepth()
+		kind, n := dec.StackIndex(depth)
+		// In an object, a name is the token that leaves an odd count of its names and values read.
+		if kind != '{' || n%2 == 0 {
+			continue
+		}
+		name := tok.String()
+		if n > 1 && compareUTF16(last[len(last)-1], name) >= 0 {
+			return fmt.Errorf("%w: the member name that ends at byte %d is out of order", ErrNotCanonical, dec.InputOffset())
+		}
+		last[len(last)-1] = name
+	}
+}
+
+// compareUTF16 compares a and b, valid UTF-8, by their UTF-16 code units, as RFC 8785 orders
+// member names.
+func compareUTF16(a, b string) int {
+	for a != "" && b != "" {
+		ra, na := utf8.DecodeRuneInString(a)
+		rb, nb := utf8.DecodeRuneInString(b)
+		if ra != rb {
+			return cmp.Compare(units(ra), units(rb))
+		}
+		a, b = a[na:], b[nb:]
+	}
+	return cmp.Compare(len(a), len(b))
+}
+
+// units answers r's UTF-16 code units as one number whose order is theirs: a rune past U+FFFF is
+// its surrogate pair, high unit first, and any other its own unit, shifted to compare as a high one.
+func units(r rune) uint32 {
+	if r > 0xFFFF {
+		hi, lo := utf16.EncodeRune(r)
+		return uint32(hi)<<16 | uint32(lo) //nolint:gosec // G115: a surrogate is under 0x10000
+	}
+	return uint32(r) << 16 //nolint:gosec // G115: r is under 0x10000
 }
 
 // named answers err, matching ErrDuplicateName as well when it is jsontext's refusal of a
