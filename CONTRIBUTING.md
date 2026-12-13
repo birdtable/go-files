@@ -15,22 +15,26 @@ first: those are reported privately, never in an issue.
 You need Go and nothing else. Every tool is pinned in its own modfile under `tools/` and built by
 `go tool` on first use, so your program never inherits the tools' dependencies.
 
-    go tool -modfile=tools/task.mod task hooks       # once per clone: each push runs hooks/pre-push, as committed
+    go tool -modfile=tools/task.mod task hooks       # per clone, and again when main moves a hook or the pin: arms the push check
     go tool -modfile=tools/task.mod task pre-commit  # quick: format, vet, lint, the secret scan, the promise index
     go tool -modfile=tools/task.mod task test        # every test, with -race, in a random order
     go tool -modfile=tools/task.mod task release     # everything, as a release runs it
 
-A push runs the leak tier alone (`hatch leak`): what the push adds is read for public text, for the
-names on a private list and for secrets, a change under `hooks/` is refused, and the changed packages
-are built and vetted. It runs no test. The private list's path is in `GRAGAS_NAMES_FILE`, and a push
+A push runs the leak tier alone (`hatch leak`, then `hatch fmt`): what the push adds is read for
+public text, for the names on a private list and for secrets, a change under `hooks/` is refused, the
+changed packages are built and vetted, and a file gofmt would change is refused. It runs no test. The private list's path is in `GRAGAS_NAMES_FILE`, and a push
 without it is refused, so a push comes from a machine that holds the list. The tests, with `-race`,
 lint and every other check run in CI on the pull request, on Linux, macOS and Windows, and a pull
 request lands on that run green.
 
 A test that fails, a run of no test and a skipped test are all red.
 
-After `task hooks`, git runs the hooks folder as the checked-out tree has it, so check out someone
-else's pull request only in a clone where `task hooks` has not run, or read it on GitHub.
+`task hooks` runs `hatch hook arm`: it installs the hooks of `origin/main` into the clone's git dir,
+with the hatch that `origin/main`'s `tools/hatch.mod` pins, and points `core.hooksPath` there, so a
+branch you check out, merge or rebase can't change what runs at a push. When main moves a hook or the
+pin, a push is refused until you run `task hooks` again; `task hooks-armed` checks the install.
+`hooks/pre-push` is hatch's shim byte for byte: it runs the pinned hatch, so what a push checks
+changes by moving the pin, and a test holds `hooks/` to `pre-push` alone.
 
 ## Pull requests
 
