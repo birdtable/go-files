@@ -47,6 +47,8 @@ func layerPlants() []layerPlant {
 		{"update/p_test.go", "update", lib, "layer-update-tests"},
 		{"jsonl/p.go", "jsonl", testkit, "layer-jsonl"},
 		{"jsonl/p_test.go", "jsonl", lib, "layer-jsonl-tests"},
+		{"clone/p.go", "clone", testkit, "layer-clone"},
+		{"clone/p_test.go", "clone", lib, "layer-clone-tests"},
 		{"fileid/p.go", "fileid", testkit, "layer-fileid"},
 		{"fileid/p_test.go", "fileid", lib, "layer-fileid-tests"},
 		{"lock/p.go", "lock", testkit, "layer-lock"},
