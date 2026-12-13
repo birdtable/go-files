@@ -55,6 +55,10 @@ func TestSlotsSpansSayWhereEachSlotsLinesLie(t *testing.T) {
 			t.Errorf("%s: Slots spans = %v, %v; want %v", name, spans, err, tc.want)
 		}
 	}
+	odd, want := "  # slot x begin\n  d\n# slot x end\n", []splice.Span{{Name: "x", First: 1, Last: 1, Indent: "  "}}
+	if got, spans, err := splice.Slots([]byte(odd), map[string][]byte{"x": []byte("p\n")}); err != nil || string(got) != "  p\n" || !slices.Equal(spans, want) {
+		t.Errorf("an end line indented otherwise than its begin line: Slots = %q, %v, %v; want %q, %v", got, spans, err, "  p\n", want)
+	}
 }
 
 // What it costs when this fails: a base and an override that do not fit write a file: an override
