@@ -2,21 +2,20 @@
 // canonical form whose bytes round-trip, so a file of records a program writes, reads and writes
 // again changes by no byte it did not change.
 //
-// Built on encoding/json/v2 and encoding/json/jsontext, which marshal, unmarshal and validate one
-// JSON value and refuse a duplicate member name. It adds the line: one record a line, the line
-// named in every read error, a blank line refused, and the canonical line, whose member names are
-// sorted by their UTF-8 bytes at every depth. The program configures the options handed to
-// json.Marshal and json.Unmarshal, whether a read refuses a line that is not canonical, and the
-// longest line a read takes. The line's form is fixed.
+// Built on encoding/json/v2 and encoding/json/jsontext, which marshal, unmarshal, validate and
+// canonicalize one JSON value and refuse a duplicate member name. It adds the line: one record a
+// line, the line named in every read error, a blank line refused, and the canonical line. The
+// program configures the options handed to json.Marshal and json.Unmarshal, whether a read refuses
+// a line that is not canonical, and the longest line a read takes. The line's form is fixed.
 //
-// The canonical line is one JSON object with no white space outside its strings and '\n' after
-// it. Member names are sorted by their UTF-8 bytes at every depth, so the bytes do not depend on
-// the order of a struct's fields; this is not RFC 8785's order, which sorts by UTF-16 code units.
-// Numbers keep the bytes they are given, as Go marshals them, with no RFC 8785 rewrite, so an
-// int64 past 2^53 is kept exact. Strings take encoding/json/jsontext's shortest escaping: '"', '\\'
-// and the control characters below U+0020 are escaped, and nothing else, so '<', '>', '&', U+2028
-// and U+2029 are written as themselves. The order of names and this escaping are the line's
-// contract, which a later version does not change.
+// The canonical line is one JSON object in RFC 8785's form, as jsontext.Value.Canonicalize writes
+// it, with '\n' after it: no white space outside its strings, member names sorted by their UTF-16
+// code units at every depth, so the bytes do not depend on the order of a struct's fields, and
+// each number in the form RFC 8785 gives an IEEE 754 double. Writing an integer that this form
+// would write with other digits, as it writes most integers past ±2^53, is refused, so no number
+// changes without a word. Strings take the shortest escaping: '"', '\\' and the control characters
+// below U+0020 are escaped, and nothing else, so '<', '>', '&', U+2028 and U+2029 are written as
+// themselves. This form is the line's contract, which a later version does not change.
 // It imports the standard library.
 package jsonl
 
@@ -29,7 +28,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 )
 
 var (
@@ -45,6 +43,10 @@ var (
 	ErrNotCanonical = errors.New("not in canonical form")
 	// ErrLineTooLong refuses a line longer than MaxLine allows.
 	ErrLineTooLong = errors.New("line too long")
+	// ErrInexactInteger refuses a value to write with an integer that RFC 8785's form would write
+	// with other digits, since that form holds every number as an IEEE 754 double: an int64 of
+	// 2^63-1 among them, and most integers past ±2^53.
+	ErrInexactInteger = errors.New("integer RFC 8785 would write with other digits")
 	// errCarriageReturn refuses a line with a carriage return outside its strings, as each line
 	// of a file written with CRLF line ends has. A JSON string can hold no raw carriage return,
 	// so every one in a line is outside a string.
@@ -55,7 +57,8 @@ var (
 const defaultMaxLine = 16 << 20
 
 // LineError is every error Next answers but io.EOF: the 1-based line it is about and the error.
-// errors.Is and errors.As reach Err.
+// errors.Is and errors.As reach Err, but errors.Is never matches io.EOF, so a refused line is never
+// taken for the end of the records, whatever error its io.Reader or json.Unmarshal wrapped.
 type LineError struct {
 	Line int
 	Err  error
@@ -63,29 +66,42 @@ type LineError struct {
 
 func (e *LineError) Error() string { return fmt.Sprintf("line %d: %v", e.Line, e.Err) }
 
-// Unwrap answers Err.
-func (e *LineError) Unwrap() error { return e.Err }
+// Is answers whether Err matches target, and false for io.EOF.
+func (e *LineError) Is(target error) bool {
+	return target != io.EOF && errors.Is(e.Err, target)
+}
+
+// As answers whether Err matches target, setting target as errors.As does.
+func (e *LineError) As(target any) bool { return errors.As(e.Err, target) }
 
 // Marshal answers v as one canonical line, its '\n' included. It marshals v with json.Marshal and
-// opts, then with json.Deterministic, and refuses what a read refuses: a value that is not a JSON
-// object, with ErrNotObject, and an object with a duplicate member name at any depth, from a
-// MarshalJSON method or an inlined field, with ErrDuplicateName. An option in opts that would
-// allow a duplicate name or invalid UTF-8, or change the line's white space, has no effect.
+// opts, and refuses what a read refuses: a value that is not a JSON object, with ErrNotObject, and
+// an object with a duplicate member name at any depth, from a MarshalJSON method or an inlined
+// field, with ErrDuplicateName. It refuses an integer the canonical form would write with other
+// digits, with ErrInexactInteger. An option in opts that would allow a duplicate name or invalid
+// UTF-8, or change the line's form, has no effect.
 func Marshal(v any, opts ...json.Options) ([]byte, error) {
-	b, err := json.Marshal(v, append(append(slices.Clip(opts), json.Deterministic(true)), strict()...)...)
+	b, err := json.Marshal(v, append(slices.Clip(opts), strict()...)...)
 	if err != nil {
 		return nil, named(err)
 	}
-	line, err := canonical(b)
+	exact, err := canonical(b, jsontext.CanonicalizeRawInts(false))
 	if err != nil {
 		return nil, err
+	}
+	line, err := canonical(exact)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(line, exact) {
+		return nil, ErrInexactInteger
 	}
 	return append(line, '\n'), nil
 }
 
 // strict answers the options that come after every caller's, so that none of the caller's allows a
-// duplicate member name or invalid UTF-8. They are Format's options too, with the rest of its
-// defaults: the shortest strings and the numbers as they are.
+// duplicate member name or invalid UTF-8. They are Format's and Canonicalize's options too, with
+// the rest of their defaults: the shortest strings among them.
 func strict() []json.Options {
 	return []json.Options{jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false)}
 }
@@ -132,7 +148,8 @@ type readConfig struct {
 
 // Canonical makes a Reader refuse a line whose bytes are not its canonical form, with
 // ErrNotCanonical: one with white space outside its strings, members out of order, a string
-// escaped in a longer form than jsontext's shortest, or no '\n' after it.
+// escaped in a longer form than the shortest, a number in another form than RFC 8785's, or no
+// '\n' after it. A line it takes is written again with the same bytes.
 func Canonical() ReadOption {
 	return ReadOption{func(c *readConfig) { c.canonical = true }}
 }
@@ -180,7 +197,9 @@ func NewReader(r io.Reader, opts ...ReadOption) *Reader {
 // ErrDuplicateName; a line past MaxLine, with ErrLineTooLong; under Canonical, a line that is not
 // canonical, with ErrNotCanonical; json.Unmarshal's error; and the io.Reader's. A last line with
 // no '\n' is read as any other. After an error, every later Next answers it again and reads
-// nothing more, so no record is read past a line that was refused.
+// nothing more, so no record is read past a line that was refused. Hand Next a new value for each
+// record: json.Unmarshal merges a line into a map or struct that holds members already, so one
+// the line does not name keeps the last record's.
 func (r *Reader) Next(v any) error {
 	if r.err != nil {
 		return r.err
@@ -222,18 +241,15 @@ func (r *Reader) record(line []byte, ended bool) (jsontext.Value, error) {
 	if bytes.IndexByte(line, '\r') >= 0 {
 		return nil, errCarriageReturn
 	}
-	value, err := format(line)
+	if !r.cfg.canonical {
+		return format(line)
+	}
+	value, err := canonical(line)
 	if err != nil {
 		return nil, err
 	}
-	if r.cfg.canonical {
-		c, err := reorder(value)
-		if err != nil {
-			return nil, err
-		}
-		if !ended || !bytes.Equal(c, line) {
-			return nil, ErrNotCanonical
-		}
+	if !ended || !bytes.Equal(value, line) {
+		return nil, ErrNotCanonical
 	}
 	return value, nil
 }
@@ -277,18 +293,22 @@ func (r *Reader) readLine() ([]byte, bool, error) {
 	}
 }
 
-// canonical answers the canonical form of the one JSON value in b, without its '\n'.
-func canonical(b []byte) ([]byte, error) {
-	value, err := format(b)
-	if err != nil {
-		return nil, err
+// canonical answers a copy of the one JSON object in b in RFC 8785's form, without its '\n',
+// refusing invalid JSON, invalid UTF-8, a duplicate member name and a value that is not an object.
+// opts come before strict's, as Marshal's CanonicalizeRawInts(false) does.
+func canonical(b []byte, opts ...json.Options) (jsontext.Value, error) {
+	value := jsontext.Value(bytes.Clone(b))
+	if err := value.Canonicalize(append(opts, strict()...)...); err != nil {
+		return nil, named(err)
 	}
-	return reorder(value)
+	if value.Kind() != '{' {
+		return nil, ErrNotObject
+	}
+	return value, nil
 }
 
 // format answers a copy of the one JSON object in b with no white space outside its strings, its
-// strings in their shortest form and its numbers as they are, refusing invalid JSON, invalid
-// UTF-8, a duplicate member name and a value that is not an object.
+// strings in their shortest form and its numbers as they are, refusing as canonical does.
 func format(b []byte) (jsontext.Value, error) {
 	value := jsontext.Value(bytes.Clone(b))
 	if err := value.Format(strict()...); err != nil {
@@ -307,128 +327,4 @@ func named(err error) error {
 		return fmt.Errorf("%w: %w", ErrDuplicateName, err)
 	}
 	return err
-}
-
-// object is one object of a formatted value, its members sorted by name.
-type object struct{ members []member }
-
-// member is one member of an object: its name, unquoted, and its text, `"name":value`, as pieces
-// of the formatted value, each a span of it or an object of its own, whose members are sorted
-// apart from the text around it.
-type member struct {
-	name   string
-	pieces []piece
-}
-
-// piece is a span of the formatted value, from start to end, or, when obj is not nil, an object.
-type piece struct {
-	start, end int
-	obj        *object
-}
-
-// reorder answers value, formatted, with each object's members sorted by their names' UTF-8 bytes
-// at every depth. It reads value once and writes the answer once, so its work is linear in the
-// value's length, however deep its objects nest. value is one format answered, so an error of its
-// decoder is a fault of jsonl's, which it answers rather than a line it would not refuse.
-func reorder(value jsontext.Value) ([]byte, error) {
-	dec := jsontext.NewDecoder(bytes.NewReader(value), strict()...)
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, unsorted(err)
-	}
-	o, err := readObject(dec)
-	if err != nil {
-		return nil, err
-	}
-	return o.appendTo(make([]byte, 0, len(value)+1), value), nil
-}
-
-// unsorted answers an error of reorder's decoder.
-func unsorted(err error) error {
-	return fmt.Errorf("jsonl: a formatted value could not be sorted: %w", err)
-}
-
-// readObject reads the members of an object whose '{' dec has read, and its '}'. The value is
-// formatted, so a name follows '{' at once and each later one a ','.
-func readObject(dec *jsontext.Decoder) (*object, error) {
-	o := &object{}
-	for dec.PeekKind() != '}' {
-		from := int(dec.InputOffset())
-		if len(o.members) > 0 {
-			from++
-		}
-		name, err := dec.ReadToken()
-		if err != nil {
-			return nil, unsorted(err)
-		}
-		m := member{name: name.String()}
-		if err := readValue(dec, &m.pieces, &from); err != nil {
-			return nil, err
-		}
-		if end := int(dec.InputOffset()); end > from {
-			m.pieces = append(m.pieces, piece{start: from, end: end})
-		}
-		o.members = append(o.members, m)
-	}
-	if _, err := dec.ReadToken(); err != nil {
-		return nil, unsorted(err)
-	}
-	slices.SortFunc(o.members, func(a, b member) int { return strings.Compare(a.name, b.name) })
-	return o, nil
-}
-
-// readValue reads the next value, appending to pieces each object in it, at any depth outside
-// another object, with the span before it, from *from, and leaving *from just past it.
-func readValue(dec *jsontext.Decoder, pieces *[]piece, from *int) error {
-	switch dec.PeekKind() {
-	case '{':
-		if _, err := dec.ReadToken(); err != nil {
-			return unsorted(err)
-		}
-		if open := int(dec.InputOffset()) - 1; open > *from {
-			*pieces = append(*pieces, piece{start: *from, end: open})
-		}
-		o, err := readObject(dec)
-		if err != nil {
-			return err
-		}
-		*pieces = append(*pieces, piece{obj: o})
-		*from = int(dec.InputOffset())
-		return nil
-	case '[':
-		if _, err := dec.ReadToken(); err != nil {
-			return unsorted(err)
-		}
-		for dec.PeekKind() != ']' {
-			if err := readValue(dec, pieces, from); err != nil {
-				return err
-			}
-		}
-		if _, err := dec.ReadToken(); err != nil {
-			return unsorted(err)
-		}
-		return nil
-	default:
-		if err := dec.SkipValue(); err != nil {
-			return unsorted(err)
-		}
-		return nil
-	}
-}
-
-// appendTo appends o to dst, its members in order, each piece from value or its own object.
-func (o *object) appendTo(dst []byte, value []byte) []byte {
-	dst = append(dst, '{')
-	for i, m := range o.members {
-		if i > 0 {
-			dst = append(dst, ',')
-		}
-		for _, p := range m.pieces {
-			if p.obj != nil {
-				dst = p.obj.appendTo(dst, value)
-			} else {
-				dst = append(dst, value[p.start:p.end]...)
-			}
-		}
-	}
-	return append(dst, '}')
 }

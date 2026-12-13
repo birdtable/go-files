@@ -55,8 +55,8 @@ func ExampleReader() {
 //nolint:forbidigo // cli.errors.3: an Example's output is its stdout, which go test compares with the Output line
 func ExampleLineError() {
 	r := jsonl.NewReader(strings.NewReader(`{"id":1}` + "\n" + `{"id":2,"id":3}` + "\n"))
-	var rec map[string]int
 	for {
+		var rec map[string]int
 		err := r.Next(&rec)
 		if errors.Is(err, io.EOF) {
 			break

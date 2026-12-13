@@ -13,7 +13,8 @@ import (
 // FuzzReader reads any bytes, with Canonical and without. Every error is io.EOF or a *LineError
 // naming a line of the input, and is answered again by the next Next. Every record read is
 // written by Marshal as one line, which a canonical read takes and Marshal writes again byte for
-// byte; under Canonical that line is the input's own. It runs in CI's daily tier, never on the
+// byte; under Canonical that line is the input's own. Only a record read without Canonical may
+// be refused by Marshal, and only with ErrInexactInteger. It runs in CI's daily tier, never on the
 // Mac; go test runs its seeds.
 func FuzzReader(f *testing.F) {
 	for _, seed := range []string{
@@ -60,6 +61,9 @@ func FuzzReader(f *testing.F) {
 				return
 			}
 			line, err := jsonl.Marshal(v)
+			if !canonical && errors.Is(err, jsonl.ErrInexactInteger) {
+				continue
+			}
 			if err != nil {
 				t.Fatalf("Marshal of the record of line %d, %q = %v", r.Line(), v, err)
 			}

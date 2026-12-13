@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"strings"
@@ -273,46 +274,66 @@ func TestReorderingAStructsFieldsChangesNoBytes(t *testing.T) {
 	}
 }
 
-// What it costs when this fails: the line's order is RFC 8785's, by UTF-16 code units, and a
-// reader that sorts by bytes, as the line promises, calls a line jsonl wrote not canonical.
-func TestNamesAreSortedByTheirUTF8Bytes(t *testing.T) {
+// What it costs when this fails: the line's order is not RFC 8785's, and another RFC 8785
+// implementation, or jsonl's own canonical read, calls a line jsonl wrote not canonical.
+func TestNamesAreSortedByTheirUTF16CodeUnits(t *testing.T) {
 	t.Parallel()
-	// U+E000 is EE 80 80 in UTF-8 and U+1F600 is F0 9F 98 80, so U+E000 comes first; by UTF-16
-	// code units U+1F600 is D83D DE00 and comes first.
-	line, err := jsonl.Marshal(map[string]map[string]int{"\U0001F600": {"\U0001F600": 1, "": 2}, "": {}})
+	// U+E000 is EE 80 80 in UTF-8 and U+1F600 is F0 9F 98 80, so by bytes U+E000 comes first; by
+	// UTF-16 code units U+1F600 is D83D DE00 and comes before U+E000.
+	line, err := jsonl.Marshal(map[string]map[string]int{
+		"\U0000E000": {"\U0000E000": 1, "\U0001F600": 2},
+		"\U0001F600": {},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "{\"\":{},\"\U0001F600\":{\"\":2,\"\U0001F600\":1}}\n"; string(line) != want {
+	if want := "{\"\U0001F600\":{},\"\U0000E000\":{\"\U0001F600\":2,\"\U0000E000\":1}}\n"; string(line) != want {
 		t.Fatalf("Marshal = %q, want %q", line, want)
 	}
 	if _, err := readAll[map[string]any](string(line), jsonl.Canonical()); !errors.Is(err, io.EOF) {
 		t.Fatalf("the canonical read of Marshal's line = %v, want io.EOF", err)
 	}
+	byBytes := "{\"\U0000E000\":1,\"\U0001F600\":2}\n"
+	if _, err := readAll[map[string]any](byBytes, jsonl.Canonical()); !errors.Is(err, jsonl.ErrNotCanonical) {
+		t.Fatalf("the canonical read of %q, sorted by bytes = %v, want ErrNotCanonical", byBytes, err)
+	}
 }
 
-// What it costs when this fails: an id past 2^53 is rounded on its way through the file, and a
-// record names another record.
-func TestAnInt64OfTheLargestValueSurvives(t *testing.T) {
+// What it costs when this fails: an id past 2^53 is rounded on its way through the file without
+// a word, and a record names another record.
+func TestAnIntegerTheCanonicalFormWouldChangeIsRefused(t *testing.T) {
 	t.Parallel()
-	type id struct {
-		ID  int64 `json:"id"`
-		Min int64 `json:"min"`
+	for _, v := range []any{
+		map[string]int64{"id": math.MaxInt64},
+		map[string]int64{"id": math.MinInt64},
+		map[string]int64{"id": 1<<53 + 1},
+		map[string]uint64{"id": math.MaxUint64},
+		map[string]any{"a": []any{map[string]jsontext.Value{"id": jsontext.Value("12345678901234567890123")}}},
+	} {
+		if line, err := jsonl.Marshal(v); !errors.Is(err, jsonl.ErrInexactInteger) || line != nil {
+			t.Fatalf("Marshal(%v) = %q, %v; want no line and ErrInexactInteger", v, line, err)
+		}
+		var file bytes.Buffer
+		if err := jsonl.NewWriter(&file).Write(v); !errors.Is(err, jsonl.ErrInexactInteger) || file.Len() != 0 {
+			t.Fatalf("Write(%v) = %v and %q written; want ErrInexactInteger and nothing", v, err, file.String())
+		}
 	}
-	line, err := jsonl.Marshal(id{ID: math.MaxInt64, Min: math.MinInt64})
-	if err != nil {
-		t.Fatal(err)
+	type kept struct {
+		Top   int64   `json:"top"`
+		Float float64 `json:"float"`
+		Round int64   `json:"round"`
 	}
-	if want := `{"id":9223372036854775807,"min":-9223372036854775808}` + "\n"; string(line) != want {
-		t.Fatalf("Marshal = %q, want %q", line, want)
+	line, err := jsonl.Marshal(kept{Top: 1 << 53, Float: 1e20, Round: 1e18})
+	if want := `{"float":100000000000000000000,"round":1000000000000000000,"top":9007199254740992}` + "\n"; err != nil || string(line) != want {
+		t.Fatalf("Marshal = %q, %v; want %q", line, err, want)
 	}
-	got, err := readAll[id](string(line), jsonl.Canonical())
-	if !errors.Is(err, io.EOF) || len(got) != 1 || got[0].ID != math.MaxInt64 || got[0].Min != math.MinInt64 {
-		t.Fatalf("the canonical read = %+v, %v; want the two values exact", got, err)
+	const big = `{"id":9223372036854775807}` + "\n"
+	got, err := readAll[map[string]int64](big)
+	if !errors.Is(err, io.EOF) || len(got) != 1 || got[0]["id"] != math.MaxInt64 {
+		t.Fatalf("a read of %q = %v, %v; want the int64 exact", big, got, err)
 	}
-	raw, err := readAll[jsontext.Value](`{"big":12345678901234567890123}`+"\n", jsonl.Canonical())
-	if !errors.Is(err, io.EOF) || len(raw) != 1 || string(raw[0]) != `{"big":12345678901234567890123}` {
-		t.Fatalf("the canonical read of a number past int64 = %q, %v; want its bytes kept", raw, err)
+	if _, err := readAll[map[string]int64](big, jsonl.Canonical()); !errors.Is(err, jsonl.ErrNotCanonical) {
+		t.Fatalf("a canonical read of %q = %v, want ErrNotCanonical", big, err)
 	}
 }
 
@@ -406,6 +427,13 @@ func TestCanonicalRefusesEachLineThatIsNotItsCanonicalForm(t *testing.T) {
 		"{\"a\":\"\\u0041\"}",
 		"{\"\\u0061\":1}",
 		`{"a":"\/"}`,
+		`{"a":1.0}`,
+		`{"a":1e2}`,
+		`{"a":1E2}`,
+		`{"a":-0}`,
+		`{"a":0.010}`,
+		`{"a":1e21}`,
+		`{"id":9223372036854775807}`,
 	} {
 		_, err := readAll[map[string]any](line+"\n", jsonl.Canonical())
 		var le *jsonl.LineError
@@ -418,7 +446,7 @@ func TestCanonicalRefusesEachLineThatIsNotItsCanonicalForm(t *testing.T) {
 	}
 	for _, line := range []string{
 		`{}`,
-		`{"a":1.0,"b":1e2,"c":-0}`,
+		`{"a":1,"b":100,"c":0,"d":0.01,"e":1e+21,"f":-1.5e-7}`,
 		`{"a":[{"c":2,"d":1},[],{}],"b":"<&>\n"}`,
 	} {
 		if _, err := readAll[map[string]any](line+"\n", jsonl.Canonical()); !errors.Is(err, io.EOF) {
@@ -457,6 +485,34 @@ func TestUnmarshalsRefusalIsALineError(t *testing.T) {
 	var se *json.SemanticError
 	if !errors.As(err, &le) || le.Line != 2 || !errors.As(err, &se) {
 		t.Fatalf("a read = %v, want a *LineError of line 2 reaching a *json.SemanticError", err)
+	}
+}
+
+// word is a string whose UnmarshalText answers an error wrapping io.EOF for "eof".
+type word string
+
+func (w *word) UnmarshalText(b []byte) error {
+	if string(b) == "eof" {
+		return fmt.Errorf("word ended early: %w", io.EOF)
+	}
+	*w = word(b)
+	return nil
+}
+
+// What it costs when this fails: a record type's refusal that wraps io.EOF ends a read loop as
+// though the file were done, and a program takes the records before it as the whole file.
+func TestAnUnmarshalErrorWrappingEOFIsARefusalNotTheEnd(t *testing.T) {
+	t.Parallel()
+	type said struct {
+		W word `json:"w"`
+	}
+	got, err := readAll[said](`{"w":"a"}` + "\n" + `{"w":"eof"}` + "\n" + `{"w":"c"}` + "\n")
+	var le *jsonl.LineError
+	if len(got) != 1 || errors.Is(err, io.EOF) || !errors.As(err, &le) || le.Line != 2 {
+		t.Fatalf("a read = %v, %v; want the first record and a refusal of line 2 that does not match io.EOF", got, err)
+	}
+	if !errors.Is(le.Err, io.EOF) {
+		t.Fatalf("the refusal's Err = %v, want the record type's error, which wraps io.EOF", le.Err)
 	}
 }
 
