@@ -1,0 +1,3 @@
+kind: Removed
+body: 'Package `update` is removed, and `update.JSON`, `ErrTorn` and the fixed `<path>.lock` and `<path>.holder` names with it. In its place, hold `lock.Wait` (or `lock.Take`) on a lock file your program names, read with `nowait.Read`, decode and encode with `encoding/json`, and replace the file with `write.File`, which takes the same `write.Option`s. `nowait.Read` never waits on a pipe and answers `fs.ErrNotExist` for a missing file; a program that relied on `ErrTorn` checks for an empty file, `null` and data after the value itself.'
+time: 2026-12-14T00:00:00.000000+00:00

@@ -23,7 +23,7 @@ import (
 // TestOpenFolderOpensALongPathWhereTheProcessIsNotLongPathAware holds that OpenFolder passes
 // longPath's form.
 //
-// What it costs when this fails: nowait.Read, and update.JSON through it, refuse a file at a path
+// What it costs when this fails: nowait.Read refuses a file at a path
 // of 248 or more UTF-16 units that os.Open, Read's open in v0.25.1, opens where long paths are off;
 // or a path is opened by a name other than the one it spells.
 func TestLongPathGivesALongNameTheExtendedFormAsOsDoes(t *testing.T) {
@@ -64,7 +64,7 @@ func TestLongPathGivesALongNameTheExtendedFormAsOsDoes(t *testing.T) {
 // passes; OpenFolder of the same path must then read the file. It is red where OpenFolder passes
 // the path as it is, whatever the runner's LongPathsEnabled says.
 //
-// What it costs when this fails: on a system before build 15063, nowait.Read and update.JSON refuse
+// What it costs when this fails: on a system before build 15063, nowait.Read refuses
 // a file at a path of 248 or more UTF-16 units that os.Open, Read's open in v0.25.1, opened.
 func TestOpenFolderOpensALongPathWhereTheProcessIsNotLongPathAware(t *testing.T) { //nolint:paralleltest // serial: clears the process's long-path bit, by which every open by name a parallel test made would be judged
 	const aware = 0x80 // IsLongPathAwareProcess, in the PEB's BitField

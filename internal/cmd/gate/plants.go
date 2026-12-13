@@ -43,8 +43,6 @@ func layerPlants() []layerPlant {
 		{"nowait/p_test.go", "nowait", lib, "layer-nowait-tests"},
 		{"splice/p.go", "splice", testkit, "layer-splice"},
 		{"splice/p_test.go", "splice", lib, "layer-splice-tests"},
-		{"update/p.go", "update", testkit, "layer-update"},
-		{"update/p_test.go", "update", lib, "layer-update-tests"},
 		{"jsonl/p.go", "jsonl", testkit, "layer-jsonl"},
 		{"jsonl/p_test.go", "jsonl", lib, "layer-jsonl-tests"},
 		{"fileid/p.go", "fileid", testkit, "layer-fileid"},
@@ -105,7 +103,6 @@ func pipePlants() []pipePlant {
 		{"lock/p_unix.go", "lock", "Unix"},
 		{"write/p.go", "write", "Plain"},
 		{"write/p_unix.go", "write", "Unix"},
-		{"update/p.go", "update", "Plain"},
 	}
 }
 
