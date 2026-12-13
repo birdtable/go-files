@@ -40,7 +40,7 @@ func TestObjectsMergeMemberByMemberAndTheProjectWins(t *testing.T) {
 	if want := `{"a":"two","b":{"c":"x","d":null,"e":2.50,"g":{"h":[1],"i":1}},"f":true}` + "\n"; got != want {
 		t.Errorf("Merge = %s, want %s", got, want)
 	}
-	if got := merged(t, `{"a":1,"b":1}`, `{"a":2}`, nil); got != `{"a":2,"b":1}`+"\n" {
+	if got := merged(t, `{"\u0061":1,"b":1}`, `{"a":2}`, nil); got != `{"a":2,"b":1}`+"\n" {
 		t.Errorf("a name spelled with an escape in one input and plainly in the other = %s, want one member", got)
 	}
 }
@@ -69,7 +69,7 @@ func TestAKeyedListMergesElementByElementOnItsKey(t *testing.T) {
 	if got := merged(t, `[{"id":"a","v":1}]`, `[{"id":"a","v":2}]`, map[string]string{"": "id"}); got != `[{"id":"a","v":2}]`+"\n" {
 		t.Errorf(`a top-level list keyed at the pointer "" = %s, want one element`, got)
 	}
-	if got := merged(t, `{"rules":[{"id":"a","v":1},{"id":"b"}]}`, `{"rules":[{"id":"a","v":2}]}`, keys); got != `{"rules":[{"id":"a","v":2},{"id":"b"}]}`+"\n" {
+	if got := merged(t, `{"rules":[{"id":"\u0061","v":1},{"id":"b"}]}`, `{"rules":[{"id":"a","v":2}]}`, keys); got != `{"rules":[{"id":"a","v":2},{"id":"b"}]}`+"\n" {
 		t.Errorf("a key spelled with an escape in one input and plainly in the other = %s, want one element", got)
 	}
 }
@@ -92,7 +92,7 @@ func TestADuplicateNameInEitherInputIsRefusedNamingItsPointer(t *testing.T) {
 	refused(t, `{"x":{"b":1,"b":2}}`, `{}`, nil, "preset /x/b", jsonmerge.ErrDuplicateName)
 	refused(t, `{}`, `{"x":[0,{"a/b":1,"a/b":2}]}`, nil, "project /x/1/a~1b", jsonmerge.ErrDuplicateName)
 	refused(t, `{}`, `{"a":1,"a":2}`, nil, "project /a", jsontext.ErrDuplicateName)
-	refused(t, `{"a":1,"a":2}`, `{}`, nil, "preset /a", jsonmerge.ErrDuplicateName)
+	refused(t, `{"a":1,"\u0061":2}`, `{}`, nil, "preset /a", jsonmerge.ErrDuplicateName)
 }
 
 // What it costs when this fails: an element with no key is merged with another keyless one, or
@@ -114,7 +114,7 @@ func TestAKeyTwiceInOneListIsRefused(t *testing.T) {
 	keys := map[string]string{"/r": "id"}
 	refused(t, `{"r":[{"id":"a"},{"id":"b"},{"id":"a"}]}`, `{}`, keys, "preset /r/2", jsonmerge.ErrDuplicateKey)
 	refused(t, `{}`, `{"r":[{"id":"a"},{"id":"a"}]}`, keys, "project /r/1", jsonmerge.ErrDuplicateKey)
-	refused(t, `{"r":[{"id":"a"},{"id":"a"}]}`, `{}`, keys, "preset /r/1", jsonmerge.ErrDuplicateKey)
+	refused(t, `{"r":[{"id":"a"},{"id":"\u0061"}]}`, `{}`, keys, "preset /r/1", jsonmerge.ErrDuplicateKey)
 }
 
 // What it costs when this fails: a project's list takes the place of a preset's object of
