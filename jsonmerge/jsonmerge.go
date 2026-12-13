@@ -119,23 +119,31 @@ func parse(input string, b []byte, listKeys map[string]string) (*node, error) {
 		return nil, &Error{Input: input, Err: ErrNotOneValue}
 	}
 	e := &Error{Input: input, Err: err}
-	var se *jsontext.SyntacticError
-	if errors.As(err, &se) {
-		e.Pointer = string(se.JSONPointer)
-		if errors.Is(err, jsontext.ErrDuplicateName) {
+	if se, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
+		e.Pointer, e.Err = string(se.JSONPointer), se
+		if errors.Is(se, jsontext.ErrDuplicateName) {
 			e.Err = ErrDuplicateName
 		}
 	}
 	return nil, e
 }
 
+// next reads d's next token, its error wrapped for parse to place.
+func next(d *jsontext.Decoder) (jsontext.Token, error) {
+	tok, err := d.ReadToken()
+	if err != nil {
+		return tok, fmt.Errorf("jsonmerge: reading: %w", err)
+	}
+	return tok, nil
+}
+
 func read(d *jsontext.Decoder) (*node, error) {
 	k := d.PeekKind()
 	if k != '{' && k != '[' {
-		tok, err := d.ReadToken()
+		tok, err := next(d)
 		return &node{kind: k, tok: tok.Clone()}, err
 	}
-	if _, err := d.ReadToken(); err != nil {
+	if _, err := next(d); err != nil {
 		return nil, err
 	}
 	end := jsontext.Kind('}')
@@ -145,11 +153,11 @@ func read(d *jsontext.Decoder) (*node, error) {
 	n := &node{kind: k}
 	for {
 		if pk := d.PeekKind(); pk == end || pk == 0 {
-			_, err := d.ReadToken()
+			_, err := next(d)
 			return n, err
 		}
 		if k == '{' {
-			name, err := d.ReadToken()
+			name, err := next(d)
 			if err != nil {
 				return nil, err
 			}
@@ -279,28 +287,35 @@ func hasKey(m map[string]int, k string) bool {
 }
 
 func write(enc *jsontext.Encoder, n *node) error {
-	switch n.kind {
-	case '{', '[':
-		begin, end := jsontext.BeginObject, jsontext.EndObject
-		if n.kind == '[' {
-			begin, end = jsontext.BeginArray, jsontext.EndArray
-		}
-		if err := enc.WriteToken(begin); err != nil {
-			return err
-		}
-		for i, kid := range n.kids {
-			if n.kind == '{' {
-				if err := enc.WriteToken(jsontext.String(n.names[i])); err != nil {
-					return err
-				}
-			}
-			if err := write(enc, kid); err != nil {
+	if n.kind != '{' && n.kind != '[' {
+		return put(enc, n.tok)
+	}
+	begin, end := jsontext.BeginObject, jsontext.EndObject
+	if n.kind == '[' {
+		begin, end = jsontext.BeginArray, jsontext.EndArray
+	}
+	if err := put(enc, begin); err != nil {
+		return err
+	}
+	for i, kid := range n.kids {
+		if n.kind == '{' {
+			if err := put(enc, jsontext.String(n.names[i])); err != nil {
 				return err
 			}
 		}
-		return enc.WriteToken(end)
+		if err := write(enc, kid); err != nil {
+			return err
+		}
 	}
-	return enc.WriteToken(n.tok)
+	return put(enc, end)
+}
+
+// put writes tok, its error wrapped.
+func put(enc *jsontext.Encoder, tok jsontext.Token) error {
+	if err := enc.WriteToken(tok); err != nil {
+		return fmt.Errorf("jsonmerge: writing: %w", err)
+	}
+	return nil
 }
 
 // escape is a member name as an RFC 6901 reference token.

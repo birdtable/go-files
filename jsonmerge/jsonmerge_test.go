@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/birdtable/go-files/jsonmerge"
@@ -19,13 +20,14 @@ func merged(t *testing.T, preset, project string, listKeys map[string]string) st
 	return string(out)
 }
 
-// refused holds Merge's answer to a refusal: no bytes, an *Error of that input and pointer, and want.
-func refused(t *testing.T, preset, project string, listKeys map[string]string, input, pointer string, want error) {
+// refused holds Merge's answer to a refusal: no bytes, an *Error at where, and want. where is the
+// input and the pointer with a space between, either one left out where it is empty.
+func refused(t *testing.T, preset, project string, listKeys map[string]string, where string, want error) {
 	t.Helper()
 	out, err := jsonmerge.Merge([]byte(preset), []byte(project), listKeys)
 	var e *jsonmerge.Error
-	if out != nil || !errors.As(err, &e) || e.Input != input || e.Pointer != pointer || !errors.Is(err, want) {
-		t.Errorf("Merge(%q, %q) = %q, %v; want nothing and %v in %q at %q", preset, project, out, err, want, input, pointer)
+	if out != nil || !errors.As(err, &e) || strings.TrimSpace(e.Input+" "+e.Pointer) != where || !errors.Is(err, want) {
+		t.Errorf("Merge(%q, %q) = %q, %v; want nothing and %v at %q", preset, project, out, err, want, where)
 	}
 }
 
@@ -69,7 +71,7 @@ func TestAKeyedListMergesElementByElementOnItsKey(t *testing.T) {
 // preset's element the project meant to drop stays.
 func TestAnUnkeyedListIsTheProjectsWhole(t *testing.T) {
 	t.Parallel()
-	got := merged(t, `{"l":[1,2,3],"o":[{"id":"a"}],"k":[{"id":"a","v":1}]}`, `{"l":[9],"o":[{"id":"b"}],"k":[{"id":"a","w":2}]}`, map[string]string{"/other": "id", "/k/*": "id"})
+	got := merged(t, `{"l":[1,2,3],"o":[{"id":"a"}],"k":[{"id":"a","v":1}]}`, `{"l":[9],"o":[{"id":"b"}],"k":[{"id":"a","w":2}]}`, map[string]string{"/other": "id", "/k/*/x": "id"})
 	if want := `{"l":[9],"o":[{"id":"b"}],"k":[{"id":"a","w":2}]}` + "\n"; got != want {
 		t.Errorf("Merge = %s, want %s", got, want)
 	}
@@ -79,10 +81,10 @@ func TestAnUnkeyedListIsTheProjectsWhole(t *testing.T) {
 // values, and the person's other value is silently lost.
 func TestADuplicateNameInEitherInputIsRefusedNamingItsPointer(t *testing.T) {
 	t.Parallel()
-	refused(t, `{"a":1,"a":2}`, `{}`, nil, "preset", "/a", jsonmerge.ErrDuplicateName)
-	refused(t, `{"x":{"b":1,"b":2}}`, `{}`, nil, "preset", "/x/b", jsonmerge.ErrDuplicateName)
-	refused(t, `{}`, `{"x":[0,{"a/b":1,"a/b":2}]}`, nil, "project", "/x/1/a~1b", jsonmerge.ErrDuplicateName)
-	refused(t, `{}`, `{"a":1,"a":2}`, nil, "project", "/a", jsontext.ErrDuplicateName)
+	refused(t, `{"a":1,"a":2}`, `{}`, nil, "preset /a", jsonmerge.ErrDuplicateName)
+	refused(t, `{"x":{"b":1,"b":2}}`, `{}`, nil, "preset /x/b", jsonmerge.ErrDuplicateName)
+	refused(t, `{}`, `{"x":[0,{"a/b":1,"a/b":2}]}`, nil, "project /x/1/a~1b", jsonmerge.ErrDuplicateName)
+	refused(t, `{}`, `{"a":1,"a":2}`, nil, "project /a", jsontext.ErrDuplicateName)
 }
 
 // What it costs when this fails: an element with no key is merged with another keyless one, or
@@ -90,11 +92,11 @@ func TestADuplicateNameInEitherInputIsRefusedNamingItsPointer(t *testing.T) {
 func TestAnElementWithoutItsKeyIsRefusedNamingItsPointer(t *testing.T) {
 	t.Parallel()
 	keys := map[string]string{"/r": "id", "/r/*/t": "n"}
-	refused(t, `{"r":[{"id":"a"},{"v":1}]}`, `{}`, keys, "preset", "/r/1", jsonmerge.ErrNoKey)
-	refused(t, `{}`, `{"r":[{"id":1}]}`, keys, "project", "/r/0", jsonmerge.ErrNoKey)
-	refused(t, `{}`, `{"r":[{"id":null}]}`, keys, "project", "/r/0", jsonmerge.ErrNoKey)
-	refused(t, `{}`, `{"r":["a"]}`, keys, "project", "/r/0", jsonmerge.ErrNoKey)
-	refused(t, `{"r":[{"id":"a","t":[{"n":"x"},[]]}]}`, `{}`, keys, "preset", "/r/0/t/1", jsonmerge.ErrNoKey)
+	refused(t, `{"r":[{"id":"a"},{"v":1}]}`, `{}`, keys, "preset /r/1", jsonmerge.ErrNoKey)
+	refused(t, `{}`, `{"r":[{"id":1}]}`, keys, "project /r/0", jsonmerge.ErrNoKey)
+	refused(t, `{}`, `{"r":[{"id":null}]}`, keys, "project /r/0", jsonmerge.ErrNoKey)
+	refused(t, `{}`, `{"r":["a"]}`, keys, "project /r/0", jsonmerge.ErrNoKey)
+	refused(t, `{"r":[{"id":"a","t":[{"n":"x"},[]]}]}`, `{}`, keys, "preset /r/0/t/1", jsonmerge.ErrNoKey)
 }
 
 // What it costs when this fails: two elements of one key in an input, of which the merge keeps one
@@ -102,19 +104,19 @@ func TestAnElementWithoutItsKeyIsRefusedNamingItsPointer(t *testing.T) {
 func TestAKeyTwiceInOneListIsRefused(t *testing.T) {
 	t.Parallel()
 	keys := map[string]string{"/r": "id"}
-	refused(t, `{"r":[{"id":"a"},{"id":"b"},{"id":"a"}]}`, `{}`, keys, "preset", "/r/2", jsonmerge.ErrDuplicateKey)
-	refused(t, `{}`, `{"r":[{"id":"a"},{"id":"a"}]}`, keys, "project", "/r/1", jsonmerge.ErrDuplicateKey)
+	refused(t, `{"r":[{"id":"a"},{"id":"b"},{"id":"a"}]}`, `{}`, keys, "preset /r/2", jsonmerge.ErrDuplicateKey)
+	refused(t, `{}`, `{"r":[{"id":"a"},{"id":"a"}]}`, keys, "project /r/1", jsonmerge.ErrDuplicateKey)
 }
 
 // What it costs when this fails: a project's list takes the place of a preset's object of
 // settings, or the other way round, and the tool reads a config of the wrong shape.
 func TestAKindClashIsRefusedNamingItsPointer(t *testing.T) {
 	t.Parallel()
-	refused(t, `{"a":{"b":{}}}`, `{"a":{"b":[]}}`, nil, "", "/a/b", jsonmerge.ErrKindClash)
-	refused(t, `{"a":[1]}`, `{"a":1}`, nil, "", "/a", jsonmerge.ErrKindClash)
-	refused(t, `{"a":"s"}`, `{"a":{}}`, nil, "", "/a", jsonmerge.ErrKindClash)
-	refused(t, `{"a~b":null}`, `{"a~b":[]}`, nil, "", "/a~0b", jsonmerge.ErrKindClash)
-	refused(t, `{"r":[{"id":"x"},{"id":"y","v":{}}]}`, `{"r":[{"id":"y","v":[]}]}`, map[string]string{"/r": "id"}, "", "/r/1/v", jsonmerge.ErrKindClash)
+	refused(t, `{"a":{"b":{}}}`, `{"a":{"b":[]}}`, nil, "/a/b", jsonmerge.ErrKindClash)
+	refused(t, `{"a":[1]}`, `{"a":1}`, nil, "/a", jsonmerge.ErrKindClash)
+	refused(t, `{"a":"s"}`, `{"a":{}}`, nil, "/a", jsonmerge.ErrKindClash)
+	refused(t, `{"a~b":null}`, `{"a~b":[]}`, nil, "/a~0b", jsonmerge.ErrKindClash)
+	refused(t, `{"r":[{"id":"x"},{"id":"y","v":{}}]}`, `{"r":[{"id":"y","v":[]}]}`, map[string]string{"/r": "id"}, "/r/1/v", jsonmerge.ErrKindClash)
 	if got := merged(t, `{"a":1,"b":"s","c":null}`, `{"a":"one","b":null,"c":false}`, nil); got != `{"a":"one","b":null,"c":false}`+"\n" {
 		t.Errorf("scalars of other kinds = %s, want the project's", got)
 	}
@@ -125,17 +127,17 @@ func TestAKindClashIsRefusedNamingItsPointer(t *testing.T) {
 func TestAKeyedPlaceThatIsNotAListIsRefused(t *testing.T) {
 	t.Parallel()
 	keys := map[string]string{"/r": "id"}
-	refused(t, `{"r":{"id":"a"}}`, `{}`, keys, "preset", "/r", jsonmerge.ErrNotList)
-	refused(t, `{}`, `{"r":"a"}`, keys, "project", "/r", jsonmerge.ErrNotList)
+	refused(t, `{"r":{"id":"a"}}`, `{}`, keys, "preset /r", jsonmerge.ErrNotList)
+	refused(t, `{}`, `{"r":"a"}`, keys, "project /r", jsonmerge.ErrNotList)
 }
 
 // What it costs when this fails: an empty or cut file merges as nothing, or a second value after
 // the first is dropped without a word.
 func TestAnInputThatIsNotOneJSONValueIsRefused(t *testing.T) {
 	t.Parallel()
-	refused(t, ``, `{}`, nil, "preset", "", jsonmerge.ErrNotOneValue)
-	refused(t, " \n\t", `{}`, nil, "preset", "", jsonmerge.ErrNotOneValue)
-	refused(t, `{}`, `{} {}`, nil, "project", "", jsonmerge.ErrNotOneValue)
+	refused(t, ``, `{}`, nil, "preset", jsonmerge.ErrNotOneValue)
+	refused(t, " \n\t", `{}`, nil, "preset", jsonmerge.ErrNotOneValue)
+	refused(t, `{}`, `{} {}`, nil, "project", jsonmerge.ErrNotOneValue)
 	for _, bad := range []string{`{"a":1,}`, `{"a":`, "{\"a\":\"\xff\"}", `{} x`} {
 		_, err := jsonmerge.Merge([]byte(`{}`), []byte(bad), nil)
 		var e *jsonmerge.Error
