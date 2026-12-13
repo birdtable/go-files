@@ -29,12 +29,19 @@ request lands on that run green.
 
 A test that fails, a run of no test and a skipped test are all red.
 
-`task hooks` runs `hatch hook arm`: it installs the hooks of `origin/main` into the clone's git dir,
-with the hatch that `origin/main`'s `tools/hatch.mod` pins, and points `core.hooksPath` there, so a
-branch you check out, merge or rebase can't change what runs at a push. When main moves a hook or the
-pin, a push is refused until you run `task hooks` again; `task hooks-armed` checks the install.
-`hooks/pre-push` is hatch's shim byte for byte: it runs the pinned hatch, so what a push checks
-changes by moving the pin, and a test holds `hooks/` to `pre-push` alone.
+`task hooks` runs `hatch hook arm`: it installs the hooks of `origin/main` into the clone's git dir
+and points `core.hooksPath` there, so the hook a push runs is `origin/main`'s, whatever branch you
+check out, merge or rebase. When main moves a hook or the pin, a push is refused until you run
+`task hooks` again; `task hooks-armed` checks the install. `hooks/pre-push` is hatch's shim byte for
+byte, and a test holds `hooks/` to `pre-push` alone.
+
+The hatch the shim runs is not `origin/main`'s: it is the one the checked-out tree's
+`tools/hatch.mod` pins, held to a published birdtable release (the shim refuses a `replace`, a
+`vendor/` folder and a version that is not a release). So a branch that changes `tools/hatch.mod` or
+`tools/hatch.sum` chooses the hatch that checks its own push, an older release with a weaker check
+among them. Before you check out someone else's pull request in an armed clone, read its diff of
+`hooks/`, `tools/hatch.mod` and `tools/hatch.sum`; if you haven't, read it on GitHub, or check it out
+only in a clone where `task hooks` has not run.
 
 ## Pull requests
 

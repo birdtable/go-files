@@ -446,14 +446,16 @@ tasks:
     cmds:
       - bash .github/ci/ci-checks.sh
 
-  # hooks arms the clone: hatch hook arm installs origin/main's hooks folder, with the hatch that
-  # origin/main's tools/hatch.mod pins, into hatch-hooks in the clone's git dir, and points
-  # core.hooksPath there. It never reads the work tree, so no branch checked out, merged or rebased
-  # changes what runs at a push. When main moves a hook or the pin, a push is refused until it runs
-  # again. hooks-armed proves the install: core.hooksPath is that folder alone, holding origin/main's
-  # hooks byte for byte.
+  # hooks arms the clone: hatch hook arm installs origin/main's hooks folder into hatch-hooks in the
+  # clone's git dir and points core.hooksPath there, so the hook a push runs is origin/main's, whatever
+  # branch is checked out, merged or rebased. The hatch that hook runs is not origin/main's: the shim
+  # runs go tool -modfile=tools/hatch.mod from the work tree, so it is the checked-out tree's pin, held
+  # to a published release, and a branch's tools/hatch.mod and tools/hatch.sum are read before it is
+  # checked out, as hooks/ is (CONTRIBUTING). When main moves a hook or the pin, a push is refused until
+  # it runs again. hooks-armed proves the install: core.hooksPath is that folder alone, holding
+  # origin/main's hooks byte for byte.
   hooks:
-    desc: arm this clone with origin/main's hooks and pinned hatch; run again when main moves either
+    desc: arm this clone with origin/main's hooks; run again when main moves a hook or the pin
     cmds:
       - cmd: go tool -modfile=tools/hatch.mod hatch hook arm
         timeout: 10m

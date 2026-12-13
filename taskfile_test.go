@@ -1417,12 +1417,14 @@ const shimSum = "a8ce21b0bc10b03e761dc07300efbdcf3705c892cf6a90e576c08858178dd4e
 // TestThePushTierIsTheLeakTierAlone reads Taskfile.yml and hooks/pre-push: pre-push runs hatch
 // leak, with the private-names list named by GRAGAS_NAMES_FILE, then hatch fmt, the two checks the
 // shim's hatch runs at a push, and it has no deps, so no test, lint or other member runs; and the
-// hook is hatch's shim byte for byte, which runs the hatch tools/hatch.mod pins and nothing of the
-// tree's own. TestThePrePushHookPassesGitsArgumentsAsValues runs the shim.
+// hook is hatch's shim byte for byte, which runs the published hatch release the checked-out tree's
+// tools/hatch.mod pins and no other code of the tree's. A branch's pin is its own, so CONTRIBUTING
+// has its tools/hatch.mod and tools/hatch.sum read before it is checked out.
+// TestThePrePushHookPassesGitsArgumentsAsValues runs the shim.
 //
 // What it costs when this fails: a push runs the tests again on the pusher's machine, as the tier
-// did before CI held them, or a push runs a hook of the branch's own and not the pinned hatch's
-// check.
+// did before CI held them, or a push runs a hook script of the branch's own and not the pinned
+// hatch's check.
 func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 	t.Parallel()
 	tf, err := os.ReadFile("Taskfile.yml")
