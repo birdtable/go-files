@@ -68,7 +68,7 @@ func (e *LineError) Error() string { return fmt.Sprintf("line %d: %v", e.Line, e
 
 // Is answers whether Err matches target, and false for io.EOF.
 func (e *LineError) Is(target error) bool {
-	return errors.Is(e.Err, target) // RED2 R1
+	return target != io.EOF && errors.Is(e.Err, target)
 }
 
 // As answers whether Err matches target, setting target as errors.As does.
@@ -81,19 +81,21 @@ func (e *LineError) As(target any) bool { return errors.As(e.Err, target) }
 // digits, with ErrInexactInteger. An option in opts that would allow a duplicate name or invalid
 // UTF-8, or change the line's form, has no effect.
 func Marshal(v any, opts ...json.Options) ([]byte, error) {
-	b, err := json.Marshal(v, append(append(slices.Clip(opts), json.Deterministic(true)), strict()...)...) // RED2 R3
+	b, err := json.Marshal(v, append(slices.Clip(opts), strict()...)...)
 	if err != nil {
 		return nil, named(err)
 	}
-	exact, err := canonical(b, jsontext.CanonicalizeRawInts(false), jsontext.ReorderRawObjects(false)) // RED2 R3
+	exact, err := canonical(b, jsontext.CanonicalizeRawInts(false))
 	if err != nil {
 		return nil, err
 	}
-	line, err := canonical(exact, jsontext.ReorderRawObjects(false)) // RED2 R3
+	line, err := canonical(exact)
 	if err != nil {
 		return nil, err
 	}
-	_ = exact // RED2 R2: the inexact-integer refusal deleted
+	if !bytes.Equal(line, exact) {
+		return nil, ErrInexactInteger
+	}
 	return append(line, '\n'), nil
 }
 
@@ -242,7 +244,7 @@ func (r *Reader) record(line []byte, ended bool) (jsontext.Value, error) {
 	if !r.cfg.canonical {
 		return format(line)
 	}
-	value, err := format(line) // RED2 R4
+	value, err := canonical(line)
 	if err != nil {
 		return nil, err
 	}
@@ -296,10 +298,13 @@ func (r *Reader) readLine() ([]byte, bool, error) {
 // opts come before strict's, as Marshal's CanonicalizeRawInts(false) does.
 func canonical(b []byte, opts ...json.Options) (jsontext.Value, error) {
 	value := jsontext.Value(bytes.Clone(b))
-	if err := value.Canonicalize(append(opts, append(strict(), jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))...)...); err != nil { // RED2 R5
+	if err := value.Canonicalize(append(opts, strict()...)...); err != nil {
 		return nil, named(err)
 	}
-	return value, nil // RED2 R6: the object check deleted
+	if value.Kind() != '{' {
+		return nil, ErrNotObject
+	}
+	return value, nil
 }
 
 // format answers a copy of the one JSON object in b with no white space outside its strings, its
