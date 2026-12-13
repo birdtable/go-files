@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"os"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; clonefile(2) is unix.Clonefile
 )
 
 // tree clones src to dst with one clonefile call. clonefile creates dst exclusively, so a dst made

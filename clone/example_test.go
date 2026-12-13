@@ -20,7 +20,7 @@ func ExampleTree() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer os.RemoveAll(dir) //nolint:errcheck // the example's own folder; what is left in it is the temp folder's
+	defer os.RemoveAll(dir)
 	src, dst := filepath.Join(dir, "project"), filepath.Join(dir, "work")
 	if err := os.Mkdir(src, 0o700); err != nil {
 		log.Fatal(err)

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; Tree names the errnos that say a file system cannot clone by it
 )
 
 // noClone gives err as ErrNoClone, wrapping its cause, where it is EXDEV, ENOTSUP or EOPNOTSUPP,

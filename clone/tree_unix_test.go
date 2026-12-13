@@ -4,6 +4,7 @@ package clone_test
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,16 +15,19 @@ import (
 // keptMode is the part of a mode a clone may keep: permission bits, setuid, setgid and sticky.
 const keptMode = fs.ModePerm | fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky
 
-// at is the modification and access time every entry of a made tree is given.
-var at = time.Date(2021, 3, 4, 5, 6, 7, 0, time.UTC)
+// at is the modification and access time every entry of a made tree is given, in Unix seconds:
+// 2021-03-04 05:06:07 UTC.
+const at = 1614834367
 
-// made is the mode makeTree gives each of its entries that has one of its own.
-var made = map[string]fs.FileMode{
-	"big.bin":       0o644,
-	"setuid":        0o750 | fs.ModeSetuid,
-	"setgid":        0o750 | fs.ModeSetgid,
-	"sub":           fs.ModeDir | 0o750 | fs.ModeSetgid | fs.ModeSticky,
-	"sub/inner.txt": 0o600,
+// made answers the mode makeTree gives each of its entries that has one of its own.
+func made() map[string]fs.FileMode {
+	return map[string]fs.FileMode{
+		"big.bin":       0o644,
+		"setuid":        0o750 | fs.ModeSetuid,
+		"setgid":        0o750 | fs.ModeSetgid,
+		"sub":           fs.ModeDir | 0o750 | fs.ModeSetgid | fs.ModeSticky,
+		"sub/inner.txt": 0o600,
+	}
 }
 
 // makeTree makes, in the folder root, a tree of each kind of entry Tree clones: a file of 64 KiB
@@ -47,9 +51,9 @@ func makeTree(t *testing.T, root string) {
 	if err := os.Symlink("/etc/hosts", filepath.Join(root, "out")); err != nil {
 		t.Fatal(err)
 	}
-	for name, mode := range made {
+	for name, mode := range made() {
 		p := filepath.Join(root, name)
-		if err := os.Chown(p, -1, os.Getgid()); err != nil {
+		if err := os.Chown(p, -1, os.Getgid()); err != nil { //nolint:forbidigo // arch.ports.24: go-files is the platform library; the test puts each entry in the account's own group, so the system keeps a setgid bit set on it
 			t.Fatal(err)
 		}
 		if err := os.Chmod(p, mode); err != nil {
@@ -57,7 +61,7 @@ func makeTree(t *testing.T, root string) {
 		}
 	}
 	for _, name := range []string{"big.bin", "setuid", "setgid", "sub/inner.txt", "sub", "."} {
-		if err := os.Chtimes(filepath.Join(root, name), at, at); err != nil {
+		if err := os.Chtimes(filepath.Join(root, name), time.Unix(at, 0), time.Unix(at, 0)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,7 +71,7 @@ func makeTree(t *testing.T, root string) {
 // it, so a clone test that reads a setuid, setgid or sticky bit off the clone reads one src had.
 func heldModes(t *testing.T, root string) {
 	t.Helper()
-	for name, mode := range made {
+	for name, mode := range made() {
 		fi, err := os.Lstat(filepath.Join(root, name))
 		if err != nil {
 			t.Fatal(err)
@@ -89,11 +93,11 @@ func sameTree(t *testing.T, src, dst string) {
 		}
 		rel, err := filepath.Rel(src, p)
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", p, err)
 		}
 		want, err := os.Lstat(p)
 		if err != nil {
-			return err
+			return fmt.Errorf("%s: %w", p, err)
 		}
 		got, err := os.Lstat(filepath.Join(dst, rel))
 		if err != nil {

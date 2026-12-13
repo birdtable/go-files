@@ -4,59 +4,38 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec" //nolint:depguard // cli.process.1: the test runs filefrag to read a clone's shared extents; the module has no runner
 	"path/filepath"
 	"strings"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; the test reads a file's access time from its *syscall.Stat_t
 	"testing"
-	"unsafe"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; the test names file systems by their statfs magic, and EXDEV
 
 	"github.com/birdtable/go-files/clone"
 )
 
-// The FIEMAP ioctl, which x/sys does not bind, as linux/fiemap.h and linux/fs.h define it: the
-// request, its sync flag, and the flag of an extent another file shares.
-const (
-	fsIocFiemap        = 0xC020660B // _IOWR('f', 11, struct fiemap)
-	fiemapFlagSync     = 0x1
-	fiemapExtentShared = 0x2000
-)
-
-// fiemap is struct fiemap with room for 32 extents, and fiemapExtent struct fiemap_extent.
-type (
-	fiemap struct {
-		Start, Length           uint64
-		Flags, Mapped, Count, _ uint32
-		Extents                 [32]fiemapExtent
-	}
-	fiemapExtent struct {
-		Logical, Physical, Length uint64
-		_                         [2]uint64
-		Flags                     uint32
-		_                         [3]uint32
-	}
-)
-
-// sharedExtents answers how many of the file p's extents FIEMAP maps, and how many of them it
-// flags shared, after a sync.
+// sharedExtents answers how many of the file p's extents filefrag maps, and how many of them it
+// flags shared, after a sync. filefrag (e2fsprogs, on every Ubuntu runner) asks the kernel by the
+// FIEMAP ioctl, which x/sys does not bind and which no file of the module may make by number.
 func sharedExtents(t *testing.T, p string) (mapped, shared int) {
 	t.Helper()
-	f, err := os.Open(p)
+	out, err := exec.CommandContext(t.Context(), "filefrag", "-s", "-v", p).CombinedOutput() //nolint:gosec // G204: filefrag, and a path the test made; no shell reads them
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("filefrag -s -v %s: %v\n%s", p, err, out)
 	}
-	defer f.Close() //nolint:errcheck // read only; nothing is written through it
-	m := fiemap{Length: ^uint64(0), Flags: fiemapFlagSync, Count: uint32(len(fiemap{}.Extents))}
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, f.Fd(), fsIocFiemap, uintptr(unsafe.Pointer(&m))); errno != 0 { //nolint:gosec // G103: FIEMAP takes its struct by pointer, and x/sys binds no call for it
-		t.Fatalf("FIEMAP of %s: %v", p, errno)
-	}
-	for _, e := range m.Extents[:m.Mapped] {
-		if e.Flags&fiemapExtentShared != 0 {
+	// An extent's line is "   0:        0..      31:      24..      55:     32:             last,shared,eof".
+	for line := range strings.Lines(string(out)) {
+		fields := strings.Fields(line)
+		if len(fields) < 5 || !strings.HasSuffix(fields[0], ":") || strings.Trim(fields[0], "0123456789:") != "" || fields[0] == ":" {
+			continue
+		}
+		mapped++
+		if strings.Contains(","+fields[len(fields)-1]+",", ",shared,") {
 			shared++
 		}
 	}
-	return int(m.Mapped), shared
+	return mapped, shared
 }
 
 // reflinkMount answers GO_FILES_REFLINK, the folder of the reflink file system CI's Linux jobs
@@ -65,17 +44,17 @@ func sharedExtents(t *testing.T, p string) (mapped, shared int) {
 // the row cannot pass there by showing nothing.
 func reflinkMount(t *testing.T) string {
 	t.Helper()
-	mount := os.Getenv("GO_FILES_REFLINK") //nolint:forbidigo // cli.config.3: the test reads the mount CI made for this row, which no flag of the test's can carry
+	mount := os.Getenv("GO_FILES_REFLINK")
 	if mount == "" {
-		if os.Getenv("GITHUB_ACTIONS") == "true" { //nolint:forbidigo // cli.config.3: CI's own name for a run of its own, which says the mount must be there
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
 			t.Fatal("GO_FILES_REFLINK is unset on CI: .github/ci/prepare.sh mounts the reflink file system and names it")
 		}
 		t.Log("GO_FILES_REFLINK is unset off CI, so the reflink row shows nothing here")
 		return ""
 	}
 	var st unix.Statfs_t
-	if err := unix.Statfs(mount, &st); err != nil || (st.Type != unix.XFS_SUPER_MAGIC && st.Type != unix.BTRFS_SUPER_MAGIC) {
-		t.Fatalf("GO_FILES_REFLINK %s is a file system of magic %#x (%v), want XFS or btrfs", mount, st.Type, err)
+	if err := unix.Statfs(mount, &st); err != nil || (magic(st) != unix.XFS_SUPER_MAGIC && magic(st) != unix.BTRFS_SUPER_MAGIC) {
+		t.Fatalf("GO_FILES_REFLINK %s is a file system of magic %#x (%v), want XFS or btrfs", mount, magic(st), err)
 	}
 	dir, err := os.MkdirTemp(mount, "clone-")
 	if err != nil {
@@ -89,19 +68,25 @@ func reflinkMount(t *testing.T) string {
 	return dir
 }
 
+// magic answers st's file system magic as the kernel's unsigned 32 bits. Statfs_t.Type holds it
+// as an int64 on 64-bit systems and as an int32 on 32-bit ones, where btrfs's reads negative.
+func magic(st unix.Statfs_t) uint32 {
+	return uint32(st.Type) //nolint:gosec // G115: the magic is 32 bits on every system, and the conversion keeps them
+}
+
 // onKind fails t on CI unless the folder p is on a file system of the magic want, and off CI
 // answers false where it is not, logging that the case shows nothing there.
-func onKind(t *testing.T, p string, want int64, name string) bool {
+func onKind(t *testing.T, p string, want uint32, name string) bool {
 	t.Helper()
 	var st unix.Statfs_t
 	if err := unix.Statfs(p, &st); err != nil {
 		t.Fatal(err)
 	}
-	if st.Type == want {
+	if magic(st) == want {
 		return true
 	}
-	if os.Getenv("GITHUB_ACTIONS") == "true" { //nolint:forbidigo // cli.config.3: CI's own name for a run of its own, whose runner has the file system
-		t.Fatalf("%s is a file system of magic %#x on CI, want %s", p, st.Type, name)
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		t.Fatalf("%s is a file system of magic %#x on CI, want %s", p, magic(st), name)
 	}
 	t.Logf("%s is not %s here, so its case shows nothing", p, name)
 	return false
@@ -134,8 +119,8 @@ func TestTreeClonesATreeOnAReflinkFileSystem(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if a := fi.Sys().(*syscall.Stat_t).Atim; a.Sec != at.Unix() || a.Nsec != 0 {
-			t.Errorf("%s was read at %d.%09d, want %d", name, a.Sec, a.Nsec, at.Unix())
+		if a := fi.Sys().(*syscall.Stat_t).Atim; a.Sec != at || a.Nsec != 0 {
+			t.Errorf("%s was read at %d.%09d, want %d", name, a.Sec, a.Nsec, at)
 		}
 	}
 	sameTree(t, src, dst)
@@ -216,7 +201,7 @@ func TestTreeRemovesWhatItMadeWhenAnEntryMidTreeFails(t *testing.T) {
 	cases := []failing{{"a FIFO", t.TempDir(), func(src string) error {
 		return unix.Mkfifo(filepath.Join(src, "bad"), 0o600)
 	}, nil}}
-	if os.Geteuid() == 0 {
+	if os.Geteuid() == 0 { //nolint:forbidigo // arch.ports.24: go-files is the platform library; root reads a folder or file whatever its mode, so the unreadable cases have nothing to show
 		t.Log("root reads what it may not, so the unreadable cases show nothing here")
 	} else {
 		cases = append(cases, failing{"an unreadable folder", t.TempDir(), func(src string) error {

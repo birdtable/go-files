@@ -7,11 +7,10 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"path/filepath"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; a file's access time is in its *syscall.Stat_t, which os.FileInfo.Sys gives
 	"time"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; FICLONE is unix.IoctlFileClone
 )
 
 // keptMode is the part of a mode the walk sets on each file and folder it makes: permission bits
@@ -156,13 +155,26 @@ func (w walk) finish(name string, info fs.FileInfo) error {
 }
 
 // removeMade removes dst, which tree made, opening each of its folders to its owner first, so a
-// folder whose mode was set without write is emptied too. WalkDir follows no symlink.
+// folder whose mode was set without write is emptied too. The walk goes through an os.Root at dst
+// and follows no symlink.
 func removeMade(dst string) error {
-	_ = filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			_ = os.Chmod(p, 0o700)
-		}
-		return nil
-	})
-	return os.RemoveAll(dst)
+	var errs []error
+	if root, err := os.OpenRoot(dst); err != nil {
+		errs = append(errs, err)
+	} else {
+		walked := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+			if err == nil && d.IsDir() {
+				err = root.Chmod(name, 0o700) //nolint:gosec // G302: a folder is emptied only with its write and search bits, and only its owner gets them
+			}
+			if err != nil {
+				errs = append(errs, err)
+			}
+			return nil
+		})
+		errs = append(errs, walked, root.Close())
+	}
+	if err := os.RemoveAll(dst); err != nil {
+		return fmt.Errorf("clone: removing what it made: %w", errors.Join(append(errs, err)...))
+	}
+	return nil
 }

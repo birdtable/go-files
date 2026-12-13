@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; the test reads a volume's file system type by statfs, and names EXDEV
 
 	"github.com/birdtable/go-files/clone"
 	"github.com/birdtable/go-files/internal/imagetest"
