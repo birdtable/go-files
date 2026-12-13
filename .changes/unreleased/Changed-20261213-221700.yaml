@@ -1,3 +1,0 @@
-kind: Changed
-body: 'tools/hatch.mod pins hatch v0.19.3, and hooks/pre-push is hatch''s shim, byte for byte, so a push runs the hatch the pin names; `task hooks` arms the clone with `hatch hook arm`, installing origin/main''s hooks and pinned hatch into the git dir, and `task hooks-armed` checks it.'
-time: 2026-12-13T22:17:00.000000+00:00
