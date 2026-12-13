@@ -57,7 +57,7 @@ func TestThePrePushHookPassesGitsArgumentsAsValues(t *testing.T) {
 		{"a replace in the pin", "origin", url, string(pin) + "\nreplace github.com/birdtable/hatch => ../hatch\n", false, 2, nil, stand},
 		{"a vendor folder", "origin", url, string(pin), true, 2, nil, stand},
 		{"a birdtable module at a pseudo-version", "origin", url,
-			strings.Replace(string(pin), "github.com/birdtable/hatch v0.19.3", "github.com/birdtable/hatch v0.19.4-0.20261213000000-abcdefabcdef", 1),
+			strings.Replace(string(pin), "github.com/birdtable/hatch v", "github.com/birdtable/hatch v0.0.0-20261213000000-abcdefabcdef // was v", 1),
 			false, 2, nil, release},
 	} {
 		t.Run(c.name, func(t *testing.T) {

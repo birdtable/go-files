@@ -1418,7 +1418,7 @@ const shimSum = "a8ce21b0bc10b03e761dc07300efbdcf3705c892cf6a90e576c08858178dd4e
 // leak, with the private-names list named by GRAGAS_NAMES_FILE, then hatch fmt, the two checks the
 // shim's hatch runs at a push, and it has no deps, so no test, lint or other member runs; and the
 // hook is hatch's shim byte for byte, which runs the hatch tools/hatch.mod pins and nothing of the
-// tree's own. TestThePrePushShimHandsGitsArgumentsAsValues runs the shim.
+// tree's own. TestThePrePushHookPassesGitsArgumentsAsValues runs the shim.
 //
 // What it costs when this fails: a push runs the tests again on the pusher's machine, as the tier
 // did before CI held them, or a push runs a hook of the branch's own and not the pinned hatch's
