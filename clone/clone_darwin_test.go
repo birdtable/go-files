@@ -65,7 +65,7 @@ func TestTreeClonesATreeOnAPFS(t *testing.T) {
 	if err := unix.Lsetxattr(big, attr, []byte(val), 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chown(parent, -1, os.Getgid()); err != nil {
+	if err := os.Chown(parent, -1, os.Getgid()); err != nil { //nolint:forbidigo // arch.ports.24: go-files is the platform library; the test puts dst's parent in the account's own group, so the clone's group is the account's
 		t.Fatal(err)
 	}
 	const own, passed = "everyone deny chown", "everyone inherited allow readattr"
