@@ -30,7 +30,6 @@ import (
 	"io"
 	"slices"
 	"strings"
-	"unicode/utf16"
 )
 
 var (
@@ -75,7 +74,7 @@ func (e *LineError) Unwrap() error { return e.Err }
 func Marshal(v any, opts ...json.Options) ([]byte, error) {
 	b, err := json.Marshal(v, append(append(slices.Clip(opts), json.Deterministic(true)), strict()...)...)
 	if err != nil {
-		return nil, err // RED B3: not named ErrDuplicateName
+		return nil, named(err)
 	}
 	line, err := canonical(b)
 	if err != nil {
@@ -115,7 +114,7 @@ func (w *Writer) Write(v any) error {
 	if err != nil {
 		return err
 	}
-	if _, err := w.w.Write(append(line[:len(line)-1], '\r', '\n')); err != nil { // RED B14
+	if _, err := w.w.Write(line); err != nil {
 		w.err = err
 		return err //nolint:wrapcheck // go.errors.2: the io.Writer's error is answered as it is, the same value by ==, as io.Copy answers it
 	}
@@ -217,7 +216,12 @@ func (r *Reader) next(v any) error {
 
 // record answers the line formatted, refusing it as Next does before json.Unmarshal.
 func (r *Reader) record(line []byte, ended bool) (jsontext.Value, error) {
-	// RED B4: the blank-line check deleted. RED B5: the carriage-return check deleted.
+	if len(bytes.Trim(line, " \t\r")) == 0 {
+		return nil, ErrBlankLine
+	}
+	if bytes.IndexByte(line, '\r') >= 0 {
+		return nil, errCarriageReturn
+	}
 	value, err := format(line)
 	if err != nil {
 		return nil, err
@@ -227,8 +231,7 @@ func (r *Reader) record(line []byte, ended bool) (jsontext.Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		_, _ = c, ended
-		if !bytes.Equal(value, line) { // RED B9a: no '\n' allowed. RED B9b: compared unsorted
+		if !ended || !bytes.Equal(c, line) {
 			return nil, ErrNotCanonical
 		}
 	}
@@ -244,7 +247,7 @@ func (r *Reader) readLine() ([]byte, bool, error) {
 		chunk, err := r.br.ReadSlice('\n')
 		switch {
 		case err == nil:
-			if len(r.buf)+len(chunk)-1 > 2*r.cfg.max { // RED B7
+			if len(r.buf)+len(chunk)-1 > r.cfg.max {
 				r.line++
 				return nil, false, ErrLineTooLong
 			}
@@ -252,7 +255,7 @@ func (r *Reader) readLine() ([]byte, bool, error) {
 			r.buf = append(r.buf, chunk[:len(chunk)-1]...)
 			return r.buf, true, nil
 		case errors.Is(err, bufio.ErrBufferFull):
-			if len(r.buf)+len(chunk) > r.cfg.max+1<<20 { // RED B8
+			if len(r.buf)+len(chunk) > r.cfg.max {
 				r.line++
 				return nil, false, ErrLineTooLong
 			}
@@ -288,14 +291,12 @@ func canonical(b []byte) ([]byte, error) {
 // UTF-8, a duplicate member name and a value that is not an object.
 func format(b []byte) (jsontext.Value, error) {
 	value := jsontext.Value(bytes.Clone(b))
-	// RED B12, B13: big integers as float64, HTML and JS characters escaped.
-	if err := value.Format(append(strict(), jsontext.CanonicalizeRawInts(true), jsontext.EscapeForHTML(true), jsontext.EscapeForJS(true))...); err != nil {
-		if errors.Is(err, jsontext.ErrDuplicateName) {
-			return nil, err // RED B1: not named ErrDuplicateName
-		}
-		return nil, fmt.Errorf("jsonl: %v", err) // RED B2: the syntax error flattened to text
+	if err := value.Format(strict()...); err != nil {
+		return nil, named(err)
 	}
-	// RED B6: the object check deleted.
+	if value.Kind() != '{' {
+		return nil, ErrNotObject
+	}
 	return value, nil
 }
 
@@ -371,13 +372,7 @@ func readObject(dec *jsontext.Decoder) (*object, error) {
 	if _, err := dec.ReadToken(); err != nil {
 		return nil, unsorted(err)
 	}
-	if dec.StackDepth() > 0 { // RED B11: the top level left unsorted
-		// RED B10: by UTF-16 code units.
-		slices.SortFunc(o.members, func(a, b member) int {
-			return slices.Compare(utf16.Encode([]rune(a.name)), utf16.Encode([]rune(b.name)))
-		})
-	}
-	_ = strings.Compare
+	slices.SortFunc(o.members, func(a, b member) int { return strings.Compare(a.name, b.name) })
 	return o, nil
 }
 
