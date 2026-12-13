@@ -1,0 +1,40 @@
+# A run by hand that names tests: those, on every system, as many times as repeat says, under the
+# race detector where Go has one (go-flake-hunt has none on windows-11-arm). run is go test's -run,
+# repeat is go test's -count, a whole number from 1 to 1000. A long run starts on a dispatch alone,
+# never on a pull request. Each input reaches a step as an environment variable alone. What each job
+# does and every setting: birdtable/ci docs/go-flake-hunt.md
+name: hunt
+
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: go test -run, the tests to run
+        type: string
+        required: true
+      repeat:
+        description: go test -count, how many times to run each test, from 1 to 1000
+        type: string
+        default: '1'
+
+concurrency:
+  group: >-
+    ${{ github.event_name != 'pull_request' && format('hunt-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('hunt-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('hunt-ci-full-{0}', github.ref)
+    || format('hunt-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+
+permissions:
+  contents: read
+
+jobs:
+  hunt:
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@545dbf5905d527874aa1a9726f3e738ed83c512a # main
+    with:
+      test: ${{ inputs.run }}
+      count: ${{ inputs.repeat }}
+      systems: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]'
+      race: true
+      prepare: .github/ci/prepare.sh
+      fetch-depth: 0
