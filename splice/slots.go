@@ -38,10 +38,12 @@ func (e *SlotError) Error() string {
 func (e *SlotError) Unwrap() error { return e.Err }
 
 // A Span is where one slot's lines lie in the answer of Slots: First to Last, counted from 1. A
-// slot with no lines has Last one before First.
+// slot with no lines has Last one before First. Indent is the leading spaces and tabs of the slot's
+// begin line, byte for byte, which the answer no longer holds.
 type Span struct {
 	Name        string
 	First, Last int
+	Indent      string
 }
 
 // Slots answers text with the slot lines taken out and each slot's lines replaced by its override.
@@ -53,7 +55,7 @@ type Span struct {
 // white space written after the begin line's indent, as Splice writes a block, with a \n after a
 // last line that has none. A slot overrides does not name keeps its lines as they are. The slot
 // lines are not written, and every other byte of text is kept as it is. The spans are each slot's
-// lines in the answer, in the text's order.
+// lines in the answer and its begin line's indent, in the text's order.
 //
 // It refuses with a *SlotError naming the line: an end line with no open slot of its name, with
 // ErrSlotUnknown; a slot whose name a slot before it has, with ErrSlotTwice; and a slot with no end
@@ -64,7 +66,7 @@ func Slots(text []byte, overrides map[string][]byte) ([]byte, []Span, error) {
 	out := make([]byte, 0, len(text))
 	var spans []Span
 	seen := map[string]bool{}
-	open, openLine, bodyAt := "", 0, 0
+	open, openLine, bodyAt, lines := "", 0, 0, 0 // lines counts the answer's \n
 	var indent []byte
 	for at, n := 0, 1; at < len(text); n++ {
 		next := len(text)
@@ -82,16 +84,20 @@ func Slots(text []byte, overrides map[string][]byte) ([]byte, []Span, error) {
 		case kind == "end" && name != open:
 			return nil, nil, &SlotError{Line: n, Name: name, Err: ErrSlotUnknown}
 		case kind == "end":
-			first := bytes.Count(out, []byte("\n")) + 1
+			first, mark := lines+1, len(out)
 			if block, ok := overrides[name]; ok {
 				out = indented(out, block, indent)
 			} else {
 				out = append(out, text[bodyAt:at]...)
 			}
-			spans = append(spans, Span{Name: name, First: first, Last: bytes.Count(out, []byte("\n"))})
+			lines += bytes.Count(out[mark:], []byte("\n"))
+			spans = append(spans, Span{Name: name, First: first, Last: lines, Indent: string(indent)})
 			open = ""
 		case open == "":
 			out = append(out, text[at:next]...)
+			if text[next-1] == '\n' {
+				lines++
+			}
 		}
 		at = next
 	}

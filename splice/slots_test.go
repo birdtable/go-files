@@ -38,16 +38,17 @@ func TestSlotsPutsEachOverrideInItsSlotAndKeepsEveryOtherByte(t *testing.T) {
 }
 
 // What it costs when this fails: a check that asks whether a line of the file lies in a slot gets
-// the wrong slot, or one off by a replaced default.
+// the wrong slot, or one off by a replaced default, or a caller writes its own lines into a
+// slot at another indent than the slot's.
 func TestSlotsSpansSayWhereEachSlotsLinesLie(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		overrides map[string][]byte
 		want      []splice.Span
 	}{
-		"three lines": {map[string][]byte{"x": []byte("one\n\ntwo")}, []splice.Span{{"x", 2, 4}, {"y", 6, 6}}},
-		"defaults":    {nil, []splice.Span{{"x", 2, 2}, {"y", 4, 4}}},
-		"emptied":     {map[string][]byte{"y": nil}, []splice.Span{{"x", 2, 2}, {"y", 4, 3}}},
+		"three lines": {map[string][]byte{"x": []byte("one\n\ntwo")}, []splice.Span{{Name: "x", First: 2, Last: 4, Indent: "  "}, {Name: "y", First: 6, Last: 6, Indent: "\t"}}},
+		"defaults":    {nil, []splice.Span{{Name: "x", First: 2, Last: 2, Indent: "  "}, {Name: "y", First: 4, Last: 4, Indent: "\t"}}},
+		"emptied":     {map[string][]byte{"y": nil}, []splice.Span{{Name: "x", First: 2, Last: 2, Indent: "  "}, {Name: "y", First: 4, Last: 3, Indent: "\t"}}},
 	} {
 		_, spans, err := splice.Slots([]byte(slotBase), tc.overrides)
 		if err != nil || !slices.Equal(spans, tc.want) {

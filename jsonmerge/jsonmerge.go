@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -65,7 +66,8 @@ func (e *Error) Unwrap() error { return e.Err }
 // element of the preset is merged with the project's element of the same key, in the preset's
 // order, and the project's elements with a new key follow in its order. Every other list is the
 // project's, whole. In a listKeys pointer each list index is written *, so "/rules/*/tags" names
-// the tags list of every element of the list at /rules.
+// the tags list of every element of the list at /rules. An object member named * reads as a list
+// index there too, so "/a/*" names the list at /a/* and, where /a is an object, its member "*".
 //
 // It refuses, with an *Error naming the input and the pointer: an input that is not one valid JSON
 // value, with ErrNotOneValue or jsontext's *SyntacticError; a member name twice in one object, with
@@ -74,15 +76,16 @@ func (e *Error) Unwrap() error { return e.Err }
 // in one input where the other holds another kind, null included, with ErrKindClash. Unlike RFC
 // 7386's merge patch, a null never deletes a preset's member. It reads no file.
 func Merge(preset, project []byte, listKeys map[string]string) ([]byte, error) {
-	p, err := parse("preset", preset, listKeys)
+	t := keyTree(listKeys)
+	p, err := parse("preset", preset, t)
 	if err != nil {
 		return nil, err
 	}
-	q, err := parse("project", project, listKeys)
+	q, err := parse("project", project, t)
 	if err != nil {
 		return nil, err
 	}
-	m, err := merge(p, q, "", "", listKeys)
+	m, err := merge(p, q, t, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -102,8 +105,8 @@ type node struct {
 	tok   jsontext.Token
 }
 
-// parse reads one input whole and holds its keyed lists to listKeys.
-func parse(input string, b []byte, listKeys map[string]string) (*node, error) {
+// parse reads one input whole and holds its keyed lists to the key tree t.
+func parse(input string, b []byte, t *keys) (*node, error) {
 	d := jsontext.NewDecoder(bytes.NewReader(b))
 	n, err := read(d)
 	if err == nil {
@@ -112,7 +115,7 @@ func parse(input string, b []byte, listKeys map[string]string) (*node, error) {
 			return nil, &Error{Input: input, Err: ErrNotOneValue}
 		}
 		if errors.Is(err, io.EOF) {
-			return n, keyed(input, n, "", "", listKeys)
+			return n, keyed(input, n, t, nil)
 		}
 	}
 	if errors.Is(err, io.EOF) {
@@ -171,30 +174,33 @@ func read(d *jsontext.Decoder) (*node, error) {
 	}
 }
 
-// keyed holds each list of n that listKeys names to its key: each element an object whose key is a
-// string, no key twice. at is n's listKeys pointer, ptr its pointer in the input.
-func keyed(input string, n *node, at, ptr string, listKeys map[string]string) error {
-	key, isKeyed := listKeys[at]
-	if isKeyed && n.kind != '[' {
-		return &Error{Input: input, Pointer: ptr, Err: ErrNotList}
+// keyed holds each list of n that t keys to its key: each element an object whose key is a string,
+// no key twice. at is n's place, nil for the whole input. A part of n that no listKeys pointer
+// reaches is not walked.
+func keyed(input string, n *node, t *keys, at *path) error {
+	if t == nil {
+		return nil
 	}
-	seen := map[string]bool{}
+	if t.keyed && n.kind != '[' {
+		return &Error{Input: input, Pointer: at.pointer(), Err: ErrNotList}
+	}
+	var seen map[string]bool
+	if t.keyed {
+		seen = make(map[string]bool, len(n.kids))
+	}
 	for i, kid := range n.kids {
-		kidAt, kidPtr := at+"/*", ptr+"/"+strconv.Itoa(i)
-		if n.kind == '{' {
-			kidAt, kidPtr = at+"/"+escape(n.names[i]), ptr+"/"+escape(n.names[i])
-		}
-		if isKeyed {
-			k, ok := keyOf(kid, key)
+		kidAt := &path{up: at, in: n, i: i}
+		if t.keyed {
+			k, ok := keyOf(kid, t.key)
 			if !ok {
-				return &Error{Input: input, Pointer: kidPtr, Err: ErrNoKey}
+				return &Error{Input: input, Pointer: kidAt.pointer(), Err: ErrNoKey}
 			}
 			if seen[k] {
-				return &Error{Input: input, Pointer: kidPtr, Err: ErrDuplicateKey}
+				return &Error{Input: input, Pointer: kidAt.pointer(), Err: ErrDuplicateKey}
 			}
 			seen[k] = true
 		}
-		if err := keyed(input, kid, kidAt, kidPtr, listKeys); err != nil {
+		if err := keyed(input, kid, t.child(n, i), kidAt); err != nil {
 			return err
 		}
 	}
@@ -215,22 +221,21 @@ func keyOf(n *node, key string) (string, bool) {
 	return "", false
 }
 
-func merge(p, q *node, at, ptr string, listKeys map[string]string) (*node, error) {
+// merge answers p and q merged. t is their place's key tree, at their place in the preset.
+func merge(p, q *node, t *keys, at *path) (*node, error) {
 	container := p.kind == '{' || p.kind == '[' || q.kind == '{' || q.kind == '['
 	switch {
 	case container && p.kind != q.kind:
-		return nil, &Error{Pointer: ptr, Err: ErrKindClash}
+		return nil, &Error{Pointer: at.pointer(), Err: ErrKindClash}
 	case p.kind == '{':
-		return mergeObjects(p, q, at, ptr, listKeys)
-	case p.kind == '[':
-		if key, ok := listKeys[at]; ok {
-			return mergeLists(p, q, key, at, ptr, listKeys)
-		}
+		return mergeObjects(p, q, t, at)
+	case p.kind == '[' && t != nil && t.keyed:
+		return mergeLists(p, q, t, at)
 	}
 	return q, nil
 }
 
-func mergeObjects(p, q *node, at, ptr string, listKeys map[string]string) (*node, error) {
+func mergeObjects(p, q *node, t *keys, at *path) (*node, error) {
 	inQ := make(map[string]int, len(q.names))
 	for i, name := range q.names {
 		inQ[name] = i
@@ -240,7 +245,7 @@ func mergeObjects(p, q *node, at, ptr string, listKeys map[string]string) (*node
 		kid := p.kids[i]
 		if j, ok := inQ[name]; ok {
 			var err error
-			if kid, err = merge(kid, q.kids[j], at+"/"+escape(name), ptr+"/"+escape(name), listKeys); err != nil {
+			if kid, err = merge(kid, q.kids[j], t.child(p, i), &path{up: at, in: p, i: i}); err != nil {
 				return nil, err
 			}
 			delete(inQ, name)
@@ -255,18 +260,18 @@ func mergeObjects(p, q *node, at, ptr string, listKeys map[string]string) (*node
 	return out, nil
 }
 
-func mergeLists(p, q *node, key, at, ptr string, listKeys map[string]string) (*node, error) {
+func mergeLists(p, q *node, t *keys, at *path) (*node, error) {
 	inQ := make(map[string]int, len(q.kids))
 	for j, kid := range q.kids {
-		k, _ := keyOf(kid, key) // keyed has held every element to its key
+		k, _ := keyOf(kid, t.key) // keyed has held every element to its key
 		inQ[k] = j
 	}
 	out := &node{kind: '['}
 	for i, kid := range p.kids {
-		k, _ := keyOf(kid, key)
+		k, _ := keyOf(kid, t.key)
 		if j, ok := inQ[k]; ok {
 			var err error
-			if kid, err = merge(kid, q.kids[j], at+"/*", ptr+"/"+strconv.Itoa(i), listKeys); err != nil {
+			if kid, err = merge(kid, q.kids[j], t.child(p, i), &path{up: at, in: p, i: i}); err != nil {
 				return nil, err
 			}
 			delete(inQ, k)
@@ -274,7 +279,7 @@ func mergeLists(p, q *node, key, at, ptr string, listKeys map[string]string) (*n
 		out.kids = append(out.kids, kid)
 	}
 	for _, kid := range q.kids {
-		if k, _ := keyOf(kid, key); hasKey(inQ, k) {
+		if k, _ := keyOf(kid, t.key); hasKey(inQ, k) {
 			out.kids = append(out.kids, kid)
 		}
 	}
@@ -318,7 +323,75 @@ func put(enc *jsontext.Encoder, tok jsontext.Token) error {
 	return nil
 }
 
-// escape is a member name as an RFC 6901 reference token.
-func escape(name string) string {
-	return strings.NewReplacer("~", "~0", "/", "~1").Replace(name)
+// keys is listKeys as a tree of RFC 6901 reference tokens, one node per token, so a walk finds the
+// keyed lists without building the pointer of each place it passes. A list index is the token *.
+type keys struct {
+	key   string // the key member of the list that ends here, when keyed
+	keyed bool
+	next  map[string]*keys
 }
+
+// keyTree answers listKeys as a tree. A pointer that is neither "" nor starts with / names no place.
+func keyTree(listKeys map[string]string) *keys {
+	root := &keys{}
+	for ptr, key := range listKeys {
+		if ptr != "" && ptr[0] != '/' {
+			continue
+		}
+		t := root
+		if ptr != "" {
+			for tok := range strings.SplitSeq(ptr[1:], "/") {
+				if t.next[tok] == nil {
+					if t.next == nil {
+						t.next = map[string]*keys{}
+					}
+					t.next[tok] = &keys{}
+				}
+				t = t.next[tok]
+			}
+		}
+		t.key, t.keyed = key, true
+	}
+	return root
+}
+
+// child answers the tree of n's kid i, nil when no listKeys pointer goes below it. A list's kid is
+// *, and so is an object's member named *.
+func (t *keys) child(n *node, i int) *keys {
+	if t == nil || t.next == nil {
+		return nil
+	}
+	if n.kind == '[' {
+		return t.next["*"]
+	}
+	return t.next[escaper.Replace(n.names[i])]
+}
+
+// path is a place in an input: kid i of the object or list in, inside the place up. It is joined
+// into a pointer only for a refusal, so a walk holds one small step per depth.
+type path struct {
+	up *path
+	in *node
+	i  int
+}
+
+// pointer answers the place as an RFC 6901 pointer, "" for the whole input.
+func (p *path) pointer() string {
+	var toks []string
+	for ; p != nil; p = p.up {
+		tok := strconv.Itoa(p.i)
+		if p.in.kind == '{' {
+			tok = escaper.Replace(p.in.names[p.i])
+		}
+		toks = append(toks, tok)
+	}
+	var b strings.Builder
+	for _, tok := range slices.Backward(toks) {
+		b.WriteString("/")
+		b.WriteString(tok)
+	}
+	return b.String()
+}
+
+// escaper writes a member name as an RFC 6901 reference token.
+var escaper = strings.NewReplacer("~", "~0", "/", "~1")

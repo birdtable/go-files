@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/birdtable/go-files/jsonmerge"
@@ -12,7 +13,7 @@ import (
 // FuzzMerge merges any two inputs under one keyed list at /r and its tags at /r/*/t. Every
 // refusal is an *Error of the preset, the project or the two. Every answer is one valid JSON
 // value ended by \n, and merging the project into it again answers the same bytes, as a second
-// merge after an upgrade does. It runs in CI's daily tier, never on the Mac; go test runs its seeds.
+// merge after an upgrade does. Its seeds run in every go test, and nothing fuzzes it yet.
 func FuzzMerge(f *testing.F) {
 	for _, seed := range [][2]string{
 		{`{}`, `{}`},
@@ -28,6 +29,7 @@ func FuzzMerge(f *testing.F) {
 		{"{\"a\":\"\xff\"}", `{}`},
 		{`[1,2]`, `"s"`},
 		{`{"a~/b":1}`, `{"a~/b":{"c":null}}`},
+		{strings.Repeat(`{"a":`, 9_999) + `{}` + strings.Repeat(`}`, 9_999), strings.Repeat(`{"a":`, 9_999) + `[]` + strings.Repeat(`}`, 9_999)},
 	} {
 		f.Add([]byte(seed[0]), []byte(seed[1]))
 	}
