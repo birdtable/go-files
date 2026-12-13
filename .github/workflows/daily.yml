@@ -1,0 +1,59 @@
+# .github/workflows/daily.yml: the go-nightly preset, as go-proc's daily.yml calls it, with the fuzz targets
+# (confine's FuzzLocal, jsonl's FuzzReader) run for fuzztime each night. What each job does and every
+# setting: birdtable/ci docs/go-nightly.md
+name: daily
+on:
+  schedule:
+    - cron: '41 5 * * *'
+  workflow_dispatch:
+# birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
+# a pull request labelled ci:full, cancels the older one; no other run is ever cancelled, and each
+# group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
+concurrency:
+  group: >-
+    ${{ github.event_name != 'pull_request' && github.ref_type == 'tag' && format('daily-release-{0}', github.ref_name)
+    || github.event_name != 'pull_request' && format('daily-{0}', github.run_id)
+    || github.event.action == 'labeled' && !contains(fromJSON('["ci:full","ci:os","ci:race-all"]'), github.event.label.name) && format('daily-label-{0}', github.run_id)
+    || github.event.action == 'edited' && !github.event.changes.title && !github.event.changes.body && format('daily-unread-{0}', github.run_id)
+    || startsWith(github.head_ref, 'drain-') && (github.event.pull_request.draft != true && github.event.action != 'synchronize' || contains(github.event.pull_request.labels.*.name, 'ci:full')) && format('daily-{0}', github.ref)
+    || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('daily-ci-full-{0}', github.ref)
+    || format('daily-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
+permissions:
+  contents: read
+  actions: read
+jobs:
+  nightly:
+    uses: birdtable/ci/.github/workflows/go-nightly.yml@a46dbc584e4c02468156a8cc0f14cd79fb9aaa85 # main
+    with:
+      fetch-depth: 0
+      prepare: .github/ci/prepare.sh
+      modules: '[".", "tools/taskfile"]'
+      os-extra: '["macos-latest", "macos-26-intel", "ubuntu-24.04-arm", "windows-11-arm"]'
+      no-test-packages: '["github.com/birdtable/go-files/internal/loghold", "github.com/birdtable/go-files/internal/procfs"]'
+      count: '3'
+      fuzztime: 3m
+  verdict:
+    if: always()
+    needs: nightly
+    runs-on: ubuntu-latest
+    steps:
+      - uses: birdtable/ci/actions/verdict@a46dbc584e4c02468156a8cc0f14cd79fb9aaa85 # main
+        with:
+          needs: ${{ toJSON(needs) }}
+          proof: true
+  report:
+    if: always()
+    needs: nightly
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      actions: write
+    steps:
+      # The report writes, so it runs at a full commit, passed again as ref.
+      - uses: birdtable/ci/actions/nightly-report@a46dbc584e4c02468156a8cc0f14cd79fb9aaa85 # main
+        with:
+          ref: a46dbc584e4c02468156a8cc0f14cd79fb9aaa85
+          result: ${{ needs.nightly.result }}
+          moved: ${{ needs.nightly.outputs.moved }}
+          vuln: ${{ needs.nightly.outputs.vuln }}
