@@ -1,0 +1,3 @@
+kind: Added
+body: 'A new package, `jsonl`, reads and writes JSON lines on `encoding/json/v2`: one object a line in a canonical form, member names sorted by their UTF-8 bytes at every depth and numbers kept as Go marshals them, so a file read and written again changes by no byte. `Marshal` and `Writer` write that line and refuse a duplicate name; `Reader` refuses a duplicate name, a blank line, invalid JSON, a value that is not an object, a carriage return outside a string and a line past `MaxLine` with a `*LineError` naming the line, and with `Canonical` a line that is not its canonical form.'
+time: 2026-12-13T18:18:33.000000+00:00

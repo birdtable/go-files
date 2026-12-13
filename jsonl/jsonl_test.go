@@ -1,0 +1,550 @@
+package jsonl_test
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"io"
+	"math"
+	"strings"
+	"testing"
+
+	"github.com/birdtable/go-files/jsonl"
+)
+
+// record is a record with a nested struct, a nested map and a list of structs.
+type record struct {
+	Name  string                    `json:"name"`
+	Count int64                     `json:"count"`
+	Inner inner                     `json:"inner"`
+	Tags  map[string]map[string]int `json:"tags"`
+	Items []inner                   `json:"items"`
+}
+
+type inner struct {
+	Zeta  string  `json:"zeta"`
+	Alpha float64 `json:"alpha"`
+	Mid   bool    `json:"mid"`
+}
+
+// readAll reads every record of in into a T with opts, answering the records and Next's last
+// error, io.EOF when every line was read.
+func readAll[T any](in string, opts ...jsonl.ReadOption) ([]T, error) {
+	r := jsonl.NewReader(strings.NewReader(in), opts...)
+	var out []T
+	for {
+		var v T
+		if err := r.Next(&v); err != nil {
+			return out, err //nolint:wrapcheck // Next's error is what the tests look at, as it is
+		}
+		out = append(out, v)
+	}
+}
+
+// What it costs when this fails: a file with a refused line is read as though the line were not
+// there, or is refused with no line to look at, and a program acts on half a store or cannot say
+// where its file is wrong.
+func TestReadingRefusesEachBadLineByItsLine(t *testing.T) {
+	t.Parallel()
+	const good = `{"a":1}` + "\n"
+	for _, c := range []struct {
+		name, line string
+		want       error // a sentinel the error matches, or nil for jsontext's syntax error
+		opts       []jsonl.ReadOption
+	}{
+		{"a duplicate name", `{"a":1,"a":2}`, jsonl.ErrDuplicateName, nil},
+		{"a duplicate name a level down", `{"a":{"b":1,"c":2,"b":3}}`, jsonl.ErrDuplicateName, nil},
+		{"a duplicate name in an object in a list", `{"a":[1,{"b":1,"b":1}]}`, jsonl.ErrDuplicateName, nil},
+		{"an empty line", ``, jsonl.ErrBlankLine, nil},
+		{"a line of white space", " \t ", jsonl.ErrBlankLine, nil},
+		{"a line of a carriage return", "\r", jsonl.ErrBlankLine, nil},
+		{"a trailing comma", `{"a":1,}`, nil, nil},
+		{"a trailing comma in a list", `{"a":[1,]}`, nil, nil},
+		{"a value cut short", `{"a":`, nil, nil},
+		{"not JSON", `a=1`, nil, nil},
+		{"two values", `{"a":1}{"b":2}`, nil, nil},
+		{"invalid UTF-8", "{\"a\":\"\xff\"}", nil, nil},
+		{"a list", `[{"a":1}]`, jsonl.ErrNotObject, nil},
+		{"a number", `1`, jsonl.ErrNotObject, nil},
+		{"a string", `"a"`, jsonl.ErrNotObject, nil},
+		{"null", `null`, jsonl.ErrNotObject, nil},
+		{"a carriage return before the line end", `{"a":1}` + "\r", errCR, nil},
+		{"a carriage return between members", `{"a":1,` + "\r" + `"b":2}`, errCR, nil},
+		{"a line past MaxLine", `{"a":"` + strings.Repeat("x", 100) + `"}`, jsonl.ErrLineTooLong, []jsonl.ReadOption{jsonl.MaxLine(64)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			r := jsonl.NewReader(strings.NewReader(good+good+c.line+"\n"+good), c.opts...)
+			var v map[string]any
+			for range 2 {
+				if err := r.Next(&v); err != nil {
+					t.Fatalf("Next of a good line = %v", err)
+				}
+			}
+			err := r.Next(&v)
+			var le *jsonl.LineError
+			if !errors.As(err, &le) || le.Line != 3 {
+				t.Fatalf("Next = %v, want a *LineError of line 3", err)
+			}
+			switch {
+			case errors.Is(c.want, errCR):
+				if !strings.Contains(err.Error(), "carriage return") {
+					t.Fatalf("Next = %v, want the carriage return named", err)
+				}
+			case c.want != nil:
+				if !errors.Is(err, c.want) {
+					t.Fatalf("Next = %v, want it to match %v", err, c.want)
+				}
+			default:
+				if _, ok := errors.AsType[*jsontext.SyntacticError](err); !ok {
+					t.Fatalf("Next = %v, want a *jsontext.SyntacticError", err)
+				}
+			}
+			if r.Line() != 2 {
+				t.Fatalf("Line = %d after the refusal, want 2, the last record read", r.Line())
+			}
+			if again := r.Next(&v); again != err { //nolint:errorlint // the refusal is answered again as the same value
+				t.Fatalf("Next after the refusal = %v, want the refusal again, %v", again, err)
+			}
+		})
+	}
+}
+
+// errCR stands in the table for the refusal of a carriage return, which has no exported value.
+var errCR = errors.New("carriage return")
+
+// What it costs when this fails: a duplicate name is told apart from other invalid JSON only by
+// its text, and a program that matches jsontext's value misses jsonl's.
+func TestADuplicateNameMatchesJSONTextsValueToo(t *testing.T) {
+	t.Parallel()
+	_, err := readAll[map[string]any](`{"a":1,"a":2}` + "\n")
+	if !errors.Is(err, jsonl.ErrDuplicateName) || !errors.Is(err, jsontext.ErrDuplicateName) {
+		t.Fatalf("Next = %v, want it to match jsonl.ErrDuplicateName and jsontext.ErrDuplicateName", err)
+	}
+}
+
+// What it costs when this fails: a line too long to hold is read whole before it is refused, and a
+// file of one endless line takes all the memory there is.
+func TestALineTooLongIsRefusedBeforeMoreOfItIsRead(t *testing.T) {
+	t.Parallel()
+	src := &endless{}
+	r := jsonl.NewReader(src, jsonl.MaxLine(1000))
+	var v map[string]any
+	err := r.Next(&v)
+	var le *jsonl.LineError
+	if !errors.Is(err, jsonl.ErrLineTooLong) || !errors.As(err, &le) || le.Line != 1 {
+		t.Fatalf("Next = %v, want ErrLineTooLong on line 1", err)
+	}
+	if src.n > 1000+64<<10 {
+		t.Fatalf("Next read %d bytes of the line before refusing it, want no more than the line's limit and a buffer", src.n)
+	}
+}
+
+// endless is an io.Reader of one line that never ends, counting the bytes it gave.
+type endless struct{ n int }
+
+func (e *endless) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = ' '
+	}
+	e.n += len(p)
+	return len(p), nil
+}
+
+// What it costs when this fails: a line exactly as long as the limit is refused, or one byte
+// past it read.
+func TestMaxLineCountsTheLineWithoutItsNewline(t *testing.T) {
+	t.Parallel()
+	line := `{"a":"` + strings.Repeat("x", 56) + `"}` // 64 bytes
+	if got, err := readAll[map[string]any](line+"\n"+line, jsonl.MaxLine(64)); !errors.Is(err, io.EOF) || len(got) != 2 {
+		t.Fatalf("a read of two 64-byte lines with MaxLine(64) = %d records, %v; want 2 and io.EOF", len(got), err)
+	}
+	for _, in := range []string{line + "x\n", line + "x"} {
+		if _, err := readAll[map[string]any](in, jsonl.MaxLine(64)); !errors.Is(err, jsonl.ErrLineTooLong) {
+			t.Fatalf("a read of a 65-byte line %q with MaxLine(64) = %v, want ErrLineTooLong", in[len(in)-2:], err)
+		}
+	}
+	if _, err := readAll[map[string]any](`{}`+"\n", jsonl.MaxLine(0)); !errors.Is(err, jsonl.ErrLineTooLong) {
+		t.Fatalf("a read with MaxLine(0) = %v, want ErrLineTooLong", err)
+	}
+}
+
+// What it costs when this fails: a store read and written back changes bytes nobody changed,
+// and every write is a diff.
+func TestMarshalThenACanonicalReadRoundTripsByteForByte(t *testing.T) {
+	t.Parallel()
+	in := []record{
+		{
+			Name: "first", Count: 3,
+			Inner: inner{Zeta: "z", Alpha: 1.5, Mid: true},
+			Tags:  map[string]map[string]int{"b": {"y": 2, "x": 1}, "a": {"k": 0}},
+			Items: []inner{{Zeta: "<&> ", Alpha: -0.25}, {Mid: true}},
+		},
+		{Name: "second", Tags: map[string]map[string]int{}},
+	}
+	var file bytes.Buffer
+	w := jsonl.NewWriter(&file)
+	for _, rec := range in {
+		if err := w.Write(rec); err != nil {
+			t.Fatalf("Write = %v", err)
+		}
+	}
+	got, err := readAll[record](file.String(), jsonl.Canonical())
+	if !errors.Is(err, io.EOF) || len(got) != len(in) {
+		t.Fatalf("the canonical read = %d records, %v; want %d and io.EOF", len(got), err, len(in))
+	}
+	var again bytes.Buffer
+	w = jsonl.NewWriter(&again)
+	for _, rec := range got {
+		if err := w.Write(rec); err != nil {
+			t.Fatalf("Write = %v", err)
+		}
+	}
+	if again.String() != file.String() {
+		t.Fatalf("written again:\n%s\nwant the bytes first written:\n%s", again.String(), file.String())
+	}
+	raw, err := readAll[jsontext.Value](file.String(), jsonl.Canonical())
+	if !errors.Is(err, io.EOF) {
+		t.Fatalf("the canonical read into jsontext.Value = %v", err)
+	}
+	for i, v := range raw {
+		line, err := jsonl.Marshal(v)
+		if err != nil || !bytes.Equal(line, []byte(strings.SplitAfter(file.String(), "\n")[i])) {
+			t.Fatalf("Marshal of line %d read raw = %q, %v; want the line's bytes", i+1, line, err)
+		}
+	}
+}
+
+// What it costs when this fails: moving a field in a struct, or a field added in another
+// program's order, changes every line of the file.
+func TestReorderingAStructsFieldsChangesNoBytes(t *testing.T) {
+	t.Parallel()
+	type ab struct {
+		B string `json:"b"`
+		A struct {
+			D int `json:"d"`
+			C int `json:"c"`
+		} `json:"a"`
+	}
+	type ba struct {
+		A struct {
+			C int `json:"c"`
+			D int `json:"d"`
+		} `json:"a"`
+		B string `json:"b"`
+	}
+	x := ab{B: "b"}
+	x.A.C, x.A.D = 1, 2
+	y := ba{B: "b"}
+	y.A.C, y.A.D = 1, 2
+	lx, err := jsonl.Marshal(x)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ly, err := jsonl.Marshal(y)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"a":{"c":1,"d":2},"b":"b"}` + "\n"; string(lx) != want || string(ly) != want {
+		t.Fatalf("Marshal = %q and %q, want both %q", lx, ly, want)
+	}
+}
+
+// What it costs when this fails: the line's order is RFC 8785's, by UTF-16 code units, and a
+// reader that sorts by bytes, as the line promises, calls a line jsonl wrote not canonical.
+func TestNamesAreSortedByTheirUTF8Bytes(t *testing.T) {
+	t.Parallel()
+	// U+E000 is EE 80 80 in UTF-8 and U+1F600 is F0 9F 98 80, so U+E000 comes first; by UTF-16
+	// code units U+1F600 is D83D DE00 and comes first.
+	line, err := jsonl.Marshal(map[string]map[string]int{"\U0001F600": {"\U0001F600": 1, "": 2}, "": {}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "{\"\":{},\"\U0001F600\":{\"\":2,\"\U0001F600\":1}}\n"; string(line) != want {
+		t.Fatalf("Marshal = %q, want %q", line, want)
+	}
+	if _, err := readAll[map[string]any](string(line), jsonl.Canonical()); !errors.Is(err, io.EOF) {
+		t.Fatalf("the canonical read of Marshal's line = %v, want io.EOF", err)
+	}
+}
+
+// What it costs when this fails: an id past 2^53 is rounded on its way through the file, and a
+// record names another record.
+func TestAnInt64OfTheLargestValueSurvives(t *testing.T) {
+	t.Parallel()
+	type id struct {
+		ID  int64 `json:"id"`
+		Min int64 `json:"min"`
+	}
+	line, err := jsonl.Marshal(id{ID: math.MaxInt64, Min: math.MinInt64})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"id":9223372036854775807,"min":-9223372036854775808}` + "\n"; string(line) != want {
+		t.Fatalf("Marshal = %q, want %q", line, want)
+	}
+	got, err := readAll[id](string(line), jsonl.Canonical())
+	if !errors.Is(err, io.EOF) || len(got) != 1 || got[0].ID != math.MaxInt64 || got[0].Min != math.MinInt64 {
+		t.Fatalf("the canonical read = %+v, %v; want the two values exact", got, err)
+	}
+	raw, err := readAll[jsontext.Value](`{"big":12345678901234567890123}`+"\n", jsonl.Canonical())
+	if !errors.Is(err, io.EOF) || len(raw) != 1 || string(raw[0]) != `{"big":12345678901234567890123}` {
+		t.Fatalf("the canonical read of a number past int64 = %q, %v; want its bytes kept", raw, err)
+	}
+}
+
+// What it costs when this fails: a line a read refuses is written, and the program cannot read
+// back its own file.
+func TestADuplicateNameIsRefusedWhenWriting(t *testing.T) {
+	t.Parallel()
+	for _, v := range []any{
+		dup(`{"a":1,"a":2}`),
+		map[string]any{"x": dup(`{"b":{"c":1,"c":2}}`)},
+		[]any{},
+	} {
+		var file bytes.Buffer
+		err := jsonl.NewWriter(&file).Write(v)
+		if _, isList := v.([]any); isList {
+			if !errors.Is(err, jsonl.ErrNotObject) {
+				t.Fatalf("Write of a list = %v, want ErrNotObject", err)
+			}
+		} else if !errors.Is(err, jsonl.ErrDuplicateName) {
+			t.Fatalf("Write of %v = %v, want ErrDuplicateName", v, err)
+		}
+		if file.Len() != 0 {
+			t.Fatalf("Write of a refused value wrote %q, want nothing", file.String())
+		}
+	}
+}
+
+// dup is a value whose MarshalJSON answers its own bytes as they are.
+type dup string
+
+func (d dup) MarshalJSON() ([]byte, error) { return []byte(d), nil }
+
+// What it costs when this fails: Marshal writes a line a read refuses, a list or a number or
+// null, and the file holds a line no reader takes.
+func TestMarshalRefusesAValueThatIsNotAnObject(t *testing.T) {
+	t.Parallel()
+	var nilRecord *record
+	for _, v := range []any{42, "a", []int{1}, nilRecord, nil, true} {
+		if line, err := jsonl.Marshal(v); !errors.Is(err, jsonl.ErrNotObject) || line != nil {
+			t.Fatalf("Marshal(%#v) = %q, %v; want ErrNotObject", v, line, err)
+		}
+	}
+}
+
+// What it costs when this fails: an option a caller hands Marshal, NewWriter or Decode lets a
+// duplicate name in, or makes a line of several, and the line is not one a read takes.
+func TestNoOptionWidensWhatIsWrittenOrRead(t *testing.T) {
+	t.Parallel()
+	if _, err := jsonl.Marshal(dup(`{"a":1,"a":2}`), jsontext.AllowDuplicateNames(true)); !errors.Is(err, jsonl.ErrDuplicateName) {
+		t.Fatalf("Marshal with AllowDuplicateNames(true) = %v, want ErrDuplicateName", err)
+	}
+	line, err := jsonl.Marshal(map[string]int{"b": 1, "a": 2}, jsontext.Multiline(true), jsontext.WithIndent("  "), jsontext.SpaceAfterColon(true))
+	if err != nil || string(line) != `{"a":2,"b":1}`+"\n" {
+		t.Fatalf("Marshal with Multiline(true) = %q, %v; want one canonical line", line, err)
+	}
+	if _, err := readAll[map[string]any](`{"a":1,"a":2}`+"\n", jsonl.Decode(jsontext.AllowDuplicateNames(true))); !errors.Is(err, jsonl.ErrDuplicateName) {
+		t.Fatalf("a read with Decode(AllowDuplicateNames(true)) = %v, want ErrDuplicateName", err)
+	}
+	if _, err := readAll[map[string]any]("{\"a\":\"\xff\"}\n", jsonl.Decode(jsontext.AllowInvalidUTF8(true))); err == nil || errors.Is(err, io.EOF) {
+		t.Fatalf("a read of invalid UTF-8 with Decode(AllowInvalidUTF8(true)) = %v, want a refusal", err)
+	}
+}
+
+// What it costs when this fails: a file whose last line has no newline loses its last record, or
+// a canonical read takes a file another write would change.
+func TestALastLineWithNoNewlineIsReadButNotCanonical(t *testing.T) {
+	t.Parallel()
+	in := `{"a":1}` + "\n" + `{"a":2}`
+	got, err := readAll[map[string]int](in)
+	if !errors.Is(err, io.EOF) || len(got) != 2 || got[1]["a"] != 2 {
+		t.Fatalf("a read = %v, %v; want both records and io.EOF", got, err)
+	}
+	got, err = readAll[map[string]int](in, jsonl.Canonical())
+	var le *jsonl.LineError
+	if len(got) != 1 || !errors.Is(err, jsonl.ErrNotCanonical) || !errors.As(err, &le) || le.Line != 2 {
+		t.Fatalf("a canonical read = %v, %v; want the first record and ErrNotCanonical on line 2", got, err)
+	}
+}
+
+// What it costs when this fails: a canonical read takes a line another write would change, and
+// the file's bytes drift on the next write.
+func TestCanonicalRefusesEachLineThatIsNotItsCanonicalForm(t *testing.T) {
+	t.Parallel()
+	for _, line := range []string{
+		`{"a": 1}`,
+		` {"a":1}`,
+		`{"a":1} `,
+		`{"b":1,"a":2}`,
+		`{"a":{"d":1,"c":2}}`,
+		`{"a":[{"d":1,"c":2}]}`,
+		"{\"a\":\"\\u0041\"}",
+		"{\"\\u0061\":1}",
+		`{"a":"\/"}`,
+	} {
+		_, err := readAll[map[string]any](line+"\n", jsonl.Canonical())
+		var le *jsonl.LineError
+		if !errors.Is(err, jsonl.ErrNotCanonical) || !errors.As(err, &le) || le.Line != 1 {
+			t.Fatalf("a canonical read of %s = %v, want ErrNotCanonical on line 1", line, err)
+		}
+		if _, err := readAll[map[string]any](line + "\n"); !errors.Is(err, io.EOF) {
+			t.Fatalf("a read of %s without Canonical = %v, want io.EOF", line, err)
+		}
+	}
+	for _, line := range []string{
+		`{}`,
+		`{"a":1.0,"b":1e2,"c":-0}`,
+		`{"a":[{"c":2,"d":1},[],{}],"b":"<&>\n"}`,
+	} {
+		if _, err := readAll[map[string]any](line+"\n", jsonl.Canonical()); !errors.Is(err, io.EOF) {
+			t.Fatalf("a canonical read of %s = %v, want io.EOF", line, err)
+		}
+	}
+}
+
+// What it costs when this fails: a program cannot refuse a field it does not know, or one it
+// does not ask to refuse is refused.
+func TestDecodeHandsItsOptionsToUnmarshal(t *testing.T) {
+	t.Parallel()
+	type known struct {
+		A int `json:"a"`
+	}
+	const in = `{"a":1}` + "\n" + `{"a":2,"b":3}` + "\n"
+	if got, err := readAll[known](in); !errors.Is(err, io.EOF) || len(got) != 2 {
+		t.Fatalf("a read = %v, %v; want both records and io.EOF", got, err)
+	}
+	got, err := readAll[known](in, jsonl.Decode(json.RejectUnknownMembers(true)))
+	var le *jsonl.LineError
+	if len(got) != 1 || !errors.As(err, &le) || le.Line != 2 {
+		t.Fatalf("a read with RejectUnknownMembers = %v, %v; want the first record and a refusal of line 2", got, err)
+	}
+}
+
+// What it costs when this fails: a value of the wrong type reads as its zero value, or its
+// refusal names no line.
+func TestUnmarshalsRefusalIsALineError(t *testing.T) {
+	t.Parallel()
+	type known struct {
+		A int `json:"a"`
+	}
+	_, err := readAll[known](`{"a":1}` + "\n" + `{"a":"x"}` + "\n")
+	var le *jsonl.LineError
+	var se *json.SemanticError
+	if !errors.As(err, &le) || le.Line != 2 || !errors.As(err, &se) {
+		t.Fatalf("a read = %v, want a *LineError of line 2 reaching a *json.SemanticError", err)
+	}
+}
+
+// What it costs when this fails: an error of the file's reader is answered with no line, or as
+// the end of the file, and a program takes a file it read half of as whole.
+func TestTheReadersErrorIsALineError(t *testing.T) {
+	t.Parallel()
+	broken := errors.New("broken")
+	r := jsonl.NewReader(io.MultiReader(strings.NewReader(`{"a":1}`+"\n"+`{"a":`), failing{broken}))
+	var v map[string]any
+	if err := r.Next(&v); err != nil {
+		t.Fatal(err)
+	}
+	err := r.Next(&v)
+	var le *jsonl.LineError
+	if !errors.Is(err, broken) || !errors.As(err, &le) || le.Line != 2 {
+		t.Fatalf("Next = %v, want the reader's error on line 2", err)
+	}
+}
+
+// failing is an io.Reader that answers only its error.
+type failing struct{ err error }
+
+func (f failing) Read([]byte) (int, error) { return 0, f.err }
+
+// What it costs when this fails: Line names another line than the record's, and a program's
+// message sends its person to the wrong line.
+func TestLineNamesTheLineOfTheLastRecord(t *testing.T) {
+	t.Parallel()
+	r := jsonl.NewReader(strings.NewReader(`{"a":1}` + "\n" + `{"a":2}` + "\n"))
+	var v map[string]any
+	if r.Line() != 0 {
+		t.Fatalf("Line before the first Next = %d, want 0", r.Line())
+	}
+	for want := 1; want <= 2; want++ {
+		if err := r.Next(&v); err != nil || r.Line() != want {
+			t.Fatalf("Next = %v, Line = %d; want nil and %d", err, r.Line(), want)
+		}
+	}
+	if err := r.Next(&v); !errors.Is(err, io.EOF) || r.Line() != 2 {
+		t.Fatalf("Next = %v, Line = %d; want io.EOF and 2", err, r.Line())
+	}
+	if err := r.Next(&v); !errors.Is(err, io.EOF) {
+		t.Fatalf("Next after io.EOF = %v, want io.EOF", err)
+	}
+	if _, err := readAll[map[string]any](""); !errors.Is(err, io.EOF) {
+		t.Fatalf("a read of nothing = %v, want io.EOF", err)
+	}
+}
+
+// What it costs when this fails: a Writer goes on after a write that may have been cut short,
+// and the next line joins the torn one.
+func TestAWriteErrorStopsTheWriter(t *testing.T) {
+	t.Parallel()
+	broken := errors.New("broken")
+	fw := &failWriter{err: broken}
+	w := jsonl.NewWriter(fw)
+	if err := w.Write(map[string]int{"a": 1}); err != broken { //nolint:errorlint // the io.Writer's error is answered as it is, not wrapped
+		t.Fatalf("Write = %v, want the writer's error", err)
+	}
+	if err := w.Write(map[string]int{"a": 2}); err != broken || fw.calls != 1 { //nolint:errorlint // the io.Writer's error is answered again as it is
+		t.Fatalf("a second Write = %v after %d writes, want the error again after 1", err, fw.calls)
+	}
+}
+
+// failWriter is an io.Writer that counts its calls and answers only its error.
+type failWriter struct {
+	err   error
+	calls int
+}
+
+func (f *failWriter) Write([]byte) (int, error) {
+	f.calls++
+	return 0, f.err
+}
+
+// What it costs when this fails: a Writer stops at a value it refused though it wrote nothing,
+// and one bad record ends a program's file.
+func TestARefusedValueWritesNothingAndTheWriterGoesOn(t *testing.T) {
+	t.Parallel()
+	var file bytes.Buffer
+	w := jsonl.NewWriter(&file)
+	if err := w.Write(42); !errors.Is(err, jsonl.ErrNotObject) {
+		t.Fatalf("Write(42) = %v, want ErrNotObject", err)
+	}
+	if err := w.Write(map[string]int{"a": 1}); err != nil || file.String() != `{"a":1}`+"\n" {
+		t.Fatalf("Write after a refusal = %v, file %q; want the one line", err, file.String())
+	}
+}
+
+// What it costs when this fails: a deep record is sorted level by level, copying its tail at each,
+// or not at all below some depth, and a deep line is slow to write or not canonical.
+func TestADeepRecordIsSortedAtEveryDepth(t *testing.T) {
+	t.Parallel()
+	const depth = 2000
+	var in, want strings.Builder
+	for range depth {
+		in.WriteString(`{"z":0,"a":[`)
+		want.WriteString(`{"a":[`)
+	}
+	for range depth {
+		in.WriteString(`]}`)
+		want.WriteString(`],"z":0}`)
+	}
+	raw, err := readAll[jsontext.Value](in.String() + "\n")
+	if !errors.Is(err, io.EOF) || len(raw) != 1 {
+		t.Fatalf("a read of a deep line = %v", err)
+	}
+	line, err := jsonl.Marshal(raw[0])
+	if err != nil || string(line) != want.String()+"\n" {
+		t.Fatalf("Marshal of a deep line = %v; want each level sorted", err)
+	}
+}
