@@ -1409,20 +1409,22 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 	}
 }
 
-// shimSum is the SHA-256 of hatch v0.19.3's pre-push shim, as `hatch hook shim` prints it and
-// hatch's release notes give it. A hatch whose shim differs moves this sum and hooks/pre-push in
-// the same commit.
+// shimSum is the SHA-256 of the pre-push shim of the hatch that tools/hatch.mod pins (v0.19.3), as
+// `hatch hook shim` prints it and hatch's release notes give it. A pin moved to a hatch whose shim
+// differs moves this sum and hooks/pre-push in the same commit.
 const shimSum = "a8ce21b0bc10b03e761dc07300efbdcf3705c892cf6a90e576c08858178dd4ea"
 
-// TestThePushTierIsTheLeakTierAlone reads Taskfile.yml and hooks/pre-push: pre-push's one
-// command is hatch leak, with the private-names list named by GRAGAS_NAMES_FILE, and it has no
-// deps, so no test, lint or other member runs at a push; and the hook is hatch's shim byte for
-// byte, which runs the hatch tools/hatch.mod pins and nothing of the tree's own.
+// TestThePushTierIsTheLeakTierAlone reads Taskfile.yml and hooks/pre-push: pre-push runs hatch
+// leak, with the private-names list named by GRAGAS_NAMES_FILE, then hatch fmt, the two checks the
+// shim's hatch runs at a push, and it has no deps, so no test, lint or other member runs; and the
+// hook is hatch's shim byte for byte, which runs the published hatch release the checked-out tree's
+// tools/hatch.mod pins and no other code of the tree's. A branch's pin is its own, so CONTRIBUTING
+// has its tools/hatch.mod and tools/hatch.sum read before it is checked out.
 // TestThePrePushHookPassesGitsArgumentsAsValues runs the shim.
 //
 // What it costs when this fails: a push runs the tests again on the pusher's machine, as the tier
-// did before CI held them, or a push leaves without the leak checks, or a push runs a hook of the
-// branch's own and not the pinned hatch's check.
+// did before CI held them, or a push runs a hook script of the branch's own and not the pinned
+// hatch's check.
 func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 	t.Parallel()
 	tf, err := os.ReadFile("Taskfile.yml")
@@ -1431,7 +1433,7 @@ func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 	}
 	block := taskBlock(t, string(tf), "pre-push")
 	if strings.Contains(block, "deps:") {
-		t.Errorf("pre-push has deps, and want hatch leak alone:\n%s", block)
+		t.Errorf("pre-push has deps, and want hatch leak and hatch fmt alone:\n%s", block)
 	}
 	var cmds []string
 	for line := range strings.Lines(block) {
@@ -1439,9 +1441,12 @@ func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 			cmds = append(cmds, c)
 		}
 	}
-	const leak = "go tool -modfile=tools/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE"
-	if len(cmds) != 1 || cmds[0] != leak {
-		t.Errorf("pre-push runs %q, and want %q alone:\n%s", cmds, leak, block)
+	want := []string{
+		"go tool -modfile=tools/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE",
+		"go tool -modfile=tools/hatch.mod hatch fmt --dir .",
+	}
+	if !slices.Equal(cmds, want) {
+		t.Errorf("pre-push runs %q, and want %q, in that order:\n%s", cmds, want, block)
 	}
 	hook, err := os.ReadFile(filepath.Join("hooks", "pre-push"))
 	if err != nil {
@@ -1803,106 +1808,41 @@ func TestTheTestsRaceWhereGoHasARaceDetector(t *testing.T) {
 	})
 }
 
-// TestTheHooksTaskRunsTheCommittedHookAndCopiesNothing runs the hooks task, as Taskfile.yml has it,
-// in a fresh clone of a repository that holds this tree. Before it, a push runs the hook a copy
-// left in the clone's own hooks folder, and not the tree's. After it, core.hooksPath is hooks, the
-// clone's own hooks folder holds what it held, that copy unchanged among it, and a push runs
-// hooks/pre-push as the clone holds it: a pre-push that refuses the push and says so refuses it, and
-// the same file changed after the task, with nothing copied, is what the next push runs.
+// TestTheHooksTaskArmsTheClone holds the hooks task to hatch hook arm and hooks-armed to hatch hook
+// armed, each alone, with the hatch tools/hatch.mod pins, and Taskfile.yml to no git config of
+// core.hooksPath of its own. arm installs origin/main's hooks folder into the clone's git dir and
+// never reads the work tree; hatch's own tests hold what it installs and what armed proves.
 //
-// What it costs when this fails: a changed committed hook runs in no clone until each copies it
-// again, so a check added to the push tier is skipped by every clone that installed the old one.
-func TestTheHooksTaskRunsTheCommittedHookAndCopiesNothing(t *testing.T) {
+// What it costs when this fails: a hooks task that points core.hooksPath at the tree's hooks folder
+// runs whatever hook the checked-out branch holds, so a branch chooses its own check at a push, and
+// the next arm finds a hooks path it does not own.
+func TestTheHooksTaskArmsTheClone(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
-	origin, clone := filepath.Join(root, "origin"), filepath.Join(root, "clone")
-	copyTree(t, origin)
-	// copyTree writes each file 0600; the hook is committed executable, as
-	// TestThePrePushHookIsCommittedExecutable holds this tree's, so the clone checks it out so.
-	if err := os.Chmod(filepath.Join(origin, "hooks", "pre-push"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	git(t, origin, exec.CommandContext(t.Context(), "git", "init", "-q"))
-	git(t, origin, exec.CommandContext(t.Context(), "git", "add", "-A"))
-	git(t, origin, exec.CommandContext(t.Context(), "git", "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "the tree"))
-	git(t, root, exec.CommandContext(t.Context(), "git", "clone", "-q", origin, clone)) //nolint:gosec // G204: git, with literal flags and two folders of the test's own
-
-	own := filepath.Join(clone, ".git", "hooks")
-	if err := os.MkdirAll(own, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	const copied = "#!/bin/sh\necho 'the copy in .git/hooks ran' >&2\nexit 0\n"
-	plant := func(dir, body string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, "pre-push"), []byte(body), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	plant(own, copied)
-	plant(filepath.Join(clone, "hooks"), "#!/bin/sh\necho 'the tree hook ran' >&2\nexit 1\n")
-	// push pushes the clone's head to a new branch of origin, and answers whether git took it and
-	// what it said.
-	n := 0
-	push := func() (bool, string) {
-		t.Helper()
-		n++
-		cmd := exec.CommandContext(t.Context(), "git", "push", "origin", "HEAD:refs/heads/push-"+strconv.Itoa(n)) //nolint:gosec // G204: git, with literal flags and a branch named by a count
-		cmd.Dir = clone
-		isolate(cmd)
-		out, err := cmd.CombinedOutput()
-		if exit := (*exec.ExitError)(nil); err != nil && !errors.As(err, &exit) {
-			t.Fatalf("git push: %v:\n%s", err, out)
-		}
-		return err == nil, string(out)
-	}
-	if ok, out := push(); !ok || !strings.Contains(out, "the copy in .git/hooks ran") || strings.Contains(out, "the tree hook ran") {
-		t.Fatalf("the control: before task hooks, a push ran no hook but the copy in .git/hooks, and took (%v):\n%s", ok, out)
-	}
-	before := hookNames(t, own)
-
-	cmd := taskCmd(t, "--silent", "hooks")
-	cmd.Dir = clone
-	isolate(cmd)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("task hooks: %v:\n%s", err, out)
-	}
-	get := exec.CommandContext(t.Context(), "git", "config", "--get", "core.hooksPath")
-	get.Dir = clone
-	isolate(get)
-	if out, err := get.Output(); err != nil || strings.TrimSpace(string(out)) != "hooks" {
-		t.Errorf("after task hooks, core.hooksPath is %q (%v), and want hooks", out, err)
-	}
-	if after := hookNames(t, own); !maps.Equal(after, before) {
-		t.Errorf("task hooks changed the clone's own hooks folder %s: it held %v, and holds %v, and want nothing copied", own, before, after)
-	}
-	if got, err := os.ReadFile(filepath.Join(own, "pre-push")); err != nil || string(got) != copied {
-		t.Errorf("task hooks changed the copy in .git/hooks: %q, %v, and want it left as it was", got, err)
-	}
-	if ok, out := push(); ok || !strings.Contains(out, "the tree hook ran") || strings.Contains(out, "the copy in .git/hooks ran") {
-		t.Errorf("after task hooks, a push took (%v), and want hooks/pre-push alone run, refusing it:\n%s", ok, out)
-	}
-	plant(filepath.Join(clone, "hooks"), "#!/bin/sh\necho 'the changed tree hook ran' >&2\nexit 1\n")
-	if ok, out := push(); ok || !strings.Contains(out, "the changed tree hook ran") {
-		t.Errorf("hooks/pre-push changed after task hooks: a push took (%v), and want the changed hook run, refusing it, with nothing copied:\n%s", ok, out)
-	}
-}
-
-// hookNames is the names in dir, the clone's own hooks folder, each with its file's size and mode.
-func hookNames(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	entries, err := os.ReadDir(dir)
+	tf, err := os.ReadFile("Taskfile.yml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	names := map[string]string{}
-	for _, e := range entries {
-		info, err := e.Info()
-		if err != nil {
-			t.Fatal(err)
+	for task, want := range map[string]string{
+		"hooks":       "go tool -modfile=tools/hatch.mod hatch hook arm",
+		"hooks-armed": "go tool -modfile=tools/hatch.mod hatch hook armed",
+	} {
+		block := taskBlock(t, string(tf), task)
+		var cmds []string
+		for line := range strings.Lines(block) {
+			line = strings.TrimSpace(line)
+			if c, ok := strings.CutPrefix(line, "- cmd: "); ok {
+				cmds = append(cmds, c)
+			} else if c, ok := strings.CutPrefix(line, "- "); ok {
+				cmds = append(cmds, c)
+			}
 		}
-		names[e.Name()] = fmt.Sprintf("%d %v", info.Size(), info.Mode())
+		if !slices.Equal(cmds, []string{want}) || strings.Contains(block, "deps:") {
+			t.Errorf("%s runs %q, and want %q alone, with no deps:\n%s", task, cmds, want, block)
+		}
 	}
-	return names
+	if strings.Contains(string(tf), "git config core.hooksPath") {
+		t.Error("Taskfile.yml runs git config core.hooksPath; hatch hook arm alone sets it, to the install in the git dir")
+	}
 }
 
 // TestThePrePushHookIsCommittedExecutable fails when git holds hooks/pre-push in a mode other than
@@ -1932,12 +1872,12 @@ func TestThePrePushHookIsCommittedExecutable(t *testing.T) {
 }
 
 // TestTheHooksFolderHoldsPrePushAlone fails when the hooks folder holds anything but pre-push, in
-// git or on disk. `task hooks` sets core.hooksPath to that folder, so git runs every hook the
-// checked-out tree has there: a branch that adds hooks/post-checkout, post-merge, post-rewrite or
-// pre-commit would run its code when it is checked out, merged or rebased, in any clone where
-// `task hooks` ran. CI runs this test, so a pull request that adds such a file is red there before
-// anyone checks it out. Where git reads no repository here, a tree from the module cache or a
-// tarball, git holds nothing and only the folder is read.
+// git or on disk. `task hooks` (hatch hook arm) installs every hook origin/main has in that folder,
+// so once a hooks/post-checkout, post-merge, post-rewrite or pre-commit reached main, it would run
+// its code at a checkout, a merge or a rebase in every clone armed after. CI runs this test, so a
+// pull request that adds such a file is red there before it reaches main. Where git reads no
+// repository here, a tree from the module cache or a tarball, git holds nothing and only the folder
+// is read.
 func TestTheHooksFolderHoldsPrePushAlone(t *testing.T) {
 	t.Parallel()
 	entries, err := os.ReadDir("hooks")

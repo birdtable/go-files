@@ -63,16 +63,19 @@ tasks:
     internal: true
     deps: [fmt, vet, lint, unread, secrets-tree, consumer, contract, taskfile]
 
-  # pre-push is the leak tier, run by hooks/pre-push through hatch hook pre-push, which
-  # gives it the pushed refs in HATCH_HOOK_REFS: hatch leak refuses a change under hooks/, public text
-  # and private names in what the push adds (GRAGAS_NAMES_FILE names the list, and a push without it
-  # is refused), and gitleaks over the range, and runs go build and go vet of the changed packages. It
-  # tests nothing: the tests with the race detector, lint, the API, vulnerability, size and the rest
-  # run in CI on the pull request, on Linux, macOS and Windows, and a pull request lands on that.
+  # pre-push is the leak tier by hand: the two checks hooks/pre-push, hatch's shim, has the pinned
+  # hatch run at a push, in its order, so cmds: and not deps:. hatch leak refuses a change under
+  # hooks/, public text and private names in what the push adds (GRAGAS_NAMES_FILE names the list,
+  # and a push without it is refused), and gitleaks over the range, and runs go build and go vet of
+  # the changed packages; hatch fmt refuses a file gofmt would change. It tests nothing: the tests
+  # with the race detector, lint, the API, vulnerability, size and the rest run in CI on the pull
+  # request, on Linux, macOS and Windows, and a pull request lands on that.
   pre-push:
     desc: the tier that runs on every push, what leaves and no test (CI runs the tests on the pull request)
     cmds:
       - cmd: go tool -modfile=tools/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE
+        timeout: 10m
+      - cmd: go tool -modfile=tools/hatch.mod hatch fmt --dir .
         timeout: 10m
 
   release:
@@ -443,11 +446,22 @@ tasks:
     cmds:
       - bash .github/ci/ci-checks.sh
 
+  # hooks arms the clone: hatch hook arm installs origin/main's hooks folder into hatch-hooks in the
+  # clone's git dir and points core.hooksPath there, so the hook a push runs is origin/main's, whatever
+  # branch is checked out, merged or rebased. The hatch that hook runs is not origin/main's: the shim
+  # runs go tool -modfile=tools/hatch.mod from the work tree, so it is the checked-out tree's pin, held
+  # to a published release, and a branch's tools/hatch.mod and tools/hatch.sum are read before it is
+  # checked out, as hooks/ is (CONTRIBUTING). When main moves a hook or the pin, a push is refused until
+  # it runs again. hooks-armed proves the install: core.hooksPath is that folder alone, holding
+  # origin/main's hooks byte for byte.
   hooks:
-    desc: run the committed hooks folder's pre-push at each push, once per clone
-    # core.hooksPath names the tree's hooks folder, so git runs hooks/pre-push as committed, and a
-    # changed hook runs at the next push with nothing copied. A hook a copy left in .git/hooks is
-    # left there: with core.hooksPath set, git reads that folder no more. git runs every hook the
-    # checked-out tree has in hooks, so TestTheHooksFolderHoldsPrePushAlone holds it to pre-push.
+    desc: arm this clone with origin/main's hooks; run again when main moves a hook or the pin
     cmds:
-      - git config core.hooksPath hooks
+      - cmd: go tool -modfile=tools/hatch.mod hatch hook arm
+        timeout: 10m
+
+  hooks-armed:
+    desc: prove this clone is armed
+    cmds:
+      - cmd: go tool -modfile=tools/hatch.mod hatch hook armed
+        timeout: 10m
