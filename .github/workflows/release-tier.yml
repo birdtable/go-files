@@ -27,7 +27,7 @@ permissions:
   actions: read
 jobs:
   proof:
-    uses: birdtable/ci/.github/workflows/go-release-proof.yml@545dbf5905d527874aa1a9726f3e738ed83c512a # main
+    uses: birdtable/ci/.github/workflows/go-release-proof.yml@e4c23e22d7999b6abb0f7abe73446f3263454941 # main
     with:
       tag-sha: ${{ inputs.sha }}
       tag: ${{ inputs.version }}
@@ -39,3 +39,4 @@ jobs:
       extra-checks-history: 'true'
       prepare: .github/ci/release-prepare.sh
       extra-checks: '[{"task":"release", "systems":["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"], "timeout":60}]'
+      proof-sources: 'batch,push,nightly,merge_group,label'
