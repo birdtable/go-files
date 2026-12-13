@@ -130,7 +130,7 @@ func ExampleOpen() {
 | [`journal`](https://pkg.go.dev/github.com/birdtable/go-files/journal) | Changes several files as one: all done, or all rolled back, by you or by `Recover` after a crash. It's a transaction, not a log. |
 | [`fileid`](https://pkg.go.dev/github.com/birdtable/go-files/fileid) | Gives an open file's identity (device and inode, or volume and file index) as a value you can keep and compare. |
 | [`nowait`](https://pkg.go.dev/github.com/birdtable/go-files/nowait) | Opens a file as `os.OpenFile` does, but never hangs on a pipe with nobody at the other end. Nothing here is asynchronous. |
-| [`splice`](https://pkg.go.dev/github.com/birdtable/go-files/splice) | Replaces the text between two marker lines, as a pure function over bytes. It has nothing to do with Linux's `splice(2)`. |
+| [`splice`](https://pkg.go.dev/github.com/birdtable/go-files/splice) | Replaces the text between two marker lines, or fills a base's named slots with a project's overrides, as a pure function over bytes. It has nothing to do with Linux's `splice(2)`. |
 | [`jsonmerge`](https://pkg.go.dev/github.com/birdtable/go-files/jsonmerge) | Merges a project's JSON into a preset's, the project winning, the preset's key order kept and named lists merged by a key, refusing a duplicate name or a clash by its JSON pointer. |
 | [`appdirs`](https://pkg.go.dev/github.com/birdtable/go-files/appdirs) | Names your program's config, state, cache, run and data folders on each system, makes a private temp folder, and says how much room a folder has. |
 | [`filestest`](https://pkg.go.dev/github.com/birdtable/go-files/filestest) | For tests: writes a file or a program, copies a fixture tree, holds a log open, makes a named pipe, and checks names against every system's rules. |
