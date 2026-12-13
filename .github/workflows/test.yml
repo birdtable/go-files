@@ -46,7 +46,7 @@ jobs:
   # API, with the breaks api/breaks/ lists, which apidiff -incompatible alone would read as red.
   ci:
     if: ${{ !inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@91691dc218fbd333e3d720037beba0a3f2890bd8 # main
+    uses: birdtable/ci/.github/workflows/go-lib.yml@469dd91c8b5c4a27d2b87b4fee4e77bbfbfc0a43 # main
     with:
       select: module
       os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
@@ -68,7 +68,7 @@ jobs:
   # whatever it finds.
   hunt:
     if: ${{ inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@91691dc218fbd333e3d720037beba0a3f2890bd8 # main
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@469dd91c8b5c4a27d2b87b4fee4e77bbfbfc0a43 # main
     with:
       test: ${{ inputs.run }}
       count: ${{ inputs.repeat }}
@@ -89,7 +89,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: birdtable/ci/actions/verdict@91691dc218fbd333e3d720037beba0a3f2890bd8 # main
+      - uses: birdtable/ci/actions/verdict@469dd91c8b5c4a27d2b87b4fee4e77bbfbfc0a43 # main
         with:
           needs: ${{ toJSON(needs) }}
           may-skip: '["hunt"]'
