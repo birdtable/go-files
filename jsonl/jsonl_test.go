@@ -216,6 +216,28 @@ func TestMarshalThenACanonicalReadRoundTripsByteForByte(t *testing.T) {
 	}
 }
 
+// What it costs when this fails: a line written by hand or by another tool, holding <, >, & or a
+// line or paragraph separator, is written back escaped, and a file read and written again is not
+// the same bytes, nor what its reader wrote.
+func TestHTMLCharactersAndSeparatorsAreWrittenAsThemselves(t *testing.T) {
+	t.Parallel()
+	const line = "{\"rule\":\"a <b> & c, caf\U000000e9, \U00002028 and \U00002029\"}\n"
+	raw, err := readAll[jsontext.Value](line, jsonl.Canonical())
+	if !errors.Is(err, io.EOF) || len(raw) != 1 {
+		t.Fatalf("the canonical read of %q = %v", line, err)
+	}
+	got, err := jsonl.Marshal(raw[0])
+	if err != nil || string(got) != line {
+		t.Fatalf("Marshal of the line read = %q, %v; want the line's bytes, %q", got, err, line)
+	}
+	rec := struct {
+		Rule string `json:"rule"`
+	}{Rule: "a <b> & c, caf\U000000e9, \U00002028 and \U00002029"}
+	if got, err := jsonl.Marshal(rec); err != nil || string(got) != line {
+		t.Fatalf("Marshal of the struct = %q, %v; want %q", got, err, line)
+	}
+}
+
 // What it costs when this fails: moving a field in a struct, or a field added in another
 // program's order, changes every line of the file.
 func TestReorderingAStructsFieldsChangesNoBytes(t *testing.T) {

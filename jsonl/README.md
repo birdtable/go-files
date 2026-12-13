@@ -25,7 +25,10 @@ The canonical line is one JSON object with no white space outside its strings an
 Member names are sorted by their UTF-8 bytes at every depth, so the bytes do not depend on the
 order of a struct's fields; this is not RFC 8785's order, which sorts by UTF-16 code units. Numbers
 keep the bytes they are given, as Go marshals them, with no RFC 8785 rewrite, so an int64 past
-2^53 is kept exact. Strings take `jsontext`'s shortest escaping.
+2^53 is kept exact. Strings take `jsontext`'s shortest escaping: `"`, `\` and the control
+characters below U+0020 are escaped, and nothing else, so `<`, `>`, `&`, U+2028 and U+2029 are
+written as themselves. The order of names and this escaping are the line's contract, which a later
+version does not change.
 
 ## What it holds
 
