@@ -1,0 +1,308 @@
+// Package jsonmerge merges a project's JSON into a preset's, as a pure function over bytes: objects
+// merge member by member and the project wins, a list the caller names merges element by element
+// on a member it names, and the preset's member order is kept. It reads no file and imports the
+// standard library alone.
+//
+// Built on encoding/json/jsontext, which reads both inputs token by token in their own order and
+// refuses a duplicate member name and invalid UTF-8. It adds the merge, the keyed list and the
+// refusals a hand-edited file needs, each naming the place by its RFC 6901 pointer. The program
+// configures which lists are keyed and by which member, and reads and writes the files itself.
+package jsonmerge
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"errors"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+)
+
+// The refusals of Merge, each reached through an *Error by errors.Is.
+var (
+	// ErrDuplicateName is the answer when one object of an input holds a member name twice. It is
+	// jsontext's own value, so errors.Is matches either name.
+	ErrDuplicateName = jsontext.ErrDuplicateName
+	// ErrNotOneValue is the answer when an input is empty or holds more than one JSON value.
+	ErrNotOneValue = errors.New("the input is not one JSON value")
+	// ErrNotList is the answer when listKeys names a list where an input holds an object or a
+	// scalar.
+	ErrNotList = errors.New("listKeys names a list where the input holds another kind")
+	// ErrNoKey is the answer when an element of a keyed list is not an object whose key member is
+	// a string.
+	ErrNoKey = errors.New("an element of a keyed list has no string for its key")
+	// ErrDuplicateKey is the answer when two elements of one keyed list have the same key.
+	ErrDuplicateKey = errors.New("two elements of a keyed list have the same key")
+	// ErrKindClash is the answer when the preset and the project hold an object or a list at one
+	// place and the other holds a value of another kind there.
+	ErrKindClash = errors.New("the preset and the project hold values of different kinds")
+)
+
+// An Error is a refusal of Merge: the input it is in and the place, as an RFC 6901 pointer into
+// that input. A clash between the inputs has an Input of "" and a Pointer into the preset.
+type Error struct {
+	Input   string // "preset", "project", or "" for a clash between the two
+	Pointer string // "" for the whole input
+	Err     error
+}
+
+func (e *Error) Error() string {
+	if e.Input == "" {
+		return fmt.Sprintf("jsonmerge: at %q: %v", e.Pointer, e.Err)
+	}
+	return fmt.Sprintf("jsonmerge: %s at %q: %v", e.Input, e.Pointer, e.Err)
+}
+
+func (e *Error) Unwrap() error { return e.Err }
+
+// Merge answers preset with project merged into it, as compact JSON ended by \n.
+//
+// Objects merge member by member: a member in both is the two merged, one in either alone is
+// taken as it is, and the project wins at every scalar. The preset's members keep its order, and
+// members the project adds follow in the project's order. A list whose pointer listKeys names is
+// keyed: each element is an object and its member named by listKeys is a string, its key. An
+// element of the preset is merged with the project's element of the same key, in the preset's
+// order, and the project's elements with a new key follow in its order. Every other list is the
+// project's, whole. In a listKeys pointer each list index is written *, so "/rules/*/tags" names
+// the tags list of every element of the list at /rules.
+//
+// It refuses, with an *Error naming the input and the pointer: an input that is not one valid JSON
+// value, with ErrNotOneValue or jsontext's *SyntacticError; a member name twice in one object, with
+// ErrDuplicateName; a keyed place that is not a list, with ErrNotList; an element without its
+// string key, with ErrNoKey; a key twice in one list, with ErrDuplicateKey; and an object or a list
+// in one input where the other holds another kind, with ErrKindClash. It reads no file.
+func Merge(preset, project []byte, listKeys map[string]string) ([]byte, error) {
+	p, err := parse("preset", preset, listKeys)
+	if err != nil {
+		return nil, err
+	}
+	q, err := parse("project", project, listKeys)
+	if err != nil {
+		return nil, err
+	}
+	m, err := merge(p, q, "", "", listKeys)
+	if err != nil {
+		return nil, err
+	}
+	var out bytes.Buffer
+	enc := jsontext.NewEncoder(&out)
+	if err := write(enc, m); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+// node is one value: an object's names and values, a list's elements, or a scalar token.
+type node struct {
+	kind  jsontext.Kind
+	names []string
+	kids  []*node
+	tok   jsontext.Token
+}
+
+// parse reads one input whole and holds its keyed lists to listKeys.
+func parse(input string, b []byte, listKeys map[string]string) (*node, error) {
+	d := jsontext.NewDecoder(bytes.NewReader(b))
+	n, err := read(d)
+	if err == nil {
+		_, err = d.ReadToken()
+		if err == nil {
+			return nil, &Error{Input: input, Err: ErrNotOneValue}
+		}
+		if errors.Is(err, io.EOF) {
+			return n, keyed(input, n, "", "", listKeys)
+		}
+	}
+	if errors.Is(err, io.EOF) {
+		return nil, &Error{Input: input, Err: ErrNotOneValue}
+	}
+	e := &Error{Input: input, Err: err}
+	var se *jsontext.SyntacticError
+	if errors.As(err, &se) {
+		e.Pointer = string(se.JSONPointer)
+		if errors.Is(err, jsontext.ErrDuplicateName) {
+			e.Err = ErrDuplicateName
+		}
+	}
+	return nil, e
+}
+
+func read(d *jsontext.Decoder) (*node, error) {
+	k := d.PeekKind()
+	if k != '{' && k != '[' {
+		tok, err := d.ReadToken()
+		return &node{kind: k, tok: tok.Clone()}, err
+	}
+	if _, err := d.ReadToken(); err != nil {
+		return nil, err
+	}
+	end := jsontext.Kind('}')
+	if k == '[' {
+		end = ']'
+	}
+	n := &node{kind: k}
+	for {
+		if pk := d.PeekKind(); pk == end || pk == 0 {
+			_, err := d.ReadToken()
+			return n, err
+		}
+		if k == '{' {
+			name, err := d.ReadToken()
+			if err != nil {
+				return nil, err
+			}
+			n.names = append(n.names, name.String())
+		}
+		kid, err := read(d)
+		if err != nil {
+			return nil, err
+		}
+		n.kids = append(n.kids, kid)
+	}
+}
+
+// keyed holds each list of n that listKeys names to its key: each element an object whose key is a
+// string, no key twice. at is n's listKeys pointer, ptr its pointer in the input.
+func keyed(input string, n *node, at, ptr string, listKeys map[string]string) error {
+	key, isKeyed := listKeys[at]
+	if isKeyed && n.kind != '[' {
+		return &Error{Input: input, Pointer: ptr, Err: ErrNotList}
+	}
+	seen := map[string]bool{}
+	for i, kid := range n.kids {
+		kidAt, kidPtr := at+"/*", ptr+"/"+strconv.Itoa(i)
+		if n.kind == '{' {
+			kidAt, kidPtr = at+"/"+escape(n.names[i]), ptr+"/"+escape(n.names[i])
+		}
+		if isKeyed {
+			k, ok := keyOf(kid, key)
+			if !ok {
+				return &Error{Input: input, Pointer: kidPtr, Err: ErrNoKey}
+			}
+			if seen[k] {
+				return &Error{Input: input, Pointer: kidPtr, Err: ErrDuplicateKey}
+			}
+			seen[k] = true
+		}
+		if err := keyed(input, kid, kidAt, kidPtr, listKeys); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// keyOf answers the string n's member key holds, and false when n is not an object or that member
+// is missing or not a string.
+func keyOf(n *node, key string) (string, bool) {
+	if n.kind != '{' {
+		return "", false
+	}
+	for i, name := range n.names {
+		if name == key && n.kids[i].kind == '"' {
+			return n.kids[i].tok.String(), true
+		}
+	}
+	return "", false
+}
+
+func merge(p, q *node, at, ptr string, listKeys map[string]string) (*node, error) {
+	container := p.kind == '{' || p.kind == '[' || q.kind == '{' || q.kind == '['
+	switch {
+	case container && p.kind != q.kind:
+		return nil, &Error{Pointer: ptr, Err: ErrKindClash}
+	case p.kind == '{':
+		return mergeObjects(p, q, at, ptr, listKeys)
+	case p.kind == '[':
+		if key, ok := listKeys[at]; ok {
+			return mergeLists(p, q, key, at, ptr, listKeys)
+		}
+	}
+	return q, nil
+}
+
+func mergeObjects(p, q *node, at, ptr string, listKeys map[string]string) (*node, error) {
+	inQ := make(map[string]int, len(q.names))
+	for i, name := range q.names {
+		inQ[name] = i
+	}
+	out := &node{kind: '{'}
+	for i, name := range p.names {
+		kid := p.kids[i]
+		if j, ok := inQ[name]; ok {
+			var err error
+			if kid, err = merge(kid, q.kids[j], at+"/"+escape(name), ptr+"/"+escape(name), listKeys); err != nil {
+				return nil, err
+			}
+			delete(inQ, name)
+		}
+		out.names, out.kids = append(out.names, name), append(out.kids, kid)
+	}
+	for j, name := range q.names {
+		if _, ok := inQ[name]; ok {
+			out.names, out.kids = append(out.names, name), append(out.kids, q.kids[j])
+		}
+	}
+	return out, nil
+}
+
+func mergeLists(p, q *node, key, at, ptr string, listKeys map[string]string) (*node, error) {
+	inQ := make(map[string]int, len(q.kids))
+	for j, kid := range q.kids {
+		k, _ := keyOf(kid, key) // keyed has held every element to its key
+		inQ[k] = j
+	}
+	out := &node{kind: '['}
+	for i, kid := range p.kids {
+		k, _ := keyOf(kid, key)
+		if j, ok := inQ[k]; ok {
+			var err error
+			if kid, err = merge(kid, q.kids[j], at+"/*", ptr+"/"+strconv.Itoa(i), listKeys); err != nil {
+				return nil, err
+			}
+			delete(inQ, k)
+		}
+		out.kids = append(out.kids, kid)
+	}
+	for _, kid := range q.kids {
+		if k, _ := keyOf(kid, key); hasKey(inQ, k) {
+			out.kids = append(out.kids, kid)
+		}
+	}
+	return out, nil
+}
+
+func hasKey(m map[string]int, k string) bool {
+	_, ok := m[k]
+	return ok
+}
+
+func write(enc *jsontext.Encoder, n *node) error {
+	switch n.kind {
+	case '{', '[':
+		begin, end := jsontext.BeginObject, jsontext.EndObject
+		if n.kind == '[' {
+			begin, end = jsontext.BeginArray, jsontext.EndArray
+		}
+		if err := enc.WriteToken(begin); err != nil {
+			return err
+		}
+		for i, kid := range n.kids {
+			if n.kind == '{' {
+				if err := enc.WriteToken(jsontext.String(n.names[i])); err != nil {
+					return err
+				}
+			}
+			if err := write(enc, kid); err != nil {
+				return err
+			}
+		}
+		return enc.WriteToken(end)
+	}
+	return enc.WriteToken(n.tok)
+}
+
+// escape is a member name as an RFC 6901 reference token.
+func escape(name string) string {
+	return strings.NewReplacer("~", "~0", "/", "~1").Replace(name)
+}
