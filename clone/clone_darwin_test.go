@@ -5,7 +5,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec" //nolint:depguard // cli.process.1: the test attaches an HFS+ disk image with hdiutil; the module has no runner
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"

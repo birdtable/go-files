@@ -164,7 +164,7 @@ func removeMade(dst string) error {
 	} else {
 		walked := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
 			if err == nil && d.IsDir() {
-				err = root.Chmod(name, 0o700) //nolint:gosec // G302: a folder is emptied only with its write and search bits, and only its owner gets them
+				err = root.Chmod(name, 0o700)
 			}
 			if err != nil {
 				errs = append(errs, err)

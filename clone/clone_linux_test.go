@@ -4,7 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"os/exec" //nolint:depguard // cli.process.1: the test runs filefrag to read a clone's shared extents; the module has no runner
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; the test reads a file's access time from its *syscall.Stat_t
@@ -71,7 +71,7 @@ func reflinkMount(t *testing.T) string {
 // magic answers st's file system magic as the kernel's unsigned 32 bits. Statfs_t.Type holds it
 // as an int64 on 64-bit systems and as an int32 on 32-bit ones, where btrfs's reads negative.
 func magic(st unix.Statfs_t) uint32 {
-	return uint32(st.Type) //nolint:gosec // G115: the magic is 32 bits on every system, and the conversion keeps them
+	return uint32(st.Type)
 }
 
 // onKind fails t on CI unless the folder p is on a file system of the magic want, and off CI
