@@ -53,6 +53,7 @@ case "$RUNNER_OS" in
     sudo install -d -m 0755 /run/go-files-reflink
     sudo mount -o loop "$img" /run/go-files-reflink
     sudo chown "$(id -un):$(id -gn)" /run/go-files-reflink
+    echo "GO_FILES_REFLINK=/run/go-files-reflink" >> "$GITHUB_ENV"
     echo "clone's reflink row has $(findmnt -no FSTYPE /run/go-files-reflink) on /run/go-files-reflink"
     ;;
   macOS)

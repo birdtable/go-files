@@ -143,7 +143,7 @@ func TestThePrepareScriptSetsUpWhatTheTestsNeed(t *testing.T) {
 		"\n    sudo useradd -M -N -g nogroup -G \"$group\" go-files-in\n    sudo useradd -M -N -g nogroup go-files-out\n",
 		"\n    echo \"GO_FILES_GROUP_ROW=/run/go-files-group $group go-files-in go-files-out\" >> \"$GITHUB_ENV\"\n",
 		"\n      mkfs.xfs -q -m reflink=1 \"$img\"\n    elif command -v mkfs.btrfs >/dev/null; then\n      mkfs.btrfs -q \"$img\"\n    else\n",
-		"\n    sudo mount -o loop \"$img\" /run/go-files-reflink\n    sudo chown \"$(id -un):$(id -gn)\" /run/go-files-reflink\n",
+		"\n    sudo mount -o loop \"$img\" /run/go-files-reflink\n    sudo chown \"$(id -un):$(id -gn)\" /run/go-files-reflink\n    echo \"GO_FILES_REFLINK=/run/go-files-reflink\" >> \"$GITHUB_ENV\"\n",
 		"\n  macOS)\n",
 		"\n    while [ \"$i\" -eq 0 ] || [ \"$(held)\" -lt 17 ]; do\n      if [ \"$i\" -ge 20 ]; then\n",
 		"\n      sudo dseditgroup -o edit -a \"$me\" -t user \"go-files-row-$i\"\n",
