@@ -12,50 +12,78 @@ import (
 	"testing"
 )
 
-// fakeGo is a go that writes each call's arguments as a line to the file $GO_CALLS names, and
-// exits 0.
-const fakeGo = "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$GO_CALLS\"\nexit 0\n"
+// fakeGo is a go that writes each call to the file $GO_CALLS names, as one line with each argument in
+// brackets, so a line shows where each argument begins and ends, and exits 0.
+const fakeGo = "#!/bin/sh\nfor a; do printf '[%s]' \"$a\"; done >> \"$GO_CALLS\"\necho >> \"$GO_CALLS\"\nexit 0\n"
 
-// TestThePrePushHookRefusesARemoteThatBeginsWithADash runs hooks/pre-push under /bin/sh, as git runs
-// it, with a go of the test's own first on PATH: a remote name or url that begins with - is refused
-// with exit 2, saying which, before go runs at all; a push to a remote named origin runs go once,
-// with hatch's hook runner and git's two arguments where the hook puts them.
+// TestThePrePushHookPassesGitsArgumentsAsValues runs hooks/pre-push, hatch's shim, under /bin/sh, as git
+// runs it, with a go of the test's own first on PATH, in a folder that holds tools/hatch.mod as the
+// row has it. A remote name or url that begins with - reaches hatch hook pre-push as the value of
+// --remote= or --url=, one argument each, never as a flag of its own. A replace or vendor/ that would
+// stand in for the pinned hatch, and a birdtable module at a pseudo-version, are refused with exit 2
+// before go runs at all.
 //
 // What it costs when this fails: a remote named --x, which anyone can give a push, reaches hatch hook
-// pre-push as a flag of its own, so the runner holds the pushed commits to other sources, keeps
-// other variables, or runs something other than task pre-push.
-func TestThePrePushHookRefusesARemoteThatBeginsWithADash(t *testing.T) {
+// pre-push as a flag of its own, or a branch's replace builds a hatch of its own choosing, so the
+// check a push runs is not the pinned hatch's.
+func TestThePrePushHookPassesGitsArgumentsAsValues(t *testing.T) {
 	t.Parallel()
 	const url = "https://example.invalid/go-files.git"
-	const flag = "which hatch would read as a flag of its own: refused"
-	runner := func(remote, url string) string {
-		return "tool -modfile=tools/hatch.mod hatch hook pre-push " + remote + " " + url +
-			" --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml" +
-			" --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE -- go tool -modfile=tools/task.mod task pre-push"
+	pin, err := os.ReadFile(filepath.Join("tools", "hatch.mod"))
+	if err != nil {
+		t.Fatal(err)
 	}
 	hook, err := filepath.Abs(filepath.Join("hooks", "pre-push"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	runner := func(remote, url string) string {
+		return "[tool][-modfile=tools/hatch.mod][hatch][hook][pre-push][--remote=" + remote + "][--url=" + url + "]"
+	}
+	const stand = "pre-push: refused: vendor/ or a replace in tools/hatch.mod would stand in for the pinned hatch"
+	const release = "pre-push: refused: tools/hatch.mod must name each github.com/birdtable module unquoted, at a release vX.Y.Z"
 	for _, c := range []struct {
 		name, remote, url string
+		mod               string // tools/hatch.mod as the row has it
+		vendor            bool
 		code              int
 		calls             []string
 		said              string
 	}{
-		{"a remote named --x", "--x", url, 2, nil, "pre-push: git's argument --x begins with -, " + flag},
-		{"a remote named -", "-", url, 2, nil, "pre-push: git's argument - begins with -, " + flag},
-		{"a url that begins with -", "origin", "-x", 2, nil, "pre-push: git's argument -x begins with -, " + flag},
-		{"a remote named origin", "origin", url, 0, []string{runner("origin", url)}, ""},
+		{"a remote named --x", "--x", url, string(pin), false, 0, []string{runner("--x", url)}, ""},
+		{"a remote named -", "-", url, string(pin), false, 0, []string{runner("-", url)}, ""},
+		{"a url that begins with -", "origin", "-x", string(pin), false, 0, []string{runner("origin", "-x")}, ""},
+		{"a remote named origin", "origin", url, string(pin), false, 0, []string{runner("origin", url)}, ""},
+		{"a replace in the pin", "origin", url, string(pin) + "\nreplace github.com/birdtable/hatch => ../hatch\n", false, 2, nil, stand},
+		{"a vendor folder", "origin", url, string(pin), true, 2, nil, stand},
+		{"a birdtable module at a pseudo-version", "origin", url,
+			strings.Replace(string(pin), "github.com/birdtable/hatch v", "github.com/birdtable/hatch v0.0.0-20261213000000-abcdefabcdef // was v", 1),
+			false, 2, nil, release},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
+			if c.code == 2 && c.mod == string(pin) && !c.vendor {
+				t.Fatal("the row plants nothing: tools/hatch.mod is the pin and there is no vendor/")
+			}
+			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "tools"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "tools", "hatch.mod"), []byte(c.mod), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if c.vendor {
+				if err := os.Mkdir(filepath.Join(dir, "vendor"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			bin := t.TempDir()
 			if err := os.WriteFile(filepath.Join(bin, "go"), []byte(fakeGo), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			calls := filepath.Join(t.TempDir(), "calls")
 			cmd := exec.CommandContext(t.Context(), "/bin/sh", hook, c.remote, c.url) //nolint:gosec // G204: /bin/sh on the committed hook, with git's two arguments as this test spells them
+			cmd.Dir = dir
 			cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "GO_CALLS=" + calls}
 			var stderr strings.Builder
 			cmd.Stderr = &stderr
