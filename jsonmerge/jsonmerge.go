@@ -394,4 +394,4 @@ func (p *path) pointer() string {
 }
 
 // escaper writes a member name as an RFC 6901 reference token.
-var escaper = strings.NewReplacer("~", "~0", "/", "~1")
+var escaper = strings.NewReplacer("~", "~0", "/", "~1") //nolint:gochecknoglobals // the review of go-files#167: made once and only read, so a walk builds no replacer per name; a Replacer is safe for concurrent use
