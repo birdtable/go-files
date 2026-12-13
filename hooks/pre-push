@@ -1,22 +1,15 @@
 #!/bin/sh
-# Run as committed: `task hooks` sets the clone's core.hooksPath to this folder. A push runs hatch's
-# hook runner, which holds every pushed commit to this hook and its sources, gives the task the pushed
-# refs (HATCH_HOOK_REFS), and runs task pre-push: the leak tier, what leaves and no test. The
-# tests run in CI on the pull request. GRAGAS_NAMES_FILE names the private-names list hatch leak reads,
-# and a push without it is refused.
-#
-# Git passes the remote's name and url as $1 and $2, and a push can name its remote anything. hatch
-# hook pre-push reads its own flags among git's two arguments, so before anything runs, a remote name
-# or url that begins with - is refused: a remote named --x would otherwise reach the runner as a flag
-# of its own.
-set -eu
-for a in "${1:-}" "${2:-}"; do
-  case "$a" in -*)
-    echo "pre-push: git's argument $a begins with -, which hatch would read as a flag of its own: refused" >&2
-    exit 2 ;;
-  esac
-done
-exec go tool -modfile=tools/hatch.mod hatch hook pre-push "$@" \
-  --sources hooks/pre-push,tools/hatch.mod,tools/hatch.sum,Taskfile.yml \
-  --keep HATCH_ALLOW_HOOKS,GRAGAS_NAMES_FILE \
-  -- go tool -modfile=tools/task.mod task pre-push
+# hatch's pre-push shim: the check is the hatch that tools/hatch.mod pins. Change the pin, never this file.
+if [ -e vendor ] || LC_ALL=C grep -aEq '^[[:space:]]*replace([[:space:](]|$)' tools/hatch.mod; then
+	echo 'pre-push: refused: vendor/ or a replace in tools/hatch.mod would stand in for the pinned hatch' >&2
+	exit 2
+fi
+# Each birdtable module there is code in the check: unquoted, and at a release, judged before go builds any of it.
+# The pin is read as bytes: in another locale, or taken for a binary file, a line could go unjudged.
+if LC_ALL=C grep -aq '["`]' tools/hatch.mod || LC_ALL=C sed 's|//.*||' tools/hatch.mod |
+	LC_ALL=C grep -aiE 'birdtable/[^[:space:]]*[[:space:]]+[^[:space:]]' |
+	LC_ALL=C grep -aEvq '[Bb][Ii][Rr][Dd][Tt][Aa][Bb][Ll][Ee]/[^[:space:]]*[[:space:]]+v[0-9]+\.[0-9]+\.[0-9]+([[:space:]]|$)'; then
+	echo 'pre-push: refused: tools/hatch.mod must name each github.com/birdtable module unquoted, at a release vX.Y.Z' >&2
+	exit 2
+fi
+GOWORK=off exec go tool -modfile=tools/hatch.mod hatch hook pre-push --remote="$1" --url="$2"
