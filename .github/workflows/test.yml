@@ -1,36 +1,12 @@
-# Runs the tests and every check a push ran before it became the leak tier, for every pull request
-# and by hand. A landing on main runs nothing again, nor does a tag's push: a pull request lands only
-# up to date with main, so main's tree is the head's, proved by its run, and a tag cites that run.
-# The ci job is birdtable/ci's shared go-lib workflow, pinned by its commit on main: go test, with the
-# race detector where Go has one, on Linux and Windows, each on amd64 and arm64, and on macOS, after
-# .github/ci/prepare.sh, with each package's tests counted. go-lib.yml's own rules hold what it runs:
-# its token reads contents alone, it takes no secret, keeps no credential in a checkout, reads the
-# cache and never writes it, and runs one macOS job. Every other check (tidy, lint, the API check,
-# the vulnerability check, vet, fmt, unread, build, size, the two gitleaks members and the read of the
-# change files) runs once, on Linux, in checks, and the ones that read code for a system take each
-# system's GOOS. The push tier tests nothing. A newer run of this workflow for the same ref cancels
-# the older one. It holds no secret, and its token reads the repository's contents alone. Each job
-# here that runs Go sets it up by birdtable/.github's setup-go-lib and ends with setup-go-lib/save,
-# which writes the cache only on main's own commit run by hand. A run by hand may name the tests to
-# run (run, go test's -run), which the hunt job runs on every system, and how many times each
-# (repeat, go test's -count), which go-flake-hunt checks: a whole number from 1 to 1000. Each input reaches a step as an
-# environment variable alone, and none is written to GITHUB_ENV. Each job's own 180 minutes is a
-# backstop far past its steps' 30, not the limit a run is held to.
+# .github/workflows/test.yml: the go-lib preset, written by birdtable/ci tools/callers from this file's
+# earlier jobs. What each job does and every setting: birdtable/ci docs/go-lib.md
 name: test
-
 on:
   pull_request:
-  workflow_dispatch:
-    inputs:
-      run:
-        description: go test -run, the tests to run (empty is every test)
-        type: string
-        default: ''
-      repeat:
-        description: go test -count, how many times to run each test, from 1 to 1000
-        type: string
-        default: '1'
-
+    types: [labeled, ready_for_review, synchronize]
+  merge_group:
+  push:
+    branches: [main]
 # birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
 # a pull request labelled ci:full, cancels the older one; no other run is ever cancelled, and each
 # group starts with this file's name. What it reads: birdtable/ci docs/own-ci.md
@@ -41,19 +17,12 @@ concurrency:
     || !startsWith(github.head_ref, 'drain-') && contains(github.event.pull_request.labels.*.name, 'ci:full') && format('test-ci-full-{0}', github.ref)
     || format('test-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && (startsWith(github.head_ref, 'drain-') || contains(github.event.pull_request.labels.*.name, 'ci:full')) }}
-
 permissions:
   contents: read
-
 jobs:
-  # go test on each system, and nothing else: the one job that needs the system it tests, every
-  # system on every run. race legs runs each system's one test job
-  # under -race, but on windows/arm64, where Go has no race detector. internal/loghold has no test,
-  # and internal/procfs has tests on Linux alone. api is off: the checks job's api member holds the
-  # API, with the breaks api/breaks/ lists, which apidiff -incompatible alone would read as red.
   ci:
-    if: ${{ !inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-lib.yml@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
+    if: ${{ !github.event.repository.private && (github.event_name == 'merge_group' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:full') || startsWith(github.head_ref, 'drain-') && github.event.pull_request.draft != true && github.event.action != 'synchronize')) }}
+    uses: birdtable/ci/.github/workflows/go-lib.yml@545dbf5905d527874aa1a9726f3e738ed83c512a # main
     with:
       select: module
       os-pr: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm"]'
@@ -69,36 +38,15 @@ jobs:
       draft: full
       fetch-depth: 0
       extra-checks: '[{"task":"ci-checks","timeout":10,"paths":["**"]}]'
-
-  # A run by hand that names tests: those, on every system, as many times as repeat says, under the
-  # race detector where Go has one (go-flake-hunt has none on windows-11-arm). Its verdict is red
-  # whatever it finds.
-  hunt:
-    if: ${{ inputs.run }}
-    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
-    with:
-      test: ${{ inputs.run }}
-      count: ${{ inputs.repeat }}
-      systems: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]'
-      race: true
-      prepare: .github/ci/prepare.sh
-      fetch-depth: 0
-
-  # Every other check, once, on Linux (ci-checks, go-lib's extra check). Each that reads code for a system takes that system's GOOS.
-  # verdict is the run's one answer, the check main requires beside public-text: it runs whatever
-  # happened to the others and is red unless every one of them is green. A change of the changelog or
-  # of images alone skips ci and checks by design, and hunt runs only in a run by hand with run set,
-  # which is red whatever it finds: a run by hand on a pull request's branch puts its verdict on that
-  # head, where a green one would stand for the whole run. A new job of this workflow joins needs.
+      build-targets: '["darwin/amd64", "darwin/arm64", "linux/386", "linux/amd64", "linux/arm", "linux/arm64", "windows/amd64", "windows/arm64"]'
   verdict:
-    if: ${{ always() }}
-    needs: [ci, hunt]
+    if: ${{ !github.event.repository.private && always() && github.event_name != 'push' }}
+    needs: [ci]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 5
     steps:
-      - uses: birdtable/ci/actions/verdict@df84abe081e3b1c606d3ba2d48bbdd831d1e598a # main
+      # A commit of birdtable/ci's main, which Dependabot moves on.
+      - uses: birdtable/ci/actions/verdict@545dbf5905d527874aa1a9726f3e738ed83c512a # main
         with:
           needs: ${{ toJSON(needs) }}
-          may-skip: '["hunt"]'
           own-ci: true
-          hunt: ${{ inputs.run }}

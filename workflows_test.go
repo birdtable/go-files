@@ -52,12 +52,12 @@ func withoutComments(raw string) string {
 	return b.String()
 }
 
-// huntJob is test.yml's hunt job, its text from its name's line to the next job's.
+// huntJob is hunt.yml's hunt job, its text from its name's line to the next job's.
 func huntJob(t *testing.T, text string) string {
 	t.Helper()
 	_, job, ok := strings.Cut(text, "\n  hunt:\n")
 	if !ok {
-		t.Fatal("test.yml has no hunt job")
+		t.Fatal("hunt.yml has no hunt job")
 	}
 	if end := regexp.MustCompile(`\n  [^ \n]`).FindStringIndex(job); end != nil {
 		job = job[:end[0]]
@@ -91,8 +91,7 @@ func prepareText(t *testing.T) string {
 
 // TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts holds .github/ci/prepare.sh on
 // macOS: it makes the TMPDIR below /private/tmp, stops red where that folder is under 90 bytes or
-// in the account's group, and hands it to the steps after it, go test among them; and test.yml's ci
-// and hunt jobs to run it before go test.
+// in the account's group, and hands it to the steps after it, go test among them; test.yml's ci job and hunt.yml's hunt job to run it before go test.
 //
 // What it costs when this fails: the macOS job runs under the runner's short temp folder in the
 // account's group, and a socket test that binds past darwin's sun_path under a long TMPDIR, or one
@@ -114,8 +113,8 @@ func TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts(t *testi
 	if !strings.Contains(ciJob(t, wf), "      prepare: .github/ci/prepare.sh\n") {
 		t.Error("test.yml's ci job does not run .github/ci/prepare.sh before its tests")
 	}
-	if !strings.Contains(huntJob(t, wf), "      prepare: .github/ci/prepare.sh\n") {
-		t.Error("test.yml's hunt job does not hand go-flake-hunt .github/ci/prepare.sh")
+	if !strings.Contains(huntJob(t, workflowText(t, "hunt.yml")), "      prepare: .github/ci/prepare.sh\n") {
+		t.Error("hunt.yml's hunt job does not hand go-flake-hunt .github/ci/prepare.sh")
 	}
 }
 
