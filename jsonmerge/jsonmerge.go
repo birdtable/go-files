@@ -71,7 +71,8 @@ func (e *Error) Unwrap() error { return e.Err }
 // value, with ErrNotOneValue or jsontext's *SyntacticError; a member name twice in one object, with
 // ErrDuplicateName; a keyed place that is not a list, with ErrNotList; an element without its
 // string key, with ErrNoKey; a key twice in one list, with ErrDuplicateKey; and an object or a list
-// in one input where the other holds another kind, with ErrKindClash. It reads no file.
+// in one input where the other holds another kind, null included, with ErrKindClash. Unlike RFC
+// 7386's merge patch, a null never deletes a preset's member. It reads no file.
 func Merge(preset, project []byte, listKeys map[string]string) ([]byte, error) {
 	p, err := parse("preset", preset, listKeys)
 	if err != nil {
