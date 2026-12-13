@@ -3,6 +3,50 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.28.1 (2026-12-14)
+
+v0.28.1 is the library of v0.28.0, released again so that the release checks prove its tree: no full CI run reached the commit v0.28.0 tags, so v0.28.0 has no GitHub release. No exported name, promise or Go line of the library changes. What changes is the tooling a contributor's push runs.
+
+### Changed
+
+- tools/hatch.mod pins hatch v0.19.3, and hooks/pre-push is hatch's shim, byte for byte, so a push runs the hatch the pin names; `task hooks` arms the clone with `hatch hook arm`, installing origin/main's hooks and pinned hatch into the git dir, and `task hooks-armed` checks it.
+
+### API
+
+No exported name is added, removed, moved or changed since v0.28.0. There is no `api/breaks/v0.28.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` is unchanged.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count stays 22,207, the ceiling. treesum stays 884 and journal 1,268, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says.
+
+## v0.28.0 (2026-12-13)
+
+v0.28.0 adds a package, `jsonl`, which reads and writes JSON lines in RFC 8785's canonical form, so a file read and written again changes by no byte, and refuses each bad line by its number. Every other exported name is unchanged, and the go line stays 1.27.4.
+
+### Added
+
+- A new package, `jsonl`, a sibling of `write`, on `encoding/json/v2` and `jsontext`. It writes one JSON object per line in RFC 8785's canonical form, as `jsontext.Value.Canonicalize` writes it.
+  - Member names are sorted by their UTF-16 code units at every depth, so the bytes do not depend on the order of a struct's fields.
+  - `Marshal` and `Writer.Write` refuse a value that is not an object (`ErrNotObject`), a duplicate name (`ErrDuplicateName`), and an integer the canonical form would write with other digits (`ErrInexactInteger`). A refused value writes nothing, and the `Writer` goes on.
+  - `Reader.Next` refuses a duplicate name, a blank line (`ErrBlankLine`), invalid JSON, a value that is not an object, a carriage return outside a string, and a line past `MaxLine` (`ErrLineTooLong`; 16 MiB by default). Each refusal is a `*LineError` naming the 1-based line, and it never matches `io.EOF`, so a refusal is never taken for the end of the records.
+  - With `Canonical`, a line that is not its canonical form is refused (`ErrNotCanonical`). Member order is checked first, in one pass, and the first name out of order is refused there, naming the byte where it ends. So a deep line out of order costs no more than its length.
+
+### API
+
+The package `jsonl` is added since v0.27.3, with these exported names: the six errors `ErrDuplicateName`, `ErrBlankLine`, `ErrNotObject`, `ErrNotCanonical`, `ErrLineTooLong` and `ErrInexactInteger`; `Marshal`; `LineError` with its fields `Line` and `Err` and its methods `Error`, `Is` and `As`; `ReadOption` with `Canonical`, `Decode` and `MaxLine`; `Reader` with `NewReader`, `Next` and `Line`; and `Writer` with `NewWriter` and `Write`. No exported name is removed, moved or changed. There is no `api/breaks/v0.27.3.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 22 promise rows for `jsonl`, on every system.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 21,804 to 22,207, up 403 (1.85%), all in `jsonl/jsonl.go`. The ceiling moves with it, from 21,804 to 22,207. treesum stays 884 and journal 1,268, their ceilings.
+
+go.mod adds `toolchain go1.27.5` (#164); the go line stays 1.27.4, and no requirement changes.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says.
+
 ## v0.27.3 (2026-12-10)
 
 v0.27.3 adds `trusttest.BindRun`, so a test of a nosuid or noexec disk runs as a plain `go test` on Linux, with no `unshare` around it, and can't pass unless its body ran where the disk is mounted. `Bind` and every other exported name are unchanged, and the go line stays 1.27.4.
