@@ -288,8 +288,9 @@ func File(path string, content []byte, opts ...Option) error {
 }
 
 // FileFrom replaces path with what src gives until io.EOF. An error from src
-// leaves the old file. On Windows its rename is tried again for about 635 ms,
-// as File's is.
+// leaves the old file, and so does a panic from it, which goes on with no temp
+// file left; a nil src is refused. On Windows its rename is tried again for
+// about 635 ms, as File's is.
 func FileFrom(path string, src io.Reader, opts ...Option) error {
 	root, err := openFolder(filepath.Dir(path), path, settle(opts))
 	if err != nil {
@@ -315,8 +316,11 @@ func FileIn(root *os.Root, name string, content []byte, opts ...Option) error {
 // reads it. Every step goes through root, which refuses a name, or a link or
 // folder swapped in on the way, that leads out of it; a link at name itself is
 // replaced. An error from src comes back wrapped, matching it by errors.Is, and
-// leaves the old file as it was and no temp file. On Windows its rename is tried
-// again for about 635 ms, as File's is.
+// leaves the old file as it was and no temp file, and so does a panic from src,
+// which goes on; a nil src is refused. Under Runnable too the folder of name is
+// looked at through root before src is read, so a name or link out of it is
+// refused with src unread. On Windows its rename is tried again for about
+// 635 ms, as File's is.
 func FileFromIn(root *os.Root, name string, src io.Reader, opts ...Option) error {
 	if err := rootOnPipes(root, name); err != nil {
 		return fmt.Errorf("%s beneath %s: %w", name, root.Name(), err)
@@ -525,10 +529,20 @@ func folderFlush(d *os.File) error {
 // writer's, checks that is the file made, fills it and closes it, and answers whether it made it
 // and the read descriptor, so no other file can have its inode number while held: closed here if
 // the write fails. Under Runnable all of it holds the fork lock
-// (forkHold), and nothing in it starts a process, or the lock would wait on itself.
+// (forkHold), and nothing in it starts a process, or the lock would wait on itself. A nil src is
+// refused before tmp is made, and a src that panics leaves tmp removed and both descriptors closed
+// as the panic goes on.
 func create(root *os.Root, tmp string, src io.Reader, perm fs.FileMode, o options) (made bool, held *os.File, err error) {
+	if src == nil {
+		return false, nil, errors.New("the reader is nil")
+	}
 	if o.runnable {
 		if _, whole := src.(*bytes.Reader); !whole {
+			// The folder first, through root, so a name or a link that leads out of it is
+			// refused with src unread.
+			if _, err := root.Stat(filepath.Dir(tmp)); err != nil {
+				return false, nil, err
+			}
 			// Read first: a reader that starts a process, or on macOS makes a pipe or a socket,
 			// would wait under the hold for a fork that waits for it.
 			b, err := io.ReadAll(src)
@@ -544,9 +558,20 @@ func create(root *os.Root, tmp string, src io.Reader, perm fs.FileMode, o option
 		return false, nil, err
 	}
 	o.reached("temp")
+	done := false
+	defer func() {
+		if !done { // src panicked in fill: no recover, so the panic goes on after this
+			if held != nil {
+				_ = held.Close()
+			}
+			_ = f.Close()
+			_ = root.Remove(tmp)
+		}
+	}()
 	if held, err = again(root, tmp, f, o); err == nil {
 		err = fill(f, src, perm, o)
 	}
+	done = true
 	if err = errors.Join(err, f.Close()); err != nil && held != nil {
 		return true, nil, errors.Join(err, held.Close())
 	}
