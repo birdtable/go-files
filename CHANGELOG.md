@@ -3,6 +3,30 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.30.0 (2026-12-14)
+
+v0.30.0 adds `write.FileFromIn`, a replace beneath an `os.Root` from an `io.Reader`, builds `write.FileIn` on it, and fixes the temp file `write.FileFrom` left behind when its reader panicked. No exported name is removed or changed, so there is no break. The go line stays 1.27.4.
+
+### Added
+
+- `write.FileFromIn(root, name, src, opts...)` replaces a name beneath an `os.Root` with what an `io.Reader` gives, as `FileFrom` does by a path, so a file of any size is replaced in place without being held in memory whole. It takes the options `FileIn` takes, and its every step goes through the root, which refuses a name, or a link or folder swapped in on the way, that leads out of it, before the reader is read, under `Runnable` too. An error from the reader comes back wrapped, matching it by `errors.Is`, and leaves the old file as it was and no temp file. A panic from the reader goes on with the old file kept and no temp file left, and a nil reader is refused, matching `fs.ErrInvalid`. Under `Runnable` the reader is read whole first, as `FileFrom` reads it. `FileIn` is now built on it, with a reader of its bytes, so the two go by one path.
+
+### Fixed
+
+- `write.FileFrom`: a reader that panicked, recovered above the call, left the temp file with the bytes it had given, and both of the temp's descriptors open until the collector closed them. The temp is now removed and both are closed as the panic goes on. A nil reader, which panicked once the temp file was made and left it, is refused with an error matching `fs.ErrInvalid` before it is made.
+
+### API
+
+Since v0.29.0, added: in `write`, `FileFromIn`. No exported name is removed, moved or changed. `api/contract.txt` gains 7 promise rows for `write`, 6 on every system and 1 on Windows, and loses none.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 22,599 to 22,635, up 36 (0.16%), all in `write/write.go`: `FileFromIn` and its doc, with `FileIn`'s body now a call of it, and in `create` the folder looked at before `Runnable`'s read, the nil reader's refusal and the cleanup after a panic. The ceiling moves with it, from 22,599 to 22,635. treesum stays 884 and journal 1,268, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says.
+
 ## v0.29.0 (2026-12-14)
 
 v0.29.0 adds a package, `jsonmerge`, adds `splice.Slots`, and removes the package `update`. The removal is the one break: a program that called `update.JSON` holds a lock, reads, decodes, encodes and writes the file itself, as the Removed entry says. The go line stays 1.27.4.

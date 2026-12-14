@@ -1,6 +1,6 @@
 // Package write replaces a file whole, so a reader sees the old file or the new one and never half
-// of either, and a power cut leaves one of the two. File and FileFrom go by a path, FileIn by a
-// name beneath an os.Root. Append adds a line to a log kept under a cap. Keep makes a copy of a
+// of either, and a power cut leaves one of the two. File and FileFrom go by a path, FileIn and
+// FileFromIn by a name beneath an os.Root. Append adds a line to a log kept under a cap. Keep makes a copy of a
 // file at a name the caller gives, and PutBack puts one back. Swap replaces a program that may be
 // running, the old one moved aside and put back on failure. The README says each step.
 //
@@ -41,7 +41,7 @@ type options struct {
 	perm      fs.FileMode
 	modeSet   bool        // the caller gave Mode
 	asked     fs.FileMode // Mode's perm as given, every bit, which Windows holds to the owner-only list
-	replacing bool        // put writes it: File, FileFrom, FileIn and PutBack, and not Keep's copy
+	replacing bool        // put writes it: File, FileFrom, FileIn, FileFromIn and PutBack, and not Keep's copy
 	copied    bool        // the mode is the source file's: Keep's copy and PutBack's, which keep its read-only attribute
 	from      fs.FileInfo // the file a copy takes its mode from, whose group the group bits name (grouped)
 	given     int         // with from, the group Owner gave the copy, which the group bits may name too
@@ -162,8 +162,8 @@ func NoSync() Option { return func(o *options) { o.noSync = true } }
 // side, which a fork of this process takes the write side of, so no child is
 // forked holding the write descriptor: Linux and FreeBSD refuse to run a file
 // open for writing (ETXTBSY) until every such child execs or exits. It holds
-// only this process's own forks. A reader given to FileFrom is read whole into
-// memory before the hold, so it may start a process or make a pipe or a socket,
+// only this process's own forks. A reader given to FileFrom or FileFromIn is read
+// whole into memory before the hold, so it may start a process or make a pipe or a socket,
 // which would otherwise wait on the hold for ever. A file is 0700 when no Mode
 // or KeepMode gives another, and 0755 with Shared. On Windows, where a child inherits only the
 // handles made inheritable, nothing is held and the file has the owner-only
@@ -182,8 +182,8 @@ func Runnable() Option { return func(o *options) { o.runnable = true } }
 func Check(check func(*os.File) error) Option { return func(o *options) { o.check = check } }
 
 // IfHolds writes only if the file at the name still holds what has this SHA-256; one that a look finds
-// holding anything else, or gone, is refused with ErrChanged. File, FileFrom, FileIn, PutBack and
-// PutBackIn look twice: they hash the file through a descriptor held open while the temp file is
+// holding anything else, or gone, is refused with ErrChanged. File, FileFrom, FileIn, FileFromIn,
+// PutBack and PutBackIn look twice: they hash the file through a descriptor held open while the temp file is
 // written and flushed, and just before the rename look at the name again without following it, which
 // must find the same file, and hash it again through that descriptor, which must find it still holds
 // the sum; the descriptor is closed before the rename. On Unix the rename is one call, and a writer
@@ -288,8 +288,9 @@ func File(path string, content []byte, opts ...Option) error {
 }
 
 // FileFrom replaces path with what src gives until io.EOF. An error from src
-// leaves the old file. On Windows its rename is tried again for about 635 ms,
-// as File's is.
+// leaves the old file, and so does a panic from it, which goes on with no temp
+// file left; a nil src is refused, matching fs.ErrInvalid. On Windows its
+// rename is tried again for about 635 ms, as File's is.
 func FileFrom(path string, src io.Reader, opts ...Option) error {
 	root, err := openFolder(filepath.Dir(path), path, settle(opts))
 	if err != nil {
@@ -302,15 +303,29 @@ func FileFrom(path string, src io.Reader, opts ...Option) error {
 	return nil
 }
 
-// FileIn replaces name, beneath root, with content, as File does. Every step
-// goes through root, which refuses a name, or a link or folder swapped in on
-// the way, that leads out of it; a link at name itself is replaced. On Windows
-// its rename is tried again for about 635 ms, as File's is.
+// FileIn replaces name, beneath root, with content, as FileFromIn does with a
+// reader of content. On Windows its rename is tried again for about 635 ms, as
+// File's is.
 func FileIn(root *os.Root, name string, content []byte, opts ...Option) error {
+	return FileFromIn(root, name, bytes.NewReader(content), opts...)
+}
+
+// FileFromIn replaces name, beneath root, with what src gives until io.EOF, as
+// FileFrom does by a path, so a file of any size is written without being held
+// in memory whole: under Runnable alone src is read whole first, as FileFrom
+// reads it. Every step goes through root, which refuses a name, or a link or
+// folder swapped in on the way, that leads out of it; a link at name itself is
+// replaced. An error from src comes back wrapped, matching it by errors.Is, and
+// leaves the old file as it was and no temp file, and so does a panic from src,
+// which goes on; a nil src is refused, matching fs.ErrInvalid. Under Runnable
+// too the folder of name is looked at through root before src is read, so a
+// name or link out of it is refused with src unread. On Windows its rename is
+// tried again for about 635 ms, as File's is.
+func FileFromIn(root *os.Root, name string, src io.Reader, opts ...Option) error {
 	if err := rootOnPipes(root, name); err != nil {
 		return fmt.Errorf("%s beneath %s: %w", name, root.Name(), err)
 	}
-	if err := put(root, name, bytes.NewReader(content), settle(opts)); err != nil {
+	if err := put(root, name, src, settle(opts)); err != nil {
 		return fmt.Errorf("%s beneath %s: %w", name, root.Name(), err)
 	}
 	return nil
@@ -359,7 +374,7 @@ func settle(opts []Option) options {
 }
 
 // errGone is the refusal of Gone given to any write but PutBackIn: PutBack, File, FileFrom,
-// FileIn, Keep, KeepIn and Swap.
+// FileIn, FileFromIn, Keep, KeepIn and Swap.
 var errGone = fmt.Errorf("Gone is PutBackIn's alone, which puts back a copy where nothing is: %w", fs.ErrInvalid)
 
 // errMixed is the refusal of Shared given with Mode, in either order: one says the mode by intent and
@@ -514,10 +529,20 @@ func folderFlush(d *os.File) error {
 // writer's, checks that is the file made, fills it and closes it, and answers whether it made it
 // and the read descriptor, so no other file can have its inode number while held: closed here if
 // the write fails. Under Runnable all of it holds the fork lock
-// (forkHold), and nothing in it starts a process, or the lock would wait on itself.
+// (forkHold), and nothing in it starts a process, or the lock would wait on itself. A nil src is
+// refused before tmp is made, matching fs.ErrInvalid, and a src that panics leaves tmp removed and both descriptors closed
+// as the panic goes on.
 func create(root *os.Root, tmp string, src io.Reader, perm fs.FileMode, o options) (made bool, held *os.File, err error) {
+	if src == nil {
+		return false, nil, fmt.Errorf("the reader is nil, so nothing is written: %w", fs.ErrInvalid)
+	}
 	if o.runnable {
 		if _, whole := src.(*bytes.Reader); !whole {
+			// The folder first, through root, so a name or a link that leads out of it is
+			// refused with src unread.
+			if _, err := root.Stat(filepath.Dir(tmp)); err != nil {
+				return false, nil, fmt.Errorf("its folder, looked at before the reader is read: %w", err)
+			}
 			// Read first: a reader that starts a process, or on macOS makes a pipe or a socket,
 			// would wait under the hold for a fork that waits for it.
 			b, err := io.ReadAll(src)
@@ -533,9 +558,20 @@ func create(root *os.Root, tmp string, src io.Reader, perm fs.FileMode, o option
 		return false, nil, err
 	}
 	o.reached("temp")
+	done := false
+	defer func() {
+		if !done { // src panicked in fill: no recover, so the panic goes on after this
+			if held != nil {
+				err = held.Close()
+			}
+			// err is never answered while the panic goes on: it is joined, not dropped.
+			err = errors.Join(err, f.Close(), root.Remove(tmp))
+		}
+	}()
 	if held, err = again(root, tmp, f, o); err == nil {
 		err = fill(f, src, perm, o)
 	}
+	done = true
 	if err = errors.Join(err, f.Close()); err != nil && held != nil {
 		return true, nil, errors.Join(err, held.Close())
 	}
