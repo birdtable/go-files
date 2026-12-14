@@ -22,10 +22,10 @@ var ErrNoClone = errors.New("clone: the file system cannot clone this")
 // parents. src must be a folder itself, not a symlink to one.
 //
 // An existing dst gives an error matching fs.ErrExist, and dst is left as it is. On any other
-// failure, ctx's among them, Tree removes what it made and nothing else. On darwin that is a dst
-// that was not there before the call: one another process makes between Tree's look and clonefile's
-// own exclusive create is refused by clonefile, but one made after a failed clonefile and before
-// Tree's removal is removed with it. On Linux dst is made by an exclusive Mkdir in a root held on
+// failure, ctx's among them, Tree removes what it made and nothing else. On darwin that is nothing:
+// clonefile makes the clone or nothing, one another process makes between Tree's look and
+// clonefile's own exclusive create is refused by clonefile, and what is at dst's name after a
+// failed clonefile is left as it is. On Linux dst is made by an exclusive Mkdir in a root held on
 // its parent, then opened as a root of its own and held to be the folder made: still a folder at
 // its name, not a link, this account's and empty. One that is not, a link another account swapped
 // in among them, is refused, and nothing is cloned into it, chmodded or removed. One swap passes,
