@@ -370,17 +370,6 @@ linters:
           files: ["**/jsonmerge/*_test.go"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/jsonmerge$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
-        # update imports the standard library, lock, nowait and write, which it holds, reads and
-        # writes the file through, and its tests update, lock, nowait, write, internal/testtoken,
-        # internal/childtest and testkit besides.
-        layer-update:
-          files: ["**/update/*.go", "!$test"]
-          list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/write$]
-        layer-update-tests:
-          files: ["**/update/*_test.go"]
-          list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/update$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-files/internal/childtest$, github.com/birdtable/go-testkit$]
         # jsonl imports the standard library alone, encoding/json/v2 and jsontext among it, and its
         # tests jsonl, internal/testtoken and testkit besides.
         layer-jsonl:
@@ -504,13 +493,12 @@ linters:
           list-mode: strict
           allow: [$gostd, golang.org/x/sys]
         # winapi's tests start through testkit and internal/testtoken, as every package's do, and
-        # its external tests take winapi, nowait and update besides: the pipe rows of nowait.Read and
-        # update.JSON read the level by ImpersonateNamedPipeClient, the one proc the lint excepts, in
-        # this folder alone.
+        # its external tests take winapi and nowait besides: the pipe rows of nowait.Read read the
+        # level by ImpersonateNamedPipeClient, the one proc the lint excepts, in this folder alone.
         layer-winapi-tests:
           files: ["**/internal/winapi/*_test.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/winapi$, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/update$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/winapi$, github.com/birdtable/go-files/nowait$]
         # internal/testtoken is the tests' alone (trusttest, the tests' helpers, takes it), and
         # takes golang.org/x/sys for the token calls the standard library does not carry.
         layer-testtoken:
@@ -541,7 +529,7 @@ linters:
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-testkit$]
         layer-no-row:
-          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/update/*.go", "!**/jsonl/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
+          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict
           allow: [$gostd]
         # No file of go-files, a test among them, imports go-proc or go-run, whatever a strict row
@@ -747,8 +735,7 @@ linters:
         # confine, appdirs and trust look at a name by internal/winapi (trust
         # by its own createFile) wherever no judgement has refused a folder
         # another account may change; lock and write refuse a pipe path, and a
-        # folder on pipes, before Go's open; update reads its file by
-        # nowait.Read, whose Windows open asks for identification alone. A file
+        # folder on pipes, before Go's open. A file
         # built off Windows alone, and the tests, are excluded below; a look made after trust's judgement
         # carries a nolint that says so.
         - pattern: ^os\.(Stat|Lstat|Readlink|Open|OpenFile|OpenRoot|OpenInRoot|Create|CreateTemp|WriteFile|ReadFile|ReadDir|Mkdir|MkdirAll|MkdirTemp|Remove|RemoveAll|Rename|Truncate|Chmod|Chown|Lchown|Chtimes|Link|Symlink|Chdir|DirFS|CopyFS)$
@@ -1187,14 +1174,14 @@ linters:
         text: "register \\(pipe-client\\):"
         source: '^\t\tif err := windows\.NtCreateFile\(&h, windows\.READ_CONTROL, &attrs, '
       # The pipe-by-path row holds in confine, appdirs, trust (not trusttest),
-      # lock, write and update, in a file Windows builds, outside the tests. A file
+      # lock and write, in a file Windows builds, outside the tests. A file
       # whose name Go reads as a system that is not Windows (_linux, _darwin,
       # _freebsd, _netbsd) is excluded by pattern. A _unix, _passwd or _other
       # file is excluded only by its exact name below, as Go reads no system
       # in those suffixes: each one's build line leaves Windows out, and any
       # other such file, which Windows may build, is held to the row. The lint
       # task's plants show a Windows-built _unix, _passwd and _other file red.
-      - path-except: ^(confine|appdirs|trust|lock|write|update)/[^/]+\.go$
+      - path-except: ^(confine|appdirs|trust|lock|write)/[^/]+\.go$
         linters: [forbidigo]
         text: "register \\(pipe-by-path\\):"
       - path: _test\.go$|_(linux|darwin|freebsd|netbsd)\.go$|^(appdirs/(account|free|here|temp)_unix|appdirs/account_passwd|confine/(open|rename|runnable|shared)_unix|trust/(device|trust)_unix|lock/(flock|lock_unix)|write/write_unix)\.go$|^(appdirs/(free|index|sysstat|volume)|confine/(folds|index|link|rename|resolve|sysstat)|trust/(aclmask|interpreters|maclist|mount|proc))_other\.go$

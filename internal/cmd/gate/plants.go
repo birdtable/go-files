@@ -45,8 +45,6 @@ func layerPlants() []layerPlant {
 		{"splice/p_test.go", "splice", lib, "layer-splice-tests"},
 		{"jsonmerge/p.go", "jsonmerge", testkit, "layer-jsonmerge"},
 		{"jsonmerge/p_test.go", "jsonmerge", lib, "layer-jsonmerge-tests"},
-		{"update/p.go", "update", testkit, "layer-update"},
-		{"update/p_test.go", "update", lib, "layer-update-tests"},
 		{"jsonl/p.go", "jsonl", testkit, "layer-jsonl"},
 		{"jsonl/p_test.go", "jsonl", lib, "layer-jsonl-tests"},
 		{"clone/p.go", "clone", testkit, "layer-clone"},
@@ -109,7 +107,6 @@ func pipePlants() []pipePlant {
 		{"lock/p_unix.go", "lock", "Unix"},
 		{"write/p.go", "write", "Plain"},
 		{"write/p_unix.go", "write", "Unix"},
-		{"update/p.go", "update", "Plain"},
 	}
 }
 
