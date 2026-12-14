@@ -1,3 +1,0 @@
-kind: Added
-body: '`write.FileFromIn(root, name, src, opts...)` replaces a name beneath an `os.Root` with what an `io.Reader` gives, as `FileFrom` does by a path, so a file of any size is replaced in place without being held in memory whole. It takes the options `FileIn` takes, and its every step goes through the root, which refuses a name, or a link or folder swapped in on the way, that leads out of it. An error from the reader comes back wrapped, matching it by `errors.Is`, and leaves the old file as it was and no temp file. Under `Runnable` the reader is read whole first, as `FileFrom` reads it. `FileIn` is now built on it, with a reader of its bytes, so the two go by one path.'
-time: 2026-12-14T04:21:37.904688+01:00
