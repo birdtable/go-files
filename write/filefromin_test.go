@@ -1,0 +1,137 @@
+package write
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// chunked gives n bytes of a fixed pattern, at most size at a time, and counts its reads. It has
+// no WriteTo, so io.Copy reads it through its buffer, and the test sees each read.
+type chunked struct {
+	n, size, at int
+	reads       int
+	fail        error // answered once n bytes are given, in place of io.EOF
+}
+
+func (c *chunked) Read(p []byte) (int, error) {
+	if c.at >= c.n {
+		if c.fail != nil {
+			return 0, c.fail
+		}
+		return 0, io.EOF
+	}
+	c.reads++
+	k := min(len(p), c.size, c.n-c.at)
+	for i := range k {
+		p[i] = byte((c.at + i) % 251)
+	}
+	c.at += k
+	return k, nil
+}
+
+func pattern(n int) []byte {
+	b := make([]byte, n)
+	for i := range b {
+		b[i] = byte(i % 251)
+	}
+	return b
+}
+
+// FileFromIn writes every byte of a stream many times longer than io.Copy's 32 KiB buffer, given in
+// reads of an odd size, over an old file, with nothing left beside it.
+//
+// What it costs when this fails: a database file put in a cache from a reader is cut at the first
+// buffer, and its reader opens a file whose pages past it are gone.
+func TestFileFromInWritesAStreamLongerThanABuffer(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	put0(t, filepath.Join(dir, "cache.db"), "old")
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	const n = 1<<20 + 7
+	src := &chunked{n: n, size: 4093}
+	if err := FileFromIn(root, "cache.db", src); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "cache.db"))
+	if err != nil || !bytes.Equal(b, pattern(n)) {
+		t.Errorf("cache.db holds %d bytes (%v), and want the %d bytes of the stream", len(b), err, n)
+	}
+	if src.reads < n/(32<<10) {
+		t.Errorf("the stream was read %d times, and want at least one read for each 32 KiB", src.reads)
+	}
+	alone(t, dir, "cache.db")
+}
+
+// FileFromIn refuses a name that leads out of its root and a folder link inside it that leads
+// out, with nothing written outside and the reader never read, as FileIn refuses them.
+//
+// What it costs when this fails: a name from a request ("../../etc/x"), or a link a less-trusted
+// account planted in the cache folder, carries a streamed write out of the folder the program gave.
+func TestFileFromInRefusesANameOrALinkOutOfItsRoot(t *testing.T) {
+	t.Parallel()
+	for row, name := range map[string]string{
+		"a name out of the root":        filepath.Join("..", "out"),
+		"a folder link out of the root": filepath.Join("up", "out"),
+	} {
+		t.Run(row, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			inner := filepath.Join(dir, "in")
+			if err := os.Mkdir(inner, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			plantLink(t, dir, filepath.Join(inner, "up"))
+			root, err := os.OpenRoot(inner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			src := &chunked{n: 64 << 10, size: 4093}
+			if err := FileFromIn(root, name, src); err == nil {
+				t.Errorf("%s: FileFromIn wrote %s, and want it refused", row, name)
+			}
+			if src.reads != 0 {
+				t.Errorf("%s: the reader was read %d times, and want none before the refusal", row, src.reads)
+			}
+			alone(t, dir, "in")
+			alone(t, inner, "up")
+		})
+	}
+}
+
+// An error from the reader comes back wrapped, matching it by errors.Is, after more than one
+// buffer of the stream is written to the temp file: the old file keeps its bytes exactly, and no
+// temp file is left beside it.
+//
+// What it costs when this fails: a build that fails halfway leaves a half database at the name, or
+// a temp file of its size in the cache on every failure, or an error the caller cannot tell apart.
+func TestFileFromInLeavesTheOldFileAndNoTempOnAReaderError(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	old := string(pattern(5000))
+	put0(t, filepath.Join(dir, "cache.db"), old)
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	boom := errors.New("the build failed")
+	src := &chunked{n: 40 << 10, size: 4093, fail: boom}
+	err = FileFromIn(root, "cache.db", src)
+	if !errors.Is(err, boom) {
+		t.Errorf("a reader that fails: %v, and want its error, matched by errors.Is", err)
+	}
+	if src.at != src.n {
+		t.Errorf("the reader gave %d bytes before its error, and want all %d of them read", src.at, src.n)
+	}
+	holds(t, filepath.Join(dir, "cache.db"), old)
+	alone(t, dir, "cache.db")
+}
