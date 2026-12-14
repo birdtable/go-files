@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -207,19 +208,7 @@ func recovered(f func() error) (p any, err error) {
 // descriptors, for each stream that panics.
 func TestAReaderThatPanicsLeavesTheOldFileAndNoTempFile(t *testing.T) {
 	t.Parallel()
-	for row, write := range map[string]func(dir string, src io.Reader) error{
-		"FileFromIn": func(dir string, src io.Reader) error {
-			root, err := os.OpenRoot(dir)
-			if err != nil {
-				return err
-			}
-			defer root.Close()
-			return FileFromIn(root, "cache.db", src)
-		},
-		"FileFrom": func(dir string, src io.Reader) error {
-			return FileFrom(filepath.Join(dir, "cache.db"), src)
-		},
-	} {
+	for row, write := range cacheWriters() {
 		t.Run(row, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -227,8 +216,8 @@ func TestAReaderThatPanicsLeavesTheOldFileAndNoTempFile(t *testing.T) {
 			put0(t, filepath.Join(dir, "cache.db"), old)
 			boom := errors.New("the decoder panicked")
 			src := &panicking{chunked{n: 96 << 10, size: 4093}, boom}
-			p, err := recovered(func() error { return write(dir, src) })
-			if p != boom {
+			p, err := recovered(func() error { return write(t, dir, src) })
+			if pe, _ := p.(error); !errors.Is(pe, boom) {
 				t.Errorf("%s: a reader that panics: panicked with %v (%v), and want its panic to go on", row, p, err)
 			}
 			holds(t, filepath.Join(dir, "cache.db"), old)
@@ -237,33 +226,41 @@ func TestAReaderThatPanicsLeavesTheOldFileAndNoTempFile(t *testing.T) {
 	}
 }
 
-// A nil reader is refused by FileFromIn and FileFrom before a temp file is made, with an error and
-// no panic, and the old file keeps its bytes.
+// cacheWriters write cache.db in dir from src: FileFromIn through a root opened on dir, and
+// FileFrom by its path.
+func cacheWriters() map[string]func(t *testing.T, dir string, src io.Reader) error {
+	return map[string]func(t *testing.T, dir string, src io.Reader) error{
+		"FileFromIn": func(t *testing.T, dir string, src io.Reader) error {
+			t.Helper()
+			root, err := os.OpenRoot(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			return FileFromIn(root, "cache.db", src)
+		},
+		"FileFrom": func(t *testing.T, dir string, src io.Reader) error {
+			t.Helper()
+			return FileFrom(filepath.Join(dir, "cache.db"), src)
+		},
+	}
+}
+
+// A nil reader is refused by FileFromIn and FileFrom before a temp file is made, with an error
+// matching fs.ErrInvalid and no panic, and the old file keeps its bytes.
 //
 // What it costs when this fails: a caller whose reader is nil on one path panics after a temp file
 // is made, and leaves it in the folder.
 func TestANilReaderIsRefusedBeforeATempFileIsMade(t *testing.T) {
 	t.Parallel()
-	for row, write := range map[string]func(dir string) error{
-		"FileFromIn": func(dir string) error {
-			root, err := os.OpenRoot(dir)
-			if err != nil {
-				return err
-			}
-			defer root.Close()
-			return FileFromIn(root, "cache.db", nil)
-		},
-		"FileFrom": func(dir string) error {
-			return FileFrom(filepath.Join(dir, "cache.db"), nil)
-		},
-	} {
+	for row, write := range cacheWriters() {
 		t.Run(row, func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			put0(t, filepath.Join(dir, "cache.db"), "old")
-			p, err := recovered(func() error { return write(dir) })
-			if p != nil || err == nil {
-				t.Errorf("%s: a nil reader: panicked with %v, answered %v, and want an error and no panic", row, p, err)
+			p, err := recovered(func() error { return write(t, dir, nil) })
+			if p != nil || !errors.Is(err, fs.ErrInvalid) {
+				t.Errorf("%s: a nil reader: panicked with %v, answered %v, and want an error matching fs.ErrInvalid and no panic", row, p, err)
 			}
 			holds(t, filepath.Join(dir, "cache.db"), "old")
 			alone(t, dir, "cache.db")
