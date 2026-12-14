@@ -14,7 +14,7 @@ func TestTreeRefusesADstSwappedForALinkAfterItsMkdir(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		why    string
-		inside bool // the link's folder is in dst's parent, so a root at the parent can follow it
+		inside bool // the link is relative, to a folder in dst's parent, so a root at the parent follows it
 	}{
 		{"a link to a folder beside dst", true},
 		{"a link to a folder outside dst's parent", false},
@@ -28,8 +28,9 @@ func TestTreeRefusesADstSwappedForALinkAfterItsMkdir(t *testing.T) {
 			t.Fatal(err)
 		}
 		mine := filepath.Join(t.TempDir(), "mine")
+		link := mine
 		if c.inside {
-			mine = filepath.Join(dir, "mine")
+			mine, link = filepath.Join(dir, "mine"), "mine" // os.Root refuses an absolute link itself
 		}
 		if err := os.Mkdir(mine, 0o750); err != nil {
 			t.Fatal(err)
@@ -41,7 +42,7 @@ func TestTreeRefusesADstSwappedForALinkAfterItsMkdir(t *testing.T) {
 			if err := os.Rename(dst, moved); err != nil {
 				t.Error(err)
 			}
-			if err := os.Symlink(mine, dst); err != nil {
+			if err := os.Symlink(link, dst); err != nil {
 				t.Error(err)
 			}
 		}
