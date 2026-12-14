@@ -17,6 +17,9 @@ func tree(ctx context.Context, src, dst string) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("clone: %w", err)
 	}
+	if err := check(src, dst); err != nil {
+		return err
+	}
 	err := unix.Clonefile(src, dst, unix.CLONE_NOFOLLOW|unix.CLONE_NOOWNERCOPY)
 	if err == nil {
 		return nil

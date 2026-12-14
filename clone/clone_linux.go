@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"syscall" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; a file's access time is in its *syscall.Stat_t, which os.FileInfo.Sys gives
 	"time"
 
@@ -17,35 +19,112 @@ import (
 // and sticky. setuid and setgid are off, as clonefile turns them off on a file and a folder alike.
 const keptMode = fs.ModePerm | fs.ModeSticky
 
-// tree makes dst with an exclusive Mkdir and walks src into it. On any failure it removes dst, which
-// it alone made.
-func tree(ctx context.Context, src, dst string) (err error) {
-	if err := os.Mkdir(dst, 0o700); err != nil {
+// tree makes dst with an exclusive Mkdir in a root held on its parent, opens it as a root of its own
+// and holds it to be the folder made, then walks src into it. On any failure after that it empties
+// dst through that root and removes it, and nothing else.
+func tree(ctx context.Context, src, dst string) error {
+	return treeReached(ctx, src, dst, func() {})
+}
+
+// treeReached is tree, with made run between dst's Mkdir and its open, where a test swaps it.
+func treeReached(ctx context.Context, src, dst string, made func()) (err error) {
+	if err := check(src, dst); err != nil {
+		return err
+	}
+	from, err := openHeld(src)
+	if err != nil {
+		return err
+	}
+	defer from.Close() //nolint:errcheck // read only; nothing is written through it
+	parent, err := os.OpenRoot(filepath.Dir(dst))
+	if err != nil {
+		return fmt.Errorf("clone: dst's parent: %w", err)
+	}
+	defer parent.Close() //nolint:errcheck // read only; dst is made in it and nothing is written to it after
+	base := filepath.Base(dst)
+	if err := parent.Mkdir(base, 0o700); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("clone: %s: %w", dst, fs.ErrExist)
 		}
 		return fmt.Errorf("clone: %w", err)
 	}
+	made()
+	to, err := parent.OpenRoot(base)
+	if err != nil {
+		return fmt.Errorf("clone: %s, made and then opened: %w; nothing is cloned into it or removed", dst, err)
+	}
+	if err := isMade(parent, base, to); err != nil {
+		return errors.Join(fmt.Errorf("clone: %s is not the folder Tree made, so nothing is cloned into it or removed: %w", dst, err), to.Close())
+	}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, removeMade(dst))
+			err = errors.Join(err, removeMade(parent, base, to))
+		}
+		if cerr := to.Close(); err == nil && cerr != nil {
+			err = fmt.Errorf("clone: %w", cerr)
 		}
 	}()
+	w := walk{ctx: ctx, from: from, to: to}
+	return w.folder(".")
+}
+
+// openHeld opens the folder src as a root and holds it to be the folder at src, not one a link put
+// there since check looked reaches.
+func openHeld(src string) (*os.Root, error) {
 	from, err := os.OpenRoot(src)
 	if err != nil {
-		return fmt.Errorf("clone: %w", err)
+		return nil, fmt.Errorf("clone: %w", err)
 	}
-	defer from.Close() //nolint:errcheck // read only; nothing is written through it
-	to, err := os.OpenRoot(dst)
+	held, err := from.Stat(".")
+	if err == nil {
+		var at fs.FileInfo
+		if at, err = os.Lstat(src); err == nil && (!at.IsDir() || !os.SameFile(held, at)) {
+			err = fmt.Errorf("%s is no longer the folder that was looked at", src)
+		}
+	}
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("clone: %w", err), from.Close())
+	}
+	return from, nil
+}
+
+// isMade holds the root to, opened at base in parent, to be the folder tree made there: still a
+// folder at base, not a link, this account's, and empty. One swap passes, as confine.Mkdir says it
+// does on Unix: an empty folder of this account's renamed in at base, by an account that may write
+// parent, which nothing tells from the folder made.
+func isMade(parent *os.Root, base string, to *os.Root) error {
+	held, err := to.Stat(".")
 	if err != nil {
 		return fmt.Errorf("clone: %w", err)
 	}
-	w := walk{ctx: ctx, from: from, to: to}
-	err = w.folder(".")
-	if cerr := to.Close(); err == nil && cerr != nil {
-		err = fmt.Errorf("clone: %w", cerr)
+	at, err := parent.Lstat(base)
+	if err != nil {
+		return fmt.Errorf("clone: %w", err)
 	}
-	return err
+	if !at.IsDir() {
+		return fmt.Errorf("a %s is at its name", kind(at.Mode()))
+	}
+	if !os.SameFile(held, at) {
+		return errors.New("the folder opened is not the one at its name")
+	}
+	if st, ok := held.Sys().(*syscall.Stat_t); !ok || int64(st.Uid) != int64(os.Geteuid()) { //nolint:forbidigo // arch.ports.24: go-files is the platform library; a folder Tree made is this account's, and one that is not was swapped in
+		return errors.New("it is not this account's")
+	}
+	dir, err := to.Open(".")
+	if err != nil {
+		return fmt.Errorf("clone: %w", err)
+	}
+	names, err := dir.Readdirnames(1)
+	if cerr := dir.Close(); err == nil || errors.Is(err, io.EOF) {
+		err = cerr
+	}
+	if err != nil {
+		return fmt.Errorf("clone: %w", err)
+	}
+	if len(names) != 0 {
+		return errors.New("it holds names")
+	}
+	return nil
 }
 
 // walk clones one tree from one root into another.
@@ -108,7 +187,7 @@ func (w walk) entry(name string) error {
 		}
 		return nil
 	case m.IsRegular():
-		if err := w.file(name); err != nil {
+		if err := w.file(name, info); err != nil {
 			return err
 		}
 		return w.finish(name, info)
@@ -117,13 +196,22 @@ func (w walk) entry(name string) error {
 	}
 }
 
-// file clones the regular file name with FICLONE.
-func (w walk) file(name string) (err error) {
-	in, err := w.from.Open(name)
+// file clones the regular file name, which info is the Lstat of, with FICLONE. It opens name without
+// blocking, so a FIFO swapped in does not hold it, and holds what it opened to be the file info
+// looked at: a regular file, the same one, not a link's target or anything swapped in since.
+func (w walk) file(name string, info fs.FileInfo) (err error) {
+	in, err := w.from.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return fmt.Errorf("clone: %w", err)
 	}
 	defer in.Close() //nolint:errcheck // read only; nothing is written through it
+	opened, err := in.Stat()
+	if err != nil {
+		return fmt.Errorf("clone: %w", err)
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(opened, info) {
+		return fmt.Errorf("clone: %s changed between its look and its open", name)
+	}
 	out, err := w.to.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("clone: %w", err)
@@ -154,27 +242,32 @@ func (w walk) finish(name string, info fs.FileInfo) error {
 	return nil
 }
 
-// removeMade removes dst, which tree made, opening each of its folders to its owner first, so a
-// folder whose mode was set without write is emptied too. The walk goes through an os.Root at dst
-// and follows no symlink.
-func removeMade(dst string) error {
+// removeMade empties to, the folder tree made at base in parent, through to itself, opening each of
+// its folders to its owner first, so a folder whose mode was set without write is emptied too. No
+// symlink is followed. It then removes base from parent only if base is still that folder, empty.
+func removeMade(parent *os.Root, base string, to *os.Root) error {
 	var errs []error
-	if root, err := os.OpenRoot(dst); err != nil {
-		errs = append(errs, err)
-	} else {
-		walked := fs.WalkDir(root.FS(), ".", func(name string, d fs.DirEntry, err error) error {
-			if err == nil && d.IsDir() {
-				err = root.Chmod(name, 0o700)
-			}
-			if err != nil {
-				errs = append(errs, err)
-			}
-			return nil
-		})
-		errs = append(errs, walked, root.Close())
+	errs = append(errs, fs.WalkDir(to.FS(), ".", func(name string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			err = to.Chmod(name, 0o700)
+		}
+		if err != nil {
+			errs = append(errs, err)
+		}
+		return nil
+	}))
+	entries, err := fs.ReadDir(to.FS(), ".")
+	errs = append(errs, err)
+	for _, e := range entries {
+		errs = append(errs, to.RemoveAll(e.Name()))
 	}
-	if err := os.RemoveAll(dst); err != nil {
-		return fmt.Errorf("clone: removing what it made: %w", errors.Join(append(errs, err)...))
+	if err := isMade(parent, base, to); err != nil {
+		errs = append(errs, fmt.Errorf("%s left as it is: %w", base, err))
+	} else {
+		errs = append(errs, parent.Remove(base))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return fmt.Errorf("clone: removing what it made: %w", err)
 	}
 	return nil
 }

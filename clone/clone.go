@@ -11,9 +11,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 )
 
 // ErrNoClone is a clone the file system cannot make: one that cannot clone, a pair of volumes, or a
@@ -28,8 +25,14 @@ var ErrNoClone = errors.New("clone: the file system cannot clone this")
 // failure, ctx's among them, Tree removes what it made and nothing else. On darwin that is a dst
 // that was not there before the call: one another process makes between Tree's look and clonefile's
 // own exclusive create is refused by clonefile, but one made after a failed clonefile and before
-// Tree's removal is removed with it. On Linux dst is made by an exclusive Mkdir, so Tree removes
-// only its own.
+// Tree's removal is removed with it. On Linux dst is made by an exclusive Mkdir in a root held on
+// its parent, then opened as a root of its own and held to be the folder made: still a folder at
+// its name, not a link, this account's and empty. One that is not, a link another account swapped
+// in among them, is refused, and nothing is cloned into it, chmodded or removed. One swap passes,
+// as confine.Mkdir's does on Unix: an empty folder of this account's renamed in at dst's name. On a
+// failure after that, Tree empties dst through its root and removes it only while it is still that
+// folder, so it removes only its own. src is held the same way, and each file is opened without
+// blocking and held to be the regular file looked at.
 //
 // On Linux the walk goes through os.Root at both ends, so no symlink is followed: one is made again
 // with the same target, even a target outside src. Regular files are cloned with FICLONE. Each
@@ -45,46 +48,11 @@ var ErrNoClone = errors.New("clone: the file system cannot clone this")
 // does not say, and gives each folder the time of the clone. dst takes the ACLs its parent passes
 // down, and no entry takes src's.
 //
-// On every other system Tree returns ErrNoClone, wrapping errors.ErrUnsupported, and makes no dst.
+// On every other system Tree returns ErrNoClone, wrapping errors.ErrUnsupported, once ctx is
+// checked: it looks at neither path, opens nothing and makes no dst.
 func Tree(ctx context.Context, src, dst string) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("clone: %w", err)
 	}
-	info, err := os.Lstat(src)
-	if err != nil {
-		return fmt.Errorf("clone: %w", err)
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("clone: %s is a %s, not a folder", src, kind(info.Mode()))
-	}
-	if _, err := os.Lstat(dst); err == nil {
-		return fmt.Errorf("clone: %s: %w", dst, fs.ErrExist)
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("clone: %w", err)
-	}
-	parent := filepath.Dir(dst)
-	if pinfo, err := os.Stat(parent); err != nil {
-		return fmt.Errorf("clone: dst's parent: %w", err)
-	} else if !pinfo.IsDir() {
-		return fmt.Errorf("clone: dst's parent %s is not a folder", parent)
-	}
 	return tree(ctx, src, dst)
-}
-
-// kind names what a mode is, for an error.
-func kind(m fs.FileMode) string {
-	switch {
-	case m&fs.ModeSymlink != 0:
-		return "symlink"
-	case m.IsRegular():
-		return "file"
-	case m&fs.ModeNamedPipe != 0:
-		return "FIFO"
-	case m&fs.ModeSocket != 0:
-		return "socket"
-	case m&fs.ModeDevice != 0:
-		return "device"
-	default:
-		return "file of mode " + m.String()
-	}
 }

@@ -39,7 +39,7 @@ clones.
 
 | call | Linux | macOS | Windows | FreeBSD and the others |
 |---|---|---|---|---|
-| `Tree` | a walk, `FICLONE` per file; a FIFO, device or socket in `src` is an error naming it; no extended attribute is copied; `ctx` is checked before each entry | one `clonefile(2)`; extended attributes are kept; `dst` takes the ACLs its parent passes down; `ctx` is checked once, before it | `ErrNoClone`, wrapping `errors.ErrUnsupported`, and no `dst` | as Windows |
+| `Tree` | a walk, `FICLONE` per file; `dst` is made and opened in a root held on its parent and held to be the folder made, and a link swapped in for it is refused with nothing cloned into or removed through it; a FIFO, device or socket in `src` is an error naming it; no extended attribute is copied; `ctx` is checked before each entry | one `clonefile(2)`; extended attributes are kept; `dst` takes the ACLs its parent passes down; `ctx` is checked once, before it | `ErrNoClone`, wrapping `errors.ErrUnsupported`, once `ctx` is checked, with no look at either path, and no `dst` | as Windows |
 
 ## What it imports
 
