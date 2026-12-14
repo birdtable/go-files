@@ -78,7 +78,8 @@ type Who struct {
 	// Overflow trusts the kernel's overflow account as root, for a test in a Linux user namespace that
 	// maps this account and neither root nor host root. Path, Held and ReadOwned refuse it with
 	// ErrOverflow, walking and reading nothing, anywhere else. Those refusals say "the overflow
-	// account setting".
+	// account setting". A namespace nested in one that maps this account as root, mapping this
+	// account to that root, is refused: its map reads as one that maps host root, which it may be.
 	Overflow bool
 	// OverflowAbove, when set, trusts the kernel's overflow account as root's owner on "/" and on each
 	// folder strictly between "/" and OverflowAbove, an absolute, clean folder, as the account's home,
@@ -93,7 +94,9 @@ type Who struct {
 	// the overflow account, where this account is not the overflow account. There the overflow account
 	// is every host account the namespace leaves out, so a folder above OverflowAbove that such an
 	// account owns, not root, passes too. The map gives the parent namespace's ids: a privileged parent
-	// that is itself a user namespace may map host root under another id. Anywhere else, or where /proc
+	// that is itself a user namespace may map host root under another id, so a namespace nested in
+	// one that maps this account as root, mapping this account to that root, takes none of it either.
+	// Anywhere else, or where /proc
 	// cannot be read, it adds nothing and is no error. A value that is not absolute and clean is
 	// refused, matching fs.ErrInvalid, on every system, before any name is read; the refusal says
 	// "the overflow-above setting". Unlike Overflow, a program may set it.

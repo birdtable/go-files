@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the test starts unshare, with this test binary again and the program of testdata/overflow in it; the module has no runner
 	"os/user"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,7 +20,7 @@ import (
 // none, where a test binary cannot start, as an account no namespace maps can make no file, for
 // the one that maps this account and no group, where no file can be made either, and
 // for one that maps this account as root, where /dev/null is mounted over the overflow account's
-// file, so it reads as nothing: mount(8) takes no other account.
+// file, so it reads as nothing: mount(8) takes no other account. The nested namespace runs both.
 const nsTest = "TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotRoot"
 
 // nsArg marks this test binary run again in a user namespace, before the namespace's name.
@@ -61,6 +62,19 @@ func TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotR
 			"above home=false refused=true ErrOverflow=false ErrOthersWrite=true: /tmp can be written by",
 		}},
 		{"root", []string{"--user", "--map-root-user"}, nil},
+		// A namespace nested in one that maps this account as root, mapping this account to that
+		// root, as a test runner's network guard makes one to bring loopback up: from inside, the
+		// map reads "<uid> 0 1", as where host root makes the namespace as this account, and every
+		// other host account shows as the overflow account. Overflow is refused and OverflowAbove
+		// adds nothing, so the walk to "/" is refused as with Who{}.
+		{"nested", []string{"--user", "--map-root-user", "unshare", "--user", "--map-user=" + strconv.Itoa(os.Getuid()), "--map-group=" + strconv.Itoa(os.Getgid())}, []string{
+			"overflow=false refused=true ErrOverflow=false ErrUnsupported=false: / is owned by uid:",
+			"overflow=true refused=true ErrOverflow=true ErrUnsupported=false: the overflow account setting is set outside a test binary",
+			"Account ErrOverflow=false ReadOwned ErrOverflow=false",
+			"own group overflow=false: <nil>",
+			"above home=true refused=true ErrOverflow=false ErrOthersWrite=false: / is owned by uid:",
+			"above home=false refused=true ErrOverflow=false ErrOthersWrite=false: / is owned by uid:",
+		}},
 		{"unread", []string{"--user", "--map-root-user", "--mount", "sh", "-c", `mount --bind /dev/null /proc/sys/kernel/overflowuid && exec "$0" "$@"`}, []string{
 			"overflow=false refused=true ErrOverflow=true ErrUnsupported=false: the overflow account cannot be read from /proc/sys/kernel/overflowuid",
 			"overflow=true refused=true ErrOverflow=true ErrUnsupported=false: the overflow account cannot be read from /proc/sys/kernel/overflowuid",
@@ -76,7 +90,7 @@ func TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotR
 			"above home=false refused=true ErrOverflow=true ErrOthersWrite=false: this account is uid:",
 		}},
 	} {
-		if row.name == "mapped" || row.name == "root" {
+		if slices.Contains([]string{"mapped", "root", "nested"}, row.name) {
 			exe, err := os.Executable()
 			if err != nil {
 				t.Fatal(err)
@@ -103,7 +117,8 @@ func TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotR
 }
 
 // inNamespace is the test's rows inside the namespace of mode, which the test made with unshare:
-// "mapped", this account and no other, or "root", this account mapped as root.
+// "mapped", this account and no other, "root", this account mapped as root, or "nested", this
+// account mapped to the root of a namespace that maps it as root.
 func inNamespace(t *testing.T, mode string) {
 	t.Helper()
 	dir := ownFolder(t)
@@ -119,6 +134,8 @@ func inNamespace(t *testing.T, mode string) {
 	_, homePlain := Path(home, Folder, Who{})
 	_, homeAbove := Path(home, Folder, Who{OverflowAbove: home})
 	_, dirAbove := Path(dir, Folder, Who{OverflowAbove: dir})
+	// The data folder a program's test makes in this test's folder, by MkdirPrivate.
+	data := filepath.Join(dir, "data")
 	switch mode {
 	case "mapped":
 		if !errors.Is(plain, ErrNotOwners) || asked != nil {
@@ -130,12 +147,27 @@ func inNamespace(t *testing.T, mode string) {
 			t.Errorf("this account's home %s: %v with Who{}, and want ErrNotOwners; %v with Who.OverflowAbove of it, and want a pass; "+
 				"this test's folder %s: %v with Who.OverflowAbove of it, and want ErrOthersWrite", home, homePlain, homeAbove, dir, dirAbove)
 		}
+		if _, err := MkdirPrivate(data, Who{}); !errors.Is(err, ErrNotOwners) {
+			t.Errorf("MkdirPrivate of %s with Who{}: %v, and want ErrNotOwners", data, err)
+		}
+		if root, err := MkdirPrivate(data, Who{Overflow: true}); err != nil {
+			t.Errorf("MkdirPrivate of %s with Who.Overflow: %v, and want a pass", data, err)
+		} else if err := root.Close(); err != nil {
+			t.Error(err)
+		}
 		overflowAsRoot(t)
-	case "root":
+	case "root", "nested":
 		if !errors.Is(plain, ErrNotOwners) || !errors.Is(asked, ErrOverflow) {
 			t.Errorf("this test's folder %s: %v with Who{}, and want ErrNotOwners; %v with Who.Overflow, and want ErrOverflow", dir, plain, asked)
 		}
-		// A namespace that maps root takes no OverflowAbove, and says nothing of it.
+		if _, err := MkdirPrivate(data, Who{Overflow: true}); !errors.Is(err, ErrOverflow) {
+			t.Errorf("MkdirPrivate of %s with Who.Overflow: %v, and want ErrOverflow", data, err)
+		}
+		if _, err := os.Lstat(data); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("MkdirPrivate, refused, left %s: %v", data, err)
+		}
+		// A namespace that maps root, or this account to its parent's root, takes no
+		// OverflowAbove, and says nothing of it.
 		if !errors.Is(homeAbove, ErrNotOwners) || !errors.Is(dirAbove, ErrNotOwners) || errors.Is(homeAbove, ErrOverflow) {
 			t.Errorf("this account's home %s, and this test's folder %s, each with Who.OverflowAbove of itself: %v, %v, and want ErrNotOwners, as with Who{}",
 				home, dir, homeAbove, dirAbove)
