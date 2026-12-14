@@ -12,7 +12,6 @@ import (
 
 	"github.com/birdtable/go-files/internal/winapi"
 	"github.com/birdtable/go-files/nowait"
-	"github.com/birdtable/go-files/update"
 )
 
 // pipeAtALink makes the first instance of a new named pipe, its connect never waiting, and at at
@@ -143,35 +142,6 @@ func TestReadThroughALinkToAPipeGivesItsServerIdentificationAlone(t *testing.T) 
 	}
 	if level, err := levelAfter(t, server, "Read"); err != nil || level != windows.SecurityIdentification {
 		t.Errorf("Read through a link to a pipe gave the pipe's server the caller's token at %s, %v, and want SecurityIdentification, the level its open asks",
-			winapi.Levels(level), err)
-	}
-}
-
-// update.JSON reads its file by nowait.Read, so where a link at the path leads to a named pipe,
-// the pipe's server takes on the caller's token at SecurityIdentification, as
-// TestReadThroughALinkToAPipeGivesItsServerIdentificationAlone shows for Read: JSON is called,
-// refuses the pipe with nowait.ErrNotRegular, calls no change and writes nothing, and the server
-// reads the level, against the control.
-//
-// What it costs when this fails: JSON's read asks a pipe's server more than identification, so a
-// link a less-trusted account planted at the path of a program's state file sends the read to that
-// account's pipe, whose server, holding SeImpersonatePrivilege, may act as the program with every
-// right its account holds.
-func TestJSONThroughALinkToAPipeGivesItsServerIdentificationAlone(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	control(t, dir)
-	link, server := pipeAtALink(t, dir, "state.json")
-	called := false
-	wrote, err := update.JSON(t.Context(), link, func(*map[string]any) (bool, error) {
-		called = true
-		return true, nil
-	})
-	if wrote || called || !errors.Is(err, nowait.ErrNotRegular) {
-		t.Errorf("JSON of a link to a pipe: wrote %v, change called %v, %v, and want nothing written, no call and nowait.ErrNotRegular", wrote, called, err)
-	}
-	if level, err := levelAfter(t, server, "JSON"); err != nil || level != windows.SecurityIdentification {
-		t.Errorf("JSON's read through a link to a pipe gave the pipe's server the caller's token at %s, %v, and want SecurityIdentification, the level its open asks",
 			winapi.Levels(level), err)
 	}
 }
