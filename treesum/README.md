@@ -31,6 +31,8 @@ root, the name, and the `Caps` on entries and bytes.
 | `Caps{Entries, Bytes, Skip}` | The most entries (folders, files and links, the top folder aside) and the most bytes of the files' content a walk takes. Both are the caller's; a tree above either, or a cap below zero, is refused with `ErrCap`. Resolving the links takes at most 1,024 steps for each entry `Entries` allows, a step being one component of a target, or one folder of the path it is read from; a tree whose links take more is refused with `ErrCap` too, so the walk's work is bounded by the caps however deep its links go. An entry whose path from the top is longer than 4,095 bytes, the longest path Linux opens by name, is refused with `ErrCap` as well: the listing then holds at most `Entries` lines of at most 4,095 bytes of path each, so it grows with `Entries` alone, and the walk holds at most 2,048 folders open at once, the depth a path that long allows. At its peak, as it opens the deepest to list it, the walk holds 2,051 descriptors on Linux and macOS, as measured, the count to set beside a process's limit on open files: one for the top, one for each of the 2,048 folders below it, and two for the listing, which `confine.Open` opens through a second descriptor on its folder. The caller's own `root` is not counted. `Skip`, when set, leaves names out of the walk, as [Leaving names out](#leaving-names-out) says. |
 | `ErrCap`, `ErrKind`, `ErrDiffers`, `ErrVersion` | What a refusal of a cap, of an entry the digest does not take, of `Check`, and of a digest of another format match. |
 | `TreeSize(root, name, maxEntries)` | Walks the folder `name` in `root` by handle, as `Sum` does, and answers its `Usage`, as [Sizing a tree](#sizing-a-tree) says. A tree of more than `maxEntries` entries is refused with `ErrTooMany` and the `Usage` of the `maxEntries` it walked; a cap below zero is refused before anything is read. |
+| `TreeSizeGit(root, name, maxEntries)` | `TreeSize`, and from the same walk each folder named `.git` below the top, as a `GitFolder`, sorted by path, as [Sizing a tree](#sizing-a-tree) says. |
+| `GitFolder{Path, Usage}` | A `.git` folder `TreeSizeGit` met: its slash path from the top, and its `Usage` as `TreeSize` of it answers. |
 | `Usage{Bytes, Apparent, Entries, Newest}` | The space the tree's files and links hold on the disk, the sum of their lengths, the names walked, the top folder aside, and the latest modification time of any of them. |
 | `ErrTooMany` | What `TreeSize`'s refusal of a tree over its cap matches. |
 
@@ -123,6 +125,15 @@ mounted in the tree, counts as one entry and is not walked. A name removed while
 walked is not counted. On Windows a file is read by a handle opened for its attributes alone,
 sharing read, write and delete, so a file whose list denies read and one held with no sharing are
 counted as on Linux and macOS, and its owner may rename or remove it while it is read.
+
+`TreeSizeGit` walks the tree once and answers, beside its `Usage`, each folder named `.git` it
+met, with the `Usage` `TreeSize` of that folder answers, so a caller that weighs a tree and its
+git folders walks it once. A `.git` folder's names count in the tree's `Usage` as any others do;
+a file with a second name outside it is counted in its `Usage`, and once in the tree's. The names
+below a `.git` folder are not looked at for another: a `.git` inside one, a submodule's, is its
+content. A `.git` that is a file, as a worktree's is, a link or a volume mounted in the tree is
+counted and not answered, and a name is `.git` by its bytes alone, whatever the volume's case.
+Refused over its cap, it answers the `.git` folders it met and what it walked of each.
 
 It refuses what the walk refuses: a folder swapped between its look and its open, matching
 `confine.ErrOutside`, and a Windows folder with no 64-bit index, matching `write.ErrNoFileIndex`. It
