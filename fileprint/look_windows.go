@@ -1,0 +1,29 @@
+//go:build windows
+
+package fileprint
+
+import (
+	"io/fs"
+	"os"
+
+	"github.com/birdtable/go-files/internal/winapi"
+)
+
+// system is how a print looks on Windows: winapi.Stat, os.Stat by a handle opened with the quality
+// of service that keeps a named pipe's server reached on the way from acting as the caller, closed
+// before it answers, and the identity idFrom keeps of its answer.
+func system() *looker { return &looker{stat: winapi.Stat, id: idFrom} }
+
+// sysID is the stat itself on Windows: read from a handle, it holds the file's volume serial and
+// index, which os.SameFile compares without opening the file again, and a file renamed over the
+// path changes.
+type sysID struct{ fi fs.FileInfo }
+
+func (a sysID) same(b sysID) bool {
+	if a.fi == nil || b.fi == nil {
+		return a.fi == nil && b.fi == nil
+	}
+	return os.SameFile(a.fi, b.fi)
+}
+
+func idFrom(fi fs.FileInfo) sysID { return sysID{fi: fi} }
