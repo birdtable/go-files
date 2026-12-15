@@ -2,7 +2,7 @@ package imagetest
 
 import (
 	"os"
-	"os/exec" //nolint:depguard // cli.process.1: the tests turn Spotlight off their volumes with mdutil; the module has no runner
+	"os/exec"
 	"path/filepath"
 	"testing"
 
