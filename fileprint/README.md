@@ -26,7 +26,10 @@ reason than the path not being there moves it as well.
 A file's time may tick in whole seconds, or coarser, so a file changed just before or during the
 read may change again and keep its size and its time. A print of a file whose time is within
 `Settle`, 2 seconds, of the read's start is not settled, and `Kept` never keeps a fact read with
-one. cmd/go keeps the same window for the same reason.
+one. On Unix that time is the later of the modification and change times, so a file written or
+put in place during the read with an old time set, as rsync -t, tar, cp -p and touch -r set it, is
+not settled either. On Windows, whose stat gives no change time, such a file may settle and its
+stale fact be kept until the file next changes. cmd/go keeps the same window for the same reason.
 
 ## What it holds
 
@@ -46,6 +49,7 @@ one. cmd/go keeps the same window for the same reason.
 | size, modification time, mode | yes | yes | yes | yes |
 | identity, so a file renamed over the path moves it | device and inode | device and inode | volume serial and file index | device and inode |
 | change time, so a rewrite in place with the time set back moves it | yes | yes | no | yes |
+| the time a print settles by | the later of the modification and change times | the same | the modification time | as Linux |
 
 ## What it imports
 

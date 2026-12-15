@@ -25,12 +25,14 @@ func write(t *testing.T, dir, name, body string, at ...time.Time) string {
 	return path
 }
 
-// settled is Take of paths, which must be settled and unmoved.
+// settled is Take of paths, which must be settled and unmoved. Its read began past Settle after
+// now: on Unix a file the test just wrote has a change time of now, which no Chtimes sets back, so
+// a read that began now would find it not settled, and the test waits on no clock to show it.
 func settled(t *testing.T, paths ...string) Print {
 	t.Helper()
-	p := Take(time.Now(), paths...)
+	p := Take(time.Now().Add(Settle+time.Second), paths...)
 	if !p.Settled() {
-		t.Fatalf("a print of %q, whose times are an hour back, is not settled", paths)
+		t.Fatalf("a print of %q, read past Settle after their times, is not settled", paths)
 	}
 	if path, moved := p.Moved(); moved {
 		t.Fatalf("a print of %q moved at %q though nothing changed", paths, path)

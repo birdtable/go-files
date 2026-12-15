@@ -10,7 +10,8 @@ import (
 	"github.com/birdtable/go-files/fileprint"
 )
 
-// A program reads its settings file once, and again only once the file moves.
+// A program reads its settings file, and again once the file moves. A file changed within Settle
+// of the read, as this one just was, is read again at each Get until it settles.
 //
 //nolint:forbidigo // cli.errors.3: an Example's output is its stdout, which go test compares with the Output line
 func ExampleKept() {
@@ -20,7 +21,7 @@ func ExampleKept() {
 	}
 	defer os.RemoveAll(dir)
 	path := filepath.Join(dir, "settings")
-	// save writes the file with its time an hour back, so a print of it is settled.
+	// save writes the file with its modification time an hour back.
 	save := func(body string) {
 		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 			log.Fatal(err)
@@ -47,11 +48,8 @@ func ExampleKept() {
 		}
 		fmt.Println(got)
 	}
-	hits, misses := settings.Counts()
-	fmt.Println(hits, "kept,", misses, "read")
 	// Output:
 	// colour=blue
 	// colour=blue
 	// colour=green
-	// 1 kept, 2 read
 }

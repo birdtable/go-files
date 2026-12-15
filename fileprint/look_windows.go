@@ -5,6 +5,7 @@ package fileprint
 import (
 	"io/fs"
 	"os"
+	"time"
 
 	"github.com/birdtable/go-files/internal/winapi"
 )
@@ -27,3 +28,7 @@ func (a sysID) same(b sysID) bool {
 }
 
 func idFrom(fi fs.FileInfo) sysID { return sysID{fi: fi} }
+
+// changed is the zero time: a Windows stat gives no change time, so a print settles by the
+// modification time alone.
+func (sysID) changed() time.Time { return time.Time{} }

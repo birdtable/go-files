@@ -14,8 +14,12 @@
 //
 // A file's time may tick in whole seconds, or coarser, so a file changed just before or during the
 // read may change again and keep its size and its time. A print of a file whose time is within
-// [Settle] of the read's start is not settled, and [Kept] never keeps a fact read from one. cmd/go
-// keeps the same window for the same reason (modTimeCutoff, cmd/go/internal/modindex/read.go).
+// [Settle] of the read's start is not settled, and [Kept] never keeps a fact read from one. On Unix
+// that time is the later of the modification and change times, so a file written or put in place
+// during the read with an old time set, as rsync -t, tar, cp -p and touch -r set it, is not settled
+// either. On Windows, whose stat gives no change time, such a file may settle and its stale fact be
+// kept until the file next changes. cmd/go keeps the same window for the same reason
+// (modTimeCutoff, cmd/go/internal/modindex/read.go).
 package fileprint
 
 import (
@@ -26,9 +30,10 @@ import (
 	"time"
 )
 
-// Settle is how near a file's modification time may be to the moment its read began, before or
-// after it, and a fact read from it still be kept: a file changed within it may change again inside
-// one tick of its file system's clock and read as unchanged.
+// Settle is how near a file's time may be to the moment its read began, before or after it, and a
+// fact read from it still be kept: a file changed within it may change again inside one tick of its
+// file system's clock and read as unchanged. The time is the modification time, or on Unix the
+// change time where that is later.
 const Settle = 2 * time.Second
 
 // seen is one path as a stat found it: there or not, failed or not, and for what is there its size,
@@ -46,6 +51,15 @@ type seen struct {
 func (s seen) same(o seen) bool {
 	return s.there == o.there && s.failed == o.failed && s.size == o.size && s.mod.Equal(o.mod) &&
 		s.mode == o.mode && s.id.same(o.id)
+}
+
+// latest is the later of the path's modification time and the change time its identity holds,
+// which is the zero time on Windows.
+func (s seen) latest() time.Time {
+	if c := s.id.changed(); c.After(s.mod) {
+		return c
+	}
+	return s.mod
 }
 
 // looker is how a print looks at a path: the system's stat and identity, or a test's own.
@@ -85,7 +99,7 @@ func take(by *looker, began time.Time, paths []string) Print {
 	for i, path := range paths {
 		s := by.look(path)
 		p.seen[i] = s
-		if !p.any && (s.failed || s.there && !s.mod.Before(began.Add(-Settle))) {
+		if !p.any && (s.failed || s.there && !s.latest().Before(began.Add(-Settle))) {
 			p.young, p.any = path, true
 		}
 	}

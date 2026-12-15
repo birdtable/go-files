@@ -70,3 +70,24 @@ func TestAnotherDeviceOrInodeAloneMovesThePrintOnUnix(t *testing.T) {
 		movedAt(t, p, "config", c.what)
 	}
 }
+
+// On Unix a file put in place during the read, with an old modification time set as rsync -t,
+// tar, cp -p and touch -r set it, is not settled: its change time is the read's.
+//
+// What it costs when this fails: the read takes the old file, the print takes the new one with its
+// old time and settles, and Kept keeps the old fact until the file next changes.
+func TestAFileReplacedDuringTheReadWithAnOldTimeIsNotSettledOnUnix(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	at := time.Now().Add(-time.Hour)
+	path := write(t, dir, "config", "one", at)
+	began := time.Now()
+	if err := os.Rename(write(t, dir, "next", "two", at), path); err != nil {
+		t.Fatal(err)
+	}
+	p := Take(began, path)
+	if p.Settled() {
+		t.Error("a print of a file put in place during the read with an hour-old time is settled")
+	}
+	movedAt(t, p, path, "a file put in place during the read with an hour-old time")
+}

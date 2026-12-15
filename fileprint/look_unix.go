@@ -35,3 +35,6 @@ func idFrom(fi fs.FileInfo) sysID {
 // bits is a device or inode number as its 64 bits, whichever integer type this system's stat gives
 // it: a signed one, as macOS's int32 device, is taken as its bits, so equal numbers stay equal.
 func bits[T ~int32 | ~uint32 | ~int64 | ~uint64](v T) uint64 { return uint64(v) }
+
+// changed is the change time, by which a print settles where it is later than the modification time.
+func (a sysID) changed() time.Time { return a.change }
