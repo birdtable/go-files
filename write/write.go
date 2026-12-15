@@ -291,16 +291,19 @@ func File(path string, content []byte, opts ...Option) error {
 // leaves the old file, and so does a panic from it, which goes on with no temp
 // file left; a nil src is refused, matching fs.ErrInvalid. On Windows its
 // rename is tried again for about 635 ms, as File's is.
-func FileFrom(path string, src io.Reader, opts ...Option) error {
+func FileFrom(path string, src io.Reader, opts ...Option) (err error) {
 	root, err := openFolder(filepath.Dir(path), path, settle(opts))
 	if err != nil {
 		return err
 	}
-	err = put(root, filepath.Base(path), src, settle(opts))
-	if err := errors.Join(err, root.Close()); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	return nil
+	// Deferred, so a src that panics leaves no handle on the folder as the panic goes on: on
+	// Windows that handle stops the folder's removal until a collection closes it.
+	defer func() {
+		if err = errors.Join(err, root.Close()); err != nil {
+			err = fmt.Errorf("%s: %w", path, err)
+		}
+	}()
+	return put(root, filepath.Base(path), src, settle(opts))
 }
 
 // FileIn replaces name, beneath root, with content, as FileFromIn does with a

@@ -31,7 +31,7 @@ const tries = 1000
 // where file has no mode, the copy has the owner-only access list Option says, Shared given or not,
 // and file's read-only attribute, and a volume that keeps no access lists is refused with
 // ErrNoAccessList.
-func Keep(file, folder, name string, opts ...Option) (string, error) {
+func Keep(file, folder, name string, opts ...Option) (kept string, err error) {
 	o, err := keeping(name, opts)
 	if err != nil {
 		return "", fmt.Errorf("a copy of %s in %s: %w", file, folder, err)
@@ -44,11 +44,12 @@ func Keep(file, folder, name string, opts ...Option) (string, error) {
 	if err != nil {
 		return "", errors.Join(err, src.Close())
 	}
-	err = errors.Join(errors.Join(copyTo(root, name, src, info, o), root.Close()), src.Close())
-	if err != nil {
-		return "", fmt.Errorf("a copy of %s in %s: %w", file, folder, err)
-	}
-	return filepath.Join(folder, name), nil
+	defer func() { // so a panic beneath leaves no handle open as it goes on, as FileFrom's does
+		if err = errors.Join(errors.Join(err, root.Close()), src.Close()); err != nil {
+			kept, err = "", fmt.Errorf("a copy of %s in %s: %w", file, folder, err)
+		}
+	}()
+	return filepath.Join(folder, name), copyTo(root, name, src, info, o)
 }
 
 // KeepIn makes a copy of file, a name beneath from, at kept, a name beneath to, as Keep makes one,
@@ -60,7 +61,12 @@ func Keep(file, folder, name string, opts ...Option) (string, error) {
 // leads out of its root is refused, and nothing outside the two roots is read or written. file is
 // opened through from; kept's folder is opened once through to, and the copy is made, and a
 // half-made one removed, by its last name under that folder, as Keep's is under its folder.
-func KeepIn(from *os.Root, file string, to *os.Root, kept string, opts ...Option) error {
+func KeepIn(from *os.Root, file string, to *os.Root, kept string, opts ...Option) (err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("a copy of %s beneath %s at %s beneath %s: %w", file, from.Name(), kept, to.Name(), err)
+		}
+	}()
 	o, err := keeping(filepath.Base(kept), opts)
 	if err == nil {
 		err = errors.Join(rootOnPipes(from, file), rootOnPipes(to, kept))
@@ -73,22 +79,21 @@ func KeepIn(from *os.Root, file string, to *os.Root, kept string, opts ...Option
 	if err == nil {
 		src, info, err = regular(from, file, o)
 	}
-	if err == nil {
-		err = errors.Join(copyIn(to, kept, src, info, o), src.Close())
-	}
 	if err != nil {
-		return fmt.Errorf("a copy of %s beneath %s at %s beneath %s: %w", file, from.Name(), kept, to.Name(), err)
+		return err
 	}
-	return nil
+	defer func() { err = errors.Join(err, src.Close()) }() // so a panic beneath leaves no handle open
+	return copyIn(to, kept, src, info, o)
 }
 
 // copyIn opens kept's folder once through root and makes the copy by kept's last name under it.
-func copyIn(root *os.Root, kept string, src *os.File, info fs.FileInfo, o options) error {
+func copyIn(root *os.Root, kept string, src *os.File, info fs.FileInfo, o options) (err error) {
 	folder, err := root.OpenRoot(filepath.Dir(kept))
 	if err != nil {
 		return err
 	}
-	return errors.Join(copyTo(folder, filepath.Base(kept), src, info, o), folder.Close())
+	defer func() { err = errors.Join(err, folder.Close()) }() // so a panic beneath leaves no handle open
+	return copyTo(folder, filepath.Base(kept), src, info, o)
 }
 
 // keeping refuses a copy's name that is not plain, Shared with Mode, and Gone, before anything is
@@ -110,14 +115,22 @@ func keeping(name string, opts []Option) (options, error) {
 
 // copyTo makes name beneath root by an exclusive create and fills it from src, with info's mode. A
 // copy that fails halfway is removed, and unless NoSync its folder is flushed.
-func copyTo(root *os.Root, name string, src *os.File, info fs.FileInfo, o options) error {
+func copyTo(root *os.Root, name string, src *os.File, info fs.FileInfo, o options) (err error) {
 	f, err := newFile(root, name, os.O_WRONLY, o)
 	if err != nil {
 		return err
 	}
+	done := false
+	defer func() {
+		if !done { // a panic goes on after this: the copy is closed and removed, as create's temp is
+			err = errors.Join(err, f.Close(), root.Remove(name))
+		}
+	}()
 	o.reached("copying")
 	o.from, o.given = info, o.gid
-	if err := errors.Join(fill(f, src, info.Mode().Perm(), o), f.Close()); err != nil {
+	err = errors.Join(fill(f, src, info.Mode().Perm(), o), f.Close())
+	done = true
+	if err != nil {
 		return errors.Join(err, root.Remove(name))
 	}
 	if o.noSync {
@@ -164,7 +177,7 @@ func source(file string, o options) (*os.File, fs.FileInfo, error) {
 // the mode is kept's: a Mode in opts is not applied, and is refused where File refuses it, and a
 // Shared is taken and not applied, and with Mode is refused as File refuses it. On
 // Windows its rename is tried again for about 635 ms, as File's is.
-func PutBack(kept, file string, holds [sha256.Size]byte, opts ...Option) error {
+func PutBack(kept, file string, holds [sha256.Size]byte, opts ...Option) (err error) {
 	if settle(opts).gone {
 		return fmt.Errorf("%s: %w", file, errGone)
 	}
@@ -179,11 +192,12 @@ func PutBack(kept, file string, holds [sha256.Size]byte, opts ...Option) error {
 	if err != nil {
 		return errors.Join(fmt.Errorf("%s %w: %w", file, ErrChanged, err), src.Close())
 	}
-	err = putFrom(root, filepath.Base(file), src, info, holds, opts)
-	if err := errors.Join(errors.Join(err, root.Close()), src.Close()); err != nil {
-		return fmt.Errorf("%s: %w", file, err)
-	}
-	return nil
+	defer func() { // so a panic beneath, a Check's among them, leaves no handle open as it goes on
+		if err = errors.Join(errors.Join(err, root.Close()), src.Close()); err != nil {
+			err = fmt.Errorf("%s: %w", file, err)
+		}
+	}()
+	return putFrom(root, filepath.Base(file), src, info, holds, opts)
 }
 
 // PutBackIn puts kept, a name beneath from, back in the place of file, a name beneath to, as
@@ -193,8 +207,8 @@ func PutBack(kept, file string, holds [sha256.Size]byte, opts ...Option) error {
 // from, and file is hashed and replaced through to, by a temp file beside it, so no rename or link
 // crosses the roots. Every step goes through the root its name is beneath, as KeepIn's do. On
 // Windows its rename is tried again for about 635 ms, as File's is.
-func PutBackIn(from *os.Root, kept string, to *os.Root, file string, holds [sha256.Size]byte, opts ...Option) error {
-	err := errors.Join(rootOnPipes(from, kept), rootOnPipes(to, file))
+func PutBackIn(from *os.Root, kept string, to *os.Root, file string, holds [sha256.Size]byte, opts ...Option) (err error) {
+	err = errors.Join(rootOnPipes(from, kept), rootOnPipes(to, file))
 	if err == nil {
 		err = named(from, kept)
 	}
@@ -206,10 +220,12 @@ func PutBackIn(from *os.Root, kept string, to *os.Root, file string, holds [sha2
 	if err != nil {
 		return fmt.Errorf("%s beneath %s: %w", kept, from.Name(), err)
 	}
-	if err := errors.Join(putFrom(to, file, src, info, holds, opts), src.Close()); err != nil {
-		return fmt.Errorf("%s beneath %s: %w", file, to.Name(), err)
-	}
-	return nil
+	defer func() { // so a panic beneath, a Check's among them, leaves no handle open as it goes on
+		if err = errors.Join(err, src.Close()); err != nil {
+			err = fmt.Errorf("%s beneath %s: %w", file, to.Name(), err)
+		}
+	}()
+	return putFrom(to, file, src, info, holds, opts)
 }
 
 // putFrom puts src, a copy with info's mode, at file beneath root, only over a file that holds holds,
