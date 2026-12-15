@@ -32,7 +32,7 @@ root, the name, and the `Caps` on entries and bytes.
 | `ErrCap`, `ErrKind`, `ErrDiffers`, `ErrVersion` | What a refusal of a cap, of an entry the digest does not take, of `Check`, and of a digest of another format match. |
 | `TreeSize(root, name, maxEntries)` | Walks the folder `name` in `root` by handle, as `Sum` does, and answers its `Usage`, as [Sizing a tree](#sizing-a-tree) says. A tree of more than `maxEntries` entries is refused with `ErrTooMany` and the `Usage` of the `maxEntries` it walked; a cap below zero is refused before anything is read. |
 | `TreeSizeGit(root, name, maxEntries)` | `TreeSize`, and from the same walk each folder named `.git` below the top, as a `GitFolder`, sorted by path, as [Sizing a tree](#sizing-a-tree) says. |
-| `GitFolder{Path, Usage}` | A `.git` folder `TreeSizeGit` met: its slash path from the top, and its `Usage` as `TreeSize` of it answers. |
+| `GitFolder{Path, Usage}` | A `.git` folder `TreeSizeGit` met: its path from the top in the system's form, so `filepath.Join(name, Path)` is a name `TreeSize` takes, and its `Usage` as `TreeSize` of it answers. |
 | `Usage{Bytes, Apparent, Entries, Newest}` | The space the tree's files and links hold on the disk, the sum of their lengths, the names walked, the top folder aside, and the latest modification time of any of them. |
 | `ErrTooMany` | What `TreeSize`'s refusal of a tree over its cap matches. |
 

@@ -203,7 +203,7 @@ func TestTreeSizeGitAnswersEachGitFolderAsTreeSizeOfItInOneWalk(t *testing.T) {
 		}
 		rel, err := filepath.Rel(dir, p)
 		if err != nil {
-			return err
+			t.Fatal(err)
 		}
 		paths = append(paths, filepath.ToSlash(rel))
 		return filepath.SkipDir
@@ -215,6 +215,7 @@ func TestTreeSizeGitAnswersEachGitFolderAsTreeSizeOfItInOneWalk(t *testing.T) {
 		t.Fatalf("TreeSizeGit answered %+v, and want %q", gits, paths)
 	}
 	for i, p := range paths {
+		p = filepath.FromSlash(p) // the system's form, which TreeSize takes and GitFolder gives
 		want, err := TreeSize(root, p, 100)
 		if err != nil || gits[i].Path != p || !sameUsage(gits[i].Usage, want) {
 			t.Errorf("TreeSizeGit's .git folder %d = %+v, and want %s with TreeSize's %+v, %v", i, gits[i], p, want, err)

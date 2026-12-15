@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -26,8 +27,9 @@ type Usage struct {
 	Newest   time.Time // the latest modification time of any name walked; zero in an empty tree
 }
 
-// GitFolder is a folder named .git that TreeSizeGit met: its slash path from the top it walked, and
-// what it holds, as TreeSize of that folder answers it.
+// GitFolder is a folder named .git that TreeSizeGit met: its path from the top it walked, in the
+// system's form, so that filepath.Join of the top's name and it is a name TreeSize takes, and what it
+// holds, as TreeSize of that folder answers it.
 type GitFolder struct {
 	Path  string
 	Usage Usage
@@ -181,7 +183,7 @@ func (s *sizer) take(dir *os.Root, name, p string) error {
 	}
 	s.git, s.gitSeen = &Usage{}, map[fileKey]bool{}
 	err = errors.Join(s.folder(sub, p), sub.Close())
-	s.found = append(s.found, GitFolder{Path: p, Usage: *s.git})
+	s.found = append(s.found, GitFolder{Path: filepath.FromSlash(p), Usage: *s.git})
 	s.git, s.gitSeen = nil, nil
 	return err
 }

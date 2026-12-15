@@ -16,7 +16,7 @@ const Ceiling = 22635
 // Ceiling's count. treesum's is the count at v0.2.0, 462, moved as Ceiling is: by the measured lines of each
 // change, and nothing else. journal's was a cap set when it was added, 1,200; v0.22.1's held folder
 // of each step and of each put-back took it to its count, 1,268, and it moves as Ceiling does from then.
-func Apart() []Package { return []Package{{"treesum", 932}, {"journal", 1268}} }
+func Apart() []Package { return []Package{{"treesum", 934}, {"journal", 1268}} }
 
 // Package is one package of Apart: its folder and its ceiling.
 type Package struct {
