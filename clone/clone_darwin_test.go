@@ -160,19 +160,21 @@ func TestTreeClonesAFIFOAndASocketOnAPFS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer unix.Close(fd)
-	// sun_path holds 104 bytes on darwin, and src's path may be longer, so the socket is bound in
-	// a folder of a shorter path on the same volume and renamed into src.
-	short, err := os.MkdirTemp("", "s")
+	// sun_path holds 104 bytes on darwin, and src's path may be longer (CI's TMPDIR is long on
+	// purpose), so the socket is bound through a symbolic link to src at a short path in /tmp: bind
+	// follows the link and makes the socket in src itself, on src's volume, with no rename.
+	short, err := os.MkdirTemp("/tmp", "s")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(short) })
-	bound := filepath.Join(short, "s")
+	link := filepath.Join(short, "l")
+	if err := os.Symlink(src, link); err != nil {
+		t.Fatal(err)
+	}
+	bound := filepath.Join(link, "sock")
 	if err := unix.Bind(fd, &unix.SockaddrUnix{Name: bound}); err != nil {
 		t.Fatalf("bind %s (%d bytes, of sun_path's 104): %v", bound, len(bound), err)
-	}
-	if err := os.Rename(bound, filepath.Join(src, "sock")); err != nil {
-		t.Fatal(err)
 	}
 	if err := clone.Tree(t.Context(), src, dst); err != nil {
 		t.Fatalf("Tree of a src with a FIFO and a socket on APFS: %v, want them cloned", err)
