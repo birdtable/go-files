@@ -42,7 +42,7 @@ var ErrNotSwapped = errors.New("the new file did not take the name, and the old 
 // leaves both names, never neither; a link the volume refuses moves nothing. On Windows each move is a rename that goes over
 // nothing, by the file's own handle opened beneath the folder, written through to the disk unless
 // NoSync, and tried again for about 635 ms while a scanner holds the file, as File's rename is.
-func Swap(file, fresh, aside string, opts ...Option) error {
+func Swap(file, fresh, aside string, opts ...Option) (err error) {
 	if err := threeNames(file, fresh, aside); err != nil {
 		return err
 	}
@@ -54,11 +54,12 @@ func Swap(file, fresh, aside string, opts ...Option) error {
 	if err != nil {
 		return err
 	}
-	err = swapIn(root, filepath.Base(file), filepath.Base(fresh), filepath.Base(aside), o)
-	if err := errors.Join(err, root.Close()); err != nil {
-		return fmt.Errorf("a swap of %s for %s, the old one to %s: %w", file, fresh, aside, err)
-	}
-	return nil
+	defer func() { // so a panic beneath leaves no handle open as it goes on, as FileFrom's does
+		if err = errors.Join(err, root.Close()); err != nil {
+			err = fmt.Errorf("a swap of %s for %s, the old one to %s: %w", file, fresh, aside, err)
+		}
+	}()
+	return swapIn(root, filepath.Base(file), filepath.Base(fresh), filepath.Base(aside), o)
 }
 
 // threeNames refuses three names that are not three plain names in one folder: two whose
