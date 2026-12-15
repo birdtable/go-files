@@ -67,7 +67,7 @@ func TestAUserNamespaceTrustsTheOverflowAccountOnlyWhereItMapsThisAccountAndNotR
 		// map reads "<uid> 0 1", as where host root makes the namespace as this account, and every
 		// other host account shows as the overflow account. Overflow is refused and OverflowAbove
 		// adds nothing, so the walk to "/" is refused as with Who{}.
-		{"nested", []string{"--user", "--map-root-user", "unshare", "--user", "--map-user=" + strconv.Itoa(os.Getuid()), "--map-group=" + strconv.Itoa(os.Getgid())}, []string{
+		{"nested", []string{"--user", "--map-root-user", "unshare", "--user", "--map-user=" + strconv.Itoa(os.Getuid()), "--map-group=" + strconv.Itoa(os.Getgid())}, []string{ //nolint:forbidigo // arch.ports.24: trust is the library that covers it; the inner namespace's maps name this account's own ids
 			"overflow=false refused=true ErrOverflow=false ErrUnsupported=false: / is owned by uid:",
 			"overflow=true refused=true ErrOverflow=true ErrUnsupported=false: the overflow account setting is set outside a test binary",
 			"Account ErrOverflow=false ReadOwned ErrOverflow=false",
