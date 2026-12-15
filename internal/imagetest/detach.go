@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 )
@@ -52,17 +51,17 @@ func Ejects() Plan {
 // host is what a detach asks the system: run a way on the image's disk; the image's own disk, or
 // "" when it is off; every mount point on or beneath the image's folder; wait until the mount
 // table may have changed, or until a time, whichever comes first, and say which; the time; what
-// holds the image, by its folder and by its disk, for a red, and whether nothing of the test's
-// holds it; the process id of the image's helper, as the listing names it, or 0 where it names
-// none; and wait until a process has exited, or until a time, whichever comes first, and say
-// which. The system's is in the files of each system.
+// holds the image, by its folder and by its disk ("" where none is known), for a red; the process
+// id of the image's helper, as the listing names it, or 0 where it names none; and wait until a
+// process has exited, or until a time, whichever comes first, and say which. The system's is in
+// the files of each system.
 type host struct {
 	run     func(way []string, disk string) ([]byte, error)
 	disk    func() (string, error)
 	mounted func() ([]string, error)
 	wait    func(until time.Time) (changed bool, err error)
 	now     func() time.Time
-	holders func(disk string) (string, bool)
+	holders func(disk string) string
 	helper  func() (int, error)
 	exited  func(pid int, until time.Time) (bool, error)
 }
@@ -76,10 +75,7 @@ type host struct {
 // result. When the image is still attached once the deadline has passed and the last way has had
 // its tries, the test fails, says it is the image's cleanup, not the rule, names every try with
 // when it began and how long it took, and names what is mounted on or beneath mnt and what holds
-// it. Where what holds it is nothing of the test's (h.holders says: nothing is mounted from its
-// disk, here or anywhere, and no process of this account has the disk open), the test does not
-// fail: detach answers that red, held, and its caller says what comes of it, as Detach and cleared
-// do. A wait that fails (the mount table cannot be read or watched) is not a cleanup that got
+// it. A wait that fails (the mount table cannot be read or watched) is not a cleanup that got
 // there: the ways left are each tried once with no wait, so hdiutil's detach still runs, and the
 // test fails with the wait's error, the image off or not. An image the listing does not name is
 // looked for again, as listed says, and one not attached, with nothing mounted on or beneath mnt,
@@ -87,7 +83,7 @@ type host struct {
 // the image is found attached, before any way runs, as the listing no longer names it once the
 // image is off; one that cannot be read fails the test. An image that came off has its helper
 // waited for, as helperGone says.
-func detach(t testing.TB, h host, img, mnt string, p Plan) (red string) {
+func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	t.Helper()
 	first := h.now()
 	s := schedule{p: p, until: first.Add(p.Within), last: lastTries(p)}
@@ -126,70 +122,12 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) (red string) {
 	case err != nil:
 		t.Errorf("the image's cleanup, not the rule: %s: %v; tries that failed:\n%s", img, err, strings.Join(failed, "\n"))
 	case disk != "":
-		return stuck(t, h, mnt, disk, fmt.Sprintf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s",
-			img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n")))
+		on, merr := h.mounted()
+		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s",
+			img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n"), mnt, on, merr, h.holders(disk))
 	default:
 		helperGone(t, h, img, pid, p.Helper)
 	}
-	return ""
-}
-
-// stuck is detach's red for an image still attached as disk at the deadline, on mnt: tried, which
-// names it and every try, then what is mounted on or beneath mnt and what holds the image. The
-// test fails with it, or, where nothing is mounted there and h.holders says nothing of the test's
-// holds the disk, it is answered.
-func stuck(t testing.TB, h host, mnt, disk, tried string) string {
-	t.Helper()
-	on, merr := h.mounted()
-	what, outside := h.holders(disk)
-	red := fmt.Sprintf("%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s", tried, mnt, on, merr, what)
-	if outside && merr == nil && len(on) == 0 {
-		return red
-	}
-	t.Errorf("%s", red)
-	return ""
-}
-
-// held is each image a Detach left attached and skipped its test for, by its path, as Held says.
-var held sync.Map //nolint:gochecknoglobals // Detach runs in a test's cleanup, and a check after that test reads Held; the test binary has nowhere else to say it
-
-// Held says whether a Detach in this run left the image at img attached, held by nothing of the
-// test's, and skipped its test for it, as detached says. A check that runs after that test, that
-// the image is off, takes such an image as the skip has said it, not as a red of its own.
-func Held(img string) bool {
-	_, ok := held.Load(img)
-	return ok
-}
-
-// detached is Detach on the host h: the image comes off by p, as detach says, and where it is
-// still attached at p's deadline, held by nothing of the test's (a disk the system holds with
-// nothing mounted from it, as macOS 26 does on a hosted Intel runner now and then, every way busy
-// for minutes, go-files daily runs 49181867581 and 49419263104), the test is skipped, not failed,
-// with detach's red and why, and Held names the image from then on. The rule was judged before
-// the cleanup; a red here would be the runner's, which no change to go-files turns green, and a
-// longer wait only hides it for longer. A test that failed already stays failed.
-func detached(t testing.TB, h host, img, mnt string, p Plan) {
-	t.Helper()
-	if red := detach(t, h, img, mnt, p); red != "" {
-		held.Store(img, struct{}{})
-		t.Skipf("%s\nnothing of the test's holds it, so the test skips, and does not fail: its rule was judged before this cleanup, and the system's hold on the disk is not the test's; the image stays attached until the system lets it go, and then comes off by hdiutil detach -force on its disk", red)
-	}
-}
-
-// failHeld fails t with red, detach's answer for an image held by nothing of the test's, where
-// there is one: an image a cleanup takes off mid-test, as cleared does between two makes, is
-// still the test's to fail, as its rule is not yet judged.
-func failHeld(t testing.TB, red string) {
-	t.Helper()
-	if red != "" {
-		t.Errorf("%s", red)
-	}
-}
-
-// holding is what holds the image's folder, for a red, as h.holders says it with no disk to name.
-func holding(h host) string {
-	what, _ := h.holders("")
-	return what
 }
 
 // cleared takes the image at img off by p, as detach does, and answers once the listing names no
@@ -207,7 +145,7 @@ func cleared(t testing.TB, h host, img, mnt string, p Plan) error {
 	t.Helper()
 	first := h.now()
 	until := first.Add(p.Within)
-	failHeld(t, detach(t, h, img, mnt, p))
+	detach(t, h, img, mnt, p)
 	for {
 		disk, err := h.disk()
 		switch {
@@ -230,7 +168,7 @@ func cleared(t testing.TB, h host, img, mnt string, p Plan) error {
 		if left := until.Sub(h.now()); left > 0 {
 			again := p
 			again.Within = left
-			failHeld(t, detach(t, h, img, mnt, again))
+			detach(t, h, img, mnt, again)
 		}
 	}
 }
@@ -297,7 +235,7 @@ func listed(h host, mnt, disk string, err error, until time.Time, gap time.Durat
 		case !h.now().Before(until) && err != nil:
 			return "", err
 		case !h.now().Before(until):
-			return "", fmt.Errorf("the listing names no image from it, and %q is mounted on or beneath %s; what holds it:\n%s", on, mnt, holding(h))
+			return "", fmt.Errorf("the listing names no image from it, and %q is mounted on or beneath %s; what holds it:\n%s", on, mnt, h.holders(""))
 		}
 		end := h.now().Add(gap)
 		if until.Before(end) {

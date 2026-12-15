@@ -110,13 +110,14 @@ func attach(t testing.TB, want, img, mnt string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
+	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-noautoopen", "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
 		t.Fatalf("hdiutil attach: %v: %s", err, out)
 	}
 	var st unix.Statfs_t
 	if err := unix.Statfs(mnt, &st); err != nil || unix.ByteSliceToString(st.Fstypename[:]) != want || unix.ByteSliceToString(st.Mntonname[:]) != on {
 		t.Fatalf("the image on %s: type %q on %q, %v, and want %s mounted on %s", mnt, unix.ByteSliceToString(st.Fstypename[:]), unix.ByteSliceToString(st.Mntonname[:]), err, want, on)
 	}
+	imagetest.Quiet(t, mnt)
 }
 
 // said is a test's TB that keeps what imagetest.Detach logs and fails instead of saying it.
@@ -190,7 +191,7 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 	// The parent's cleanup runs once its parallel subtest has ended, and the subtest's cleanups with it.
 	t.Cleanup(func() {
 		for _, img := range []string{inner, outer} {
-			if disk, err := imagetest.Disk(img); disk != "" && !imagetest.Held(img) || err != nil {
+			if disk, err := imagetest.Disk(img); disk != "" || err != nil {
 				t.Errorf("after the test that attached it ended, %s is still attached as %q (%v), and want no image attached", img, disk, err)
 			}
 		}
@@ -397,7 +398,7 @@ func TestOnMacOSAVolumeWhoseMakeFailsWithItsImageAttachedLeavesNoImageAttached(t
 			return err
 		}
 		// hdiutil create's own attach, to put the volume on the image, mounts nothing.
-		if out, err := exec.CommandContext(ctx, "/usr/bin/hdiutil", "attach", "-nobrowse", "-nomount", img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
+		if out, err := exec.CommandContext(ctx, "/usr/bin/hdiutil", "attach", "-nobrowse", "-noautoopen", "-nomount", img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
 			return fmt.Errorf("hdiutil attach -nomount: %w: %s", err, out)
 		}
 		return busy
@@ -418,7 +419,7 @@ func TestOnMacOSAVolumeWhoseMakeFailsWithItsImageAttachedLeavesNoImageAttached(t
 	for _, fn := range slices.Backward(f.cleanups) {
 		fn()
 	}
-	if disk, err := imagetest.Disk(img); disk != "" && !imagetest.Held(img) || err != nil {
+	if disk, err := imagetest.Disk(img); disk != "" || err != nil {
 		t.Errorf("after volume's cleanups ran, its make having failed with %s attached, it is still attached as %q (%v), and want no image attached", img, disk, err)
 	}
 }
@@ -478,7 +479,7 @@ func TestOnMacOSAVolumeWhoseMakeFailsBusyIsMadeAgain(t *testing.T) {
 				return err
 			}
 			// hdiutil create's own attach, to put the volume on the image, mounts nothing.
-			if out, err := exec.CommandContext(ctx, "/usr/bin/hdiutil", "attach", "-nobrowse", "-nomount", img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
+			if out, err := exec.CommandContext(ctx, "/usr/bin/hdiutil", "attach", "-nobrowse", "-noautoopen", "-nomount", img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
 				return fmt.Errorf("hdiutil attach -nomount: %w: %s", err, out)
 			}
 			return busy(kind)
@@ -490,7 +491,7 @@ func TestOnMacOSAVolumeWhoseMakeFailsBusyIsMadeAgain(t *testing.T) {
 		for _, fn := range slices.Backward(f.cleanups) {
 			fn()
 		}
-		if disk, err := imagetest.Disk(img); disk != "" && !imagetest.Held(img) || err != nil {
+		if disk, err := imagetest.Disk(img); disk != "" || err != nil {
 			t.Errorf("after volume's cleanups ran, %s is still attached as %q (%v), and want no image attached", img, disk, err)
 		}
 	})

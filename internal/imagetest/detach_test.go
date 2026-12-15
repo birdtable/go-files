@@ -32,7 +32,6 @@ type busy struct {
 	tries    []time.Duration
 	waits    int
 	holderOf string
-	outside  bool
 	asked    []string
 	freeOn   int
 	lag      time.Duration
@@ -123,9 +122,9 @@ func (b *busy) host() host {
 			return false, nil
 		},
 		now: func() time.Time { return b.clock },
-		holders: func(d string) (string, bool) {
+		holders: func(d string) string {
 			b.asked = append(b.asked, d)
-			return b.holderOf, b.outside
+			return b.holderOf
 		},
 		helper: func() (int, error) {
 			b.pidReads++
@@ -244,96 +243,54 @@ func TestAWayThatTakesSecondsLeavesTheLastWayItsTries(t *testing.T) {
 }
 
 // A volume that never frees is red once the deadline has passed, and the red names the image's
-// disk, every try, what is still mounted on or beneath its folder, and what holds it.
+// disk, every try, what is still mounted on or beneath its folder, and what holds it, asked of the
+// image's disk. So is a disk held with nothing mounted from it, as a hosted Mac's system holds one
+// now and then (go-files daily runs 49181867581 and 49419263104): the cleanup fails, naming the
+// image and its holder, and is never a skip, which would read the same as a real fault.
 //
 // What it costs when this fails: an image left attached passes the test, and stays attached for
 // days (go-files#41); or a red says only that it failed, and the run that showed what held the
-// volume is gone before anyone reads it.
+// volume is gone before anyone reads it; or a disk the system holds passes unseen, and its holder
+// is never named.
 func TestAVolumeThatNeverFreesIsRedAtTheDeadlineWithItsHolderNamed(t *testing.T) {
 	t.Parallel()
-	b := newBusy(t, time.Hour)
-	got := &said{TB: t}
-	detach(got, b.host(), img, mnt, Ejects())
-	if want := seconds(0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30); !slices.Equal(b.tries, want) {
-		t.Errorf("the ways were tried at %v, and want %v, the last at the deadline", b.tries, want)
-	}
-	if len(got.errs) != 1 {
-		t.Fatalf("the test failed with %q, and want one failure", got.errs)
-	}
-	for _, part := range []string{
-		img + " is still attached as " + disk + " 30s after",
-		"/usr/bin/hdiutil detach -force " + disk + ": exit status 1: /usr/bin/hdiutil: Resource busy",
-		fmt.Sprintf("mounted on or beneath %s: %q", mnt, []string{mnt}),
-		b.holderOf,
-	} {
-		if !strings.Contains(got.errs[0], part) {
-			t.Errorf("the red is %q, and want it to say %q", got.errs[0], part)
-		}
-	}
-	if n := strings.Count(got.errs[0], "Resource busy"); n != 11 {
-		t.Errorf("the red names %d tries, and want all 11", n)
-	}
-}
-
-// A disk still held at the deadline by nothing of the test's (nothing mounted on or beneath its
-// folder, and what holds it says none of it is the test's) skips the test that Detach is the
-// cleanup of, with the red said and why, and Held names the image from then on. Held by the test's,
-// a volume still on the folder, and a take-off between two makes (cleared) stay red, and Held
-// names none of them.
-//
-// What it costs when this fails: a disk the system holds on a hosted Mac turns a test red whose
-// rule passed, every few nights, with no change to go-files that could turn it green (go-files
-// daily runs 49181867581 and 49419263104); or a disk the test itself holds is skipped, and the
-// test that leaked it passes unseen; or the check after the test, that the image is off, is red
-// a second time for the image the skip has named.
-func TestADiskHeldByNothingOfTheTestsSkipsItsTestAndHeldNamesTheImage(t *testing.T) {
-	t.Parallel()
 	for _, c := range []struct {
-		name             string
-		mounted, outside bool
-		cleared          bool
-		skips, errs      int
+		name    string
+		unmount time.Duration
+		on      []string
 	}{
-		{"held by the system", false, true, false, 1, 0},
-		{"held by the test's", false, false, false, 0, 1},
-		{"a volume still on its folder", true, true, false, 0, 1},
-		{"between two makes", false, true, true, 0, 1},
+		{"a volume still on its folder", 0, []string{mnt}},
+		{"a disk held with nothing mounted", time.Second, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			b := newBusy(t, time.Hour)
-			b.outside = c.outside
-			if !c.mounted {
-				b.unmount = time.Second
-			}
-			at := img + "." + strings.ReplaceAll(c.name, " ", "-")
+			b.unmount = c.unmount
 			got := &said{TB: t}
-			if c.cleared {
-				err := cleared(got, b.host(), at, mnt, Ejects())
-				if err == nil {
-					t.Errorf("cleared of an image still attached at its deadline answered nil, and want it to say so")
+			detach(got, b.host(), img, mnt, Ejects())
+			if want := seconds(0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30); c.unmount == 0 && !slices.Equal(b.tries, want) {
+				t.Errorf("the ways were tried at %v, and want %v, the last at the deadline", b.tries, want)
+			}
+			if len(got.errs) != 1 {
+				t.Fatalf("the test failed with %q, and want one failure", got.errs)
+			}
+			for _, part := range []string{
+				"the image's cleanup, not the rule: " + img + " is still attached as " + disk + " 30s after",
+				"/usr/bin/hdiutil detach -force " + disk + ": exit status 1: /usr/bin/hdiutil: Resource busy",
+				fmt.Sprintf("mounted on or beneath %s: %q", mnt, c.on),
+				b.holderOf,
+			} {
+				if !strings.Contains(got.errs[0], part) {
+					t.Errorf("the red is %q, and want it to say %q", got.errs[0], part)
 				}
-			} else {
-				detached(got, b.host(), at, mnt, Ejects())
-			}
-			if len(got.skips) != c.skips || len(got.errs) != c.errs {
-				t.Fatalf("the test was skipped %q and failed %q, and want %d skips and %d failures", got.skips, got.errs, c.skips, c.errs)
-			}
-			if Held(at) != (c.skips == 1) {
-				t.Errorf("Held(%s) = %v, and want %v", at, Held(at), c.skips == 1)
 			}
 			if !slices.Contains(b.asked, disk) {
-				t.Errorf("what holds it was asked by the disks %q, and want %s among them", b.asked, disk)
+				t.Errorf("what holds it was asked of the disks %q, and want %s among them", b.asked, disk)
 			}
-			for _, said := range append(got.skips, got.errs...) {
-				for _, part := range []string{at + " is still attached as " + disk + " 30s after", b.holderOf} {
-					if !strings.Contains(said, part) {
-						t.Errorf("the test said %q, and want it to say %q", said, part)
-					}
+			if c.unmount == 0 {
+				if n := strings.Count(got.errs[0], "Resource busy"); n != 11 {
+					t.Errorf("the red names %d tries, and want all 11", n)
 				}
-			}
-			if c.skips == 1 && !strings.Contains(got.skips[0], "nothing of the test's holds it, so the test skips, and does not fail") {
-				t.Errorf("the skip is %q, and want it to say why it is not a failure", got.skips[0])
 			}
 		})
 	}
@@ -496,7 +453,7 @@ func TestAnImageTheListingDoesNotNameYetIsLookedForAgainWhileItsVolumeIsMounted(
 // said is a test's TB that keeps what detach logs and fails instead of saying it.
 type said struct {
 	testing.TB
-	logs, errs, skips []string
+	logs, errs []string
 }
 
 func (s *said) Logf(format string, args ...any) {
@@ -504,11 +461,6 @@ func (s *said) Logf(format string, args ...any) {
 }
 func (s *said) Errorf(format string, args ...any) {
 	s.errs = append(s.errs, fmt.Sprintf(format, args...))
-}
-
-// Skipf keeps the skip and goes on, as detached skips last.
-func (s *said) Skipf(format string, args ...any) {
-	s.skips = append(s.skips, fmt.Sprintf(format, args...))
 }
 
 // A wait that fails is no reason to leave hdiutil's detach untried: each way left is tried once,

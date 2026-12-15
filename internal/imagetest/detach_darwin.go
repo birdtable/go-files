@@ -1,7 +1,6 @@
 package imagetest
 
 import (
-	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -18,10 +17,9 @@ import (
 )
 
 // Detach takes the image at img, attached on the folder mnt, off by p, as detach says, and fails t
-// if it is still attached at p's deadline, or skips it where nothing of the test's holds it, as
-// detached says. A test registers it as a cleanup before the attach runs, so the image comes off
-// however the test ends; it finds the image by its path, so an image whose volume was unmounted,
-// or never mounted, comes off too (go-files#41).
+// if it is still attached at p's deadline. A test registers it as a cleanup before the attach runs,
+// so the image comes off however the test ends; it finds the image by its path, so an image whose
+// volume was unmounted, or never mounted, comes off too (go-files#41).
 func Detach(t testing.TB, img, mnt string, p Plan) {
 	t.Helper()
 	h, done := system(img, mnt)
@@ -30,7 +28,7 @@ func Detach(t testing.TB, img, mnt string, p Plan) {
 			t.Errorf("the image's cleanup, not the rule: %v", err)
 		}
 	}()
-	detached(t, h, img, mnt, p)
+	detach(t, h, img, mnt, p)
 }
 
 // off takes the image at img, attached on the folder mnt, off by p, and answers once hdiutil's
@@ -64,7 +62,7 @@ func system(img, mnt string) (host, func() error) {
 		mounted: func() ([]string, error) { return mountsBeneath(mnt) },
 		wait:    wait,
 		now:     time.Now,
-		holders: func(disk string) (string, bool) { return holders(mnt, disk) },
+		holders: func(disk string) string { return holders(mnt, disk) },
 		helper: func() (int, error) {
 			_, pid, err := attached(img)
 			return pid, err
@@ -190,19 +188,21 @@ func fsstat() ([]unix.Statfs_t, error) {
 }
 
 // holders is what holds the image whose disk is disk ("" where none is known), attached on mnt,
-// for a red, and whether nothing of the test's does. Something mounted on or beneath mnt is the
-// test's, and lsof says what this account has open on each; lsof is asked on no bare folder, as it
-// would list the volume the folder is on. Where nothing is mounted there, the image's disks are
-// looked at: the disk, and each disk diskutil lists from it (an APFS image's container, a disk of
-// its own); a volume mounted from one of them anywhere, or a device node of one that a process of
-// this account has open, as lsof says, is the test's too. Only where none is, and lsof could say
-// so, is it nothing of the test's. lsof is then asked again as root, by sudo -n, which asks for no
-// password and fails where it would need one, so the red names a holder of the system's where the
-// account may see it, as a hosted runner's may (go-files daily run 49419263104 named none).
-func holders(mnt, disk string) (string, bool) {
+// for a red. Something mounted on or beneath mnt is named with what lsof says this account has
+// open on it; lsof is asked on no bare folder, as it would list the volume the folder is on.
+// Where nothing is mounted there, the image's disks are looked at: the disk, and each disk
+// diskutil lists from it (an APFS image's container, a disk of its own). It names a volume
+// mounted from one of them anywhere, and what has a device node of one open, as lsof and fuser
+// say, as this account and as root by sudo -n. sudo -n asks for no password and fails where it
+// would need one; a hosted runner's needs none, so the red names a holder of the system's, which
+// this account cannot see (go-files daily run 49419263104 named none). Root's lsof and fuser are
+// read-only and run only for a red; where a sudo ticket is still cached they run as root without
+// asking, and on a hosted runner what they print (each holder's command, pid, user and node) goes
+// into the job's log, which a public repository's readers can see.
+func holders(mnt, disk string) string {
 	on, err := mountsBeneath(mnt)
 	if err != nil {
-		return err.Error(), false
+		return err.Error()
 	}
 	var b strings.Builder
 	if len(on) > 0 {
@@ -210,27 +210,26 @@ func holders(mnt, disk string) (string, bool) {
 			out, err := exec.Command("/usr/sbin/lsof", "-n", "-P", "+f", "--", at).CombinedOutput() //nolint:noctx,gosec // run from cleanups, after the test's context has ended; G204: lsof by its full path, on the test's own mount point
 			fmt.Fprintf(&b, "lsof +f -- %s (%v):\n%s", at, err, out)
 		}
-		return b.String(), false
+		return b.String()
 	}
 	b.WriteString("nothing is mounted there")
 	if disk == "" {
-		return b.String(), false
+		return b.String()
 	}
 	disks, listing := disksOf(disk)
 	fmt.Fprintf(&b, "; diskutil list %s:\n%s", disk, listing)
 	from, err := mountsFrom(disks)
-	if err != nil || len(from) > 0 {
-		fmt.Fprintf(&b, "mounted from %s: %q (%v)\n", strings.Join(disks, ", "), from, err)
-		return b.String(), false
-	}
+	fmt.Fprintf(&b, "mounted from %s anywhere: %q (%v)\n", strings.Join(disks, ", "), from, err)
 	nodes := deviceNodes(disks)
-	mine, err := exec.Command("/usr/sbin/lsof", append([]string{"-n", "-P", "--"}, nodes...)...).CombinedOutput() //nolint:noctx,gosec // run from cleanups, after the test's context has ended; G204: lsof by its full path, on the image's own device nodes
-	var exit *exec.ExitError
-	none := len(bytes.TrimSpace(mine)) == 0 && (err == nil || errors.As(err, &exit) && exit.ExitCode() == 1)
-	fmt.Fprintf(&b, "nothing is mounted from %s anywhere; lsof -- %s, as this account (%v):\n%s", strings.Join(disks, ", "), strings.Join(nodes, " "), err, mine)
-	root, err := exec.Command("/usr/bin/sudo", append([]string{"-n", "/usr/sbin/lsof", "-n", "-P", "--"}, nodes...)...).CombinedOutput() //nolint:noctx,gosec // run from cleanups, after the test's context has ended; G204: sudo and lsof by their full paths, read-only, on the image's own device nodes
-	fmt.Fprintf(&b, "the same as root, by sudo -n (%v):\n%s", err, root)
-	return b.String(), none
+	for _, ask := range [][]string{
+		append([]string{"/usr/sbin/lsof", "-n", "-P", "--"}, nodes...),
+		append([]string{"/usr/bin/sudo", "-n", "/usr/sbin/lsof", "-n", "-P", "--"}, nodes...),
+		append([]string{"/usr/bin/sudo", "-n", "/usr/bin/fuser"}, nodes...),
+	} {
+		out, err := exec.Command(ask[0], ask[1:]...).CombinedOutput() //nolint:noctx,gosec // run from cleanups, after the test's context has ended; G204: sudo, lsof and fuser by their full paths, read-only, on the image's own device nodes
+		fmt.Fprintf(&b, "%s (%v):\n%s", strings.Join(ask, " "), err, out)
+	}
+	return b.String()
 }
 
 // disksOf is disk and each disk diskutil's listing of it names, an APFS image's container among

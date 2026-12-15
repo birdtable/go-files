@@ -6,6 +6,7 @@ import (
 	"os/exec" //nolint:depguard // cli.process.1: the test makes, attaches and unmounts a disk image with hdiutil and diskutil; the module has no runner
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,9 +19,8 @@ import (
 // cleanup, Detach, then takes the unmounted image off by its disk, and waits for the image's
 // diskimages-helper, which hdiutil info names while the image is attached, to exit: once Detach
 // has run it is gone. Between the two, the image attached with nothing mounted, what holds it
-// says nothing is mounted there or from its disk, and nothing of the test's holds it, as a Detach
-// that skips must find; with its raw disk open in the test, lsof names it, and the test's holds
-// it. hdiutil and diskutil are on every Mac, so nothing here skips.
+// says nothing is mounted there, or anywhere from its disk; with its raw disk open in the test,
+// lsof names the test's process on it, as a red where the disk stays held must. hdiutil and diskutil are on every Mac, so nothing here skips.
 //
 // What it costs when this fails: the wait never wakes on the mount table, so every wait between
 // two ways sits out its whole gap, and a cleanup that waits on a volume to let go never sees it;
@@ -36,7 +36,7 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 	var pid int
 	// Registered before Detach, so it runs after it.
 	t.Cleanup(func() {
-		if pid == 0 || Held(img) { // held, its helper serves it still, and the skip says so
+		if pid == 0 {
 			return
 		}
 		if gone, err := exited(pid, time.Now()); !gone || err != nil {
@@ -52,9 +52,10 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 	if err := os.Mkdir(mnt, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
+	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-noautoopen", "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
 		t.Fatalf("hdiutil attach: %v: %s", err, out)
 	}
+	Quiet(t, mnt)
 	dev, p, err := attached(img)
 	if dev == "" || p <= 0 || err != nil {
 		t.Fatalf("hdiutil info names the attached image's disk %q and helper pid %d (%v), and want both", dev, p, err)
@@ -91,20 +92,22 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 	if on, err := mountsBeneath(mnt); err != nil || len(on) != 0 {
 		t.Errorf("getfsstat lists %q (%v) on or beneath %s once the wait ended, and want nothing", on, err, mnt)
 	}
-	if got, outside := holders(mnt, dev); !outside || !strings.HasPrefix(got, "nothing is mounted there") || !strings.Contains(got, "nothing is mounted from "+dev) {
-		t.Errorf("the holders of an unmounted image are %q (nothing of the test's: %v), and want that nothing is mounted there, or from its disk %s, with no lsof of the volume beneath, and that nothing of the test's holds it", got, outside, dev)
+	if got := holders(mnt, dev); !strings.HasPrefix(got, "nothing is mounted there") || !strings.Contains(got, "mounted from "+dev) || !strings.Contains(got, "anywhere: [] (<nil>)") {
+		t.Errorf("the holders of an unmounted image are %q, and want that nothing is mounted there, or anywhere from its disk %s, with no lsof of the volume beneath", got, dev)
 	}
-	// The same image with its raw disk open in this process: the test's, so a Detach stays red.
+	// The same image with its raw disk open in this process: lsof names this process on it.
 	raw := "/dev/r" + strings.TrimPrefix(dev, "/dev/")
 	f, err := os.Open(raw)
 	if err != nil {
 		t.Fatalf("opening the image's raw disk: %v", err)
 	}
-	got, outside := holders(mnt, dev)
+	got := holders(mnt, dev)
 	if err := f.Close(); err != nil {
 		t.Error(err)
 	}
-	if outside || !strings.Contains(got, raw) {
-		t.Errorf("the holders of an unmounted image whose raw disk %s this test has open are %q (nothing of the test's: %v), and want lsof to name it, and the test's to hold it", raw, got, outside)
+	if !slices.ContainsFunc(strings.Split(got, "\n"), func(l string) bool {
+		return strings.Contains(l, " "+strconv.Itoa(os.Getpid())+" ") && strings.HasSuffix(l, " "+raw)
+	}) {
+		t.Errorf("the holders of an unmounted image whose raw disk %s this test has open are %q, and want a line of lsof naming this process, %d, on it", raw, got, os.Getpid())
 	}
 }
