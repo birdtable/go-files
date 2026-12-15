@@ -10,6 +10,7 @@ import (
 // What it costs when this fails: filestest.CopyTree, before confine sets the copy, falls back to
 // nothing and passes, or a second Set swaps another copy in for confine's, quietly.
 func TestTheCopyIsSetOnceAndRefusedBeforeIt(t *testing.T) { //nolint:paralleltest // serial: sets the package's one copy, which the package's only test reads
+	unset(t)
 	if err := CopyTree(nil, nil); err == nil || !strings.Contains(err.Error(), "no copy that flushes nothing is set") {
 		t.Fatalf("CopyTree before any Set: %v, and want it refused", err)
 	}
@@ -34,4 +35,13 @@ func TestTheCopyIsSetOnceAndRefusedBeforeIt(t *testing.T) { //nolint:paralleltes
 			t.Errorf("CopyTree after a second Set, of %s: %v, and want the first copy called", name, err)
 		}
 	}
+}
+
+// unset clears the package's one copy when the test that calls it ends, so each run of the test,
+// under -count or -shuffle, starts as the first did, with no copy set: nothing else in this test
+// binary sets one, as confine cannot be imported here. Only this package's tests can reach it: Set
+// itself stays once only.
+func unset(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() { unflushed = nil })
 }
