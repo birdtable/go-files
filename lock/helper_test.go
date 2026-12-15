@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the tests start this test binary again as the second process a lock keeps out; the module has no runner
 	"testing"
+	"time"
 
 	"github.com/birdtable/go-files/internal/childtest"
 )
@@ -29,6 +30,8 @@ const helperArg = "lock-helper"
 //   - child: reads its stdin until it ends, then says "child ended" (child);
 //   - slotwait <dir>: waits for a slot of two below dir and holds it until its stdin ends;
 //   - slothold <dir>: takes a slot of two below dir and holds it so (slotHold);
+//   - zoned <path>: holds as hold does, with its local zone 5:45 east of UTC, set in the process
+//     and not by TZ, which Go reads on Unix alone and drops for UTC where the zone is missing;
 //   - umask <octal> <path>: takes the lock under that umask (Unix).
 func helper(mode string, args []string) int {
 	err := fmt.Errorf("unknown helper mode %q %q", mode, args)
@@ -45,6 +48,9 @@ func helper(mode string, args []string) int {
 		err = slotHold(args[0], false)
 	case mode == "slothold" && len(args) == 1:
 		err = slotHold(args[0], true)
+	case mode == "zoned" && len(args) == 1:
+		time.Local = time.FixedZone("+0545", 5*3600+45*60) // this process alone, before any goroutine of its own reads the zone
+		err = hold(args[0])
 	case mode == "umask" && len(args) == 2:
 		err = umaskTake(args[0], args[1])
 	}

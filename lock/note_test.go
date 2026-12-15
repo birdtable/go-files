@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -171,5 +172,37 @@ func TestANoteThatIsTheLockFileIsRefused(t *testing.T) {
 		if fi, err := os.Lstat(second); err != nil || !os.SameFile(fi, was) {
 			t.Fatalf("%s: the note's name after the refusals: %v, %v, and want it the lock file still", c.name, fi, err)
 		}
+	}
+}
+
+// A holder whose local zone is not UTC writes the note's since in UTC, ending in Z, and a note an
+// older holder wrote with an offset still reads, as the same instant.
+//
+// What it costs when this fails: a note read on a machine in another zone, or set beside a UTC
+// log, has a since its reader must convert first, and an older note with an offset no longer reads.
+func TestTheNoteSaysSinceInUTCAndAnOffsetStillReads(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "app.lock")
+	_, in, line := started(t, "zoned", path)
+	t.Cleanup(func() { _ = in.Close() })
+	if line != "held\n" {
+		t.Fatalf("the zoned helper did not take the lock: %q", line)
+	}
+	raw, err := os.ReadFile(path + ".holder")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var written struct {
+		Since string `json:"since"`
+	}
+	if err := json.Unmarshal(raw, &written); err != nil || !strings.HasSuffix(written.Since, "Z") {
+		t.Fatalf("the note of a holder 5:45 east of UTC says since %q, %v, and want it in UTC, ending in Z", written.Since, err)
+	}
+	older := filepath.Join(t.TempDir(), "older")
+	if err := os.WriteFile(older, []byte("{\"pid\":1,\"since\":\"2026-01-01T05:45:00+05:45\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if h, _, err := Holder(older); err != nil || h.By != 1 || !h.Since.Equal(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("Holder of an older note with an offset: %+v, %v, and want process 1 since 2026-01-01T00:00:00Z", h, err)
 	}
 }
