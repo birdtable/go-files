@@ -1,6 +1,7 @@
 package clone
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
@@ -142,10 +143,14 @@ func TestTheWalkRefusesDstMetAsAFolderOfSrc(t *testing.T) {
 	t.Parallel()
 	src := t.TempDir()
 	dst := filepath.Join(src, "dst")
+	// A walk that enters dst would go one folder deeper each time, as os.Root opens one name at a
+	// time and meets no path limit, so the first folder it opens ends it.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
 	looked := 0
-	err := treeChecked(t.Context(), src, dst, reached{looked: func(string) { looked++ }})
-	if err == nil || errors.Is(err, ErrNoClone) || errors.Is(err, fs.ErrExist) {
-		t.Errorf("a walk of src with dst inside it: %v, want refused, neither ErrNoClone nor fs.ErrExist", err)
+	err := treeChecked(ctx, src, dst, reached{looked: func(string) { looked++; cancel() }})
+	if err == nil || errors.Is(err, ErrNoClone) || errors.Is(err, fs.ErrExist) || errors.Is(err, context.Canceled) {
+		t.Errorf("a walk of src with dst inside it: %v, want refused, neither ErrNoClone, fs.ErrExist nor the walk cancelled", err)
 	}
 	if looked != 0 {
 		t.Errorf("the walk opened %d folders of src, want none: dst is src's only folder", looked)
