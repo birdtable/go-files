@@ -3,6 +3,59 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.30.0 (2026-12-14)
+
+v0.30.0 adds `write.FileFromIn`, a replace beneath an `os.Root` from an `io.Reader`, builds `write.FileIn` on it, and fixes the temp file `write.FileFrom` left behind when its reader panicked. No exported name is removed or changed, so there is no break. The go line stays 1.27.4.
+
+### Added
+
+- `write.FileFromIn(root, name, src, opts...)` replaces a name beneath an `os.Root` with what an `io.Reader` gives, as `FileFrom` does by a path, so a file of any size is replaced in place without being held in memory whole. It takes the options `FileIn` takes, and its every step goes through the root, which refuses a name, or a link or folder swapped in on the way, that leads out of it, before the reader is read, under `Runnable` too. An error from the reader comes back wrapped, matching it by `errors.Is`, and leaves the old file as it was and no temp file. A panic from the reader goes on with the old file kept and no temp file left, and a nil reader is refused, matching `fs.ErrInvalid`. Under `Runnable` the reader is read whole first, as `FileFrom` reads it. `FileIn` is now built on it, with a reader of its bytes, so the two go by one path.
+
+### Fixed
+
+- `write.FileFrom`: a reader that panicked, recovered above the call, left the temp file with the bytes it had given, and both of the temp's descriptors open until the collector closed them. The temp is now removed and both are closed as the panic goes on. A nil reader, which panicked once the temp file was made and left it, is refused with an error matching `fs.ErrInvalid` before it is made.
+
+### API
+
+Since v0.29.0, added: in `write`, `FileFromIn`. No exported name is removed, moved or changed. `api/contract.txt` gains 7 promise rows for `write`, 6 on every system and 1 on Windows, and loses none.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 22,599 to 22,635, up 36 (0.16%), all in `write/write.go`: `FileFromIn` and its doc, with `FileIn`'s body now a call of it, and in `create` the folder looked at before `Runnable`'s read, the nil reader's refusal and the cleanup after a panic. The ceiling moves with it, from 22,599 to 22,635. treesum stays 884 and journal 1,268, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says.
+
+## v0.29.0 (2026-12-14)
+
+v0.29.0 adds a package, `jsonmerge`, adds `splice.Slots`, and removes the package `update`. The removal is the one break: a program that called `update.JSON` holds a lock, reads, decodes, encodes and writes the file itself, as the Removed entry says. The go line stays 1.27.4.
+
+### Added
+
+- A new package, `jsonmerge`, merges a project's JSON into a preset's on `encoding/json/jsontext`: objects member by member with the project winning, the preset's member order kept and the project's new members after it, and each list the caller names by its JSON pointer merged element by element on a string key member, every other list taken whole from the project. `Merge` refuses a duplicate name, an element without its key, a key twice in one list, a keyed place that is not a list, an object or a list against another kind, and an input that is not one JSON value, with an `*Error` naming the input and the JSON pointer. A file saved with a byte order mark is refused as a syntax error.
+  - A list key is a string, compared once its JSON escapes are read, so `"a"` and `"a"` are one key. In a `listKeys` pointer a list index is written `*`, as in `/rules/*/tags`, so an object member named `*` reads as a list index there.
+  - An object or a list against any other kind, `null` included, is `ErrKindClash`: unlike RFC 7386, a project cannot delete a preset's member with `null`.
+- `splice.Slots` fills a base's named slots, each a `# slot <name> begin` line, its lines and a `# slot <name> end` line, with a project's overrides at the begin line's indent, keeps a slot no override names, takes the slot lines out, keeps every other byte and answers where each slot's lines lie and its begin line's indent. It refuses an end line of no open slot, an override no slot has, a name begun twice and a slot never ended with a `*SlotError` naming the line.
+  - Each `Span` carries `Indent`, the begin line's leading spaces and tabs, byte for byte, which the answer no longer holds.
+  - Two refusals differ from the slots of gragas, which `Slots` replaces: a begin line inside an open slot is refused with `ErrSlotUnclosed` at the outer begin line, and an end line of another name inside an open slot with `ErrSlotUnknown` at that line. gragas read both as the slot's own lines.
+
+### Removed
+
+- Package `update` is removed, and `update.JSON`, `ErrTorn` and the fixed `<path>.lock` and `<path>.holder` names with it. In its place, hold `lock.Wait` (or `lock.Take`) on a lock file your program names, read with `nowait.Read`, decode and encode with `encoding/json`, and replace the file with `write.File`, which takes the same `write.Option`s. `nowait.Read` never waits on a pipe and answers `fs.ErrNotExist` for a missing file; a program that relied on `ErrTorn` checks for an empty file, `null` and data after the value itself.
+
+### API
+
+Since v0.28.1, the package `update` is removed, and `api/breaks/v0.28.1.txt` lists that one break, on darwin, linux and windows. Added: the package `jsonmerge`, with `Merge`, `Error` with its fields `Input`, `Pointer` and `Err` and its methods `Error` and `Unwrap`, and the errors `ErrDuplicateName`, `ErrNotOneValue`, `ErrNotList`, `ErrNoKey`, `ErrDuplicateKey` and `ErrKindClash`; and in `splice`, `Slots`, `Span` with its fields `Name`, `First`, `Last` and `Indent`, `SlotError` with its fields `Line`, `Name` and `Err` and its methods `Error` and `Unwrap`, and the errors `ErrSlotUnknown`, `ErrSlotTwice` and `ErrSlotUnclosed`. No other exported name is removed, moved or changed. `api/contract.txt` gains 17 promise rows, 13 for `jsonmerge` and 4 for `splice`, on every system, and loses 13, `update`'s 12 and one `internal/winapi` row that called `update.JSON`; `api/breaks/v0.28.1.contract.txt` lists the 13.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 22,207 to 22,599, up 392 (1.77%): 397 in `jsonmerge/jsonmerge.go` and 129 in `splice/slots.go`, less 134 for `update/update.go`. The ceiling moves with it, from 22,207 to 22,599. treesum stays 884 and journal 1,268, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says.
+
 ## v0.28.1 (2026-12-14)
 
 v0.28.1 is the library of v0.28.0, released again so that the release checks prove its tree: no full CI run reached the commit v0.28.0 tags, so v0.28.0 has no GitHub release. No exported name, promise or Go line of the library changes. What changes is the tooling a contributor's push runs.

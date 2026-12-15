@@ -15,8 +15,7 @@ import (
 // internal/winapi, which clears that mark, holds the prefix.
 //
 // What it costs when this fails: a program whose state file sits deep in a folder tree, as a
-// package cache or a checkout puts one, has it refused by Read and by update.JSON, which read it in
-// v0.25.1.
+// package cache or a checkout puts one, has it refused by Read, which read it in v0.25.1.
 func TestReadReadsAFileAtAPathOf300Characters(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
