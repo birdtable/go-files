@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"golang.org/x/sys/unix"
+	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.24: Quiet reads by statfs that a volume is mounted on the folder itself before mdutil runs as root; go-files is the platform library that holds the system calls
 )
 
 // Quiet keeps Spotlight and fseventsd off the volume a test has just mounted on mnt, before the
@@ -40,7 +40,7 @@ func Quiet(t testing.TB, mnt string) {
 		t.Logf("mdutil -i off is not asked: the volume holding %s is mounted on %q (%v), not on %s itself", mnt, at, err, on)
 		return
 	}
-	if out, err := exec.CommandContext(t.Context(), "/usr/bin/sudo", "-n", "/usr/bin/mdutil", "-i", "off", on).CombinedOutput(); err != nil { //nolint:gosec // G204: sudo and mdutil by their full paths, on the test's own volume, which statfs says is mounted there
+	if out, err := exec.CommandContext(t.Context(), "/usr/bin/sudo", "-n", "/usr/bin/mdutil", "-i", "off", on).CombinedOutput(); err != nil { //nolint:gosec,forbidigo // cli.process.1: the module has no runner; G204: sudo and mdutil by their full paths, on the test's own volume, which statfs says is mounted there
 		t.Logf("mdutil -i off %s, as root by sudo -n: %v: %s", on, err, out)
 	}
 }

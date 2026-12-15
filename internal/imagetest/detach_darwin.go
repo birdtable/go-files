@@ -207,7 +207,7 @@ func holders(mnt, disk string) string {
 	var b strings.Builder
 	if len(on) > 0 {
 		for _, at := range on {
-			out, err := exec.Command("/usr/sbin/lsof", "-n", "-P", "+f", "--", at).CombinedOutput() //nolint:noctx,gosec // run from cleanups, after the test's context has ended; G204: lsof by its full path, on the test's own mount point
+			out, err := exec.Command("/usr/sbin/lsof", "-n", "-P", "+f", "--", at).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: lsof by its full path, on the test's own mount point
 			fmt.Fprintf(&b, "lsof +f -- %s (%v):\n%s", at, err, out)
 		}
 		return b.String()
@@ -226,7 +226,7 @@ func holders(mnt, disk string) string {
 		append([]string{"/usr/bin/sudo", "-n", "/usr/sbin/lsof", "-n", "-P", "--"}, nodes...),
 		append([]string{"/usr/bin/sudo", "-n", "/usr/bin/fuser"}, nodes...),
 	} {
-		out, err := exec.Command(ask[0], ask[1:]...).CombinedOutput() //nolint:noctx,gosec // run from cleanups, after the test's context has ended; G204: sudo, lsof and fuser by their full paths, read-only, on the image's own device nodes
+		out, err := exec.Command(ask[0], ask[1:]...).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: sudo, lsof and fuser by their full paths, read-only, on the image's own device nodes
 		fmt.Fprintf(&b, "%s (%v):\n%s", strings.Join(ask, " "), err, out)
 	}
 	return b.String()
@@ -236,7 +236,7 @@ func holders(mnt, disk string) string {
 // them, by their device paths, and the listing, for a red. A listing that fails is named in it,
 // and disk alone is answered.
 func disksOf(disk string) ([]string, string) {
-	out, err := exec.Command("/usr/sbin/diskutil", "list", disk).CombinedOutput() //nolint:noctx,gosec // run from cleanups, after the test's context has ended; G204: diskutil by its full path, on the image's own disk
+	out, err := exec.Command("/usr/sbin/diskutil", "list", disk).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: diskutil by its full path, on the image's own disk
 	disks := []string{disk}
 	if err != nil {
 		return disks, fmt.Sprintf("%v: %s", err, out)
