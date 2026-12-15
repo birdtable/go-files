@@ -134,3 +134,23 @@ func linkOver(from, to string, _ bool) error {
 	}
 	return os.Rename(beside, to)
 }
+
+// leftOpen runs f and answers how many more descriptors this process holds after it than before,
+// read from /dev/fd, as Linux and macOS give it; dir is left as it is. A test that calls it runs
+// alone, since another test's opens would count too.
+func leftOpen(t *testing.T, _ string, f func()) int {
+	t.Helper()
+	before := descriptors(t)
+	f()
+	return descriptors(t) - before
+}
+
+// descriptors is the count of this process's open descriptors, the one that reads them included.
+func descriptors(t *testing.T) int {
+	t.Helper()
+	fds, err := os.ReadDir("/dev/fd")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(fds)
+}
