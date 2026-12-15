@@ -101,7 +101,7 @@ func TestAnImageAWayFailsToEjectComesOffByTheNextAndOnlyTheLogSaysSo(t *testing.
 	if len(got.logs) != 1 || !strings.Contains(got.logs[0], "came off by /usr/bin/hdiutil detach -force after 3 tries failed") {
 		t.Errorf("the log is %q, and want one line that it came off by hdiutil after 3 tries failed", got.logs)
 	}
-	if disk, err := imagetest.Disk(img); disk != "" || err != nil {
+	if disk, err := imagetest.Disk(img); disk != "" && !imagetest.Held(img) || err != nil {
 		t.Errorf("%s is still attached as %q (%v), and want the image off by hdiutil", img, disk, err)
 	}
 }
@@ -142,7 +142,7 @@ func TestAnImageIsDetachedHoweverItsTestEnds(t *testing.T) {
 			if (err == nil) != c.passes || !bytes.Contains(out, []byte("attached on "+filepath.Join(d, "ext")+"\n")) {
 				t.Fatalf("the helper that %s after the attach ended %v, and want it to attach and then pass: %t:\n%s", c.how, err, c.passes, out)
 			}
-			if disk, err := imagetest.Disk(img); disk != "" || err != nil {
+			if disk, err := imagetest.Disk(img); disk != "" && !imagetest.Held(img) || err != nil {
 				t.Errorf("after a test that %s after the attach, %s is still attached as %q (%v), and want no image attached; the helper said:\n%s", c.how, img, disk, err, out)
 			}
 		})

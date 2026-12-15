@@ -17,7 +17,10 @@ import (
 // wait unmounts it; it must end on that one wake, not at the end of its gap. The image's own
 // cleanup, Detach, then takes the unmounted image off by its disk, and waits for the image's
 // diskimages-helper, which hdiutil info names while the image is attached, to exit: once Detach
-// has run it is gone. hdiutil and diskutil are on every Mac, so nothing here skips.
+// has run it is gone. Between the two, the image attached with nothing mounted, what holds it
+// says nothing is mounted there or from its disk, and nothing of the test's holds it, as a Detach
+// that skips must find; with its raw disk open in the test, lsof names it, and the test's holds
+// it. hdiutil and diskutil are on every Mac, so nothing here skips.
 //
 // What it costs when this fails: the wait never wakes on the mount table, so every wait between
 // two ways sits out its whole gap, and a cleanup that waits on a volume to let go never sees it;
@@ -33,7 +36,7 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 	var pid int
 	// Registered before Detach, so it runs after it.
 	t.Cleanup(func() {
-		if pid == 0 {
+		if pid == 0 || Held(img) { // held, its helper serves it still, and the skip says so
 			return
 		}
 		if gone, err := exited(pid, time.Now()); !gone || err != nil {
@@ -88,7 +91,20 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 	if on, err := mountsBeneath(mnt); err != nil || len(on) != 0 {
 		t.Errorf("getfsstat lists %q (%v) on or beneath %s once the wait ended, and want nothing", on, err, mnt)
 	}
-	if got := holders(mnt); !strings.HasPrefix(got, "nothing is mounted there") {
-		t.Errorf("the holders of an unmounted image are %q, and want that nothing is mounted, with no lsof of the volume beneath", got)
+	if got, outside := holders(mnt, dev); !outside || !strings.HasPrefix(got, "nothing is mounted there") || !strings.Contains(got, "nothing is mounted from "+dev) {
+		t.Errorf("the holders of an unmounted image are %q (nothing of the test's: %v), and want that nothing is mounted there, or from its disk %s, with no lsof of the volume beneath, and that nothing of the test's holds it", got, outside, dev)
+	}
+	// The same image with its raw disk open in this process: the test's, so a Detach stays red.
+	raw := "/dev/r" + strings.TrimPrefix(dev, "/dev/")
+	f, err := os.Open(raw)
+	if err != nil {
+		t.Fatalf("opening the image's raw disk: %v", err)
+	}
+	got, outside := holders(mnt, dev)
+	if err := f.Close(); err != nil {
+		t.Error(err)
+	}
+	if outside || !strings.Contains(got, raw) {
+		t.Errorf("the holders of an unmounted image whose raw disk %s this test has open are %q (nothing of the test's: %v), and want lsof to name it, and the test's to hold it", raw, got, outside)
 	}
 }

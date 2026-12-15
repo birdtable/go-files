@@ -190,7 +190,7 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 	// The parent's cleanup runs once its parallel subtest has ended, and the subtest's cleanups with it.
 	t.Cleanup(func() {
 		for _, img := range []string{inner, outer} {
-			if disk, err := imagetest.Disk(img); disk != "" || err != nil {
+			if disk, err := imagetest.Disk(img); disk != "" && !imagetest.Held(img) || err != nil {
 				t.Errorf("after the test that attached it ended, %s is still attached as %q (%v), and want no image attached", img, disk, err)
 			}
 		}
@@ -418,7 +418,7 @@ func TestOnMacOSAVolumeWhoseMakeFailsWithItsImageAttachedLeavesNoImageAttached(t
 	for _, fn := range slices.Backward(f.cleanups) {
 		fn()
 	}
-	if disk, err := imagetest.Disk(img); disk != "" || err != nil {
+	if disk, err := imagetest.Disk(img); disk != "" && !imagetest.Held(img) || err != nil {
 		t.Errorf("after volume's cleanups ran, its make having failed with %s attached, it is still attached as %q (%v), and want no image attached", img, disk, err)
 	}
 }
@@ -490,7 +490,7 @@ func TestOnMacOSAVolumeWhoseMakeFailsBusyIsMadeAgain(t *testing.T) {
 		for _, fn := range slices.Backward(f.cleanups) {
 			fn()
 		}
-		if disk, err := imagetest.Disk(img); disk != "" || err != nil {
+		if disk, err := imagetest.Disk(img); disk != "" && !imagetest.Held(img) || err != nil {
 			t.Errorf("after volume's cleanups ran, %s is still attached as %q (%v), and want no image attached", img, disk, err)
 		}
 	})
