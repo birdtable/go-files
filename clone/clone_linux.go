@@ -23,14 +23,26 @@ const keptMode = fs.ModePerm | fs.ModeSticky
 // and holds it to be the folder made, then walks src into it. On any failure after that it empties
 // dst through that root and removes it, and nothing else.
 func tree(ctx context.Context, src, dst string) error {
-	return treeReached(ctx, src, dst, func() {})
+	return treeReached(ctx, src, dst, reached{})
 }
 
-// treeReached is tree, with made run between dst's Mkdir and its open, where a test swaps it.
-func treeReached(ctx context.Context, src, dst string, made func()) (err error) {
+// reached holds the points where a test reaches into tree; a nil one does nothing.
+type reached struct {
+	made   func()            // between dst's Mkdir and its open, where a test swaps dst
+	looked func(name string) // between the Lstat of src's folder name and its open, where a test swaps it
+}
+
+// treeReached is tree, with r's points run where they say.
+func treeReached(ctx context.Context, src, dst string, r reached) error {
 	if err := check(src, dst); err != nil {
 		return err
 	}
+	return treeChecked(ctx, src, dst, r)
+}
+
+// treeChecked is treeReached once check has passed, which a test calls to reach the walk's own
+// refusal of dst as a folder of src.
+func treeChecked(ctx context.Context, src, dst string, r reached) (err error) {
 	from, err := openHeld(src)
 	if err != nil {
 		return err
@@ -48,7 +60,9 @@ func treeReached(ctx context.Context, src, dst string, made func()) (err error) 
 		}
 		return fmt.Errorf("clone: %w", err)
 	}
-	made()
+	if r.made != nil {
+		r.made()
+	}
 	to, err := parent.OpenRoot(base)
 	if err != nil {
 		return fmt.Errorf("clone: %s, made and then opened: %w; nothing is cloned into it or removed", dst, err)
@@ -64,8 +78,12 @@ func treeReached(ctx context.Context, src, dst string, made func()) (err error) 
 			err = fmt.Errorf("clone: %w", cerr)
 		}
 	}()
-	w := walk{ctx: ctx, from: from, to: to}
-	return w.folder(".")
+	made, err := to.Stat(".")
+	if err != nil {
+		return fmt.Errorf("clone: %w", err)
+	}
+	w := walk{ctx: ctx, to: to, dst: made, looked: r.looked}
+	return w.folder(from, ".")
 }
 
 // openHeld opens the folder src as a root and holds it to be the folder at src, not one a link put
@@ -127,20 +145,29 @@ func isMade(parent *os.Root, base string, to *os.Root) error {
 	return nil
 }
 
-// walk clones one tree from one root into another.
+// walk clones one tree into the root to. Each folder of src is walked through a root of its own,
+// held to be the folder looked at, so no name of src is looked up through more than one folder;
+// to's names are dst's, which only this account may enter until the walk ends.
 type walk struct {
-	ctx      context.Context
-	from, to *os.Root
+	ctx    context.Context
+	to     *os.Root
+	dst    fs.FileInfo       // the folder Tree made, which the walk refuses to enter as a folder of src
+	looked func(name string) // reached.looked
 }
 
-// folder clones the contents of the folder name, which is made in to already, then sets its mode
-// as from's. Its times are left as the walk made them, as clonefile leaves a folder's.
-func (w walk) folder(name string) error {
-	dir, err := w.from.Open(name)
+// folder clones the contents of the folder from holds into name in to, made already, then sets
+// name's mode as the held folder's own, read through from and never by name. Its times are left as
+// the walk made them, as clonefile leaves a folder's.
+func (w walk) folder(from *os.Root, name string) error {
+	dir, err := from.Open(".")
 	if err != nil {
-		return fmt.Errorf("clone: %w", err)
+		return fmt.Errorf("clone: %s: %w", name, err)
 	}
-	entries, err := dir.ReadDir(-1)
+	held, err := dir.Stat()
+	var entries []fs.DirEntry
+	if err == nil {
+		entries, err = dir.ReadDir(-1)
+	}
 	if cerr := dir.Close(); err == nil {
 		err = cerr
 	}
@@ -151,43 +178,45 @@ func (w walk) folder(name string) error {
 		if err := w.ctx.Err(); err != nil {
 			return fmt.Errorf("clone: %w", err)
 		}
-		if err := w.entry(path.Join(name, e.Name())); err != nil {
+		if err := w.entry(from, name, e.Name()); err != nil {
 			return err
 		}
 	}
-	info, err := w.from.Lstat(name)
-	if err != nil {
-		return fmt.Errorf("clone: %w", err)
-	}
-	if err := w.to.Chmod(name, info.Mode()&keptMode); err != nil {
+	if err := w.to.Chmod(name, held.Mode()&keptMode); err != nil {
 		return fmt.Errorf("clone: %w", err)
 	}
 	return nil
 }
 
-// entry clones the one entry name, whatever it is.
-func (w walk) entry(name string) error {
-	info, err := w.from.Lstat(name)
+// entry clones the one entry base of the folder from holds, which is the folder dir, whatever it is.
+func (w walk) entry(from *os.Root, dir, base string) error {
+	name := path.Join(dir, base)
+	info, err := from.Lstat(base)
 	if err != nil {
-		return fmt.Errorf("clone: %w", err)
+		return fmt.Errorf("clone: %s: %w", name, err)
 	}
 	switch m := info.Mode(); {
 	case m.IsDir():
+		sub, err := w.openFolder(from, name, base, info)
+		if err != nil {
+			return err
+		}
+		defer sub.Close() //nolint:errcheck // read only; nothing is written through it
 		if err := w.to.Mkdir(name, 0o700); err != nil {
 			return fmt.Errorf("clone: %w", err)
 		}
-		return w.folder(name)
+		return w.folder(sub, name)
 	case m&fs.ModeSymlink != 0:
-		target, err := w.from.Readlink(name)
+		target, err := from.Readlink(base)
 		if err != nil {
-			return fmt.Errorf("clone: %w", err)
+			return fmt.Errorf("clone: %s: %w", name, err)
 		}
 		if err := w.to.Symlink(target, name); err != nil {
 			return fmt.Errorf("clone: %w", err)
 		}
 		return nil
 	case m.IsRegular():
-		if err := w.file(name, info); err != nil {
+		if err := w.file(from, name, base, info); err != nil {
 			return err
 		}
 		return w.finish(name, info)
@@ -196,13 +225,38 @@ func (w walk) entry(name string) error {
 	}
 }
 
-// file clones the regular file name, which info is the Lstat of, with FICLONE. It opens name without
-// blocking, so a FIFO swapped in does not hold it, and holds what it opened to be the file info
-// looked at: a regular file, the same one, not a link's target or anything swapped in since.
-func (w walk) file(name string, info fs.FileInfo) (err error) {
-	in, err := w.from.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+// openFolder opens base, the folder name of src that info is the Lstat of, in from as a root of its
+// own, and holds it to be that folder: a folder, the same one, not a link's target or anything
+// swapped in since its look. It refuses the folder Tree made, dst, met as a folder of src.
+func (w walk) openFolder(from *os.Root, name, base string, info fs.FileInfo) (*os.Root, error) {
+	if os.SameFile(info, w.dst) {
+		return nil, fmt.Errorf("clone: %s in src is dst itself, which the walk would clone into itself", name)
+	}
+	if w.looked != nil {
+		w.looked(name)
+	}
+	sub, err := from.OpenRoot(base)
 	if err != nil {
-		return fmt.Errorf("clone: %w", err)
+		return nil, fmt.Errorf("clone: %s: %w", name, err)
+	}
+	opened, err := sub.Stat(".")
+	if err == nil && (!opened.IsDir() || !os.SameFile(opened, info)) {
+		err = fmt.Errorf("%s changed between its look and its open", name)
+	}
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("clone: %w", err), sub.Close())
+	}
+	return sub, nil
+}
+
+// file clones the regular file base of the folder from holds, name in dst, which info is the Lstat
+// of, with FICLONE. It opens base without blocking, so a FIFO swapped in does not hold it, and holds
+// what it opened to be the file info looked at: a regular file, the same one, not a link's target or
+// anything swapped in since.
+func (w walk) file(from *os.Root, name, base string, info fs.FileInfo) (err error) {
+	in, err := from.OpenFile(base, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return fmt.Errorf("clone: %s: %w", name, err)
 	}
 	defer in.Close() //nolint:errcheck // read only; nothing is written through it
 	opened, err := in.Stat()

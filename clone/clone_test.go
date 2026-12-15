@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/birdtable/go-files/clone"
@@ -79,5 +80,60 @@ func TestTreeRefusesWhatIsNotAFolderOrHasNoParentOrIsCancelled(t *testing.T) {
 		if _, err := os.Lstat(c.dst); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("%s: dst %s is there (%v), want none made", c.why, c.dst, err)
 		}
+	}
+}
+
+// What it costs when this fails: a dst beneath src is walked as a folder of src, so Tree clones dst
+// into itself one folder deeper each time, without end where ctx has none; or a src beneath dst, or
+// the two as one, is not told apart from any other dst that is there.
+func TestTreeRefusesADstInsideSrcOrASrcInsideDst(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	inner := filepath.Join(src, "inner")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	type nested struct {
+		why      string
+		src, dst string
+		exists   bool // dst is there, so the error matches fs.ErrExist too
+	}
+	cases := []nested{
+		{"a dst inside src", src, filepath.Join(src, "dst"), false},
+		{"a dst deeper inside src", src, filepath.Join(inner, "dst"), false},
+		{"a src inside dst", inner, src, true},
+		{"one folder", src, src, true},
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink("src", link); err == nil {
+		cases = append(cases,
+			nested{"a dst inside src, through a link to src as its parent", src, filepath.Join(link, "dst"), false},
+			nested{"a src inside dst, through a link to dst in src's path", filepath.Join(link, "inner"), src, true})
+	} else {
+		t.Logf("no symlink here (%v), so the cases through a link show nothing", err)
+	}
+	for _, c := range cases {
+		err := clone.Tree(t.Context(), c.src, c.dst)
+		switch {
+		case err == nil:
+			t.Errorf("%s: cloned, want refused", c.why)
+			continue
+		case errors.Is(err, clone.ErrNoClone) || errors.Is(err, fs.ErrExist) != c.exists:
+			t.Errorf("%s: %v, want no ErrNoClone, and fs.ErrExist %v", c.why, err, c.exists)
+		case !strings.Contains(err.Error(), c.src) || !strings.Contains(err.Error(), c.dst):
+			t.Errorf("%s: %v, want both %s and %s named", c.why, err, c.src, c.dst)
+		}
+		if !c.exists {
+			if _, err := os.Lstat(c.dst); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("%s: dst %s is there (%v), want none made", c.why, c.dst, err)
+			}
+		}
+	}
+	if entries, err := os.ReadDir(src); err != nil || len(entries) != 1 || entries[0].Name() != "inner" {
+		t.Errorf("src holds %v (%v), want only inner, as it was", entries, err)
+	}
+	if entries, err := os.ReadDir(inner); err != nil || len(entries) != 0 {
+		t.Errorf("src's inner holds %v (%v), want nothing, as it was", entries, err)
 	}
 }

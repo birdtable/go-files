@@ -26,7 +26,7 @@ the folder it made is removed. No other error is taken for "cannot clone".
 
 | call | what it does |
 |---|---|
-| `Tree(ctx, src, dst)` | Clones the folder `src` to `dst`, which must not exist, in a parent that must. `src` must be a folder itself, not a link to one or a file. A `dst` that exists answers an error matching `fs.ErrExist`, and is left as it is. A file system that cannot clone answers `ErrNoClone`, with its cause, `EXDEV`, `ENOTSUP`, `EOPNOTSUPP` or `errors.ErrUnsupported`, reached by `errors.Is` too. On any failure, `ctx`'s among them, `Tree` removes what it made and nothing else. |
+| `Tree(ctx, src, dst)` | Clones the folder `src` to `dst`, which must not exist, in a parent that must. `src` must be a folder itself, not a link to one or a file. A `dst` inside `src`, a `src` inside `dst`, or the two as one folder, once each path's links are followed, is refused with an error naming both, before anything is made. A `dst` that exists answers an error matching `fs.ErrExist`, and is left as it is, a `src` inside it among them. A file system that cannot clone answers `ErrNoClone`, with its cause, `EXDEV`, `ENOTSUP`, `EOPNOTSUPP` or `errors.ErrUnsupported`, reached by `errors.Is` too. On any failure, `ctx`'s among them, `Tree` removes what it made and nothing else. |
 | `ErrNoClone` | The clone the file system cannot make: copy instead. |
 
 What a clone keeps, on both systems: each entry's bytes, its permission bits, the sticky bit, a
@@ -39,7 +39,7 @@ clones.
 
 | call | Linux | macOS | Windows | FreeBSD and the others |
 |---|---|---|---|---|
-| `Tree` | a walk, `FICLONE` per file; `dst` is made and opened in a root held on its parent and held to be the folder made, and a link swapped in for it is refused with nothing cloned into or removed through it; a FIFO, device or socket in `src` is an error naming it; no extended attribute is copied; `ctx` is checked before each entry | one `clonefile(2)`, and nothing removed after one that fails; extended attributes are kept; `dst` takes the ACLs its parent passes down; `ctx` is checked once, before it | `ErrNoClone`, wrapping `errors.ErrUnsupported`, once `ctx` is checked, with no look at either path, and no `dst` | as Windows |
+| `Tree` | a walk, `FICLONE` per file; `dst` is made and opened in a root held on its parent and held to be the folder made, and a link swapped in for it is refused with nothing cloned into or removed through it, as is the empty `dst` on a mount that reports another owner for it, NFS with root squashed among them, which is left; each folder of `src` is walked through a root of its own, held to be the folder looked at, its mode read through it, and one swapped since its look is refused, as is `dst` met as a folder of `src`; a FIFO, device or socket in `src` is an error naming it; no extended attribute is copied; `ctx` is checked before each entry | one `clonefile(2)`, and nothing removed after one that fails; extended attributes are kept; a FIFO or a socket in `src` is cloned as one; `dst` takes the ACLs its parent passes down; `ctx` is checked once, before it | `ErrNoClone`, wrapping `errors.ErrUnsupported`, once `ctx` is checked, with no look at either path, and no `dst` | as Windows |
 
 ## What it imports
 

@@ -140,3 +140,46 @@ func TestTreeRefusesOnHFSAndAcrossVolumesWithErrNoClone(t *testing.T) {
 		}
 	}
 }
+
+// What it costs when this fails: clone's doc says darwin clones a FIFO or a socket in src, which
+// Linux's walk refuses, and a caller on darwin is handed something else: a refusal, or a clone
+// without them.
+func TestTreeClonesAFIFOAndASocketOnAPFS(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	fsType(t, dir, "apfs")
+	src, dst := filepath.Join(dir, "src"), filepath.Join(dir, "dst")
+	if err := os.Mkdir(src, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Mkfifo(filepath.Join(src, "fifo"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(fd)
+	// sun_path holds 104 bytes on darwin, and src's path may be longer, so the socket is bound in
+	// a folder of a shorter path on the same volume and renamed into src.
+	short, err := os.MkdirTemp("", "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(short) })
+	bound := filepath.Join(short, "s")
+	if err := unix.Bind(fd, &unix.SockaddrUnix{Name: bound}); err != nil {
+		t.Fatalf("bind %s (%d bytes, of sun_path's 104): %v", bound, len(bound), err)
+	}
+	if err := os.Rename(bound, filepath.Join(src, "sock")); err != nil {
+		t.Fatal(err)
+	}
+	if err := clone.Tree(t.Context(), src, dst); err != nil {
+		t.Fatalf("Tree of a src with a FIFO and a socket on APFS: %v, want them cloned", err)
+	}
+	for name, want := range map[string]fs.FileMode{"fifo": fs.ModeNamedPipe, "sock": fs.ModeSocket} {
+		if info, err := os.Lstat(filepath.Join(dst, name)); err != nil || info.Mode().Type() != want {
+			t.Errorf("the clone's %s is %v (%v), want a %v", name, info, err, want)
+		}
+	}
+}
