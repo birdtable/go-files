@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"testing"
 )
 
@@ -223,6 +224,28 @@ func TestAReaderThatPanicsLeavesTheOldFileAndNoTempFile(t *testing.T) {
 			holds(t, filepath.Join(dir, "cache.db"), old)
 			alone(t, dir, "cache.db")
 		})
+	}
+}
+
+// A reader that panics through FileFromIn or FileFrom leaves no handle open as the panic goes on:
+// not the temp file's two, and not the one FileFrom opens on the folder. The collector is off while
+// it runs, so a handle left for a finalizer to close counts as left.
+//
+// What it costs when this fails: a server that recovers each request's panic keeps a handle on the
+// cache folder for each stream that panics, till a collection; on Windows nothing can remove that
+// folder meanwhile, as t.TempDir's cleanup found on windows-latest and windows-11-arm.
+func TestAReaderThatPanicsLeavesNoHandleOpen(t *testing.T) { //nolint:paralleltest // serial: counts the process's open descriptors, and turns the garbage collector off
+	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	for row, write := range cacheWriters() {
+		dir := t.TempDir()
+		// One write first, so what a process opens once and keeps (the poller) is open before the count.
+		if err := write(t, dir, bytes.NewReader([]byte("old"))); err != nil {
+			t.Fatal(err)
+		}
+		src := &panicking{chunked{n: 96 << 10, size: 4093}, errors.New("the decoder panicked")}
+		if n := leftOpen(t, dir, func() { _, _ = recovered(func() error { return write(t, dir, src) }) }); n != 0 {
+			t.Errorf("%s: a reader that panics left %d handles open, and want none", row, n)
+		}
 	}
 }
 

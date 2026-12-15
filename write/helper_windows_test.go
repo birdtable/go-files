@@ -154,3 +154,16 @@ func linkOver(from, to string, posix bool) error {
 func openLog(root *os.Root, name string, o options) (*os.File, error) {
 	return loghold.Open(root, name, logHow(root, name, o))
 }
+
+// leftOpen runs f, then removes dir and all in it, and answers 1 when that fails, as an open
+// handle on dir or on a file in it stops the removal on Windows, as t.TempDir's cleanup found it,
+// and 0 when dir is gone.
+func leftOpen(t *testing.T, dir string, f func()) int {
+	t.Helper()
+	f()
+	if err := os.RemoveAll(dir); err != nil {
+		t.Logf("%s, removed after the call: %v", dir, err)
+		return 1
+	}
+	return 0
+}
