@@ -3,8 +3,11 @@
 package keep
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -409,20 +412,111 @@ func TestAFolderOpenedToOthersAfterOpenKeepsNothing(t *testing.T) {
 	}
 }
 
-// TestTheHelperRunsOnlyWhenRerun is testkit.HelperTest. A rerun is given a folder, a key, a value,
-// a count, a path not there and a pipe of the parent's: it reads the pipe to its end, which comes
-// when the parent has opened every writer's pipe and closed them, so both writers start at once;
-// then it puts the value at the key that many times, each held by a print of the path, and logs
-// each 50th as it goes, so a writer ended by its deadline shows how far it got. In a run go test
-// started it does nothing.
+// valueLen is the length of every writer's value: past a page, so an entry's file is more than one
+// page and a write of it that tears, or mixes two, does so inside the value.
+const valueLen = 6000
+
+// value is writer id's value at its put seq: a head naming both, then the SHA-256 of the head over
+// and over, to valueLen. No two are alike, and each checks itself (whole).
+func value(id string, seq int) []byte {
+	head := fmt.Sprintf("writer %s put %d:", id, seq)
+	sum := sha256.Sum256([]byte(head))
+	b := append(make([]byte, 0, valueLen), head...)
+	for len(b) < valueLen {
+		b = append(b, sum[:min(len(sum), valueLen-len(b))]...)
+	}
+	return b
+}
+
+// whole is "" where v is the whole value of one writer at one of its puts, and otherwise what is
+// wrong with it.
+func whole(v []byte) string {
+	var id string
+	var seq int
+	if _, err := fmt.Sscanf(string(v), "writer %s put %d:", &id, &seq); err != nil || (id != "a" && id != "b") {
+		return fmt.Sprintf("is %d bytes headed %q, which name no writer's put", len(v), v[:min(len(v), 24)])
+	}
+	if !bytes.Equal(v, value(id, seq)) {
+		return fmt.Sprintf("is %d bytes headed %q, and not the whole value its head names", len(v), v[:min(len(v), 24)])
+	}
+	return ""
+}
+
+// readWhole is "" where a Get of key on s, if it hits, is a whole value, and key's entry file in
+// dir is there and is one whole entry of key whose value is whole; otherwise what is wrong. The file
+// is read by its name, past keep, whose Get reads a torn entry as a miss: a write by a temp file and
+// a rename has every byte in place before the name shows it, so no read by the name finds part of
+// an entry, or two.
+func readWhole(s *Store, dir, key string) string {
+	if v, ok := s.Get(key); ok {
+		if w := whole(v); w != "" {
+			return "a Get " + w
+		}
+	}
+	b, err := os.ReadFile(filepath.Join(dir, name(key)))
+	if err != nil {
+		return "the entry's file cannot be read: " + err.Error()
+	}
+	k, _, v, ok := decodeEntry(b)
+	if !ok || k != key {
+		return fmt.Sprintf("the entry's file is %d bytes, and not one whole entry of %q", len(b), key)
+	}
+	if w := whole(v); w != "" {
+		return "the entry's file holds a value that " + w
+	}
+	return ""
+}
+
+// The ways a writer of twoWriters puts: by Put, or by putInPlace, which the test must catch.
+const (
+	byPut   = "by Put"
+	inPlace = "in place"
+)
+
+// badRead leads what a writer of twoWriters prints of a read that was not whole.
+const badRead = "a read while two processes write the key "
+
+// putInPlace is the red row's writer, the test's own and in no build of keep: what Put writes, but
+// over the entry's file in place, cut to nothing and written 64 bytes at a time, with no temp file
+// and no rename. The other writer's reads find it empty, part written, or holding both writers'
+// bytes, so the test must fail with it.
+func putInPlace(s *Store, key string, val []byte, p fileprint.Print) error {
+	pb, err := p.MarshalBinary()
+	if err != nil {
+		return fmt.Errorf("in place: %w", err)
+	}
+	b := encodeEntry(key, pb, val)
+	f, err := s.root.OpenFile(name(key), os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("in place: %w", err)
+	}
+	for off := 0; off < len(b); off += 64 {
+		if _, err := f.WriteAt(b[off:min(off+64, len(b))], int64(off)); err != nil {
+			f.Close()
+			return fmt.Errorf("in place: %w", err)
+		}
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("in place: %w", err)
+	}
+	return nil
+}
+
+// TestTheHelperRunsOnlyWhenRerun is testkit.HelperTest. A rerun is given a folder, a key, a writer
+// id, a count, a path not there, a pipe of the parent's and a way to put (byPut or inPlace): it
+// reads the pipe to its end, which comes when the parent has opened every writer's pipe and closed
+// them, so both writers start at once; then, that many times, it puts its value for that put at the
+// key, held by a print of the path, and reads the key back (readWhole) while the other writer
+// writes. A read that is not whole fails it, led by badRead. It logs each 50th put as it goes, so a
+// writer ended by its deadline shows how far it got. In a run go test started it does nothing.
 func TestTheHelperRunsOnlyWhenRerun(t *testing.T) {
 	t.Parallel()
 	args, child := testkit.Helper()
 	if !child {
 		return
 	}
-	if len(args) != 6 {
-		t.Fatalf("the rerun was given %q, and wants a folder, a key, a value, a count, a path and a pipe", args)
+	if len(args) != 7 {
+		t.Fatalf("the rerun was given %q, and wants a folder, a key, a writer, a count, a path, a pipe and a way to put", args)
 	}
 	n, err := strconv.Atoi(args[3])
 	if err != nil {
@@ -441,40 +535,65 @@ func TestTheHelperRunsOnlyWhenRerun(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate.Close()
-	for i := range n {
-		if err := s.Put(args[1], []byte(args[2]), fileprint.Begin(args[4]).Take()); err != nil {
+	for seq := range n {
+		v, p := value(args[2], seq), fileprint.Begin(args[4]).Take()
+		if args[6] == inPlace {
+			err = putInPlace(s, args[1], v, p)
+		} else {
+			err = s.Put(args[1], v, p)
+		}
+		if err != nil {
 			t.Fatal(err)
 		}
-		if done := i + 1; done%50 == 0 {
+		if w := readWhole(s, args[0], args[1]); w != "" {
+			t.Fatalf("%sby writer %s after its put %d: %s", badRead, args[2], seq, w)
+		}
+		if done := seq + 1; done%50 == 0 {
 			t.Logf("%d of %d puts done", done, n)
 		}
 	}
 }
 
-// What it costs when this fails: two processes that keep one key at once leave an entry that mixes
-// their answers, or a reader sees half of one.
-func TestTwoProcessesWritingOneKeyEachReadIsOneOfTheirAnswers(t *testing.T) {
-	t.Parallel()
+// twoWriters runs two processes, writers a and b, that each put 200 values at one key of a store
+// at once, the way how says, each reading the key back after every put of its own while the other
+// writes (the helper above), from a whole entry of writer a. It is the first read each writer found
+// not whole, and it fails t on anything else that goes wrong. Its store is the writers'.
+func twoWriters(t *testing.T, how string) (*Store, []string) {
+	t.Helper()
 	s, dir := opened(t)
-	_, path := standing(t)
+	p, path := standing(t)
+	// A whole entry is there before either writer starts, so neither makes the file: two that
+	// make one name at once in place can fail on APFS, before a byte is written.
+	put(t, s, "k", string(value("a", -1)), p)
 	ctx, stop := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer stop()
-	// Of one length, and unlike at each end, so an entry that mixed the two would parse but for its
-	// sum, and read as neither.
-	answers := []string{"first answer, by the first writer", "other answer, by the other writer"}
-	pipes := make([]string, len(answers))
-	var wg sync.WaitGroup
-	for i, a := range answers {
+	writers := []string{"a", "b"}
+	pipes := make([]string, len(writers))
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		found []string
+	)
+	for i, id := range writers {
 		pipes[i] = filepath.Join(t.TempDir(), "gate")
 		if err := syscall.Mkfifo(pipes[i], 0o600); err != nil {
 			t.Fatal(err)
 		}
 		wg.Go(func() {
-			// 200 puts each, a count of work: on a hosted Intel macOS runner, 2000 each, read all
-			// the while by the loop below, ran past the deadline twice in three.
-			code, out, err := testkit.Rerun(ctx, 1<<16, dir, "k", a, "200", path, pipes[i])
+			// 200 puts each, a count of work: on a hosted Intel macOS runner a put took up to
+			// 17 ms while 2000 each passed, and past 60 ms when they ran out the deadline,
+			// read all the while by a loop in the parent; here only each writer reads, once
+			// a put.
+			code, out, err := testkit.Rerun(ctx, 1<<16, dir, "k", id, "200", path, pipes[i], how)
+			if at := bytes.Index(out, []byte(badRead)); at >= 0 {
+				line, _, _ := bytes.Cut(out[at:], []byte("\n"))
+				mu.Lock()
+				found = append(found, string(line))
+				mu.Unlock()
+				return
+			}
 			if err != nil || code != 0 {
-				t.Errorf("the writer of %q: code %d, %v; it printed:\n%s", a, code, err, out)
+				t.Errorf("writer %s: code %d, %v; it printed:\n%s", id, code, err, out)
 			}
 		})
 	}
@@ -506,25 +625,36 @@ func TestTwoProcessesWritingOneKeyEachReadIsOneOfTheirAnswers(t *testing.T) {
 	case <-done:
 		t.Fatal("a writer ended before both were ready")
 	}
-	hits := 0
-	for running := true; running; {
-		select {
-		case <-done:
-			running = false
-		default:
-		}
-		if got, ok := s.Get("k"); ok {
-			hits++
-			if string(got) != answers[0] && string(got) != answers[1] {
-				t.Fatalf("a read while two processes write the key is %q, which neither wrote", got)
-			}
-		}
+	<-done
+	return s, found
+}
+
+// What it costs when this fails: two processes that keep one key at once leave an entry that mixes
+// their values, or a reader sees part of one.
+func TestTwoProcessesWritingOneKeyEachReadIsOneOfTheirAnswers(t *testing.T) {
+	t.Parallel()
+	s, found := twoWriters(t, byPut)
+	for _, f := range found {
+		t.Error(f)
 	}
 	got, ok := s.Get("k")
-	if !ok || (string(got) != answers[0] && string(got) != answers[1]) {
-		t.Fatalf("once both writers are done, Get is %q %v, and want one of their answers", got, ok)
+	if !ok {
+		t.Fatal("once both writers are done, Get misses")
 	}
-	t.Logf("%d reads hit while the two wrote", hits)
+	if w := whole(got); w != "" {
+		t.Fatalf("once both writers are done, a Get %s", w)
+	}
+}
+
+// What it costs when this fails: the test above passes a keep that writes its entries in place,
+// where a reader can find part of an entry or two writers' bytes, so it guards nothing.
+func TestTwoProcessesWritingOneKeyInPlaceFailTheTest(t *testing.T) {
+	t.Parallel()
+	_, found := twoWriters(t, inPlace)
+	if len(found) == 0 {
+		t.Fatal("two writers wrote one key in place, 200 puts each, and no read of either found it")
+	}
+	t.Logf("the reads caught it: %s", found[0])
 }
 
 // What it costs when this fails: a print kept by a process in one working folder holds a relative
