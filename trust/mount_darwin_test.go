@@ -143,7 +143,9 @@ func TestAnImageIsDetachedHoweverItsTestEnds(t *testing.T) {
 			img := filepath.Join(d, "ext.dmg")
 			// so a red here leaves nothing attached either
 			t.Cleanup(func() { imagetest.Detach(t, img, filepath.Join(d, "ext"), imagetest.Ejects()) })
-			out, err := exec.CommandContext(t.Context(), exe, "-test.run=^TestAnImageIsDetachedHoweverItsTestEnds$", "-test.count=1", "--", attachHelper, c.how, d).CombinedOutput() //nolint:gosec // this test binary again, with the test's own arguments
+			// -test.v, so a red carries the child's own cleanup lines, the helpers it waited for among
+			// them, which a passing child's output leaves out (go-files#205's run 49802205425)
+			out, err := exec.CommandContext(t.Context(), exe, "-test.run=^TestAnImageIsDetachedHoweverItsTestEnds$", "-test.count=1", "-test.v", "--", attachHelper, c.how, d).CombinedOutput() //nolint:gosec // this test binary again, with the test's own arguments
 			if (err == nil) != c.passes || !bytes.Contains(out, []byte("attached on "+filepath.Join(d, "ext")+"\n")) {
 				t.Fatalf("the helper that %s after the attach ended %v, and want it to attach and then pass: %t:\n%s", c.how, err, c.passes, out)
 			}

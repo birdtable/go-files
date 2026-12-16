@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: Mark marks a child a test starts itself, with the os/exec the tests use
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -197,6 +198,31 @@ func armDeadline(t testing.TB, mark string) {
 	run.deadline = time.AfterFunc(time.Until(at)-2*grace, func() {
 		_, _ = leftover(func(v string) bool { return within(v, mark) }) //nolint:errcheck // the binary is ended next, and go test says so; there is no test left to fail
 	})
+}
+
+// Marked is the process id of each process of this account, but this one, whose executable is
+// named name and whose environment carries the run's mark, as Main finds the processes the tests
+// started that outlive them, while the run's tests run; none where the run has no mark, as one
+// whose TestMain is not Main has none, and before or after its tests. A scan that fails is its
+// error, as it is on a system whose processes are not read by their marks.
+func Marked(name string) ([]int, error) {
+	run.mu.Lock()
+	mark := run.mark
+	run.mu.Unlock()
+	if mark == "" {
+		return nil, nil
+	}
+	found, err := scan(func(v string) bool { return within(v, mark) })
+	if err != nil {
+		return nil, err
+	}
+	var pids []int
+	for _, p := range found {
+		if filepath.Base(p.argv) == name {
+			pids = append(pids, p.pid)
+		}
+	}
+	return pids, nil
 }
 
 // within is whether the mark v is mark or one nested in it.

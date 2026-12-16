@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the tests start this test binary as the children the check is about
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -73,5 +74,33 @@ func TestLeftoverKillsAProcessByItsMark(t *testing.T) {
 	}
 	if again, err := leftover(func(v string) bool { return within(v, mark) }); err != nil || len(again) != 0 {
 		t.Errorf("a second leftover gives %q, %v, want none", again, err)
+	}
+}
+
+// Marked names, by its executable's name, a process the run's tests started, which carries the
+// run's mark, while it runs, and not once it has ended; and no process for a name none runs.
+//
+// What it costs when this fails: imagetest's cleanup waits for no diskimages-helper the run
+// started that its image's listing does not name, as hdiutil create -fs's own is, and childtest
+// ends that helper and fails a run whose every test passed (go-files#205's run 49802205425).
+func TestMarkedNamesTheRunsProcessesByTheirExecutablesName(t *testing.T) {
+	t.Parallel()
+	cmd := self(t.Context(), lingerArg)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Base(cmd.Path)
+	if pids, err := Marked(name); err != nil || !slices.Contains(pids, cmd.Process.Pid) {
+		t.Errorf("Marked(%q) = %v, %v, and want the run's lingering process, pid %d, among them", name, pids, err, cmd.Process.Pid)
+	}
+	if pids, err := Marked(name + "-none"); err != nil || len(pids) != 0 {
+		t.Errorf("Marked of a name no process runs = %v, %v, and want none", pids, err)
+	}
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait() // killed, as the test killed it; it is gone either way
+	if pids, err := Marked(name); err != nil || slices.Contains(pids, cmd.Process.Pid) {
+		t.Errorf("Marked(%q) once its process has ended = %v, %v, and want pid %d not among them", name, pids, err, cmd.Process.Pid)
 	}
 }

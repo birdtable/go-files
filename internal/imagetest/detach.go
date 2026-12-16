@@ -3,6 +3,7 @@ package imagetest
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -61,8 +62,9 @@ func Ejects() Plan {
 // id of the image's helper, as the listing names it, or 0 where it names none; and wait until a
 // process has exited, or until a time, whichever comes first, and say which; whether the run is
 // a GitHub Actions job's, GITHUB_ACTIONS "true", as a hosted runner's is; and each process root's
-// lsof names with a device node of the image's disks open; and where an excused hold's fixed line is
-// reported, for the job log. The system's is in the files of each system.
+// lsof names with a device node of the image's disks open; where an excused hold's fixed line is
+// reported, for the job log; and the process id of each diskimages-helper the run started that the
+// listing names for no image attached. The system's is in the files of each system.
 type host struct {
 	run     func(way []string, disk string) ([]byte, error)
 	disk    func() (string, error)
@@ -75,6 +77,7 @@ type host struct {
 	hosted  bool
 	holding func(disk string) ([]Holder, error)
 	report  func(line string) error
+	loose   func() ([]int, error)
 }
 
 // detach takes the image at img off by the first of p's ways that does, as Plan says. A way that
@@ -112,6 +115,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	disk, err := h.disk()
 	disk, err = listed(h, mnt, disk, err, s.until, p.Gap)
 	pid := helperOf(t, h, img, disk, err, p)
+	wasOn := err == nil && disk != ""
 	var failed []string
 	var waitErr error
 	for i := 0; err == nil && disk != "" && len(p.Ways) > 0; i++ {
@@ -167,7 +171,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		}
 		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s\nnot storagekitd's hold alone: %v",
 			img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n"), mnt, on, merr, h.holders(disk), why)
-	default:
+	case wasOn:
 		helperGone(t, h, img, pid, p.Helper)
 	}
 }
@@ -231,22 +235,43 @@ func helperOf(t testing.TB, h host, img, disk string, err error, p Plan) int {
 	return pid
 }
 
-// helperGone waits, once the image img is off, for its helper, the process pid, to exit, until
-// bound has passed from the wait's start; where pid is 0 there is none, and no wait. One still
+// helperGone waits, once the image img, found attached, is off, for its helper, the process pid,
+// and for each diskimages-helper the run started that the listing names for no image attached, to
+// exit, until bound has passed from the wait's start; where bound is none there is no wait, and no
+// look for one; where pid is 0 the listing named the image no helper. hdiutil create -fs attaches
+// the image it makes to put its file system on, and that attach's helper, which carries the test's
+// environment too, is one the image's listing never names (go-files#205's run 49802205425, attempt
+// 1, macos-latest: childtest ended a diskimages-helper the cleanup had not waited for). One still
 // running then is logged, not failed: whether it outlives the tests is the run's check to say,
-// childtest's where the package's TestMain is childtest.Main. A wait that fails fails the test.
+// childtest's where the package's TestMain is childtest.Main. A look or a wait that fails fails the
+// test.
 func helperGone(t testing.TB, h host, img string, pid int, bound time.Duration) {
 	t.Helper()
-	if pid == 0 {
+	if bound <= 0 {
 		return
 	}
 	began := h.now()
-	gone, err := h.exited(pid, began.Add(bound))
-	switch {
-	case err != nil:
-		t.Errorf("the image's cleanup, not the rule: %s came off, and the wait for its helper, pid %d, to exit failed: %v", img, pid, err)
-	case !gone:
-		t.Logf("the image's cleanup: %s came off, and its helper, pid %d, was still running %s after", img, pid, h.now().Sub(began).Round(time.Millisecond))
+	loose, err := h.loose()
+	if err != nil {
+		t.Errorf("the image's cleanup, not the rule: %s came off, and the run's diskimages-helpers the listing names for no image could not be read: %v", img, err)
+		loose = nil
+	}
+	waitGone := func(what string, pid int) {
+		t.Helper()
+		gone, err := h.exited(pid, began.Add(bound))
+		switch {
+		case err != nil:
+			t.Errorf("the image's cleanup, not the rule: %s came off, and the wait for %s, pid %d, to exit failed: %v", img, what, pid, err)
+		case !gone:
+			t.Logf("the image's cleanup: %s came off, and %s, pid %d, was still running %s after", img, what, pid, h.now().Sub(began).Round(time.Millisecond))
+		}
+	}
+	if pid != 0 {
+		loose = slices.DeleteFunc(loose, func(p int) bool { return p == pid })
+		waitGone("its helper", pid)
+	}
+	for _, p := range loose {
+		waitGone("a diskimages-helper of the run's that the listing names for no image", p)
 	}
 }
 
