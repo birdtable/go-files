@@ -70,7 +70,13 @@ type host struct {
 // passes and leaves the image listed is looked at again, as looked says, and still listed (an
 // eject that unmounted the volume and kept the disk) counts as failed. Between two ways it waits,
 // as settle says, never past the deadline, but for a try of the last way owed past it, as
-// lastTries says, which waits the gap. Tries that failed before the image came off are logged, not
+// lastTries says, which waits the gap. Each way after the first runs on the disk the listing names
+// for the image right before it, not on one read before the wait: an image can come off during the
+// wait, as an eject that failed lands later, and macOS hands its freed disk number to the next image
+// attached, which a way on the old number would take off (go-files daily run 49693680610,
+// macos-latest: confine's nested test found its APFS image already off). One the listing
+// names no more came off while waited for; one it names with no disk is an error, as after a way.
+// Tries that failed before the image came off are logged, not
 // failed: the rule was judged before the cleanup, and a cleanup that got there is not the rule's
 // result. When the image is still attached once the deadline has passed and the last way has had
 // its tries, the test fails, says it is the image's cleanup, not the rule, names every try with
@@ -98,6 +104,14 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		}
 		if i > 0 && waitErr == nil {
 			waitErr = settle(h, s.by(i, h.now()), p.Gap)
+		}
+		if i > 0 {
+			if disk, err = h.disk(); err == nil && disk == "" {
+				t.Logf("the image's cleanup, not the rule: %s came off while it was waited for, after %d tries failed:\n%s", img, len(failed), strings.Join(failed, "\n"))
+			}
+			if err != nil || disk == "" {
+				break
+			}
 		}
 		way := p.Ways[min(i, len(p.Ways)-1)]
 		began := h.now()

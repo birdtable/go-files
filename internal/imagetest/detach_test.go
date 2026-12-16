@@ -21,6 +21,9 @@ import (
 // on it fails with exitErr. Each wait on a process records its pid and how long it may last.
 // Its listing counts its looks, and the looks blind names, by their count from 1, name no image
 // whatever is attached, as hdiutil's can miss one a moment after its attach, or after a way.
+// Its image comes off by itself at offBy, none when 0, as an eject that failed can land later;
+// from then its disk is another image's, so the listing names it for that one, a way run on it
+// passes and takes that image off, and each such way is recorded in strays.
 type busy struct {
 	t        *testing.T
 	start    time.Time
@@ -49,7 +52,12 @@ type busy struct {
 	stays    bool
 	exitErr  error
 	exits    []string
+	offBy    time.Duration
+	strays   []string
 }
+
+// another says that the image came off by itself, as offBy says, and its disk is another image's.
+func (b *busy) another() bool { return b.offBy > 0 && b.elapsed() >= b.offBy }
 
 const (
 	mnt  = "/test/ext"
@@ -79,6 +87,10 @@ func (b *busy) host() host {
 				b.t.Fatalf("a hundred tries, and still trying: the deadline does not end them")
 			}
 			defer func() { b.clock = b.clock.Add(b.takes) }()
+			if b.another() {
+				b.strays = append(b.strays, fmt.Sprintf("at %s: %s %s", b.elapsed(), strings.Join(way, " "), d))
+				return nil, nil
+			}
 			if b.elapsed() >= b.freeAt || len(b.tries) == b.freeOn {
 				if !b.off {
 					b.offAt = b.elapsed()
@@ -90,6 +102,9 @@ func (b *busy) host() host {
 		},
 		disk: func() (string, error) {
 			if b.looks++; slices.Contains(b.blind, b.looks) {
+				return "", nil
+			}
+			if b.another() {
 				return "", nil
 			}
 			if b.elapsed() < b.listedAt {
@@ -405,6 +420,31 @@ func TestAWayThatPassesIsLookedAtAgainWhileTheListingLags(t *testing.T) {
 // image stays attached, its folder held: trust's TestAnImageIsDetachedHoweverItsTestEnds/panics
 // red on macOS (go-files PR 101, run 46646289649), and the owners-off test's TempDir cleanup
 // "resource busy" in a pre-push run.
+// An image that comes off during the wait between two ways, as an eject that failed lands later,
+// has no way run on the disk it had: the listing is read again before each way, names it no more,
+// and so it came off, which is logged, not failed.
+//
+// What it costs when this fails: macOS hands the freed disk number to the next image attached, and
+// the way run on the old number takes another test's image off, a forced detach unmounting its
+// volume while it is used, and that test fails for a cleanup not its own (go-files daily run
+// 49693680610, macos-latest: final_darwin_test.go:245 found its APFS image already off).
+func TestAnImageThatComesOffDuringAWaitHasNoWayRunOnTheDiskItHad(t *testing.T) {
+	t.Parallel()
+	b := newBusy(t, time.Hour)
+	b.gone, b.offBy = true, time.Second
+	got := &said{TB: t}
+	detach(got, b.host(), img, mnt, Ejects())
+	if len(b.strays) != 0 {
+		t.Errorf("a way ran on %s once the image had come off and the disk was another image's: %q, and want none", disk, b.strays)
+	}
+	if !slices.Equal(b.tries, seconds(0)) {
+		t.Errorf("tried at %v, and want %v", b.tries, seconds(0))
+	}
+	if len(got.errs) != 0 || len(got.logs) != 1 || !strings.Contains(got.logs[0], img+" came off while it was waited for, after 1 tries failed") {
+		t.Errorf("the test failed with %q and logged %q, and want no failure and one log that it came off while waited for", got.errs, got.logs)
+	}
+}
+
 func TestAnImageTheListingDoesNotNameYetIsLookedForAgainWhileItsVolumeIsMounted(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
