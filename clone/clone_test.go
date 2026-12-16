@@ -137,3 +137,58 @@ func TestTreeRefusesADstInsideSrcOrASrcInsideDst(t *testing.T) {
 		t.Errorf("src's inner holds %v (%v), want nothing, as it was", entries, err)
 	}
 }
+
+// What it costs when this fails: a src or a dst with .. after a link is read as its text says, not as
+// the kernel follows it, so a src that is there answers fs.ErrNotExist, the nesting check judges
+// another folder that sits where the text points, and dst is made beside that one.
+func TestTreeFollowsALinkBeforeTheDotDotAfterIt(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// dir/link names dir/a/far, so the kernel reads dir/link/../s as dir/a/s; as text it is dir/s,
+	// another folder, a decoy. dir/link/../t is dir/a/t, and nothing is at dir/t.
+	for _, f := range []string{"a/far", "a/s", "a/t", "s"} {
+		if err := os.MkdirAll(filepath.Join(dir, f), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for f, body := range map[string]string{"a/s/real": "src", "a/t/real": "src", "s/decoy": "decoy"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join("a", "far"), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	// is fails t unless dst is a clone of the real src, dir/a/s or dir/a/t, made at at.
+	is := func(why, src, dst, at string) {
+		t.Helper()
+		if err := clone.Tree(t.Context(), src, dst); err != nil {
+			t.Errorf("%s: %v, want %s cloned", why, err, src)
+			return
+		}
+		if b, err := os.ReadFile(filepath.Join(at, "real")); err != nil || string(b) != "src" {
+			t.Errorf("%s: %s holds %q (%v), want a clone of %s", why, at, b, err, src)
+		}
+	}
+	is("a src with .. after a link", link+"/../t", filepath.Join(dir, "out"), filepath.Join(dir, "out"))
+	is("a dst inside a decoy where the text points, not inside src", link+"/../s", filepath.Join(dir, "s", "out"), filepath.Join(dir, "s", "out"))
+	is("a dst with .. after a link", link+"/../t", link+"/../made", filepath.Join(dir, "a", "made"))
+	if _, err := os.Lstat(filepath.Join(dir, "made")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("dir/made is there (%v), want the dst with .. after a link made at dir/a/made alone", err)
+	}
+	src := link + "/../t"
+	dst := src + "/dst"
+	err := clone.Tree(t.Context(), src, dst)
+	switch {
+	case err == nil:
+		t.Errorf("a dst inside src, both with .. after a link: cloned, want refused")
+	case errors.Is(err, clone.ErrNoClone) || errors.Is(err, fs.ErrExist):
+		t.Errorf("a dst inside src, both with .. after a link: %v, want neither ErrNoClone nor fs.ErrExist", err)
+	case !strings.Contains(err.Error(), "dst "+dst+" is inside src "+src):
+		t.Errorf("a dst inside src, both with .. after a link: %v, want refused as inside src, both named", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "a", "t", "dst")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("dir/a/t/dst is there (%v), want none made", err)
+	}
+}

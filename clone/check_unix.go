@@ -30,7 +30,7 @@ func check(src, dst string) error {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("clone: %w", err)
 	}
-	parent := filepath.Dir(dst)
+	parent, _ := split(dst)
 	if pinfo, err := os.Stat(parent); err != nil {
 		return fmt.Errorf("clone: dst's parent: %w", err)
 	} else if !pinfo.IsDir() {
@@ -47,15 +47,19 @@ func apart(src, dst string) error {
 	if err != nil {
 		return fmt.Errorf("clone: %w", err)
 	}
-	abs, err := filepath.Abs(dst)
-	if err != nil {
-		return fmt.Errorf("clone: %w", err)
+	var d string
+	if parent, base := split(dst); base == "." || base == ".." {
+		// dst names a folder that is there, which check refuses after; it is judged as that folder.
+		if d, err = resolved(dst); err != nil {
+			return fmt.Errorf("clone: %w", err)
+		}
+	} else {
+		p, err := resolved(parent)
+		if err != nil {
+			return fmt.Errorf("clone: dst's parent: %w", err)
+		}
+		d = filepath.Join(p, base)
 	}
-	parent, err := resolved(filepath.Dir(abs))
-	if err != nil {
-		return fmt.Errorf("clone: dst's parent: %w", err)
-	}
-	d := filepath.Join(parent, filepath.Base(abs))
 	switch {
 	case s == d:
 		return fmt.Errorf("clone: src %s and dst %s are one folder: %w", src, dst, fs.ErrExist)
@@ -67,16 +71,48 @@ func apart(src, dst string) error {
 	return nil
 }
 
-// resolved answers p made absolute with every link in it followed.
+// resolved answers p made absolute with every link in it followed, in the order the kernel follows
+// them: a link before a .. is followed before the .. is taken, so a/link/../s is the sibling s of the
+// folder link names, not a/s. Nothing cleans p as text first, as filepath.Abs and filepath.Dir would:
+// a relative p is joined as text to the working folder's own resolved path.
 func resolved(p string) (string, error) {
-	abs, err := filepath.Abs(p)
-	if err == nil {
-		abs, err = filepath.EvalSymlinks(abs)
+	abs := p
+	if !filepath.IsAbs(p) {
+		wd, err := os.Getwd()
+		if err == nil {
+			wd, err = filepath.EvalSymlinks(wd)
+		}
+		if err != nil {
+			return "", fmt.Errorf("resolving %s: %w", p, err)
+		}
+		abs = wd + string(filepath.Separator) + p
 	}
+	r, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		return "", fmt.Errorf("resolving %s: %w", p, err)
 	}
-	return abs, nil
+	return r, nil
+}
+
+// split answers dst's parent and its last name as dst spells them, trailing separators aside, with
+// nothing cleaned away: filepath.Dir cleans as text, and would take link/.. out of a/link/../d before
+// the kernel follows link.
+func split(dst string) (parent, base string) {
+	sep := string(filepath.Separator)
+	d := dst
+	for len(d) > 1 && strings.HasSuffix(d, sep) {
+		d = d[:len(d)-1]
+	}
+	switch i := strings.LastIndex(d, sep); {
+	case d == "":
+		return ".", "."
+	case i < 0:
+		return ".", d
+	case i == 0:
+		return sep, d[1:]
+	default:
+		return d[:i], d[i+1:]
+	}
 }
 
 // within reports whether p, a clean absolute path, is beneath the folder outer, another.

@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"path/filepath"
 	"syscall" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; a file's access time is in its *syscall.Stat_t, which os.FileInfo.Sys gives
 	"time"
 
@@ -48,12 +47,12 @@ func treeChecked(ctx context.Context, src, dst string, r reached) (err error) {
 		return err
 	}
 	defer from.Close() //nolint:errcheck // read only; nothing is written through it
-	parent, err := os.OpenRoot(filepath.Dir(dst))
+	dir, base := split(dst)
+	parent, err := os.OpenRoot(dir)
 	if err != nil {
 		return fmt.Errorf("clone: dst's parent: %w", err)
 	}
 	defer parent.Close() //nolint:errcheck // read only; dst is made in it and nothing is written to it after
-	base := filepath.Base(dst)
 	if err := parent.Mkdir(base, 0o700); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("clone: %s: %w", dst, fs.ErrExist)
