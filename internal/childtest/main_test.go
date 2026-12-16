@@ -126,7 +126,10 @@ func TestMarkKeepsTheEnvironmentAndGivesOneMark(t *testing.T) {
 // helper=<pid>, and passes, leaving it to run on. Before it passes it appends to the file
 // HeldFile names an excused hold's fixed line as line says: "excused", the line that names the
 // process as its disk's helper, written by this run; "unrecorded", a line that names another
-// helper; "other-run", the line naming the process, written by another run's test.
+// helper; "other-run", the line naming the process, written by another run's test. The listing
+// says the process serves the line's disk, /dev/disk9, except where line is "reused", where the
+// listing says the pid serves no disk (a later process took it), and "other-disk", where it says
+// the process serves another disk.
 type helperRun struct{ exe, line string }
 
 func (h helperRun) Run() int {
@@ -136,13 +139,27 @@ func (h helperRun) Run() int {
 		return 2
 	}
 	pid, mark := cmd.Process.Pid, RunMark()
+	served := []string{"/dev/disk9", "/dev/disk9s1"}
 	fmt.Fprintf(os.Stdout, "helper=%d\n", pid) //nolint:forbidigo // the planted run says the helper's pid on its stdout, the pipe the test reads
 	switch h.line {
 	case "unrecorded":
 		pid++
 	case "other-run":
 		mark = "1800000000-1"
+	case "reused":
+		served = nil
+	case "other-disk":
+		served = []string{"/dev/disk12", "/dev/disk12s1"}
 	}
+	helper := cmd.Process.Pid
+	run.mu.Lock()
+	run.listed = func(p int) ([]string, error) {
+		if p != helper {
+			return nil, nil
+		}
+		return served, nil
+	}
+	run.mu.Unlock()
 	line := fmt.Sprintf("%spid=260 disk=/dev/disk9 helper=%d run=%s test=TestPlanted\n", HeldPrefix, pid, mark)
 	if err := os.WriteFile(os.Getenv(HeldFile), []byte(line), 0o600); err != nil {
 		fmt.Fprintln(os.Stdout, "the line:", err) //nolint:forbidigo // the planted run says its own failure on its stdout, the pipe the test reads

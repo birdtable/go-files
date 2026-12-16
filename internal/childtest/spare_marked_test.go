@@ -18,8 +18,9 @@ import (
 // A run that leaves a diskimages-helper running passes on a hosted runner where the held file has
 // the line this run wrote naming it as its disk's helper: the run says it spared it, and it is
 // still there. The same run fails, the helper ended, where the line names another helper (a disk
-// no line names), where another run wrote it, where the process is no diskimages-helper, and on a
-// developer's Mac. The helper is this test binary copied to the name diskimages-helper, and each
+// no line names), where another run wrote it, where the listing says the pid serves no disk (a
+// pid another process took) or serves another disk than its line's, where the process is no
+// diskimages-helper, and on a developer's Mac. The helper is this test binary copied to the name diskimages-helper, and each
 // run is a child of the test, Marked. On Linux and macOS, where a process's mark is read.
 //
 // What it costs when this fails: a hosted macOS job whose disk storagekitd held fails on the
@@ -46,6 +47,8 @@ func TestAnExcusedDisksHelperIsSparedAndAnyOtherSurvivorFailsTheRun(t *testing.T
 		{"the helper of a disk this run excused", helper, "excused", true, true},
 		{"the helper of a disk no line names", helper, "unrecorded", true, false},
 		{"a helper another run's line names", helper, "other-run", true, false},
+		{"a pid the listing says serves no disk, reused", helper, "reused", true, false},
+		{"a helper the listing says serves another disk", helper, "other-disk", true, false},
 		{"a process that is no helper", bin, "excused", true, false},
 		{"a developer's Mac", helper, "excused", false, false},
 	} {

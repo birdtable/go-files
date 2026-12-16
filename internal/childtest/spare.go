@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -54,18 +55,20 @@ func held() (bool, []string, error) {
 	return true, strings.Split(string(b), "\n"), nil
 }
 
-// spared is the processes of found to end, and a line saying each one spared. A process is spared only on a
-// GitHub Actions job's run (hosted), only where it runs diskimages-helper, and only where one of
-// lines is an excused hold's fixed line, written by a test of the run whose marks match takes,
-// that names the process as the helper of its disk. Any other process is ended, and on a
+// spared is the processes of found to end, and a line saying each one spared. A process is spared
+// only on a GitHub Actions job's run (hosted), only where it runs diskimages-helper, only where one
+// of lines is an excused hold's fixed line, written by a test of the run whose marks match takes,
+// that names the process as the helper of its disk, and only where serves, the system's listing,
+// says the process serves that disk now: a pid another process has since taken, or a helper whose
+// image came off or that serves another disk, is ended. Any other process is ended, and on a
 // developer's Mac every process is.
-func spared(found []proc, hosted bool, lines []string, match func(string) bool) (end []proc, said []string) {
+func spared(found []proc, hosted bool, lines []string, match func(string) bool, serves func(pid int) ([]string, error)) (end []proc, said []string) {
 	if !hosted {
 		return found, nil
 	}
 	helpers := heldHelpers(lines, match)
 	for _, p := range found {
-		if line, ok := helpers[p.pid]; ok && filepath.Base(p.exe) == helperName {
+		if line, ok := servedLine(serves, p, helpers[p.pid]); ok {
 			said = append(said, p.String()+", the helper of a disk storagekitd alone holds, spared: "+line)
 			continue
 		}
@@ -74,11 +77,32 @@ func spared(found []proc, hosted bool, lines []string, match func(string) bool) 
 	return end, said
 }
 
-// heldHelpers is the helper each of lines names, by its pid, with the line: each line that is an
-// excused hold's fixed line, names a disk's device node and a helper, and was written by a test of
-// a run whose mark match takes. A field named twice is read where it is first.
-func heldHelpers(lines []string, match func(string) bool) map[int]string {
-	helpers := map[int]string{}
+// heldHelper is a disk an excused hold's line names for a helper, and the line.
+type heldHelper struct{ disk, line string }
+
+// servedLine is the line of held whose disk p serves now, as serves says, where p runs
+// diskimages-helper. A listing that cannot be read is no such line.
+func servedLine(serves func(pid int) ([]string, error), p proc, held []heldHelper) (string, bool) {
+	if len(held) == 0 || filepath.Base(p.exe) != helperName {
+		return "", false
+	}
+	disks, err := serves(p.pid)
+	if err != nil {
+		return "", false
+	}
+	for _, h := range held {
+		if slices.Contains(disks, h.disk) {
+			return h.line, true
+		}
+	}
+	return "", false
+}
+
+// heldHelpers is each disk each of lines names for a helper, by the helper's pid, with the line:
+// each line that is an excused hold's fixed line, names a disk's device node and a helper, and was
+// written by a test of a run whose mark match takes. A field named twice is read where it is first.
+func heldHelpers(lines []string, match func(string) bool) map[int][]heldHelper {
+	helpers := map[int][]heldHelper{}
 	for _, line := range lines {
 		rest, ok := strings.CutPrefix(line, HeldPrefix)
 		if !ok {
@@ -96,7 +120,7 @@ func heldHelpers(lines []string, match func(string) bool) map[int]string {
 		if err != nil || pid <= 0 || !strings.HasPrefix(f["disk"], "/dev/disk") || f["run"] == "" || !match(f["run"]) {
 			continue
 		}
-		helpers[pid] = line
+		helpers[pid] = append(helpers[pid], heldHelper{disk: f["disk"], line: line})
 	}
 	return helpers
 }

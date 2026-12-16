@@ -164,8 +164,9 @@ func (m *heldImages) get(img string) (heldImage, bool) {
 
 // Excused says that the image at img, found still attached as disk once its cleanups have run, is
 // a hold a cleanup's detach in this test binary excused as storagekitd's alone, on that same disk,
-// and says so to t. The hold's fixed line was written once, by that cleanup, for the job log, and is
-// not written again here, so a count of the lines counts each hold once. A test that checks its
+// and says so to t. The hold's fixed line was written once, by the first cleanup that excused it
+// on that disk, for the job log, and is not written again by a later cleanup of the image or here,
+// so a count of the lines counts each hold once. A test that checks its
 // image is off asks it before it fails. Any other image still attached, or this one on another disk,
 // is not excused, and the test fails as it would have.
 func Excused(t testing.TB, img, disk string) bool {

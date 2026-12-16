@@ -70,6 +70,9 @@ var run struct { //nolint:gochecknoglobals // Main sets the run's mark once, bef
 	mark     string
 	deadline *time.Timer
 	tests    map[testing.TB]string
+	// listed is what says which disks a pid serves in place of serves, the system's listing: set
+	// only by this package's own tests, in a planted run whose helper no listing names.
+	listed func(pid int) ([]string, error)
 }
 
 // Main is testkit.Main with the run's check: m.Run with Var set to a mark of the run's, kept for
@@ -262,11 +265,22 @@ func leftover(match func(string) bool) (left, spare []string, err error) {
 		if err != nil {
 			return nil, err
 		}
-		end, said := spared(found, hosted, lines, match)
+		end, said := spared(found, hosted, lines, match, listing())
 		spare = said
 		return end, nil
 	})
 	return left, spare, err
+}
+
+// listing is what says which disks a pid serves: serves, the system's listing, unless this
+// package's own test set another.
+func listing() func(pid int) ([]string, error) {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	if run.listed != nil {
+		return run.listed
+	}
+	return serves
 }
 
 // ended is leftover of the processes list finds.

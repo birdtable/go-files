@@ -160,8 +160,19 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	case disk != "":
 		on, merr := h.mounted()
 		held, why := excused(h, disk, on, merr)
-		if why == nil {
-			if err := h.report(heldLine(held, disk, pid, h.mark(), t.Name())); err != nil {
+		if prev, ok := holds.get(img); ok && prev.disk == disk && why == nil {
+			// One line a hold: a cleanup of this test binary excused this image on this disk
+			// already, and wrote its line, so this one, registered twice or run again, writes none.
+			held = prev.holder
+		} else if why == nil {
+			// The helper as the listing names it now, at the excuse, not as it was before the
+			// ways: the line says which process serves the disk, and 0 where the listing names
+			// none, or cannot be read, which spares nothing.
+			now, herr := h.helper()
+			if herr != nil {
+				now = 0
+			}
+			if err := h.report(heldLine(held, disk, now, h.mark(), t.Name())); err != nil {
 				why = fmt.Errorf("the hold is %s's alone (pid %d), and its line was not reported: %w", storageKit, held.PID, err)
 			}
 		}
