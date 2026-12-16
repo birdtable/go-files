@@ -3,6 +3,7 @@ package imagetest
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -59,8 +60,12 @@ func Ejects() Plan {
 // table may have changed, or until a time, whichever comes first, and say which; the time; what
 // holds the image, by its folder and by its disk ("" where none is known), for a red; the process
 // id of the image's helper, as the listing names it, or 0 where it names none; and wait until a
-// process has exited, or until a time, whichever comes first, and say which. The system's is in
-// the files of each system.
+// process has exited, or until a time, whichever comes first, and say which; whether the run is
+// a GitHub Actions job's, GITHUB_ACTIONS "true", as a hosted runner's is; and each process root's
+// lsof names with a device node of the image's disks open; where an excused hold's fixed line is
+// reported, for the job log; and the process id of each diskimages-helper the run started that the
+// listing names for no image attached; and the run's mark, for an excused hold's line. The
+// system's is in the files of each system.
 type host struct {
 	run     func(way []string, disk string) ([]byte, error)
 	disk    func() (string, error)
@@ -70,6 +75,11 @@ type host struct {
 	holders func(disk string) string
 	helper  func() (int, error)
 	exited  func(pid int, until time.Time) (bool, error)
+	hosted  bool
+	holding func(disk string) ([]Holder, error)
+	report  func(line string) error
+	loose   func() ([]int, error)
+	mark    func() string
 }
 
 // detach takes the image at img off by the first of p's ways that does, as Plan says. A way that
@@ -87,7 +97,12 @@ type host struct {
 // result. When the image is still attached once the deadline has passed and the last way has had
 // its tries, the test fails, says it is the image's cleanup, not the rule, names every try with
 // when it began and how long it took, and names what is mounted on or beneath mnt and what holds
-// it. A wait that fails (the mount table cannot be read or watched) is not a cleanup that got
+// it. The one hold that is not red is storagekitd's alone, on a hosted runner, as excused says: the
+// system's StorageKit daemon opens each new image's raw disk itself, and no way of hdiutil's
+// revokes that open (go-files' daily run 49787054821, macos-26-intel). Its fixed line is reported once by
+// h.report, as heldLine says, the hold is logged and kept for Excused, and the test goes on; a line
+// that cannot be reported is red. A wait that fails (the mount table cannot
+// be read or watched) is not a cleanup that got
 // there: the ways left are each tried once with no wait, so hdiutil's detach still runs, and the
 // test fails with the wait's error, the image off or not. An image the listing does not name is
 // looked for again, as listed says, and one not attached, with nothing mounted on or beneath mnt,
@@ -102,6 +117,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	disk, err := h.disk()
 	disk, err = listed(h, mnt, disk, err, s.until, p.Gap)
 	pid := helperOf(t, h, img, disk, err, p)
+	wasOn := err == nil && disk != ""
 	var failed []string
 	var waitErr error
 	for i := 0; err == nil && disk != "" && len(p.Ways) > 0; i++ {
@@ -143,9 +159,32 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		t.Errorf("the image's cleanup, not the rule: %s: %v; tries that failed:\n%s", img, err, strings.Join(failed, "\n"))
 	case disk != "":
 		on, merr := h.mounted()
-		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s",
-			img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n"), mnt, on, merr, h.holders(disk))
-	default:
+		held, why := excused(h, disk, on, merr)
+		if prev, ok := holds.get(img); ok && prev.disk == disk && why == nil {
+			// One line a hold: a cleanup of this test binary excused this image on this disk
+			// already, and wrote its line, so this one, registered twice or run again, writes none.
+			held = prev.holder
+		} else if why == nil {
+			// The helper as the listing names it now, at the excuse, not as it was before the
+			// ways: the line says which process serves the disk, and 0 where the listing names
+			// none, or cannot be read, which spares nothing.
+			now, herr := h.helper()
+			if herr != nil {
+				now = 0
+			}
+			if err := h.report(heldLine(held, disk, now, h.mark(), t.Name())); err != nil {
+				why = fmt.Errorf("the hold is %s's alone (pid %d), and its line was not reported: %w", storageKit, held.PID, err)
+			}
+		}
+		if why == nil {
+			holds.put(img, disk, held)
+			t.Logf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, held by %s alone (pid %d), whose line is in the job log, and every way to take it off failed:\n%s",
+				img, disk, h.now().Sub(first).Round(time.Millisecond), storageKit, held.PID, strings.Join(failed, "\n"))
+			break
+		}
+		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s\nnot storagekitd's hold alone: %v",
+			img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n"), mnt, on, merr, h.holders(disk), why)
+	case wasOn:
 		helperGone(t, h, img, pid, p.Helper)
 	}
 }
@@ -209,22 +248,43 @@ func helperOf(t testing.TB, h host, img, disk string, err error, p Plan) int {
 	return pid
 }
 
-// helperGone waits, once the image img is off, for its helper, the process pid, to exit, until
-// bound has passed from the wait's start; where pid is 0 there is none, and no wait. One still
+// helperGone waits, once the image img, found attached, is off, for its helper, the process pid,
+// and for each diskimages-helper the run started that the listing names for no image attached, to
+// exit, until bound has passed from the wait's start; where bound is none there is no wait, and no
+// look for one; where pid is 0 the listing named the image no helper. hdiutil create -fs attaches
+// the image it makes to put its file system on, and that attach's helper, which carries the test's
+// environment too, is one the image's listing never names (go-files#205's run 49802205425, attempt
+// 1, macos-latest: childtest ended a diskimages-helper the cleanup had not waited for). One still
 // running then is logged, not failed: whether it outlives the tests is the run's check to say,
-// childtest's where the package's TestMain is childtest.Main. A wait that fails fails the test.
+// childtest's where the package's TestMain is childtest.Main. A look or a wait that fails fails the
+// test.
 func helperGone(t testing.TB, h host, img string, pid int, bound time.Duration) {
 	t.Helper()
-	if pid == 0 {
+	if bound <= 0 {
 		return
 	}
 	began := h.now()
-	gone, err := h.exited(pid, began.Add(bound))
-	switch {
-	case err != nil:
-		t.Errorf("the image's cleanup, not the rule: %s came off, and the wait for its helper, pid %d, to exit failed: %v", img, pid, err)
-	case !gone:
-		t.Logf("the image's cleanup: %s came off, and its helper, pid %d, was still running %s after", img, pid, h.now().Sub(began).Round(time.Millisecond))
+	loose, err := h.loose()
+	if err != nil {
+		t.Errorf("the image's cleanup, not the rule: %s came off, and the run's diskimages-helpers the listing names for no image could not be read: %v", img, err)
+		loose = nil
+	}
+	waitGone := func(what string, pid int) {
+		t.Helper()
+		gone, err := h.exited(pid, began.Add(bound))
+		switch {
+		case err != nil:
+			t.Errorf("the image's cleanup, not the rule: %s came off, and the wait for %s, pid %d, to exit failed: %v", img, what, pid, err)
+		case !gone:
+			t.Logf("the image's cleanup: %s came off, and %s, pid %d, was still running %s after", img, what, pid, h.now().Sub(began).Round(time.Millisecond))
+		}
+	}
+	if pid != 0 {
+		loose = slices.DeleteFunc(loose, func(p int) bool { return p == pid })
+		waitGone("its helper", pid)
+	}
+	for _, p := range loose {
+		waitGone("a diskimages-helper of the run's that the listing names for no image", p)
 	}
 }
 

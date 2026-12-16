@@ -33,7 +33,7 @@ func scan(match func(string) bool) ([]proc, error) {
 		if !marked(entries, match) {
 			continue
 		}
-		found = append(found, proc{pid: pid, argv: string(entries[0])})
+		found = append(found, proc{pid: pid, argv: string(entries[0]), exe: string(entries[0])})
 	}
 	return found, nil
 }

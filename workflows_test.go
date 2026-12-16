@@ -236,3 +236,49 @@ func TestWorkflowTextCutsACommentOutsideABlockAlone(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryJobThatRunsPrepareRunsCleanupWhichPrintsEachHeldLine holds the one way an excused disk
+// image hold's fixed line reaches the job log: prepare.sh names $RUNNER_TEMP/go-files-held.log in
+// GO_FILES_HELD on macOS, where imagetest appends each line; every workflow that hands a reusable
+// workflow prepare.sh hands it cleanup.sh too, which its test jobs run after their tests; and
+// cleanup.sh prints that one file whole, with a count, and exits 0, since a hold whose line cannot be
+// written is red in its test.
+//
+// What it costs when this fails: a hold that storagekitd alone has passes its test with no line in
+// any log, as go test -json keeps a passing test's output in a file no step prints, and nobody can
+// count how often a night has one; or a job's cleanup goes red over a hold its test excused.
+func TestEveryJobThatRunsPrepareRunsCleanupWhichPrintsEachHeldLine(t *testing.T) {
+	t.Parallel()
+	if want := "\n    echo \"GO_FILES_HELD=$RUNNER_TEMP/go-files-held.log\" >> \"$GITHUB_ENV\"\n"; !strings.Contains(prepareText(t), want) {
+		t.Errorf(".github/ci/prepare.sh does not hold %q", strings.TrimSpace(want))
+	}
+	for _, name := range []string{"test.yml", "daily.yml", "hunt.yml", "release-tier.yml"} {
+		text := workflowText(t, name)
+		prepares := regexp.MustCompile(`(?m)^( +)prepare: \.github/ci/prepare\.sh\n`).FindAllStringSubmatchIndex(text, -1)
+		if len(prepares) == 0 {
+			t.Errorf("%s hands no reusable workflow .github/ci/prepare.sh", name)
+		}
+		for _, at := range prepares {
+			indent := text[at[2]:at[3]]
+			if !strings.HasPrefix(text[at[1]:], indent+"cleanup: .github/ci/cleanup.sh\n") {
+				t.Errorf("%s hands prepare.sh at byte %d with no cleanup: .github/ci/cleanup.sh on the next line", name, at[0])
+			}
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(".github", "ci", "cleanup.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := withoutComments(string(raw))
+	for _, want := range []string{
+		"\nheld=\"${RUNNER_TEMP:-}/go-files-held.log\"\n",
+		"\necho \"go-files: disk images held by storagekitd alone in this job: $(grep -c '' \"$held\")\"\ncat \"$held\"\nexit 0\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf(".github/ci/cleanup.sh does not hold %q", strings.TrimSpace(want))
+		}
+	}
+	if strings.Contains(text, "exit 1") || strings.Contains(text, "set -e") {
+		t.Errorf(".github/ci/cleanup.sh can exit non-zero: %q", text)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/birdtable/go-files/internal/childtest"
+	"github.com/birdtable/go-files/internal/imagetest"
 	"github.com/birdtable/go-files/internal/testtoken"
 	"github.com/birdtable/go-testkit"
 )
@@ -13,11 +14,14 @@ import (
 // makes: no variable of the person's or an agent's, and the home, temp and XDG_ folders beneath
 // one removed after the run. GO_FILES_REFLINK, the reflink mount CI's Linux jobs make for the
 // reflink row, and GITHUB_ACTIONS, by which that row knows a run is CI's and fails where the mount
-// is unnamed, are kept. An environment it cannot make, a token it cannot make plain, or one it
+// is unnamed, and GO_FILES_HELD (imagetest.HeldFile), the file CI's macOS jobs name for an
+// excused disk image hold's line, are kept
+// (TestTheTestMainKeepsTheHeldFileAndTheHostedRunnersVariable).
+// An environment it cannot make, a token it cannot make plain, or one it
 // cannot put back ends the run red, and so does a process the tests started that outlives them,
 // as the Mac's hdiutil helper may (childtest.Main).
 func TestMain(m *testing.M) {
-	code, err := childtest.Main(m, testkit.Before(testtoken.First), testkit.Keep("GO_FILES_REFLINK", "GITHUB_ACTIONS"))
+	code, err := childtest.Main(m, testkit.Before(testtoken.First), testkit.Keep("GO_FILES_REFLINK", "GITHUB_ACTIONS", imagetest.HeldFile))
 	if err != nil {
 		panic(err)
 	}

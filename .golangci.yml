@@ -533,11 +533,12 @@ linters:
           list-mode: strict
           allow: [$gostd, golang.org/x/sys]
         # internal/imagetest, the macOS image cleanup trust's and confine's tests share, is the
-        # tests' alone, and takes golang.org/x/sys for getfsstat and the kqueue on the mount table.
+        # tests' alone, and takes golang.org/x/sys for getfsstat and the kqueue on the mount table, and
+        # internal/childtest for the diskimages-helpers a run started that its cleanups wait for.
         layer-imagetest:
           files: ["**/internal/imagetest/*.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/internal/childtest$]
         # internal/childtest, the check that fails a test whose child outlives it, is the tests'
         # alone: it takes golang.org/x/sys for macOS's kern.procargs2 and Windows's job object, and
         # testkit, whose Main it wraps.

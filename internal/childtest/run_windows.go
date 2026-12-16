@@ -35,8 +35,9 @@ func enclose() error {
 
 // runLeft is the run's job's processes but this one, given grace to end, then killed, each said.
 // The marks are not read: Windows keeps no environment one process reads of another's.
-func runLeft(func(string) bool) ([]string, error) {
-	return ended(members)
+func runLeft(func(string) bool) (left, spare []string, err error) {
+	left, err = ended(members)
+	return left, nil, err
 }
 
 // processIDList is JOBOBJECT_BASIC_PROCESS_ID_LIST with room for 1024 ids.
@@ -89,7 +90,8 @@ func members() ([]proc, error) {
 		if uint32(id) == self { //nolint:gosec // G115: a process id, which is 32 bits
 			continue
 		}
-		found = append(found, proc{pid: int(id), argv: image(uint32(id))}) //nolint:gosec // G115: a process id, which is 32 bits
+		exe := image(uint32(id)) //nolint:gosec // G115: a process id, which is 32 bits
+		found = append(found, proc{pid: int(id), argv: exe, exe: exe})
 	}
 	return found, nil
 }

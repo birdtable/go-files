@@ -27,7 +27,7 @@ func scan(match func(string) bool) ([]proc, error) {
 			continue
 		}
 		argv, _ := os.ReadFile("/proc/" + e.Name() + "/cmdline") //nolint:errcheck // empty once it is gone, and the failure says the pid alone
-		found = append(found, proc{pid: pid, argv: string(bytes.TrimRight(bytes.ReplaceAll(argv, []byte{0}, []byte{' '}), " "))})
+		found = append(found, fromCmdline(pid, argv))
 	}
 	return found, nil
 }

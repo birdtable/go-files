@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: Mark marks a child a test starts itself, with the os/exec the tests use
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -52,10 +53,12 @@ const (
 // check is the job's, and the systems neither Linux nor macOS.
 var errNoScan = errors.New("childtest: this system's processes are not read by their marks")
 
-// A proc is one process a scan found: its id, and what it runs, for the failure to say.
+// A proc is one process a scan found: its id, what it runs, for the failure to say, and its
+// executable alone, its command line's first word, for Marked to name it by.
 type proc struct {
 	pid  int
 	argv string
+	exe  string
 }
 
 func (p proc) String() string { return fmt.Sprintf("pid %d (%s)", p.pid, p.argv) }
@@ -67,6 +70,9 @@ var run struct { //nolint:gochecknoglobals // Main sets the run's mark once, bef
 	mark     string
 	deadline *time.Timer
 	tests    map[testing.TB]string
+	// listed is what says which disks a pid serves in place of serves, the system's listing: set
+	// only by this package's own tests, in a planted run whose helper no listing names.
+	listed func(pid int) ([]string, error)
 }
 
 // Main is testkit.Main with the run's check: m.Run with Var set to a mark of the run's, kept for
@@ -115,7 +121,10 @@ func (c *checked) Run() int {
 	}
 	run.mark = ""
 	run.mu.Unlock()
-	left, err := runLeft(func(v string) bool { return within(v, mark) })
+	left, spare, err := runLeft(func(v string) bool { return within(v, mark) })
+	for _, s := range spare {
+		fmt.Fprintln(os.Stderr, "childtest:", s) //nolint:forbidigo // a spared helper is said where the run's own output goes
+	}
 	if err != nil {
 		c.err = err
 	} else if len(left) > 0 {
@@ -169,7 +178,10 @@ func outlived(t testing.TB, mark string) {
 	run.mu.Lock()
 	delete(run.tests, t)
 	run.mu.Unlock()
-	left, err := leftover(func(v string) bool { return within(v, mark) })
+	left, spare, err := leftover(func(v string) bool { return within(v, mark) })
+	for _, s := range spare {
+		t.Logf("childtest: %s", s)
+	}
 	switch {
 	case errors.Is(err, errNoScan):
 	case err != nil:
@@ -195,8 +207,33 @@ func armDeadline(t testing.TB, mark string) {
 		return // no deadline, or one too near to end anything before it
 	}
 	run.deadline = time.AfterFunc(time.Until(at)-2*grace, func() {
-		_, _ = leftover(func(v string) bool { return within(v, mark) }) //nolint:errcheck // the binary is ended next, and go test says so; there is no test left to fail
+		_, _, _ = leftover(func(v string) bool { return within(v, mark) }) //nolint:errcheck // the binary is ended next, and go test says so; there is no test left to fail
 	})
+}
+
+// Marked is the process id of each process of this account, but this one, whose executable is
+// named name and whose environment carries the run's mark, as Main finds the processes the tests
+// started that outlive them, while the run's tests run; none where the run has no mark, as one
+// whose TestMain is not Main has none, and before or after its tests. A scan that fails is its
+// error, as it is on a system whose processes are not read by their marks.
+func Marked(name string) ([]int, error) {
+	run.mu.Lock()
+	mark := run.mark
+	run.mu.Unlock()
+	if mark == "" {
+		return nil, nil
+	}
+	found, err := scan(func(v string) bool { return within(v, mark) })
+	if err != nil {
+		return nil, err
+	}
+	var pids []int
+	for _, p := range found {
+		if filepath.Base(p.exe) == name {
+			pids = append(pids, p.pid)
+		}
+	}
+	return pids, nil
 }
 
 // within is whether the mark v is mark or one nested in it.
@@ -214,10 +251,36 @@ func newMark() (string, error) {
 }
 
 // leftover finds the processes whose mark match takes, gives them grace to end, then kills each
-// still there and says each, with whether it was still there after its kill. A system whose
-// processes are not read by mark is errNoScan.
-func leftover(match func(string) bool) ([]string, error) {
-	return ended(func() ([]proc, error) { return scan(match) })
+// still there and says each, with whether it was still there after its kill. A process spared
+// is not ended, and is said in spare: a diskimages-helper of a disk an excused hold's fixed line
+// names, on a GitHub Actions job's run, as spared says. A system whose processes are not read by
+// mark is errNoScan.
+func leftover(match func(string) bool) (left, spare []string, err error) {
+	left, err = ended(func() ([]proc, error) {
+		found, err := scan(match)
+		if err != nil {
+			return nil, err
+		}
+		hosted, lines, err := held()
+		if err != nil {
+			return nil, err
+		}
+		end, said := spared(found, hosted, lines, match, listing())
+		spare = said
+		return end, nil
+	})
+	return left, spare, err
+}
+
+// listing is what says which disks a pid serves: serves, the system's listing, unless this
+// package's own test set another.
+func listing() func(pid int) ([]string, error) {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	if run.listed != nil {
+		return run.listed
+	}
+	return serves
 }
 
 // ended is leftover of the processes list finds.

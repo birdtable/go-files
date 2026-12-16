@@ -1,9 +1,11 @@
 package imagetest
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/birdtable/go-files/internal/childtest"
 	"golang.org/x/sys/unix"
 )
 
@@ -67,8 +70,49 @@ func system(img, mnt string) (host, func() error) {
 			_, pid, err := attached(img)
 			return pid, err
 		},
-		exited: exited,
+		exited:  exited,
+		hosted:  os.Getenv("GITHUB_ACTIONS") == "true", //nolint:forbidigo // cli.config.3: the runner's own mark of a GitHub Actions job: off it, no hold is excused
+		holding: rootHolders,
+		report:  func(line string) error { return appendHeld(os.Getenv(HeldFile), line) }, //nolint:forbidigo // cli.config.3: the one file CI's prepare step names for the job log
+		loose:   func() ([]int, error) { return looseBy(childtest.Marked, named) },
+		mark:    childtest.RunMark,
 	}, w.close
+}
+
+// rootHolders is each process root's lsof names with a device node of disk's disks open, as
+// rootHoldersBy reads it, from diskutil's listing and root's lsof. It runs by sudo -n, only once a
+// disk is still held at its cleanup's deadline on a hosted runner, read-only. lsof exits 1 where
+// one node it was given is open by nobody, so exit 1 is read as an answer; sudo -n that would need
+// a password exits 1 too, and prints nothing, which names nobody. Any other failure is the error.
+func rootHolders(disk string) ([]Holder, error) {
+	return rootHoldersBy(disk, func(disk string) ([]string, error) {
+		disks, _, err := disksOf(disk)
+		return disks, err
+	}, func(nodes []string) ([]byte, error) {
+		ask := append([]string{"-n", "/usr/sbin/lsof", "-n", "-P", "+c", "0", "-F", "pcu", "--"}, nodes...)
+		out, err := exec.Command("/usr/bin/sudo", ask...).Output() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: sudo and lsof by their full paths, read-only, on the image's own device nodes
+		if exit := (*exec.ExitError)(nil); err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+			return nil, fmt.Errorf("sudo -n lsof: %w", err)
+		}
+		return out, nil
+	})
+}
+
+// rootHoldersBy is each process ask, root's lsof's field output (-F pcu) on device nodes, names
+// with a node of disk's disks open: disk and every disk list, diskutil's listing, names, an APFS
+// image's container among them, and their slices, as deviceNodes finds them, read by parseLsof. A
+// listing that fails is the error, and lsof is not asked: a holder of the container alone would go
+// unseen, and the hold is red.
+func rootHoldersBy(disk string, list func(disk string) ([]string, error), ask func(nodes []string) ([]byte, error)) ([]Holder, error) {
+	disks, err := list(disk)
+	if err != nil {
+		return nil, fmt.Errorf("diskutil list %s, so not every disk of the image is known: %w", disk, err)
+	}
+	out, err := ask(deviceNodes(disks))
+	if err != nil {
+		return nil, err
+	}
+	return parseLsof(out)
 }
 
 // mounts is a kqueue that wakes on every change to the mount table, or -1 when there is none.
@@ -216,8 +260,8 @@ func holders(mnt, disk string) string {
 	if disk == "" {
 		return b.String()
 	}
-	disks, listing := disksOf(disk)
-	fmt.Fprintf(&b, "; diskutil list %s:\n%s", disk, listing)
+	disks, listing, lerr := disksOf(disk)
+	fmt.Fprintf(&b, "; diskutil list %s (%v):\n%s", disk, lerr, listing)
 	from, err := mountsFrom(disks)
 	fmt.Fprintf(&b, "mounted from %s anywhere: %q (%v)\n", strings.Join(disks, ", "), from, err)
 	nodes := deviceNodes(disks)
@@ -234,19 +278,19 @@ func holders(mnt, disk string) string {
 
 // disksOf is disk and each disk diskutil's listing of it names, an APFS image's container among
 // them, by their device paths, and the listing, for a red. A listing that fails is named in it,
-// and disk alone is answered.
-func disksOf(disk string) ([]string, string) {
+// disk alone is answered, and the failure is the error.
+func disksOf(disk string) ([]string, string, error) {
 	out, err := exec.Command("/usr/sbin/diskutil", "list", disk).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: diskutil by its full path, on the image's own disk
 	disks := []string{disk}
 	if err != nil {
-		return disks, fmt.Sprintf("%v: %s", err, out)
+		return disks, fmt.Sprintf("%v: %s", err, out), fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
 	}
 	for _, m := range wholeDisk.FindAllString(string(out), -1) {
 		if d := "/dev/" + m; !slices.Contains(disks, d) {
 			disks = append(disks, d)
 		}
 	}
-	return disks, string(out)
+	return disks, string(out), nil
 }
 
 // wholeDisk is a whole disk's name in diskutil's listing: disk and its number, no slice.
@@ -298,15 +342,10 @@ func Disk(img string) (string, error) {
 // its hdid-pid ("process ID" in its text): the image's diskimages-helper, or 0 where it names none.
 // A pid that is not a number is an error.
 func attached(img string) (string, int, error) {
-	out, err := exec.Command("/usr/bin/hdiutil", "info", "-plist").Output() //nolint:noctx // run from cleanups too, after the test's context has ended
+	images, err := info()
 	if err != nil {
-		return "", 0, fmt.Errorf("hdiutil info: %w", err)
+		return "", 0, err
 	}
-	var doc plist
-	if err := xml.Unmarshal(out, &doc); err != nil || len(doc.Items) != 1 {
-		return "", 0, fmt.Errorf("hdiutil info -plist is not one plist: %w", err)
-	}
-	images, _ := doc.Items[0].get("images")
 	for _, image := range images.Items {
 		if path, _ := image.get("image-path"); path.Text != img {
 			continue
@@ -343,4 +382,58 @@ func (p plist) get(key string) (plist, bool) {
 		}
 	}
 	return plist{}, false
+}
+
+// helperName is the name of the executable hdiutil starts for each image it attaches, its
+// create -fs's own attach too.
+const helperName = "diskimages-helper"
+
+// looseBy is the process id of each diskimages-helper the run started, as marked lists them by
+// name, that the listing, as named reads it, names for no image attached: one whose image is off,
+// or one a make's own attach started. They are read before the listing, so the helper of an image
+// attached between the two is named by it, and not taken for loose. Either one failing is the error.
+func looseBy(marked func(name string) ([]int, error), named func() ([]int, error)) ([]int, error) {
+	pids, err := marked(helperName)
+	if err != nil || len(pids) == 0 {
+		return nil, err
+	}
+	in, err := named()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(pids, func(p int) bool { return slices.Contains(in, p) }), nil
+}
+
+// named is the hdid-pid hdiutil info names for each image attached, the image's diskimages-helper;
+// one that is not a number is an error.
+func named() ([]int, error) {
+	images, err := info()
+	if err != nil {
+		return nil, err
+	}
+	var pids []int
+	for _, image := range images.Items {
+		if v, ok := image.get("hdid-pid"); ok {
+			pid, err := strconv.Atoi(strings.TrimSpace(v.Text))
+			if err != nil {
+				return nil, fmt.Errorf("hdiutil info names an image with the hdid-pid %q: %w", v.Text, err)
+			}
+			pids = append(pids, pid)
+		}
+	}
+	return pids, nil
+}
+
+// info is hdiutil info's list of the images attached, each image's plist dictionary.
+func info() (plist, error) {
+	out, err := exec.Command("/usr/bin/hdiutil", "info", "-plist").Output() //nolint:noctx,forbidigo // run from cleanups too, after the test's context has ended; cli.process.1: the module has no runner
+	if err != nil {
+		return plist{}, fmt.Errorf("hdiutil info: %w", err)
+	}
+	var doc plist
+	if err := xml.Unmarshal(out, &doc); err != nil || len(doc.Items) != 1 {
+		return plist{}, fmt.Errorf("hdiutil info -plist is not one plist: %w", err)
+	}
+	images, _ := doc.Items[0].get("images")
+	return images, nil
 }

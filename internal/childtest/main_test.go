@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/birdtable/go-testkit"
 )
 
 // The arguments that start this test binary as a helper process instead of its tests.
@@ -17,6 +19,9 @@ const (
 	orphanArg   = "childtest-orphan"    // starts a lingering process and exits without waiting for it
 	lingerArg   = "childtest-linger"    // runs until it is killed, or ten minutes have passed
 	plantRunArg = "childtest-plant-run" // a run whose one step starts an orphan, under Main
+	// a run whose one step starts the executable its next argument names, lingering, and writes
+	// the held line its last names, under Main
+	plantHelperArg = "childtest-plant-helper"
 )
 
 // TestMain runs this binary as a helper process when it is started so, and otherwise runs the tests
@@ -31,6 +36,10 @@ func TestMain(m *testing.M) {
 			os.Exit(0)
 		case plantRunArg:
 			code, err := Main(planted{})
+			fmt.Fprintln(os.Stdout, err) //nolint:forbidigo // the planted run says Main's error on its stdout, the pipe the test reads
+			os.Exit(code)
+		case plantHelperArg:
+			code, err := Main(helperRun{exe: os.Args[2], line: os.Args[3]}, testkit.Keep(HeldFile, "GITHUB_ACTIONS"))
 			fmt.Fprintln(os.Stdout, err) //nolint:forbidigo // the planted run says Main's error on its stdout, the pipe the test reads
 			os.Exit(code)
 		}
@@ -111,4 +120,50 @@ func TestMarkKeepsTheEnvironmentAndGivesOneMark(t *testing.T) {
 	if mark == runMark || !within(mark, runMark) {
 		t.Errorf("the test's mark %q is not one nested in the run's %q", mark, runMark)
 	}
+}
+
+// helperRun is a run of one step that starts exe, lingering, says its pid on its stdout as
+// helper=<pid>, and passes, leaving it to run on. Before it passes it appends to the file
+// HeldFile names an excused hold's fixed line as line says: "excused", the line that names the
+// process as its disk's helper, written by this run; "unrecorded", a line that names another
+// helper; "other-run", the line naming the process, written by another run's test. The listing
+// says the process serves the line's disk, /dev/disk9, except where line is "reused", where the
+// listing says the pid serves no disk (a later process took it), and "other-disk", where it says
+// the process serves another disk.
+type helperRun struct{ exe, line string }
+
+func (h helperRun) Run() int {
+	cmd := exec.CommandContext(context.Background(), h.exe, lingerArg) //nolint:gosec // this test binary, by the name the test gave its copy
+	if err := cmd.Start(); err != nil {
+		fmt.Fprintln(os.Stdout, "the helper:", err) //nolint:forbidigo // the planted run says its own failure on its stdout, the pipe the test reads
+		return 2
+	}
+	pid, mark := cmd.Process.Pid, RunMark()
+	served := []string{"/dev/disk9", "/dev/disk9s1"}
+	fmt.Fprintf(os.Stdout, "helper=%d\n", pid) //nolint:forbidigo // the planted run says the helper's pid on its stdout, the pipe the test reads
+	switch h.line {
+	case "unrecorded":
+		pid++
+	case "other-run":
+		mark = "1800000000-1"
+	case "reused":
+		served = nil
+	case "other-disk":
+		served = []string{"/dev/disk12", "/dev/disk12s1"}
+	}
+	helper := cmd.Process.Pid
+	run.mu.Lock()
+	run.listed = func(p int) ([]string, error) {
+		if p != helper {
+			return nil, nil
+		}
+		return served, nil
+	}
+	run.mu.Unlock()
+	line := fmt.Sprintf("%spid=260 disk=/dev/disk9 helper=%d run=%s test=TestPlanted\n", HeldPrefix, pid, mark)
+	if err := os.WriteFile(os.Getenv(HeldFile), []byte(line), 0o600); err != nil {
+		fmt.Fprintln(os.Stdout, "the line:", err) //nolint:forbidigo // the planted run says its own failure on its stdout, the pipe the test reads
+		return 2
+	}
+	return 0
 }
