@@ -3,6 +3,26 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.32.1 (2026-12-16)
+
+v0.32.1 is the library of v0.32.0, released again so that the release checks prove its tree: v0.32.0's release tier at the tag was cancelled on macOS, where release-static ran past CI's 10-minute cap, so v0.32.0 has no GitHub release. No exported name, promise or Go line of the library changes. What changes is where the release tier runs lint.
+
+### Changed
+
+- For people working on go-files: the release tier's release-static job on Windows and macOS no longer runs lint, which runs on Linux alone, in release whole. lint lints every system it names, and its plants are for Windows whatever system runs them, so it answers the same on any host. On macos-latest, release-static ran past CI's 10-minute cap with lint taking 6 of its minutes, and was cancelled, as at v0.32.0's tag.
+
+### API
+
+No exported name is added, removed, moved or changed since v0.32.0. There is no `api/breaks/v0.32.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` is unchanged.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count stays 24,670, the ceiling. treesum stays 934 and journal 1,268, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the two Linux runners alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says.
+
 ## v0.32.0 (2026-12-16)
 
 v0.32.0 is a minor release, for its new API: it adds the package `keep`, bytes kept by key on disk across processes, each entry held by the `fileprint` print of the files its bytes were read from; `fileprint.Print.MarshalBinary` and `fileprint.DecodePrint`, a print written as bytes and read back; and `trust.Listed`, whether an open file or folder carries an access list. `fileprint.Begin` holds a relative path joined to the working folder, so a print stands for the same file after a change of working folder. No exported name is removed or changed, so there is no break. The module's own tests take a macOS disk image off by `hdiutil` alone and read the disk again before each way of a detach after the first, so a cleanup on a hosted macOS runner no longer fails on a disk a system daemon still holds or a disk number freed and reused during its wait (#198, #199); no library code changes with them. The go line stays 1.27.4.

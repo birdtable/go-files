@@ -98,17 +98,22 @@ tasks:
   # release-tier.yml runs them on Windows and macOS: there the whole tier ran 12 to 16 minutes, past
   # birdtable/ci's 10 a job, so test, release-static and release-module are three jobs. Like
   # release, each removes every stamp first, so nothing in it skips. A hosted runner has no budget,
-  # so neither times itself. TestTheReleaseSplitIsReleasesMembers holds test and the two as exactly
-  # release-members, and release-tier.yml as running all three wherever it does not run release.
+  # so neither times itself. lint is in neither half: it lints every system it names, and its plants
+  # are for windows whatever system runs them, so it answers the same on any host, and it runs on
+  # Linux alone, in release whole. On macos-latest, release-static with lint in it ran past the 10
+  # minutes, lint taking 6 of them (go-files' run 49787041711, v0.32.0's release tier).
+  # TestTheReleaseSplitIsReleasesMembers holds test, the two and lint as exactly release-members, no
+  # half as running lint, and release-tier.yml as running release on both Linux runners and all
+  # three wherever it does not run release.
   release-static:
-    desc: "release's members that read the code, beside test, none skipped: fmt, vet, lint, build, api, unread and size"
+    desc: "release's members that read the code, beside test, none skipped: fmt, vet, build, api, unread and size. lint, which answers the same on any host, runs in release whole on Linux alone"
     cmds:
       - cmd: rm -rf .task/pass
       - task: release-static-members
 
   release-static-members:
     internal: true
-    deps: [fmt, vet, lint, build, api, unread, size]
+    deps: [fmt, vet, build, api, unread, size]
 
   release-module:
     desc: "release's members that read the module and the history, beside test, none skipped: tidy, verify, vuln, licenses, secrets, secrets-tree and changelog"
