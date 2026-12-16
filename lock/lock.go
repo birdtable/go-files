@@ -35,7 +35,7 @@ import (
 // it to exit.
 type Held struct {
 	By    int       // the process the holder's note names, 0 when the note is missing or torn
-	Since time.Time // when the note says that process took the lock
+	Since time.Time // when the note says that process took the lock: UTC in a note Note wrote, read with whatever offset an older note has
 }
 
 func (h Held) Error() string {
@@ -213,7 +213,7 @@ func acquire(at in, path, note string, waited func() error, between func(), list
 		case err != nil:
 			return nil, errors.Join(fmt.Errorf("%s: %w", path, err), f.Close())
 		case got:
-			l := &Lock{f: f, at: at, path: path, note: note, since: time.Now(), kept: make(chan struct{})}
+			l := &Lock{f: f, at: at, path: path, note: note, since: time.Now().UTC(), kept: make(chan struct{})}
 			go func() { <-l.kept; runtime.KeepAlive(l) }()
 			_ = l.unnote() //nolint:errcheck // a stale note left stays for a message only, as Held says; the lock is this process's all the same
 			return l, nil
@@ -276,7 +276,7 @@ type note struct {
 // maxNote is the most of a note that Holder reads; more is torn.
 const maxNote = 64 << 10
 
-// Note writes who holds the lock, since when, and v as JSON, to the note path
+// Note writes who holds the lock, since when in UTC, and v as JSON, to the note path
 // Take or Wait was given, by a temp file in the same folder and a rename, so a
 // link at that name is replaced and its target is untouched. With note "" it
 // is refused with ErrNoNote, and at the lock file as Take says. The file takes
