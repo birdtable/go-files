@@ -3,8 +3,10 @@ package treesum
 import (
 	"bytes"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -108,7 +110,7 @@ func TestAFolderSwappedForALinkMidWalkIsRefused(t *testing.T) {
 	}
 	defer root.Close()
 	done := false
-	_, err = treeSize(root, ".", 10, func(step, at string) {
+	_, _, err = treeSize(root, ".", 10, false, func(step, at string) {
 		if step != stepFolder || at != "d" {
 			return
 		}
@@ -153,4 +155,75 @@ func TestNewestIsTheLatestModificationTimeDeepInTheTree(t *testing.T) {
 	if u, err := sized(t, dir, 10); err != nil || !u.Newest.Equal(later) {
 		t.Fatalf("TreeSize with a/b/c/f set to %v = %+v, %v, and want Newest %v", later, u, err, later)
 	}
+}
+
+// What it costs when this fails: a caller that prunes a tree's .git folders walks it twice to find
+// them, or is told a .git folder holds what it does not, a nested one counted twice or a shared
+// object left out, and prunes by a wrong figure.
+func TestTreeSizeGitAnswersEachGitFolderAsTreeSizeOfItInOneWalk(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	plantFiles(t, dir, bytes.Repeat([]byte{1}, 64<<10), "a/.git/objects/o1")
+	plantFiles(t, dir, []byte("ref: refs/heads/main\n"), "f", "a/.git/HEAD", "a/.git/modules/m/.git/HEAD", "a/sub/b/.git/HEAD", "a/sub/b/work")
+	plantFiles(t, dir, []byte("gitdir: ../a/.git\n"), "c/.git")
+	o1 := filepath.Join(dir, "a", ".git", "objects", "o1")
+	for _, p := range []string{"a/sub/b/.git/objects/o1", "c/linked"} {
+		p = filepath.Join(dir, filepath.FromSlash(p))
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.Link(o1, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{"d", filepath.Join("e", ".git")} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(filepath.Join("..", "a", ".git"), filepath.Join(dir, "d", ".git")); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	u, gits, err := TreeSizeGit(root, ".", 100)
+	if err != nil {
+		t.Fatalf("TreeSizeGit = %v", err)
+	}
+	// The two walks it stands for: TreeSize of the tree, and of each .git folder a walk that does not
+	// look below one finds.
+	want, err := TreeSize(root, ".", 100)
+	if err != nil || !sameUsage(u, want) {
+		t.Fatalf("TreeSizeGit's Usage = %+v, and TreeSize's %+v, %v", u, want, err)
+	}
+	var paths []string
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() || d.Name() != ".git" {
+			return err
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, filepath.ToSlash(rel))
+		return filepath.SkipDir
+	})
+	if err != nil || !slices.Equal(paths, []string{"a/.git", "a/sub/b/.git", "e/.git"}) {
+		t.Fatalf("the second walk found %q, %v, and the tree holds a/.git, a/sub/b/.git and e/.git", paths, err)
+	}
+	if len(gits) != len(paths) {
+		t.Fatalf("TreeSizeGit answered %+v, and want %q", gits, paths)
+	}
+	for i, p := range paths {
+		p = filepath.FromSlash(p) // the system's form, which TreeSize takes and GitFolder gives
+		want, err := TreeSize(root, p, 100)
+		if err != nil || gits[i].Path != p || !sameUsage(gits[i].Usage, want) {
+			t.Errorf("TreeSizeGit's .git folder %d = %+v, and want %s with TreeSize's %+v, %v", i, gits[i], p, want, err)
+		}
+	}
+}
+
+// sameUsage answers whether a and b count the same, their times compared as instants.
+func sameUsage(a, b Usage) bool {
+	return a.Bytes == b.Bytes && a.Apparent == b.Apparent && a.Entries == b.Entries && a.Newest.Equal(b.Newest)
 }

@@ -23,9 +23,10 @@ func TestOnMacOSAVolumeMountedInTheTreeIsCountedByItsNameAlone(t *testing.T) {
 	if err := os.Mkdir(mnt, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
+	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-noautoopen", "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
 		t.Fatalf("hdiutil attach: %v: %s", err, out)
 	}
+	imagetest.Quiet(t, mnt)
 	plantFiles(t, mnt, bytes.Repeat([]byte{1}, mib), "big")
 	if u, err := sized(t, tree, 100); err != nil || u.Entries != 1 || u.Apparent >= mib {
 		t.Fatalf("TreeSize of a tree holding a volume mounted on mnt, with 1 MiB in it, = %+v, %v, and want the one entry mnt and nothing below it", u, err)
