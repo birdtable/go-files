@@ -79,6 +79,8 @@ const (
 	mnt  = "/test/ext"
 	img  = "/test/ext.dmg"
 	disk = "/dev/disk9"
+	// runMark is the run's mark the fake host says, for an excused hold's line.
+	runMark = "1800000000-77"
 )
 
 func newBusy(t *testing.T, freeAt time.Duration) *busy {
@@ -194,6 +196,7 @@ func (b *busy) host() host {
 			b.looseReads++
 			return slices.Clone(b.loose), b.looseErr
 		},
+		mark: func() string { return runMark },
 		report: func(line string) error {
 			if b.reportErr != nil {
 				return b.reportErr

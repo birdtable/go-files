@@ -1,0 +1,102 @@
+package childtest
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// HeldFile is the environment variable that names the file each excused hold's fixed line is
+// appended to: a disk image that storagekitd alone holds past its cleanup's deadline on a hosted
+// macOS runner (internal/imagetest). go-files' CI sets it on macOS and prints the file to the job
+// log.
+const HeldFile = "GO_FILES_HELD"
+
+// HeldPrefix starts each excused hold's fixed line. The fields after it, each name=value, are the
+// holder's pid, the disk's device node, the pid of the image's diskimages-helper (0 where none was
+// read), the mark of the run whose test wrote it, and the test.
+const HeldPrefix = "imagetest: held by storagekitd: "
+
+// helperName is the executable each attached disk image's helper runs as on macOS.
+const helperName = "diskimages-helper"
+
+// RunMark is the run's mark while its tests run, the mark Var carries, and "" where the run has
+// none: before or after its tests, or in a test binary whose TestMain is not Main.
+func RunMark() string {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	return run.mark
+}
+
+// held is what spared reads of the environment: whether the run is a GitHub Actions job's, and the
+// lines of the file HeldFile names, none where it names none or no file is there. A file that is
+// there and cannot be read is an error, and spares nothing.
+func held() (bool, []string, error) {
+	hosted := os.Getenv("GITHUB_ACTIONS") == "true" //nolint:forbidigo // cli.config.3: a hosted runner's own variable, which TestMain keeps
+	if !hosted {
+		return false, nil, nil
+	}
+	name := os.Getenv(HeldFile) //nolint:forbidigo // cli.config.3: the file CI names for the excused holds' lines, which TestMain keeps
+	if name == "" {
+		return true, nil, nil
+	}
+	b, err := os.ReadFile(name) //nolint:gosec // G304: the file CI names for the lines
+	if errors.Is(err, fs.ErrNotExist) {
+		return true, nil, nil
+	}
+	if err != nil {
+		return true, nil, fmt.Errorf("childtest: reading %s: %w", HeldFile, err)
+	}
+	return true, strings.Split(string(b), "\n"), nil
+}
+
+// spared is the processes of found to end, and a line saying each one spared. A process is spared only on a
+// GitHub Actions job's run (hosted), only where it runs diskimages-helper, and only where one of
+// lines is an excused hold's fixed line, written by a test of the run whose marks match takes,
+// that names the process as the helper of its disk. Any other process is ended, and on a
+// developer's Mac every process is.
+func spared(found []proc, hosted bool, lines []string, match func(string) bool) (end []proc, said []string) {
+	if !hosted {
+		return found, nil
+	}
+	helpers := heldHelpers(lines, match)
+	for _, p := range found {
+		if line, ok := helpers[p.pid]; ok && filepath.Base(p.exe) == helperName {
+			said = append(said, p.String()+", the helper of a disk storagekitd alone holds, spared: "+line)
+			continue
+		}
+		end = append(end, p)
+	}
+	return end, said
+}
+
+// heldHelpers is the helper each of lines names, by its pid, with the line: each line that is an
+// excused hold's fixed line, names a disk's device node and a helper, and was written by a test of
+// a run whose mark match takes. A field named twice is read where it is first.
+func heldHelpers(lines []string, match func(string) bool) map[int]string {
+	helpers := map[int]string{}
+	for _, line := range lines {
+		rest, ok := strings.CutPrefix(line, HeldPrefix)
+		if !ok {
+			continue
+		}
+		f := map[string]string{}
+		for _, kv := range strings.Fields(rest) {
+			if k, v, ok := strings.Cut(kv, "="); ok {
+				if _, seen := f[k]; !seen {
+					f[k] = v
+				}
+			}
+		}
+		pid, err := strconv.Atoi(f["helper"])
+		if err != nil || pid <= 0 || !strings.HasPrefix(f["disk"], "/dev/disk") || f["run"] == "" || !match(f["run"]) {
+			continue
+		}
+		helpers[pid] = line
+	}
+	return helpers
+}

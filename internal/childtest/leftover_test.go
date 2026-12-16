@@ -68,11 +68,11 @@ func TestLeftoverKillsAProcessByItsMark(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
-	left, err := leftover(func(v string) bool { return within(v, mark) })
+	left, _, err := leftover(func(v string) bool { return within(v, mark) })
 	if err != nil || len(left) != 1 || !strings.HasSuffix(left[0], ", killed") {
 		t.Fatalf("leftover gives %q, %v, want the one lingering process, killed", left, err)
 	}
-	if again, err := leftover(func(v string) bool { return within(v, mark) }); err != nil || len(again) != 0 {
+	if again, _, err := leftover(func(v string) bool { return within(v, mark) }); err != nil || len(again) != 0 {
 		t.Errorf("a second leftover gives %q, %v, want none", again, err)
 	}
 }

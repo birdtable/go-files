@@ -1,0 +1,107 @@
+//go:build linux || darwin
+
+package childtest
+
+import (
+	"errors"
+	"os"
+	"os/exec" //nolint:depguard // cli.process.1: the tests start this test binary as the children the check is about
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+// A run that leaves a diskimages-helper running passes on a hosted runner where the held file has
+// the line this run wrote naming it as its disk's helper: the run says it spared it, and it is
+// still there. The same run fails, the helper ended, where the line names another helper (a disk
+// no line names), where another run wrote it, where the process is no diskimages-helper, and on a
+// developer's Mac. The helper is this test binary copied to the name diskimages-helper, and each
+// run is a child of the test, Marked. On Linux and macOS, where a process's mark is read.
+//
+// What it costs when this fails: a hosted macOS job whose disk storagekitd held fails on the
+// image's helper, which the excused hold leaves running, though the hold itself passed; or an
+// unexcused helper, or any other process the tests left, passes its package.
+func TestAnExcusedDisksHelperIsSparedAndAnyOtherSurvivorFailsTheRun(t *testing.T) {
+	t.Parallel()
+	bin, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(bin) //nolint:gosec // G304: this test binary, copied under a helper's name
+	if err != nil {
+		t.Fatal(err)
+	}
+	helper := filepath.Join(t.TempDir(), helperName)
+	if err := os.WriteFile(helper, b, 0o700); err != nil { //nolint:gosec // G306: an executable, the test's own copy
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, exe, line string
+		hosted, spared  bool
+	}{
+		{"the helper of a disk this run excused", helper, "excused", true, true},
+		{"the helper of a disk no line names", helper, "unrecorded", true, false},
+		{"a helper another run's line names", helper, "other-run", true, false},
+		{"a process that is no helper", bin, "excused", true, false},
+		{"a developer's Mac", helper, "excused", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			plantHelper(t, c.exe, c.line, c.hosted, c.spared)
+		})
+	}
+}
+
+// plantHelper runs plantHelperArg with exe and line, on a hosted runner where hosted is set, and checks
+// that it passed with the process spared and still there, or failed with it ended, as spared says.
+func plantHelper(t *testing.T, exe, line string, hosted, spared bool) {
+	t.Helper()
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, HeldFile+"=") || strings.HasPrefix(kv, "GITHUB_ACTIONS=")
+	})
+	env = append(env, HeldFile+"="+filepath.Join(t.TempDir(), "held"))
+	if hosted {
+		env = append(env, "GITHUB_ACTIONS=true")
+	}
+	cmd := self(t.Context(), plantHelperArg, exe, line)
+	cmd.Env = env
+	Mark(t, cmd)
+	out, err := cmd.CombinedOutput()
+	s := string(out)
+	m := regexp.MustCompile(`(?m)^helper=(\d+)$`).FindStringSubmatch(s)
+	if m == nil {
+		t.Fatalf("the planted run ends %v, and names no helper:\n%s", err, s)
+	}
+	pid, _ := strconv.Atoi(m[1]) //nolint:errcheck // the pattern is digits
+	there := !gone(pid)
+	if there {
+		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) }) //nolint:errcheck // the test's own check, Mark's, finds it if it is still there
+	}
+	var exit *exec.ExitError
+	switch {
+	case spared && (err != nil || !there || !strings.Contains(s, "pid "+m[1]+" ") || !strings.Contains(s, "spared: "+HeldPrefix)):
+		t.Errorf("the planted run ends %v, and says:\n%s\nwant it passed, saying the helper spared, and the helper still there", err, s)
+	case !spared && (!errors.As(err, &exit) || exit.ExitCode() != 1 || there || strings.Contains(s, "spared") ||
+		!strings.Contains(s, "outlived them, and were ended: pid "+m[1]+" ") || !strings.Contains(s, ", killed")):
+		t.Errorf("the planted run ends %v, and says:\n%s\nwant exit 1, the helper named and killed, and nothing spared", err, s)
+	}
+}
+
+// gone is whether pid names no process within the check's grace, polled as settled polls: a
+// process killed as its parent ended may be there a moment longer, until its new parent reaps it.
+func gone(pid int) bool {
+	for end := time.Now().Add(grace); ; {
+		if syscall.Kill(pid, 0) != nil {
+			return true
+		}
+		if time.Now().After(end) {
+			return false
+		}
+		<-time.After(20 * time.Millisecond)
+	}
+}

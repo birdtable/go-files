@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/birdtable/go-files/internal/childtest"
 )
 
 // Holder is a process with a device node of an image's disks open, as root's lsof names it: its
@@ -61,16 +63,19 @@ func soleHolder(hs []Holder, err error) (Holder, error) {
 }
 
 // heldLine is the fixed line a hold that is storagekitd's alone is reported by, once, for the job
-// log, which counts it by grep -c 'imagetest: held by storagekitd: ': the holder's pid, the disk and
-// the test. A passing test's own log reaches no job log in CI, so the line goes by h.report, and
-// nothing else this package logs begins with it.
-func heldLine(h Holder, disk, test string) string {
-	return fmt.Sprintf("imagetest: held by %s: pid=%d disk=%s test=%s", storageKit, h.PID, disk, test)
+// log, which counts it by grep -c 'imagetest: held by storagekitd: ' (childtest.HeldPrefix): the
+// holder's pid, the disk, the pid of the image's diskimages-helper as the listing named it for the
+// disk before any way ran (0 where none was read), the run's mark (childtest.RunMark) and the test.
+// childtest spares that helper, and that one alone, where it outlives the run on a hosted runner,
+// as the line names it for the disk. A passing test's own log reaches no job log in CI, so the
+// line goes by h.report, and nothing else this package logs begins with it.
+func heldLine(h Holder, disk string, helper int, run, test string) string {
+	return fmt.Sprintf("%spid=%d disk=%s helper=%d run=%s test=%s", childtest.HeldPrefix, h.PID, disk, helper, run, test)
 }
 
 // HeldFile is the environment variable that names the file an excused hold's fixed line is
 // appended to, which go-files' CI cleanup step prints to the job log. prepare.sh sets it on macOS.
-const HeldFile = "GO_FILES_HELD"
+const HeldFile = childtest.HeldFile
 
 // appendHeld appends line to the file the environment's GO_FILES_HELD, env, names. An unset
 // variable or a write that fails is the error, and the hold it reports is red: its line would reach

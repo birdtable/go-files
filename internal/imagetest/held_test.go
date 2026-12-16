@@ -16,7 +16,8 @@ func storagekitd() Holder { return Holder{Command: "storagekitd", PID: 260, UID:
 
 // On a hosted runner, a disk that nothing mounted from it and storagekitd alone, as root, holds
 // past the deadline is no red: the cleanup tries every way it tries for a red, then logs the fixed
-// line the nightly's job log counts, and keeps the hold for Excused, which answers it for that
+// line the nightly's job log counts, which names the image's helper and the run for childtest's
+// spare, and keeps the hold for Excused, which answers it for that
 // image on that disk alone.
 //
 // What it costs when this fails: macos-26-intel's daily job is red on every night storagekitd
@@ -28,6 +29,7 @@ func TestADiskStorageKitdAloneHoldsOnAHostedRunnerIsLoggedByItsFixedLine(t *test
 	b := newBusy(t, time.Hour)
 	b.unmount = time.Second
 	b.hosted = true
+	b.pid = 4182
 	b.holding = []Holder{storagekitd()}
 	image := img + "-held"
 	got := &said{TB: t}
@@ -43,7 +45,7 @@ func TestADiskStorageKitdAloneHoldsOnAHostedRunnerIsLoggedByItsFixedLine(t *test
 	if len(b.tries) < 11 || !slices.Equal(b.tries, red.tries) {
 		t.Errorf("the ways were tried at %v, and want them tried as for a red, at %v", b.tries, red.tries)
 	}
-	line := "imagetest: held by storagekitd: pid=260 disk=" + disk + " test=" + t.Name()
+	line := "imagetest: held by storagekitd: pid=260 disk=" + disk + " helper=4182 run=" + runMark + " test=" + t.Name()
 	if !slices.Equal(b.reported, []string{line}) {
 		t.Errorf("the cleanup reported %q for the job log, and want the one line %q", b.reported, line)
 	}
