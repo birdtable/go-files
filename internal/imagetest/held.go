@@ -1,0 +1,149 @@
+package imagetest
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// Holder is a process with a device node of an image's disks open, as root's lsof names it: its
+// command, its process id and the user id it runs as.
+type Holder struct {
+	Command string
+	PID     int
+	UID     int
+}
+
+// storageKit is the command storagekitd, the system's StorageKit daemon, runs as.
+const storageKit = "storagekitd"
+
+// excused is the one holder of the image's disk disk when the hold is storagekitd's alone, and nil
+// for the error; otherwise why it is not, and the hold is red. It is storagekitd's alone only when
+// all of these hold: the run is a GitHub Actions job's (h.hosted), so a developer's Mac stays
+// strict; the mount table was read, on and merr, and nothing is mounted on or beneath the image's
+// folder, so the disk alone is held; and root's lsof on the disk's device nodes names one process,
+// storagekitd, run as root, as soleHolder says. Nothing is asked of lsof where the run is not
+// hosted or a volume is mounted.
+func excused(h host, disk string, on []string, merr error) (Holder, error) {
+	switch {
+	case !h.hosted:
+		return Holder{}, errors.New("GITHUB_ACTIONS is not true, so no hold is excused")
+	case merr != nil:
+		return Holder{}, fmt.Errorf("the mount table was not read: %w", merr)
+	case len(on) > 0:
+		return Holder{}, fmt.Errorf("%q is mounted on or beneath the image's folder", on)
+	}
+	hs, err := h.holding(disk)
+	return soleHolder(hs, err)
+}
+
+// soleHolder is the one process of hs, root's lsof's, when it is storagekitd run as root, user id
+// 0, and nil for the error. A lsof that failed, err, or that names nobody, two or more, or one of
+// another command or user id, is the error, which says which.
+func soleHolder(hs []Holder, err error) (Holder, error) {
+	switch {
+	case err != nil:
+		return Holder{}, fmt.Errorf("root's lsof failed: %w", err)
+	case len(hs) == 0:
+		return Holder{}, errors.New("root's lsof names no process")
+	case len(hs) > 1:
+		return Holder{}, fmt.Errorf("root's lsof names %d processes, %+v, and storagekitd is excused only alone", len(hs), hs)
+	case hs[0].Command != storageKit:
+		return Holder{}, fmt.Errorf("root's lsof names %+v, not %s", hs[0], storageKit)
+	case hs[0].UID != 0:
+		return Holder{}, fmt.Errorf("root's lsof names %+v, %s not as root", hs[0], storageKit)
+	}
+	return hs[0], nil
+}
+
+// heldLine is the fixed line a hold that is storagekitd's alone is logged by, which the nightly's
+// job log counts by grep -c 'imagetest: held by storagekitd: ': the holder's pid, the disk and the
+// test.
+func heldLine(h Holder, disk, test string) string {
+	return fmt.Sprintf("imagetest: held by %s: pid=%d disk=%s test=%s", storageKit, h.PID, disk, test)
+}
+
+// parseLsof is each process lsof's field output (-F pcu) names: a process's set begins at its p
+// line, its pid, and its c and u lines are its command and its user id. Every other line, a file
+// set's, is passed over. A c or u line before any p, a number that does not parse, or a process
+// with no command or no user id, is an error.
+func parseLsof(out []byte) ([]Holder, error) {
+	var hs []Holder
+	var named, owned []bool
+	for line := range strings.Lines(string(out)) {
+		line = strings.TrimSuffix(line, "\n")
+		if line == "" {
+			continue
+		}
+		field, value := line[0], line[1:]
+		if (field == 'c' || field == 'u') && len(hs) == 0 {
+			return nil, fmt.Errorf("lsof's line %q comes before any process", line)
+		}
+		var err error
+		switch field {
+		case 'p':
+			var pid int
+			if pid, err = strconv.Atoi(value); err == nil {
+				hs = append(hs, Holder{PID: pid})
+				named, owned = append(named, false), append(owned, false)
+			}
+		case 'c':
+			hs[len(hs)-1].Command, named[len(hs)-1] = value, true
+		case 'u':
+			hs[len(hs)-1].UID, err = strconv.Atoi(value)
+			owned[len(hs)-1] = true
+		}
+		if err != nil {
+			return nil, fmt.Errorf("lsof's line %q: %w", line, err)
+		}
+	}
+	for i, h := range hs {
+		if !named[i] || !owned[i] {
+			return nil, fmt.Errorf("lsof names the process %d with no command or no user id", h.PID)
+		}
+	}
+	return hs, nil
+}
+
+// holds is each hold excused as storagekitd's alone in this test binary, by the image's path.
+var holds = heldImages{by: map[string]heldImage{}}
+
+// heldImage is an excused hold's disk, and the fixed line it was logged by.
+type heldImage struct{ disk, line string }
+
+// heldImages is the excused holds by image path, which parallel tests' cleanups write.
+type heldImages struct {
+	mu sync.Mutex
+	by map[string]heldImage
+}
+
+func (m *heldImages) put(img, disk, line string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.by[img] = heldImage{disk: disk, line: line}
+}
+
+func (m *heldImages) get(img string) (heldImage, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	got, ok := m.by[img]
+	return got, ok
+}
+
+// Excused says that the image at img, found still attached as disk once its cleanups have run, is
+// a hold a cleanup's detach in this test binary excused as storagekitd's alone, on that same disk,
+// and logs its fixed line to t. A test that checks its image is off asks it before it fails. Any
+// other image still attached, or this one on another disk, is not excused, and the test fails as
+// it would have.
+func Excused(t testing.TB, img, disk string) bool {
+	t.Helper()
+	got, ok := holds.get(img)
+	if !ok || got.disk != disk {
+		return false
+	}
+	t.Logf("%s is still attached as %s, as its cleanup found it: %s", img, disk, got.line)
+	return true
+}

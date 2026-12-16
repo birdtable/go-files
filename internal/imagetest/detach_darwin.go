@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -67,8 +68,26 @@ func system(img, mnt string) (host, func() error) {
 			_, pid, err := attached(img)
 			return pid, err
 		},
-		exited: exited,
+		exited:  exited,
+		hosted:  os.Getenv("GITHUB_ACTIONS") == "true",
+		holding: rootHolders,
 	}, w.close
+}
+
+// rootHolders is each process root's lsof names with a device node of disk's disks open, as
+// disksOf and deviceNodes find them, read from its field output by parseLsof, with each command
+// whole (+c 0). It runs by sudo -n, only once a disk is still held at its cleanup's deadline on a
+// hosted runner, read-only. lsof exits 1 where one node it was given is open by nobody, so exit 1
+// is read as an answer; sudo -n that would need a password exits 1 too, and prints nothing, which
+// names nobody. Any other failure is the error.
+func rootHolders(disk string) ([]Holder, error) {
+	disks, _ := disksOf(disk)
+	ask := append([]string{"-n", "/usr/sbin/lsof", "-n", "-P", "+c", "0", "-F", "pcu", "--"}, deviceNodes(disks)...)
+	out, err := exec.Command("/usr/bin/sudo", ask...).Output() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: sudo and lsof by their full paths, read-only, on the image's own device nodes
+	if exit := (*exec.ExitError)(nil); err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+		return nil, fmt.Errorf("sudo -n lsof: %w", err)
+	}
+	return parseLsof(out)
 }
 
 // mounts is a kqueue that wakes on every change to the mount table, or -1 when there is none.
