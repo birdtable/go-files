@@ -16,7 +16,8 @@ func storagekitd() Holder { return Holder{Command: "storagekitd", PID: 260, UID:
 
 // On a hosted runner, a disk that nothing mounted from it and storagekitd alone, as root, holds
 // past the deadline is no red: the cleanup tries every way it tries for a red, then logs the fixed
-// line the nightly's job log counts, and keeps the hold for Excused, which answers it for that
+// line the nightly's job log counts, which names the image's helper and the run for childtest's
+// spare, and keeps the hold for Excused, which answers it for that
 // image on that disk alone.
 //
 // What it costs when this fails: macos-26-intel's daily job is red on every night storagekitd
@@ -28,6 +29,7 @@ func TestADiskStorageKitdAloneHoldsOnAHostedRunnerIsLoggedByItsFixedLine(t *test
 	b := newBusy(t, time.Hour)
 	b.unmount = time.Second
 	b.hosted = true
+	b.pid = 4182
 	b.holding = []Holder{storagekitd()}
 	image := img + "-held"
 	got := &said{TB: t}
@@ -43,7 +45,7 @@ func TestADiskStorageKitdAloneHoldsOnAHostedRunnerIsLoggedByItsFixedLine(t *test
 	if len(b.tries) < 11 || !slices.Equal(b.tries, red.tries) {
 		t.Errorf("the ways were tried at %v, and want them tried as for a red, at %v", b.tries, red.tries)
 	}
-	line := "imagetest: held by storagekitd: pid=260 disk=" + disk + " test=" + t.Name()
+	line := "imagetest: held by storagekitd: pid=260 disk=" + disk + " helper=4182 run=" + runMark + " test=" + t.Name()
 	if !slices.Equal(b.reported, []string{line}) {
 		t.Errorf("the cleanup reported %q for the job log, and want the one line %q", b.reported, line)
 	}
@@ -65,6 +67,79 @@ func TestADiskStorageKitdAloneHoldsOnAHostedRunnerIsLoggedByItsFixedLine(t *test
 	}
 	if Excused(got, img+"-never-held", disk) {
 		t.Errorf("Excused of an image no cleanup excused is true, and want false")
+	}
+}
+
+// A hold's line names the helper as the listing names it at the excuse, read again then, not as it
+// was before the ways were tried; one the listing cannot name then is helper=0, which spares none.
+// And a hold has one line: a second cleanup of the image, as a test that registers its Detach twice
+// has (confine's nested APFS image), finds it excused on that disk already, logs it so, and writes
+// no line again. The same image held on another disk than it was excused on is another hold, with
+// its own line.
+//
+// What it costs when this fails: the job log counts one hold twice, and childtest's spare reads two
+// lines for one disk; or the line names a helper that has since exited, whose pid another process
+// may take, and the spare reads it as the disk's.
+func TestAHoldHasOneLineNamingTheHelperTheListingNamesAtTheExcuse(t *testing.T) {
+	t.Parallel()
+	held := func(helper func(reads int) (int, error)) (*busy, host) {
+		b := newBusy(t, time.Hour)
+		b.unmount = time.Second
+		b.hosted = true
+		b.holding = []Holder{storagekitd()}
+		h := b.host()
+		reads := 0
+		h.helper = func() (int, error) {
+			reads++
+			return helper(reads)
+		}
+		return b, h
+	}
+	want := func(helper string) string {
+		return "imagetest: held by storagekitd: pid=260 disk=" + disk + " helper=" + helper + " run=" + runMark + " test=" + t.Name()
+	}
+	for _, c := range []struct {
+		name   string
+		helper func(reads int) (int, error)
+		line   string
+	}{
+		{"a helper the listing names anew at the excuse", func(reads int) (int, error) { return 4181 + reads, nil }, want("4183")},
+		{"a helper the listing names at the excuse alone", func(reads int) (int, error) { return min(reads-1, 1) * 4190, nil }, want("4190")},
+		{"no helper the listing names at the excuse", func(reads int) (int, error) { return 4182 * max(2-reads, 0), nil }, want("0")},
+		{"a listing that fails at the excuse", func(reads int) (int, error) {
+			if reads > 1 {
+				return 4182, errors.New("hdiutil info: exit status 1")
+			}
+			return 4182, nil
+		}, want("0")},
+	} {
+		b, h := held(c.helper)
+		got := &said{TB: t}
+		image := img + "-held-" + strings.ReplaceAll(c.name, " ", "-")
+		detach(got, h, image, mnt, Ejects())
+		if len(got.errs) != 0 || !slices.Equal(b.reported, []string{c.line}) {
+			t.Errorf("%s: failed with %q and reported %q, and want no failure and the one line %q", c.name, got.errs, b.reported, c.line)
+		}
+	}
+	// One line a hold: the image's second cleanup, on the same disk, writes none, and is excused.
+	b, h := held(func(int) (int, error) { return 4182, nil })
+	image := img + "-held-twice"
+	first, second := &said{TB: t}, &said{TB: t}
+	detach(first, h, image, mnt, Ejects())
+	detach(second, h, image, mnt, Ejects())
+	if len(first.errs)+len(second.errs) != 0 || !slices.Equal(b.reported, []string{want("4182")}) {
+		t.Errorf("two cleanups of one held image failed with %q, %q and reported %q, and want the one line %q", first.errs, second.errs, b.reported, want("4182"))
+	}
+	if len(second.logs) != 1 || !strings.Contains(second.logs[0], "held by storagekitd alone (pid 260), whose line is in the job log") || !Excused(second, image, disk) {
+		t.Errorf("the second cleanup logged %q, and want it logged as excused, its line already in the job log", second.logs)
+	}
+	// An image excused on another disk before, held now on this one: another hold, whose line is written.
+	other, oh := held(func(int) (int, error) { return 4182, nil })
+	moved := img + "-held-moved"
+	holds.put(moved, "/dev/disk8", storagekitd())
+	detach(&said{TB: t}, oh, moved, mnt, Ejects())
+	if !slices.Equal(other.reported, []string{want("4182")}) {
+		t.Errorf("the image held again on another disk reported %q, and want its own line %q", other.reported, want("4182"))
 	}
 }
 

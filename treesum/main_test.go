@@ -4,16 +4,20 @@ import (
 	"os"
 	"testing"
 
+	"github.com/birdtable/go-files/internal/imagetest"
 	"github.com/birdtable/go-files/internal/testtoken"
 	"github.com/birdtable/go-testkit"
 )
 
 // TestMain starts the tests on a plain token (testtoken.First) from the environment testkit.Main
 // makes: no variable of the person's or an agent's, and the home, temp and XDG_ folders beneath
-// one removed after the run. An environment it cannot make, a token it cannot make plain, or one
-// it cannot put back ends the run red.
+// one removed after the run. GITHUB_ACTIONS, by which a disk image hold storagekitd alone keeps is
+// excused on a hosted runner, and GO_FILES_HELD (imagetest.HeldFile), the file CI's macOS jobs
+// name for that hold's line, are kept (TestTheTestMainKeepsTheHeldFileAndTheHostedRunnersVariable).
+// An environment it cannot make, a token it cannot make plain, or one it cannot put back ends the
+// run red.
 func TestMain(m *testing.M) {
-	code, err := testkit.Main(m, testkit.Before(testtoken.First))
+	code, err := testkit.Main(m, testkit.Before(testtoken.First), testkit.Keep("GITHUB_ACTIONS", imagetest.HeldFile))
 	if err != nil {
 		panic(err)
 	}

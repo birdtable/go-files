@@ -8,7 +8,7 @@ import "syscall"
 func enclose() error { return nil }
 
 // runLeft is leftover of the run's processes, found by their marks.
-func runLeft(match func(string) bool) ([]string, error) {
+func runLeft(match func(string) bool) (left, spare []string, err error) {
 	return leftover(match)
 }
 

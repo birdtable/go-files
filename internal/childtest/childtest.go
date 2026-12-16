@@ -70,6 +70,9 @@ var run struct { //nolint:gochecknoglobals // Main sets the run's mark once, bef
 	mark     string
 	deadline *time.Timer
 	tests    map[testing.TB]string
+	// listed is what says which disks a pid serves in place of serves, the system's listing: set
+	// only by this package's own tests, in a planted run whose helper no listing names.
+	listed func(pid int) ([]string, error)
 }
 
 // Main is testkit.Main with the run's check: m.Run with Var set to a mark of the run's, kept for
@@ -118,7 +121,10 @@ func (c *checked) Run() int {
 	}
 	run.mark = ""
 	run.mu.Unlock()
-	left, err := runLeft(func(v string) bool { return within(v, mark) })
+	left, spare, err := runLeft(func(v string) bool { return within(v, mark) })
+	for _, s := range spare {
+		fmt.Fprintln(os.Stderr, "childtest:", s) //nolint:forbidigo // a spared helper is said where the run's own output goes
+	}
 	if err != nil {
 		c.err = err
 	} else if len(left) > 0 {
@@ -172,7 +178,10 @@ func outlived(t testing.TB, mark string) {
 	run.mu.Lock()
 	delete(run.tests, t)
 	run.mu.Unlock()
-	left, err := leftover(func(v string) bool { return within(v, mark) })
+	left, spare, err := leftover(func(v string) bool { return within(v, mark) })
+	for _, s := range spare {
+		t.Logf("childtest: %s", s)
+	}
 	switch {
 	case errors.Is(err, errNoScan):
 	case err != nil:
@@ -198,7 +207,7 @@ func armDeadline(t testing.TB, mark string) {
 		return // no deadline, or one too near to end anything before it
 	}
 	run.deadline = time.AfterFunc(time.Until(at)-2*grace, func() {
-		_, _ = leftover(func(v string) bool { return within(v, mark) }) //nolint:errcheck // the binary is ended next, and go test says so; there is no test left to fail
+		_, _, _ = leftover(func(v string) bool { return within(v, mark) }) //nolint:errcheck // the binary is ended next, and go test says so; there is no test left to fail
 	})
 }
 
@@ -242,10 +251,36 @@ func newMark() (string, error) {
 }
 
 // leftover finds the processes whose mark match takes, gives them grace to end, then kills each
-// still there and says each, with whether it was still there after its kill. A system whose
-// processes are not read by mark is errNoScan.
-func leftover(match func(string) bool) ([]string, error) {
-	return ended(func() ([]proc, error) { return scan(match) })
+// still there and says each, with whether it was still there after its kill. A process spared
+// is not ended, and is said in spare: a diskimages-helper of a disk an excused hold's fixed line
+// names, on a GitHub Actions job's run, as spared says. A system whose processes are not read by
+// mark is errNoScan.
+func leftover(match func(string) bool) (left, spare []string, err error) {
+	left, err = ended(func() ([]proc, error) {
+		found, err := scan(match)
+		if err != nil {
+			return nil, err
+		}
+		hosted, lines, err := held()
+		if err != nil {
+			return nil, err
+		}
+		end, said := spared(found, hosted, lines, match, listing())
+		spare = said
+		return end, nil
+	})
+	return left, spare, err
+}
+
+// listing is what says which disks a pid serves: serves, the system's listing, unless this
+// package's own test set another.
+func listing() func(pid int) ([]string, error) {
+	run.mu.Lock()
+	defer run.mu.Unlock()
+	if run.listed != nil {
+		return run.listed
+	}
+	return serves
 }
 
 // ended is leftover of the processes list finds.

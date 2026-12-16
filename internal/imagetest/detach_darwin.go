@@ -75,6 +75,7 @@ func system(img, mnt string) (host, func() error) {
 		holding: rootHolders,
 		report:  func(line string) error { return appendHeld(os.Getenv(HeldFile), line) }, //nolint:forbidigo // cli.config.3: the one file CI's prepare step names for the job log
 		loose:   func() ([]int, error) { return looseBy(childtest.Marked, named) },
+		mark:    childtest.RunMark,
 	}, w.close
 }
 
