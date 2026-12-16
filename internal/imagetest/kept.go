@@ -2,7 +2,7 @@ package imagetest
 
 import (
 	"os"
-	"os/exec" //nolint:depguard // cli.process.1: Kept starts its own test binary again, as the test process the variables must reach
+	"os/exec"
 	"regexp"
 	"slices"
 	"strings"
@@ -36,8 +36,8 @@ func Kept(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the test binary: %v", err)
 	}
-	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v", "--", keptArg) //nolint:gosec // G204: this test binary again, running t's test
-	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
+	cmd := exec.CommandContext(t.Context(), exe, "-test.run=^"+regexp.QuoteMeta(t.Name())+"$", "-test.count=1", "-test.v", "--", keptArg) //nolint:forbidigo,gosec // cli.process.1, G204: this test binary again, running t's test, the process the variables must reach
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {                                                               //nolint:forbidigo // cli.config.3: the test's environment, given to its child but the two variables
 		return strings.HasPrefix(kv, HeldFile+"=") || strings.HasPrefix(kv, "GITHUB_ACTIONS=")
 	}), HeldFile+"="+keptHeld, "GITHUB_ACTIONS=true")
 	out, err := cmd.CombinedOutput()

@@ -5,13 +5,12 @@ package childtest
 import (
 	"errors"
 	"os"
-	"os/exec" //nolint:depguard // cli.process.1: the tests start this test binary as the children the check is about
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -32,12 +31,12 @@ func TestAnExcusedDisksHelperIsSparedAndAnyOtherSurvivorFailsTheRun(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(bin) //nolint:gosec // G304: this test binary, copied under a helper's name
+	b, err := os.ReadFile(bin)
 	if err != nil {
 		t.Fatal(err)
 	}
 	helper := filepath.Join(t.TempDir(), helperName)
-	if err := os.WriteFile(helper, b, 0o700); err != nil { //nolint:gosec // G306: an executable, the test's own copy
+	if err := os.WriteFile(helper, b, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, c := range []struct {
@@ -77,10 +76,10 @@ func plantHelper(t *testing.T, exe, line string, hosted, spared bool) {
 	if m == nil {
 		t.Fatalf("the planted run ends %v, and names no helper:\n%s", err, s)
 	}
-	pid, _ := strconv.Atoi(m[1]) //nolint:errcheck // the pattern is digits
+	pid, _ := strconv.Atoi(m[1])
 	there := !gone(pid)
 	if there {
-		t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) }) //nolint:errcheck // the test's own check, Mark's, finds it if it is still there
+		t.Cleanup(func() { _ = kill(pid) }) // Mark's own check, next, finds it if it is still there
 	}
 	var exit *exec.ExitError
 	switch {
@@ -92,11 +91,13 @@ func plantHelper(t *testing.T, exe, line string, hosted, spared bool) {
 	}
 }
 
-// gone is whether pid names no process within the check's grace, polled as settled polls: a
-// process killed as its parent ended may be there a moment longer, until its new parent reaps it.
+// gone is whether no process carrying a mark has pid within the check's grace, polled as
+// settled polls: a process killed as its parent ended may be there a moment longer, until its new
+// parent reaps it. A scan that fails is not gone.
 func gone(pid int) bool {
 	for end := time.Now().Add(grace); ; {
-		if syscall.Kill(pid, 0) != nil {
+		found, err := scan(func(string) bool { return true })
+		if err == nil && !slices.ContainsFunc(found, func(p proc) bool { return p.pid == pid }) {
 			return true
 		}
 		if time.Now().After(end) {

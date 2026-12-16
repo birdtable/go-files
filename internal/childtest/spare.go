@@ -85,7 +85,7 @@ func heldHelpers(lines []string, match func(string) bool) map[int]string {
 			continue
 		}
 		f := map[string]string{}
-		for _, kv := range strings.Fields(rest) {
+		for kv := range strings.FieldsSeq(rest) {
 			if k, v, ok := strings.Cut(kv, "="); ok {
 				if _, seen := f[k]; !seen {
 					f[k] = v

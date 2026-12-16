@@ -130,7 +130,7 @@ func TestMarkKeepsTheEnvironmentAndGivesOneMark(t *testing.T) {
 type helperRun struct{ exe, line string }
 
 func (h helperRun) Run() int {
-	cmd := exec.Command(h.exe, lingerArg) //nolint:gosec // this test binary, by the name the test gave its copy
+	cmd := exec.CommandContext(context.Background(), h.exe, lingerArg) //nolint:gosec // this test binary, by the name the test gave its copy
 	if err := cmd.Start(); err != nil {
 		fmt.Fprintln(os.Stdout, "the helper:", err) //nolint:forbidigo // the planted run says its own failure on its stdout, the pipe the test reads
 		return 2
@@ -144,7 +144,7 @@ func (h helperRun) Run() int {
 		mark = "1800000000-1"
 	}
 	line := fmt.Sprintf("%spid=260 disk=/dev/disk9 helper=%d run=%s test=TestPlanted\n", HeldPrefix, pid, mark)
-	if err := os.WriteFile(os.Getenv(HeldFile), []byte(line), 0o600); err != nil { //nolint:forbidigo // cli.config.3: the file the test named for the line
+	if err := os.WriteFile(os.Getenv(HeldFile), []byte(line), 0o600); err != nil {
 		fmt.Fprintln(os.Stdout, "the line:", err) //nolint:forbidigo // the planted run says its own failure on its stdout, the pipe the test reads
 		return 2
 	}
