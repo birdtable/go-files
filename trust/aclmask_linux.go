@@ -47,3 +47,26 @@ const overflowUID = "/proc/sys/kernel/overflowuid" // the overflow account
 
 // listOf is n on Linux, whose access list shows in the mode's group bits and is read by aclMask.
 func listOf(n node, _ string, _ fs.FileInfo) (node, error) { return n, nil }
+
+// listedFile is Listed on Linux: any of the attributes a list is kept in, POSIX's access and
+// default lists, NFSv4's and CIFS's, read on f's descriptor with fgetxattr, never by a name.
+func listedFile(f *os.File) (bool, error) {
+	c, err := f.SyscallConn()
+	if err != nil {
+		return false, &os.PathError{Op: "listed", Path: f.Name(), Err: err}
+	}
+	for _, name := range [...]string{"system.posix_acl_access", "system.posix_acl_default", "system.nfs4_acl", "system.cifs_acl"} {
+		var gerr error
+		if cerr := c.Control(func(fd uintptr) { _, gerr = unix.Fgetxattr(int(fd), name, nil) }); cerr != nil {
+			return false, &os.PathError{Op: "listed", Path: f.Name(), Err: cerr}
+		}
+		switch {
+		case gerr == nil:
+			return true, nil
+		case errors.Is(gerr, unix.ENODATA), errors.Is(gerr, unix.ENOTSUP):
+			continue
+		}
+		return false, &os.PathError{Op: "fgetxattr " + name, Path: f.Name(), Err: gerr}
+	}
+	return false, nil
+}

@@ -22,24 +22,30 @@ type Plan struct {
 	Helper time.Duration
 }
 
-// Ejects is the plan every image's cleanup takes: diskutil's forced eject, three times, as it fails
-// once in a while on a busy Mac ("Resource busy") and passes on the next try, and last hdiutil's
-// forced detach, which goes to the image's device by another road and takes it off even when busy,
-// tried again until 30 s have passed, and 8 times at least, as many as fit in 30 s had each way
-// taken no time. diskarbitrationd and the system's own disk helpers hold a volume just used for a
-// short while (go-files#55), so a wait between two ways, of 3 s at most, lets them go first. On a
-// hosted macOS runner they hold an image for longer, and each way can take seconds to fail, so the
-// count, not the 30 s, is what leaves hdiutil's detach its tries there. Once the image is off its
-// diskimages-helper, which hdiutil attach started with the test's environment, is waited for, 30 s
+// Ejects is the plan every image's cleanup takes: hdiutil's detach, three times, as it fails once
+// in a while on a busy Mac ("Resource busy") and passes on the next try, and last hdiutil's forced
+// detach, which unmounts the volume however busy it is, tried again until 30 s have passed, and 8
+// times at least, as many as fit in 30 s had each way taken no time. diskarbitrationd and the
+// system's own disk helpers hold a volume just used for a short while (go-files#55), so a wait
+// between two ways, of 3 s at most, lets them go first. On a hosted macOS runner they hold an image
+// for longer, and each way can take seconds to fail, so the count, not the 30 s, is what leaves the
+// forced detach its tries there. No way is diskutil's: diskutil asks storagekitd, the system's
+// StorageKit daemon, which runs as root. On a hosted runner its eject hung 20 s to 34 s and failed,
+// and storagekitd went on holding the image's raw disk open for minutes after, so every forced
+// detach failed busy until the test was red (go-files' daily run 49693680610, and the
+// v0.31.0 tier's job 153131201911). hdiutil asks diskarbitrationd and the image's own helper, never
+// storagekitd; and a forced detach forces an unmount, not another process's open of the device
+// node, so once storagekitd holds the disk no way of hdiutil's takes it off. Once the image is off
+// its diskimages-helper, which hdiutil attach started with the test's environment, is waited for, 30 s
 // at most: it outlives the detach that took its image off for a while, and a test binary whose
 // TestMain is childtest.Main ends it, red, when it is still there as the tests end (go-files PR
 // 126, run 46998116665, macos-latest).
 func Ejects() Plan {
 	return Plan{
 		Ways: [][]string{
-			{"/usr/sbin/diskutil", "eject", "force"},
-			{"/usr/sbin/diskutil", "eject", "force"},
-			{"/usr/sbin/diskutil", "eject", "force"},
+			{"/usr/bin/hdiutil", "detach"},
+			{"/usr/bin/hdiutil", "detach"},
+			{"/usr/bin/hdiutil", "detach"},
 			{"/usr/bin/hdiutil", "detach", "-force"},
 		},
 		Within: 30 * time.Second,
@@ -70,7 +76,13 @@ type host struct {
 // passes and leaves the image listed is looked at again, as looked says, and still listed (an
 // eject that unmounted the volume and kept the disk) counts as failed. Between two ways it waits,
 // as settle says, never past the deadline, but for a try of the last way owed past it, as
-// lastTries says, which waits the gap. Tries that failed before the image came off are logged, not
+// lastTries says, which waits the gap. Each way after the first runs on the disk the listing names
+// for the image right before it, not on one read before the wait: an image can come off during the
+// wait, as an eject that failed lands later, and macOS hands its freed disk number to the next image
+// attached, which a way on the old number would take off (go-files daily run 49693680610,
+// macos-latest: confine's nested test found its APFS image already off). One the listing
+// names no more came off while waited for; one it names with no disk is an error, as after a way.
+// Tries that failed before the image came off are logged, not
 // failed: the rule was judged before the cleanup, and a cleanup that got there is not the rule's
 // result. When the image is still attached once the deadline has passed and the last way has had
 // its tries, the test fails, says it is the image's cleanup, not the rule, names every try with
@@ -98,6 +110,14 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		}
 		if i > 0 && waitErr == nil {
 			waitErr = settle(h, s.by(i, h.now()), p.Gap)
+		}
+		if i > 0 {
+			if disk, err = h.disk(); err == nil && disk == "" {
+				t.Logf("the image's cleanup, not the rule: %s came off while it was waited for, after %d tries failed:\n%s", img, len(failed), strings.Join(failed, "\n"))
+			}
+			if err != nil || disk == "" {
+				break
+			}
 		}
 		way := p.Ways[min(i, len(p.Ways)-1)]
 		began := h.now()
