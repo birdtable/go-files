@@ -41,5 +41,7 @@ jobs:
       # The whole history and its tags: the release task's API and secrets gates read them.
       extra-checks-history: 'true'
       prepare: .github/ci/release-prepare.sh
-      extra-checks: '[{"task":"release", "systems":["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"], "timeout":60}]'
+      # Every job within birdtable/ci's 10 minutes. Linux runs the release tier whole; Windows and macOS,
+      # where it ran 12 to 16 minutes, run its native part, the tests, as a job of its own.
+      extra-checks: '[{"task":"release", "systems":["ubuntu-latest", "ubuntu-24.04-arm"], "timeout":10}, {"task":"test", "systems":["windows-latest", "windows-11-arm", "macos-latest"], "timeout":10}]'
       proof-sources: 'batch,push,nightly,merge_group,label'
