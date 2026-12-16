@@ -49,15 +49,17 @@ const nameSurrogate = 0x20000000
 
 // OpenPath opens path for its attributes alone, sharing nothing, and a folder as a file: while its
 // handle is open, another program's rename over the file or delete of it is refused with "Access
-// is denied", where OpenPathShared refuses none. Its last name is opened where it is a reparse point, then, with follow and where that is a
-// name surrogate, a link or a junction, opened again through it, as os.Stat opens a name. Every open
+// is denied" (see OpenPathShared). Its last name is opened where it is a reparse point, then, with
+// follow and where that is a name surrogate, a link or a junction, opened again through it, as os.Stat opens a name. Every open
 // passes Identify, so none lets a pipe's server act as the caller, where Go's own opens let it. A
 // link on the way to the last name is followed. An error is an *fs.PathError, matching
 // fs.ErrNotExist for a name not there.
 func OpenPath(path string, follow bool) (*os.File, error) { return openPath(path, follow, 0) }
 
 // OpenPathShared is OpenPath sharing read, write and delete, so while its handle is open another
-// program may still write the file, rename another over it or delete it.
+// program may still write the file, delete it, or rename another over it with POSIX semantics. A
+// rename over it by MoveFileEx, as os.Rename renames, is still refused while the handle is open,
+// whatever it shares: NTFS refuses that legacy rename over any open file.
 func OpenPathShared(path string, follow bool) (*os.File, error) {
 	return openPath(path, follow, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE)
 }
@@ -167,8 +169,8 @@ func OpenFolder(path string) (*os.File, error) {
 // never asks GetFileAttributesEx, whose open of the name passes no quality of service.
 func Stat(path string) (fs.FileInfo, error) { return stat(path, true, OpenPath) }
 
-// StatShared is Stat by OpenPathShared, whose open refuses no other program's write, rename or
-// delete of the file while it is open.
+// StatShared is Stat by OpenPathShared, whose open refuses no other program's write, delete or
+// POSIX rename of the file while it is open, and refuses a MoveFileEx rename over it.
 func StatShared(path string) (fs.FileInfo, error) { return stat(path, true, OpenPathShared) }
 
 // Lstat is os.Lstat by OpenPath: the answer is of path's last name itself where it is a reparse point,

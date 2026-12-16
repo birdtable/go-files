@@ -139,14 +139,16 @@ func mustWrite(t *testing.T, path, body string) {
 	}
 }
 
-// A file renamed over a path goes over it while OpenPathShared holds its handle there, as
-// fileprint's look holds it by StatShared: the handle shares read, write and delete. OpenPath's
-// handle, which shares nothing, refuses the same rename, so the row sees a refusal where there is
-// one, and OpenPath's godoc says so.
+// A file renamed over a path with POSIX semantics goes over it while OpenPathShared holds its
+// handle there, as fileprint's look holds it by StatShared: the handle shares read, write and
+// delete. OpenPath's handle, which shares nothing, refuses the same rename, so the row sees a
+// refusal where there is one. os.Rename, MoveFileEx's legacy rename, is refused over both, as NTFS
+// refuses it over any open file whatever it shares, and the godoc of OpenPathShared says so.
 //
 // What it costs when this fails: a program that asks fileprint often makes another program's save
-// by a rename over the file meet "Access is denied" now and then.
-func TestARenameOverAPathGoesOverOpenPathSharedsHandleAndNotOpenPaths(t *testing.T) {
+// by a POSIX rename over the file meet "Access is denied" now and then, or the godoc promises more
+// than a share mode holds.
+func TestAPOSIXRenameGoesOverOpenPathSharedsHandleAndOpenPathsRefusesIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		what string
@@ -165,19 +167,36 @@ func TestARenameOverAPathGoesOverOpenPathSharedsHandleAndNotOpenPaths(t *testing
 			if err != nil {
 				t.Fatal(err)
 			}
-			err = os.Rename(dir+`\next`, dir+`\conf`)
-			t.Logf("os.Rename: %v", err)
-			if cerr := held.Close(); cerr != nil {
-				t.Fatal(cerr)
+			defer held.Close()
+			if err := os.Rename(dir+`\next`, dir+`\conf`); err == nil {
+				t.Fatalf("os.Rename went over a file %s holds, and want it refused", c.what)
+			} else {
+				t.Logf("os.Rename: %v", err)
 			}
+			d, err := os.Open(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer d.Close()
+			src, err := OpenAt(windows.Handle(d.Fd()), "next", How{Access: windows.DELETE | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { closeOnce(&src) }()
+			err = RenamePOSIX(src, windows.Handle(d.Fd()), "conf")
+			t.Logf("RenamePOSIX: %v", err)
 			if !c.ok {
 				if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-					t.Errorf("the rename over a file OpenPath holds: %v, and want a sharing violation or an access denial", err)
+					t.Errorf("the POSIX rename over a file OpenPath holds: %v, and want a sharing violation or an access denial", err)
 				}
 				return
 			}
 			if err != nil {
-				t.Fatalf("the rename over a file OpenPathShared holds: %v", err)
+				t.Fatalf("the POSIX rename over a file OpenPathShared holds: %v", err)
+			}
+			closeOnce(&src)
+			if err := held.Close(); err != nil {
+				t.Fatal(err)
 			}
 			if b, err := os.ReadFile(dir + `\conf`); err != nil || string(b) != "new" {
 				t.Errorf("conf holds %q (%v), and want new", b, err)

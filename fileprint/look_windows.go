@@ -12,7 +12,9 @@ import (
 
 // system is how a print looks on Windows: winapi.StatShared, os.Stat by a handle opened with the
 // quality of service that keeps a named pipe's server reached on the way from acting as the caller,
-// sharing read, write and delete so it refuses no other program's save, closed before it answers,
+// sharing read, write and delete so it refuses no other program's write, delete or POSIX rename
+// (a MoveFileEx rename over the path is refused while it is open, whatever it shares), closed
+// before it answers,
 // and the identity idFrom keeps of its answer.
 func system() *looker { return &looker{stat: winapi.StatShared, id: idFrom} }
 

@@ -6,7 +6,9 @@
 // program can set back, so a rewrite in place moves it there and not on Windows. On Windows each
 // look opens and closes one handle on the path, asking that a named pipe's server reached on the
 // way may not act as the caller, and reads no content. The handle shares read, write and delete,
-// so another program's write, rename over the path or delete is not refused while it is open.
+// so another program's write, delete or POSIX rename over the path is not refused while it is
+// open; a rename over the path by MoveFileEx, as Go's os.Rename does, is refused for that moment,
+// as NTFS refuses it over any open file whatever it shares.
 //
 // A print is each path's stat: there or not, and for what is there its size, modification time,
 // mode and identity. Asking whether it still stands is one stat a path: no process starts and no
