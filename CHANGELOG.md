@@ -15,7 +15,7 @@ v0.32.0 is a minor release, for its new API: it adds the package `keep`, bytes k
 
 ### Changed
 
-- `fileprint.Begin` holds a relative path joined as text to the working folder, its links resolved, and does not clean the join, so `link/..` keeps the meaning the kernel gives it and a print stands for the same file after a change of working folder. `Paths` answers the joined path. Before, a relative path was held as given, and a print read back in another working folder looked at other files.
+- `fileprint.Begin` holds a relative path joined to the working folder, so a print stands for the same file after a change of working folder, and `Paths` answers the joined path. On Unix the working folder's links are resolved and the join is made as text and not cleaned, so `link/..` keeps the meaning the kernel gives it; on Windows the path is made absolute by `filepath.Abs`, which cleans it. Before, a relative path was held as given, and a print read back in another working folder looked at other files.
 
 ### API
 
