@@ -62,10 +62,14 @@ func (f *files) failWith(p string, err error) {
 	f.fail[p] = err
 }
 
-// take is Take on f: each path's identity is the one f holds for it.
-func (f *files) take(began time.Time, paths ...string) Print {
-	return take(&looker{stat: f.stat, id: func(fi fs.FileInfo) sysID {
+// begin is Begin on f, for a read that began at began: each path's identity is the one f holds for
+// it.
+func (f *files) begin(began time.Time, paths ...string) Look {
+	return begin(&looker{stat: f.stat, id: func(fi fs.FileInfo) sysID {
 		id, _ := fi.Sys().(sysID)
 		return id
 	}}, began, paths)
 }
+
+// take is a print of paths on f whose Begin and Take both look before anything changes.
+func (f *files) take(began time.Time, paths ...string) Print { return f.begin(began, paths...).Take() }

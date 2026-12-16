@@ -50,8 +50,10 @@ const nameSurrogate = 0x20000000
 // OpenPath opens path for its attributes alone, which holds no other opener off, and a folder as a
 // file. Its last name is opened where it is a reparse point, then, with follow and where that is a
 // name surrogate, a link or a junction, opened again through it, as os.Stat opens a name. Every open
-// passes Identify, so none lets a pipe's server act as the caller, where Go's own opens let it. A
-// link on the way to the last name is followed. An error is an *fs.PathError, matching
+// passes Identify, so none lets a pipe's server act as the caller, where Go's own opens let it.
+// While its handle is open, another program's rename over the file with POSIX semantics goes over
+// it, and one by MoveFileEx, as os.Rename renames, is refused, as NTFS refuses that rename over any
+// open file. A link on the way to the last name is followed. An error is an *fs.PathError, matching
 // fs.ErrNotExist for a name not there.
 func OpenPath(path string, follow bool) (*os.File, error) {
 	p, err := windows.UTF16PtrFromString(path)

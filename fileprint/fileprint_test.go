@@ -87,9 +87,9 @@ func TestKeptReadsAgainOnlyWhenThePrintMoves(t *testing.T) {
 	var k Kept[string, int]
 	reads := 0
 	var fail error
-	read := func(began time.Time) (int, Print, error) {
+	read := func() (int, Print, error) {
 		reads++
-		return reads, f.take(began, "config"), fail
+		return reads, f.take(time.Now(), "config"), fail
 	}
 	// gets is n Gets' facts in turn.
 	gets := func(n int) []int {
@@ -132,5 +132,78 @@ func TestKeptReadsAgainOnlyWhenThePrintMoves(t *testing.T) {
 	}
 	if hits, misses := k.Counts(); hits != 4 || misses != 6 {
 		t.Errorf("counts %d hits %d misses, want 4 and 6", hits, misses)
+	}
+}
+
+// A path that reads otherwise at Take than at Begin is not settled, whatever its time: a file
+// removed or made during the read, or changed during it with a time from a clock behind this
+// host's by more than Settle, as an NFS or SMB server's may be.
+//
+// What it costs when this fails: the fact read from a file that changed or went during the read is
+// kept as fresh, and every later Get answers it with no read while the path stays as Take found it.
+func TestAPathThatReadsOtherwiseAtTakeThanAtBeginIsNotSettled(t *testing.T) {
+	t.Parallel()
+	old := time.Now().Add(-time.Hour)
+	for _, c := range []struct {
+		what    string
+		change  func(f *files, began time.Time)
+		settled bool
+	}{
+		{"nothing", func(*files, time.Time) {}, true},
+		{"config removed", func(f *files, _ time.Time) { f.drop("config") }, false},
+		{"absent made", func(f *files, _ time.Time) { f.set("absent", info{mod: old}) }, false},
+		{"config written, its time from a clock ten minutes behind", func(f *files, began time.Time) {
+			f.set("config", info{size: 2, mod: began.Add(-10 * time.Minute)})
+		}, false},
+	} {
+		f := &files{by: map[string]info{"config": {size: 1, mod: old}}}
+		began := time.Now()
+		l := f.begin(began, "config", "absent")
+		c.change(f, began)
+		p := l.Take()
+		if p.Settled() != c.settled {
+			t.Errorf("%s during the read: Settled is %v, want %v", c.what, p.Settled(), c.settled)
+		}
+		if _, moved := p.Moved(); moved == c.settled {
+			t.Errorf("%s during the read: Moved is %v", c.what, moved)
+		}
+	}
+	if p := (Look{}).Take(); p.Settled() || p.by != nil {
+		t.Error("the zero Look's Take is not the zero Print")
+	}
+}
+
+// Kept keeps no fact read from a file that was removed during the read: the print's Take finds
+// the path empty, which has no time to settle by, and Begin found it there.
+//
+// What it costs when this fails: a marker or a lock file that ends with the work it marks leaves
+// its fact kept, and every later Get answers "in progress" with no read for as long as the path
+// stays empty.
+func TestKeptKeepsNoFactReadFromAFileRemovedDuringTheRead(t *testing.T) {
+	t.Parallel()
+	f := &files{by: map[string]info{"marker": {size: 1, mod: time.Now().Add(-time.Hour)}}}
+	var k Kept[string, string]
+	reads := 0
+	read := func() (string, Print, error) {
+		reads++
+		l := f.begin(time.Now(), "marker")
+		got := "absent"
+		if reads == 1 {
+			got = "in progress"
+			f.drop("marker")
+		}
+		return got, l.Take(), nil
+	}
+	for _, want := range []string{"in progress", "absent", "absent"} {
+		got, err := k.Get("marker", read)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != want {
+			t.Fatalf("Get is %q, want %q: the fact read from a file removed during the read was kept", got, want)
+		}
+	}
+	if hits, misses := k.Counts(); hits != 1 || misses != 2 {
+		t.Errorf("counts %d hits %d misses, want 1 and 2", hits, misses)
 	}
 }

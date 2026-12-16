@@ -164,3 +164,53 @@ func mustWrite(t *testing.T, path, body string) {
 		t.Fatal(err)
 	}
 }
+
+// A file renamed over a path with POSIX semantics goes over it while OpenPath holds its handle
+// there, as fileprint's look holds it by Stat, and os.Rename, MoveFileEx's legacy rename, is
+// refused over it, as NTFS refuses that rename over any open file. OpenPath asks for attributes
+// alone, an open no share mode bars, so what it shares changes neither answer.
+//
+// What it costs when this fails: fileprint's godoc and README promise another program's save by
+// rename over a file a look holds open more, or less, than the system gives it.
+func TestAPOSIXRenameGoesOverOpenPathsHandleAndOSRenameIsRefused(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	mustWrite(t, dir+`\conf`, "old")
+	mustWrite(t, dir+`\next`, "new")
+	held, err := OpenPath(dir+`\conf`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if held != nil {
+			_ = held.Close()
+		}
+	}()
+	if err := os.Rename(dir+`\next`, dir+`\conf`); err == nil {
+		t.Fatal("os.Rename went over a file OpenPath holds, and want it refused")
+	} else {
+		t.Logf("os.Rename: %v", err)
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	src, err := OpenAt(windows.Handle(d.Fd()), "next", How{Access: windows.DELETE | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { closeOnce(&src) }()
+	if err := RenamePOSIX(src, windows.Handle(d.Fd()), "conf"); err != nil {
+		t.Fatalf("the POSIX rename over a file OpenPath holds: %v", err)
+	}
+	closeOnce(&src)
+	err = held.Close()
+	held = nil
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(dir + `\conf`); err != nil || string(b) != "new" {
+		t.Errorf("conf holds %q (%v), and want new", b, err)
+	}
+}

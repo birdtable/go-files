@@ -4,6 +4,7 @@ package fileprint
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -71,23 +72,61 @@ func TestAnotherDeviceOrInodeAloneMovesThePrintOnUnix(t *testing.T) {
 	}
 }
 
-// On Unix a file put in place during the read, with an old modification time set as rsync -t,
-// tar, cp -p and touch -r set it, is not settled: its change time is the read's.
+// On Unix a file put in place just before the read, with an old modification time set as rsync -t,
+// tar, cp -p and touch -r set it, is not settled: its change time is within Settle of the read's
+// start, though it reads the same at Begin and at Take.
 //
-// What it costs when this fails: the read takes the old file, the print takes the new one with its
-// old time and settles, and Kept keeps the old fact until the file next changes.
-func TestAFileReplacedDuringTheReadWithAnOldTimeIsNotSettledOnUnix(t *testing.T) {
+// What it costs when this fails: a second put in place inside the change time's tick, with the
+// size and the old time kept, is never seen, and Kept keeps the first file's fact until the file
+// next changes.
+func TestAFileReplacedJustBeforeTheReadWithAnOldTimeIsNotSettledOnUnix(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	at := time.Now().Add(-time.Hour)
 	path := write(t, dir, "config", "one", at)
-	began := time.Now()
 	if err := os.Rename(write(t, dir, "next", "two", at), path); err != nil {
 		t.Fatal(err)
 	}
-	p := Take(began, path)
+	p := Begin(path).Take()
 	if p.Settled() {
-		t.Error("a print of a file put in place during the read with an hour-old time is settled")
+		t.Error("a print of a file put in place just before the read with an hour-old time is settled")
 	}
-	movedAt(t, p, path, "a file put in place during the read with an hour-old time")
+	movedAt(t, p, path, "a file put in place just before the read with an hour-old time")
+}
+
+// On Unix a file read through a link that is turned to another folder during the read is not
+// settled: the file at Take is another file, whose size and times may match and whose device and
+// inode do not.
+//
+// What it costs when this fails: a deploy that turns its "current" link during the read leaves the
+// old release's fact kept under the new release's file, and Moved answers false while the path
+// reads otherwise.
+func TestALinkTurnedAboveTheFileDuringTheReadIsNotSettledOnUnix(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	at := time.Now().Add(-time.Hour)
+	for _, name := range []string{"one", "two"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		write(t, filepath.Join(dir, name), "conf", "from "+name, at)
+	}
+	current := filepath.Join(dir, "current")
+	if err := os.Symlink("one", current); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(current, "conf")
+	l := later(path)
+	turned := filepath.Join(dir, "turned")
+	if err := os.Symlink("two", turned); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(turned, current); err != nil {
+		t.Fatal(err)
+	}
+	p := l.Take()
+	if p.Settled() {
+		t.Error("a print of a file whose link was turned during the read is settled")
+	}
+	movedAt(t, p, path, "a link turned above the file during the read")
 }
