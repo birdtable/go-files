@@ -94,6 +94,64 @@ tasks:
     internal: true
     deps: [fmt, vet, lint, unread, secrets-tree, build, test, api, size, tidy, secrets, vuln, verify, licenses, changelog]
 
+  # release-static and release-module are release's members beside test, in two halves, as
+  # release-tier.yml runs them on Windows and macOS: there the whole tier ran 12 to 16 minutes, past
+  # birdtable/ci's 10 a job, so test, release-static and release-module are three jobs. Like
+  # release, each removes every stamp first, so nothing in it skips. A hosted runner has no budget,
+  # so neither times itself. TestTheReleaseSplitIsReleasesMembers holds test and the two as exactly
+  # release-members, and release-tier.yml as running all three wherever it does not run release.
+  release-static:
+    desc: "release's members that read the code, beside test, none skipped: fmt, vet, lint, build, api, unread and size"
+    cmds:
+      - cmd: rm -rf .task/pass
+      - task: release-static-members
+
+  release-static-members:
+    internal: true
+    deps: [fmt, vet, lint, build, api, unread, size]
+
+  release-module:
+    desc: "release's members that read the module and the history, beside test, none skipped: tidy, verify, vuln, licenses, secrets, secrets-tree and changelog"
+    cmds:
+      - cmd: rm -rf .task/pass
+      - task: release-module-members
+
+  release-module-members:
+    internal: true
+    deps: [tidy, verify, vuln, licenses, secrets, secrets-tree, changelog]
+
+  # test-part-1 and test-part-2 are test's run in two parts, each its own job on Windows, where
+  # the whole run with -race and no cache came within a minute of birdtable/ci's 10 a job (go-files'
+  # run 49688021915). test-part-1 names its packages, about half the tests by size, and test-part-2
+  # is every other package.
+  # TestTheReleaseSplitIsReleasesMembers holds the two as every package of the module, each once.
+  test-part-1:
+    desc: "test's run over confine, write and appdirs"
+    cmds:
+      - task: test
+        vars:
+          TEST_PACKAGES: ./confine/... ./write/... ./appdirs/...
+
+  test-part-2:
+    desc: "test's run over every package that test-part-1 leaves"
+    vars:
+      # Every package go list names but test-part-1's, so a package added to the module is in this
+      # part with no change here. go-task's own shell runs the loop, on Windows too.
+      PACKAGES:
+        sh: |
+          for p in $(go list ./...); do
+            case "$p" in
+              github.com/birdtable/go-files/confine|github.com/birdtable/go-files/confine/*) ;;
+              github.com/birdtable/go-files/write|github.com/birdtable/go-files/write/*) ;;
+              github.com/birdtable/go-files/appdirs|github.com/birdtable/go-files/appdirs/*) ;;
+              *) printf '%s ' "$p" ;;
+            esac
+          done
+    cmds:
+      - task: test
+        vars:
+          TEST_PACKAGES: '{{.PACKAGES}}'
+
   # warm is the step to run before a timed release run: it fills the Go cache with
   # what release builds, and runs no test and no tier. go list -export compiles each package with
   # its tests and their deps, and links nothing, for each system vet and build name and each lint
@@ -254,6 +312,8 @@ tasks:
         sh: |
           if out="$(CGO_ENABLED=1 go list -race -f ok runtime 2>&1)"; then echo -race; exit 0; fi
           case "$out" in *"-race is not supported on "*) ;; *) echo "$out" >&2; exit 1;; esac
+      # TEST_PACKAGES is every package, unless test-part-1 or test-part-2 names its part.
+      TEST_PACKAGES: '{{.TEST_PACKAGES | default "./..."}}'
     cmds:
       # hatch tests runs go test -json and judges the counts: a failure, no test run, or any
       # test skipped is red, the skipped named. It holds the stream, prints it on a red and drops it
@@ -285,7 +345,7 @@ tasks:
       # run is without -race, and why. TestATestSkippedIsRed holds the red's names. The step holds
       # the folder, the file and the redirection the task's shell once did, which testkit's Taskfile
       # lint refuses in shell.
-      - cmd: go run ./internal/cmd/gate test -- go tool -modfile=tools/hatch.mod hatch tests --timeout 18m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -shuffle=on -count=1 -timeout=18m ./...
+      - cmd: go run ./internal/cmd/gate test -- go tool -modfile=tools/hatch.mod hatch tests --timeout 18m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -shuffle=on -count=1 -timeout=18m {{.TEST_PACKAGES}}
         timeout: 20m
 
   unread:

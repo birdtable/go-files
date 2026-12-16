@@ -19,7 +19,7 @@ Built on the XDG Base Directory layout, macOS's `Library` and Windows' `LOCALAPP
 `github.com/adrg/xdg` reads them. `os.UserConfigDir` agrees on the XDG layout alone. On Windows it
 is the roaming `%AppData%`, which `appdirs` never uses. It adds the system, the home folder and
 the environment handed in, so a test on one system checks another's, a `Run` and a `Data` folder,
-`Temp`, `Free` and `Volume`. The program configures its name, the system, the home folder, the environment
+the folders programs are installed in, `Temp`, `Free` and `Volume`. The program configures its name, the system, the home folder, the environment
 reader, the `Layout` on macOS, and what `Temp`'s `trust.Who` values carry: its apart folders and mounts.
 
 `For` is a pure function of what it is handed: the system, the program's name, the home folder
@@ -39,6 +39,8 @@ everything. It makes no folder: the program makes the one it writes to, with the
 | `HomeVar` | The variable `HereWith` reads the home from on the system it is built for: `USERPROFILE` on Windows, `HOME` on every Unix system, and `""` where `HereWith` answers `ErrSystem`. A test builds its program's environment from `map[string]string{appdirs.HomeVar: dir}`, so it names no system. |
 | `Sources(layout)` | For each of the five folders, the variable `For` reads it from on the system it is built for, in `layout`, or `""` where the home alone moves it: the five `XDG_*` variables in the XDG layout, `LOCALAPPDATA` for all five on Windows, and none on macOS in `Native`. The home's variable is `HomeVar`, and no field repeats it. A layout neither `XDG` nor `Native` is `ErrLayout`, and a system `For` names no folders for `ErrSystem`. |
 | `System(goos, app, env)` | The machine-wide folder of the program `app`, the settings every account shares, which an administrator writes: below. Pure, as `For` is. |
+| `Applications(goos, home, env)` | The folders the system `goos` installs programs in, the account's before the machine's, in the order a program looking for an installed one searches them: below. Pure, as `For` is. |
+| `HereApplications()` | `Applications` on the system it runs on, for the account that runs it; on Windows each folder is the system's known folder, and a variable stands in only where the call fails: below. |
 | `Folders` | `Config`, `State`, `Cache`, `Run` and `Data`, each an absolute path for the system `For` was given, but `Run` where `For` gives `ErrRun`, which is `""`. |
 | `Layout`: `XDG`, `Native` | The layout `For` gives on macOS, which every call names, as there is no default: `XDG`, as on Linux, or `Native`, the system's own folders under `~/Library`. It changes nothing on another system. |
 | `Temp(app, who...)` | The running account's own temp folder for the program `app`, made `0700` when it is not there (on Windows with an access list only this account and SYSTEM reach, none of the temp folder's inherited), judged by `trust` as this account's with no link on its way, and kept apart from each folder of `who`'s `Apart`, below. |
@@ -117,6 +119,47 @@ everything. It makes no folder: the program makes the one it writes to, with the
 | a `PROGRAMDATA` that is not absolute, a device path or a climb is `C:\ProgramData` | `TestSystemGivesEachSystemsFolder` |
 | a share in `PROGRAMDATA` is `C:\ProgramData` | `TestSystemGivesEachSystemsFolder` |
 | a bad name is `ErrApp`, and an unknown system `ErrSystem` | `TestSystemRefusesWhatForRefuses` |
+
+## The install folders
+
+| system | `Applications`, in order |
+|---|---|
+| Linux, FreeBSD and the other Unix systems | `$XDG_DATA_HOME/applications`, or `~/.local/share/applications`; then `<each $XDG_DATA_DIRS entry>/applications`, or `/usr/local/share/applications` and `/usr/share/applications` |
+| macOS | `~/Applications`, `/Applications`, `/System/Applications` |
+| Windows | `%LOCALAPPDATA%\Programs`, or `~\AppData\Local\Programs`; the native Program Files: `%ProgramW6432%`, then `%ProgramFiles%`, then `C:\Program Files`; then `%ProgramFiles(x86)%` where it is set |
+
+- **The folders are where to look, and decide nothing.** A variable any program of the account
+  sets moves the account's folders and XDG's anywhere, so a program judges what it finds there
+  before it runs or trusts it.
+- **XDG's folders are where a desktop finds programs' entries** (`.desktop` files), as the Base
+  Directory and Desktop Entry specifications give them, and not where each program's files are:
+  a program under `/opt`, a Flatpak, a snap or an AppImage is found by its entry. A relative
+  entry of `XDG_DATA_DIRS` is ignored, and where it is unset, empty or holds no absolute path the
+  specification's defaults stand in.
+- **macOS's folders are fixed**, as the system's own answer, Foundation's application folders,
+  gives them; it also names `/Network/Applications`, which is left out, and the cryptex folders
+  of programs it updates apart from the system, which are linked into `/Applications`.
+- **Windows: `HereApplications` asks the system** for the known folders `UserProgramFiles`,
+  `ProgramFilesX64` (or `ProgramFiles` where a 32-bit program cannot ask for it) and
+  `ProgramFilesX86`, so a moved Program Files is followed, and a variable stands in only for a
+  call that fails or answers no absolute path. `Applications`, which must not call the system,
+  reads the variables the system sets from the same settings. A share or a path not on a drive
+  in a Program Files variable reads as unset, as `System` reads `PROGRAMDATA`.
+- **A folder is given once**, at its first place, compared without case on Windows. Nothing is
+  made and nothing on the disk is read, so a folder may not be there.
+
+### Each of `Applications`' guards and its test
+
+| guard | test |
+|---|---|
+| each system's folders, in order, and macOS reads no variable | `TestApplicationsGivesEachSystemsFolders` |
+| XDG's defaults where `XDG_DATA_DIRS` is unset, empty or holds no absolute path; a relative entry ignored; a relative `XDG_DATA_HOME` read as unset | `TestApplicationsGivesEachSystemsFolders` |
+| a share or a relative path in a Program Files variable reads as unset | `TestApplicationsGivesEachSystemsFolders` |
+| a folder named twice is given once, without case on Windows | `TestApplicationsGivesEachSystemsFolders` |
+| a home that is not absolute is `ErrHome`, and an unknown system `ErrSystem` | `TestApplicationsRefusesABadHomeAndAnUnknownSystem` |
+| a known folder wins over its variable, and a 32-bit program's `ProgramFiles` is not taken for the native one, and a drive root is kept `D:\`, not `D:`, drive D's current folder | `TestWindowsTakesEachKnownFolderAndAVariableOnlyWhereItsCallFailed` |
+| `HereApplications` is `Applications` with this account's home and environment | `TestHereApplicationsIsApplicationsOnTheSystemItIsBuiltFor` |
+| on Windows, `HereApplications` answers the known folders, not the variables | `TestHereApplicationsAsksTheSystemNotTheVariables` |
 
 ## The account's home
 

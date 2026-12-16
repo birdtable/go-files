@@ -124,6 +124,32 @@ func TestRenamePOSIXGoesOverAFileHeldWithDeleteSharedAndNotOverOneHeldWithout(t 
 	}
 }
 
+// ProgramFolders answers each known folder in its own place: the account's, the native, the
+// build's own and the 32-bit Program Files, each named here by its FOLDERID and asked on its own.
+//
+// What it costs when this fails: appdirs.HereApplications, whose own test reads its folders from
+// ProgramFolders, gives a folder in another's place, or the wrong folder, and no test of appdirs
+// can see it, so a program installed in Program Files is looked for where it is not.
+func TestProgramFoldersAnswersEachKnownFolderInItsPlace(t *testing.T) {
+	t.Parallel()
+	user, x64, files, x86 := ProgramFolders()
+	for _, c := range []struct {
+		name string
+		got  string
+		id   *windows.KNOWNFOLDERID
+	}{
+		{"UserProgramFiles", user, windows.FOLDERID_UserProgramFiles},
+		{"ProgramFilesX64", x64, windows.FOLDERID_ProgramFilesX64},
+		{"ProgramFiles", files, windows.FOLDERID_ProgramFiles},
+		{"ProgramFilesX86", x86, windows.FOLDERID_ProgramFilesX86},
+	} {
+		want, err := windows.KnownFolderPath(c.id, windows.KF_FLAG_DONT_VERIFY)
+		if err != nil || want == "" || c.got != want {
+			t.Errorf("ProgramFolders' %s: %q, and the system answers %q, %v", c.name, c.got, want, err)
+		}
+	}
+}
+
 // closeOnce closes *h once, and makes it 0 so a second call does nothing.
 func closeOnce(h *windows.Handle) {
 	if *h != 0 {
@@ -136,5 +162,55 @@ func mustWrite(t *testing.T, path, body string) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A file renamed over a path with POSIX semantics goes over it while OpenPath holds its handle
+// there, as fileprint's look holds it by Stat, and os.Rename, MoveFileEx's legacy rename, is
+// refused over it, as NTFS refuses that rename over any open file. OpenPath asks for attributes
+// alone, an open no share mode bars, so what it shares changes neither answer.
+//
+// What it costs when this fails: fileprint's godoc and README promise another program's save by
+// rename over a file a look holds open more, or less, than the system gives it.
+func TestAPOSIXRenameGoesOverOpenPathsHandleAndOSRenameIsRefused(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	mustWrite(t, dir+`\conf`, "old")
+	mustWrite(t, dir+`\next`, "new")
+	held, err := OpenPath(dir+`\conf`, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if held != nil {
+			_ = held.Close()
+		}
+	}()
+	if err := os.Rename(dir+`\next`, dir+`\conf`); err == nil {
+		t.Fatal("os.Rename went over a file OpenPath holds, and want it refused")
+	} else {
+		t.Logf("os.Rename: %v", err)
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	src, err := OpenAt(windows.Handle(d.Fd()), "next", How{Access: windows.DELETE | windows.FILE_READ_ATTRIBUTES, Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Options: windows.FILE_NON_DIRECTORY_FILE})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { closeOnce(&src) }()
+	if err := RenamePOSIX(src, windows.Handle(d.Fd()), "conf"); err != nil {
+		t.Fatalf("the POSIX rename over a file OpenPath holds: %v", err)
+	}
+	closeOnce(&src)
+	err = held.Close()
+	held = nil
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(dir + `\conf`); err != nil || string(b) != "new" {
+		t.Errorf("conf holds %q (%v), and want new", b, err)
 	}
 }

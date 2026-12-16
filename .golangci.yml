@@ -380,6 +380,32 @@ linters:
           files: ["**/jsonl/*_test.go"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/jsonl$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
+        # clone imports the standard library and golang.org/x/sys, for clonefile and FICLONE, and its
+        # tests clone, internal/imagetest for the Mac's HFS+ image, internal/childtest, which ends a
+        # run red where hdiutil's helper outlives it, internal/testtoken and testkit besides.
+        layer-clone:
+          files: ["**/clone/*.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd, golang.org/x/sys]
+        layer-clone-tests:
+          files: ["**/clone/*_test.go"]
+          list-mode: strict
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/clone$, github.com/birdtable/go-files/internal/imagetest$, github.com/birdtable/go-files/internal/childtest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
+        # fileprint imports the standard library alone, syscall among it for a Unix stat's device,
+        # inode and change time, and on Windows internal/winapi besides, whose Stat lets no pipe's
+        # server reached by name act as the caller; its tests fileprint, internal/testtoken and testkit.
+        layer-fileprint:
+          files: ["**/fileprint/*.go", "!$test", "!**/fileprint/*_windows.go"]
+          list-mode: strict
+          allow: [$gostd]
+        layer-fileprint-windows:
+          files: ["**/fileprint/*_windows.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/internal/winapi$]
+        layer-fileprint-tests:
+          files: ["**/fileprint/*_test.go"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/fileprint$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # fileid imports the standard library and internal/fileid, whose refusal write, confine and lock
         # share, and its tests fileid, internal/fileid, write, internal/testtoken and testkit besides.
         layer-fileid:
@@ -518,7 +544,7 @@ linters:
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-testkit$]
         layer-no-row:
-          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go","!**/fileid/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
+          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/fileprint/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict
           allow: [$gostd]
         # No file of go-files, a test among them, imports go-proc or go-run, whatever a strict row
@@ -1163,17 +1189,17 @@ linters:
         text: "register \\(pipe-client\\):"
         source: '^\t\tif err := windows\.NtCreateFile\(&h, windows\.READ_CONTROL, &attrs, '
       # The pipe-by-path row holds in confine, appdirs, trust (not trusttest),
-      # lock and write, in a file Windows builds, outside the tests. A file
+      # lock, write and fileprint, in a file Windows builds, outside the tests. A file
       # whose name Go reads as a system that is not Windows (_linux, _darwin,
       # _freebsd, _netbsd) is excluded by pattern. A _unix, _passwd or _other
       # file is excluded only by its exact name below, as Go reads no system
       # in those suffixes: each one's build line leaves Windows out, and any
       # other such file, which Windows may build, is held to the row. The lint
       # task's plants show a Windows-built _unix, _passwd and _other file red.
-      - path-except: ^(confine|appdirs|trust|lock|write)/[^/]+\.go$
+      - path-except: ^(confine|appdirs|trust|lock|write|fileprint)/[^/]+\.go$
         linters: [forbidigo]
         text: "register \\(pipe-by-path\\):"
-      - path: _test\.go$|_(linux|darwin|freebsd|netbsd)\.go$|^(appdirs/(account|free|here|temp)_unix|appdirs/account_passwd|confine/(open|rename|runnable|shared)_unix|trust/(device|trust)_unix|lock/(flock|lock_unix)|write/write_unix)\.go$|^(appdirs/(free|index|sysstat|volume)|confine/(folds|index|link|rename|resolve|sysstat)|trust/(aclmask|interpreters|maclist|mount|proc))_other\.go$
+      - path: _test\.go$|_(linux|darwin|freebsd|netbsd)\.go$|^(appdirs/(account|free|here|temp)_unix|appdirs/account_passwd|confine/(open|rename|runnable|shared)_unix|trust/(device|trust)_unix|lock/(flock|lock_unix)|write/write_unix|fileprint/look_unix)\.go$|^(appdirs/(free|index|sysstat|volume)|confine/(folds|index|link|rename|resolve|sysstat)|trust/(aclmask|interpreters|maclist|mount|proc))_other\.go$
         linters: [forbidigo]
         text: "register \\(pipe-by-path\\):"
       # The no-raw-call row holds outside the one darwin
@@ -1215,16 +1241,16 @@ linters:
         linters: [forbidigo]
         text: "register: no DLL's proc is acquired"
         source: '^\t(advapi32 += windows\.NewLazySystemDLL\("advapi32\.dll"\)|procGetSecurityInfo += advapi32\.NewProc\("GetSecurityInfo"\)|procGetNamedSecurityInfo += advapi32\.NewProc\("GetNamedSecurityInfoW"\)|procSecurityFromString += advapi32\.NewProc\("ConvertStringSecurityDescriptorToSecurityDescriptorW"\))$'
-      # Here reads the environment
-      # of the account that runs it, which For takes as an argument, so a
-      # program needs no OS knowledge to find its folders. By file, at the
-      # module's root, and by the call's own line: os.Getenv anywhere else in
-      # appdirs is red. The system comes from here_*.go build files, so
-      # arch.ports.1 has no exclusion here.
-      - path: ^appdirs/here\.go$
+      # Here and HereApplications read the environment
+      # of the account that runs them, which For and Applications take as an
+      # argument, so a program needs no OS knowledge to find its folders. By
+      # file, at the module's root, and by each call's own line, which every
+      # system's build reads: os.Getenv anywhere else in appdirs is red. The
+      # system comes from here_*.go build files, so arch.ports.1 has no exclusion here.
+      - path: ^appdirs/(here|applications)\.go$
         linters: [forbidigo]
         text: "cli\\.config\\.3:"
-        source: '^\tf, err := folders\(thisKind, app, home, os\.Getenv, layout\)$'
+        source: '^\t(f, err := folders\(thisKind, app, home, os\.Getenv, layout\)|dirs, err := applications\(thisKind, home, os\.Getenv, knownFolders\(\)\))$'
       # The preset's row on os.UserConfigDir, os.UserCacheDir
       # and os.UserHomeDir is lifted in every file. It named a preference, the
       # paths helper, and no security or correctness reason.
