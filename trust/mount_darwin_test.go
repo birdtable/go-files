@@ -47,6 +47,7 @@ func attach(t *testing.T, d string, owners bool) (mnt, img string) {
 	if err := unix.Statfs(mnt, &st); err != nil || (st.Flags&unix.MNT_IGNORE_OWNERSHIP == 0) != owners {
 		t.Fatalf("the image on %s is mounted with the flags %#x, %v, and want MNT_IGNORE_OWNERSHIP set: %t", mnt, st.Flags, err, !owners)
 	}
+	imagetest.Quiet(t, mnt)
 	return mnt, img
 }
 
