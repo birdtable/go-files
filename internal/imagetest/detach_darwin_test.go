@@ -3,7 +3,7 @@ package imagetest
 import (
 	"context"
 	"os"
-	"os/exec" //nolint:depguard // cli.process.1: the test makes, attaches and unmounts a disk image with hdiutil and umount; the module has no runner
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"

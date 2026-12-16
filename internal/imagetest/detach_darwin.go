@@ -4,7 +4,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
-	"os/exec" //nolint:depguard // cli.process.1: the tests take their disk images off with hdiutil, and a red lists the held disk with diskutil; the module has no runner
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
