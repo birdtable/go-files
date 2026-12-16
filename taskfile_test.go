@@ -1796,7 +1796,7 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 		if !ok {
 			t.Fatalf("task %s runs hatch tests with no -timeout=18m before its packages:\n%s", task, runs[0])
 		}
-		list, err := exec.Command("go", append([]string{"list"}, strings.Fields(pats)...)...).CombinedOutput()
+		list, err := exec.CommandContext(t.Context(), "go", append([]string{"list"}, strings.Fields(pats)...)...).CombinedOutput() //nolint:gosec // G204: go list, and the patterns the Taskfile spells out; no shell reads them
 		if err != nil {
 			t.Fatalf("go list %s, for task %s: %v\n%s", pats, task, err, list)
 		}
