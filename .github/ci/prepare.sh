@@ -80,5 +80,9 @@ case "$RUNNER_OS" in
     fi
     echo "TMPDIR=$TMPDIR" >> "$GITHUB_ENV"
     echo "go test's TMPDIR is $TMPDIR, ${#TMPDIR} bytes in the group $(stat -f %g "$TMPDIR")"
+    # imagetest appends the fixed line of each disk image held past its cleanup's deadline by
+    # storagekitd alone to this one file, and cleanup.sh prints it to the job log: a passing test's
+    # own log reaches none. Where the file cannot be written, the hold is red in its test.
+    echo "GO_FILES_HELD=$RUNNER_TEMP/go-files-held.log" >> "$GITHUB_ENV"
     ;;
 esac

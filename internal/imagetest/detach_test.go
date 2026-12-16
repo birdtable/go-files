@@ -24,36 +24,45 @@ import (
 // Its image comes off by itself at offBy, none when 0, as an eject that failed can land later;
 // from then its disk is another image's, so the listing names it for that one, a way run on it
 // passes and takes that image off, and each such way is recorded in strays.
+// Its run is a hosted runner's when hosted is set, and root's lsof names holding, or fails with
+// holdErr; each time it is asked is counted in holdAsks. Each line reported for the job log is kept in
+// reported, unless reportErr fails it.
 type busy struct {
-	t        *testing.T
-	start    time.Time
-	clock    time.Time
-	freeAt   time.Duration
-	unmount  time.Duration
-	gone     bool
-	off      bool
-	tries    []time.Duration
-	waits    int
-	holderOf string
-	asked    []string
-	freeOn   int
-	lag      time.Duration
-	offAt    time.Duration
-	waitErr  error
-	takes    time.Duration
-	listedAt time.Duration
-	blind    []int
-	looks    int
-	noDisk   bool
-	pid      int
-	pidErr   error
-	pidReads int
-	exitAt   time.Duration
-	stays    bool
-	exitErr  error
-	exits    []string
-	offBy    time.Duration
-	strays   []string
+	hosted    bool
+	holding   []Holder
+	holdErr   error
+	holdAsks  int
+	reported  []string
+	reportErr error
+	t         *testing.T
+	start     time.Time
+	clock     time.Time
+	freeAt    time.Duration
+	unmount   time.Duration
+	gone      bool
+	off       bool
+	tries     []time.Duration
+	waits     int
+	holderOf  string
+	asked     []string
+	freeOn    int
+	lag       time.Duration
+	offAt     time.Duration
+	waitErr   error
+	takes     time.Duration
+	listedAt  time.Duration
+	blind     []int
+	looks     int
+	noDisk    bool
+	pid       int
+	pidErr    error
+	pidReads  int
+	exitAt    time.Duration
+	stays     bool
+	exitErr   error
+	exits     []string
+	offBy     time.Duration
+	strays    []string
 }
 
 // another says that the image came off by itself, as offBy says, and its disk is another image's.
@@ -158,6 +167,21 @@ func (b *busy) host() host {
 			}
 			b.clock = until
 			return false, nil
+		},
+		hosted: b.hosted,
+		holding: func(d string) ([]Holder, error) {
+			if d != disk {
+				b.t.Fatalf("root's lsof was asked of %q, and want the image's own disk %s", d, disk)
+			}
+			b.holdAsks++
+			return b.holding, b.holdErr
+		},
+		report: func(line string) error {
+			if b.reportErr != nil {
+				return b.reportErr
+			}
+			b.reported = append(b.reported, line)
+			return nil
 		},
 	}
 }

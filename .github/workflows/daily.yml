@@ -28,6 +28,7 @@ jobs:
     with:
       fetch-depth: 0
       prepare: .github/ci/prepare.sh
+      cleanup: .github/ci/cleanup.sh
       modules: '[".", "tools/taskfile"]'
       os-extra: '["macos-latest", "macos-26-intel", "ubuntu-24.04-arm", "windows-11-arm"]'
       no-test-packages: '["github.com/birdtable/go-files/internal/loghold", "github.com/birdtable/go-files/internal/procfs"]'

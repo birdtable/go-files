@@ -65,5 +65,6 @@ jobs:
       build-targets: '[]'
       extra-checks-history: 'true'
       prepare: .github/ci/prepare.sh
+      cleanup: .github/ci/cleanup.sh
       extra-checks: '[{"task":"test", "systems":["macos-latest"], "timeout":10}, {"task":"test-part-1", "systems":["windows-latest", "windows-11-arm"], "timeout":10}, {"task":"test-part-2", "systems":["windows-latest", "windows-11-arm"], "timeout":10}]'
       proof-sources: 'batch,push,nightly,merge_group,label'
