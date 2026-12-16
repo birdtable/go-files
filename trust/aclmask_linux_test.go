@@ -175,3 +175,19 @@ func TestAHeldFileWhoseAccessListMaskGrantsWriteIsRefused(t *testing.T) {
 		t.Errorf("the list set again with a read-only mask: %v", err)
 	}
 }
+
+// listedDir is a folder of the test's whose file system takes an access list.
+func listedDir(t *testing.T) string { t.Helper(); return aclDir(t) }
+
+// grant gives path an access list naming another account, with a mask of nothing, so its mode
+// reads as before; with inherit, a default list that what is made in it takes.
+func grant(t *testing.T, path string, inherit bool) {
+	t.Helper()
+	name, list := "system.posix_acl_access", accessList(0)
+	if inherit {
+		name, list = "system.posix_acl_default", accessList(7)
+	}
+	if err := unix.Setxattr(path, name, list, 0); err != nil {
+		t.Fatalf("setting %s on %s: %v", name, path, err)
+	}
+}

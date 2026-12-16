@@ -406,6 +406,18 @@ linters:
           files: ["**/fileprint/*_test.go"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/fileprint$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
+        # keep imports the standard library, syscall among it on Unix for a stat's owner and link
+        # count and to open an entry without following a link, fileprint, whose prints hold its
+        # entries, write, whose FileIn writes them, and trust, whose Listed reads an access list;
+        # its tests keep, fileprint, write, internal/testtoken and testkit besides.
+        layer-keep:
+          files: ["**/keep/*.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/fileprint$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/trust$]
+        layer-keep-tests:
+          files: ["**/keep/*_test.go"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/keep$, github.com/birdtable/go-files/fileprint$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # fileid imports the standard library and internal/fileid, whose refusal write, confine and lock
         # share, and its tests fileid, internal/fileid, write, internal/testtoken and testkit besides.
         layer-fileid:
@@ -544,7 +556,7 @@ linters:
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-testkit$]
         layer-no-row:
-          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/fileprint/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
+          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/fileprint/*.go", "!**/keep/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict
           allow: [$gostd]
         # No file of go-files, a test among them, imports go-proc or go-run, whatever a strict row
@@ -1189,17 +1201,17 @@ linters:
         text: "register \\(pipe-client\\):"
         source: '^\t\tif err := windows\.NtCreateFile\(&h, windows\.READ_CONTROL, &attrs, '
       # The pipe-by-path row holds in confine, appdirs, trust (not trusttest),
-      # lock, write and fileprint, in a file Windows builds, outside the tests. A file
+      # lock, write, fileprint and keep, in a file Windows builds, outside the tests. A file
       # whose name Go reads as a system that is not Windows (_linux, _darwin,
       # _freebsd, _netbsd) is excluded by pattern. A _unix, _passwd or _other
       # file is excluded only by its exact name below, as Go reads no system
       # in those suffixes: each one's build line leaves Windows out, and any
       # other such file, which Windows may build, is held to the row. The lint
       # task's plants show a Windows-built _unix, _passwd and _other file red.
-      - path-except: ^(confine|appdirs|trust|lock|write|fileprint)/[^/]+\.go$
+      - path-except: ^(confine|appdirs|trust|lock|write|fileprint|keep)/[^/]+\.go$
         linters: [forbidigo]
         text: "register \\(pipe-by-path\\):"
-      - path: _test\.go$|_(linux|darwin|freebsd|netbsd)\.go$|^(appdirs/(account|free|here|temp)_unix|appdirs/account_passwd|confine/(open|rename|runnable|shared)_unix|trust/(device|trust)_unix|lock/(flock|lock_unix)|write/write_unix|fileprint/look_unix)\.go$|^(appdirs/(free|index|sysstat|volume)|confine/(folds|index|link|rename|resolve|sysstat)|trust/(aclmask|interpreters|maclist|mount|proc))_other\.go$
+      - path: _test\.go$|_(linux|darwin|freebsd|netbsd)\.go$|^(appdirs/(account|free|here|temp)_unix|appdirs/account_passwd|confine/(open|rename|runnable|shared)_unix|trust/(device|trust)_unix|lock/(flock|lock_unix)|write/write_unix|fileprint/look_unix|keep/keep_unix)\.go$|^(appdirs/(free|index|sysstat|volume)|confine/(folds|index|link|rename|resolve|sysstat)|trust/(aclmask|interpreters|maclist|mount|proc))_other\.go$
         linters: [forbidigo]
         text: "register \\(pipe-by-path\\):"
       # The no-raw-call row holds outside the one darwin

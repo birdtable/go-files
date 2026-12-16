@@ -113,9 +113,17 @@ type Look struct {
 }
 
 // Begin notes the moment a read of a fact from paths begins and looks at each path. Call it just
-// before the read, and the answer's Take just after.
+// before the read, and the answer's Take just after. A relative path is held joined to the working
+// folder as Begin found it, so a print says the same of it after a change of working folder, and in
+// another process: on Unix joined as text to the working folder's path with its links followed, and
+// cleaned of nothing, so a link before a .. is followed first, as the kernel reads it; on Windows by
+// filepath.Abs. Paths and Moved answer the joined path.
 func Begin(paths ...string) Look {
-	return begin(system(), time.Now(), paths)
+	abs := make([]string, len(paths))
+	for i, p := range paths {
+		abs[i] = absolute(p)
+	}
+	return begin(system(), time.Now(), abs)
 }
 
 func begin(by *looker, began time.Time, paths []string) Look {
@@ -168,7 +176,8 @@ func (p Print) Moved() (string, bool) {
 	return "", false
 }
 
-// Paths are the paths the print holds, in the order Begin was given them.
+// Paths are the paths the print holds, in the order Begin was given them, each relative one joined
+// to the working folder as Begin found it.
 func (p Print) Paths() []string {
 	out := make([]string, len(p.seen))
 	for i, s := range p.seen {
