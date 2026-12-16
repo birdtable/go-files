@@ -1591,12 +1591,18 @@ func taskBlock(t *testing.T, file, name string) string {
 // whole dry run, for what else it runs.
 func releaseTestRuns(t *testing.T, env ...string) (runs []string, out []byte) {
 	t.Helper()
-	cmd := taskCmd(t, "--dry", "--force", "release", "VERSION=v0.0.1")
+	return taskTestRuns(t, "release", env...)
+}
+
+// taskTestRuns is releaseTestRuns for any task.
+func taskTestRuns(t *testing.T, task string, env ...string) (runs []string, out []byte) {
+	t.Helper()
+	cmd := taskCmd(t, "--dry", "--force", task, "VERSION=v0.0.1")
 	isolate(cmd)
 	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("task --dry --force release: %v\n%s", err, out)
+		t.Fatalf("task --dry --force %s: %v\n%s", task, err, out)
 	}
 	for line := range strings.Lines(string(out)) {
 		if strings.Contains(line, "hatch tests --timeout") {
@@ -1715,11 +1721,13 @@ func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing
 
 // TestTheReleaseSplitIsReleasesMembers holds the split release-tier.yml runs on Windows and macOS
 // to the tier it stands for: test, release-static's members and release-module's members are
-// exactly release-members', each once; and each of the five systems the release tier runs on runs
-// release, or test, release-static and release-module.
+// exactly release-members', each once; test-part-1's packages and test-part-2's are release's, each once;
+// and each of the five systems the release tier runs on runs release, or test (or both its parts),
+// release-static and release-module.
 //
 // What it costs when this fails: a member added to release runs on Linux alone, or a system loses
-// a half of the tier, and a tag is released on a tier that did not run there.
+// a part of the tier, or a package added to the module is tested on Linux and macOS alone, and a
+// tag is released on a tier that did not run there.
 func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("Taskfile.yml")
@@ -1771,10 +1779,35 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 	for _, s := range []string{"ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-latest"} {
 		tasks := runs[s]
 		whole := slices.Contains(tasks, "release")
-		split := slices.Contains(tasks, "test") && slices.Contains(tasks, "release-static") && slices.Contains(tasks, "release-module")
+		tests := slices.Contains(tasks, "test") || slices.Contains(tasks, "test-part-1") && slices.Contains(tasks, "test-part-2")
+		split := tests && slices.Contains(tasks, "release-static") && slices.Contains(tasks, "release-module")
 		if !whole && !split {
-			t.Errorf("release-tier.yml runs %q on %s, and want release, or test, release-static and release-module", tasks, s)
+			t.Errorf("release-tier.yml runs %q on %s, and want release, or test (or test-part-1 and test-part-2), release-static and release-module", tasks, s)
 		}
+	}
+
+	// The packages each run names, as go list expands them.
+	packages := func(task string) []string {
+		runs, out := taskTestRuns(t, task)
+		if len(runs) != 1 {
+			t.Fatalf("task --dry --force %s runs hatch tests %d times, and want once:\n%s", task, len(runs), out)
+		}
+		_, pats, ok := strings.Cut(strings.TrimSpace(runs[0]), " -timeout=18m ")
+		if !ok {
+			t.Fatalf("task %s runs hatch tests with no -timeout=18m before its packages:\n%s", task, runs[0])
+		}
+		list, err := exec.Command("go", append([]string{"list"}, strings.Fields(pats)...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("go list %s, for task %s: %v\n%s", pats, task, err, list)
+		}
+		return strings.Fields(string(list))
+	}
+	want = packages("release")
+	got = append(packages("test-part-1"), packages("test-part-2")...)
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("test-part-1 and test-part-2 test %q, and want release's packages %q, each once", got, want)
 	}
 }
 
