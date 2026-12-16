@@ -81,7 +81,7 @@ func appendHeld(env, line string) error {
 	}
 	f, err := os.OpenFile(env, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // G304: the file the CI's own prepare step names, appended to
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: %w", HeldFile, err)
 	}
 	_, err = f.WriteString(line + "\n")
 	return errors.Join(err, f.Close())

@@ -70,9 +70,9 @@ func system(img, mnt string) (host, func() error) {
 			return pid, err
 		},
 		exited:  exited,
-		hosted:  os.Getenv("GITHUB_ACTIONS") == "true",
+		hosted:  os.Getenv("GITHUB_ACTIONS") == "true", //nolint:forbidigo // cli.config.3: the runner's own mark of a GitHub Actions job: off it, no hold is excused
 		holding: rootHolders,
-		report:  func(line string) error { return appendHeld(os.Getenv(HeldFile), line) },
+		report:  func(line string) error { return appendHeld(os.Getenv(HeldFile), line) }, //nolint:forbidigo // cli.config.3: the one file CI's prepare step names for the job log
 	}, w.close
 }
 
@@ -257,8 +257,8 @@ func holders(mnt, disk string) string {
 	if disk == "" {
 		return b.String()
 	}
-	disks, listing, _ := disksOf(disk)
-	fmt.Fprintf(&b, "; diskutil list %s:\n%s", disk, listing)
+	disks, listing, lerr := disksOf(disk)
+	fmt.Fprintf(&b, "; diskutil list %s (%v):\n%s", disk, lerr, listing)
 	from, err := mountsFrom(disks)
 	fmt.Fprintf(&b, "mounted from %s anywhere: %q (%v)\n", strings.Join(disks, ", "), from, err)
 	nodes := deviceNodes(disks)
