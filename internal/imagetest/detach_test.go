@@ -624,6 +624,7 @@ func TestAnImageThatComesOffHasItsHelperWaitedFor(t *testing.T) {
 		{"a make's helper stays", func(b *busy) { b.loose, b.looseStays = []int{5150, pid}, true }, nil, 1, 1, []string{"pid 4182 for 30s", "pid 5150 for 30s"}, []string{"came off by", img + " came off, and a diskimages-helper of the run's that the listing names for no image, pid 5150, was still running 30s after"}, nil},
 		{"the run's helpers unreadable", func(b *busy) { b.loose, b.looseErr = []int{5150}, errors.New("kern.procargs2: no") }, nil, 1, 1, []string{"pid 4182 for 30s"}, []string{"came off by"}, []string{img + " came off, and the run's diskimages-helpers the listing names for no image could not be read: kern.procargs2: no"}},
 		{"a make's helper, none named", func(b *busy) { b.pid, b.loose = 0, []int{5150} }, nil, 1, 1, []string{"pid 5150 for 30s"}, []string{"came off by"}, nil},
+		{"never on", func(b *busy) { b.off, b.loose = true, []int{5150} }, nil, 0, 0, nil, nil, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
