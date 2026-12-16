@@ -2,6 +2,7 @@ package imagetest
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -113,5 +114,39 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 		return strings.Contains(l, " "+strconv.Itoa(os.Getpid())+" ") && strings.HasSuffix(l, " "+raw)
 	}) {
 		t.Errorf("the holders of an unmounted image whose raw disk %s this test has open are %q, and want a line of lsof naming this process, %d, on it", raw, got, os.Getpid())
+	}
+}
+
+// Root's holders are asked of every disk diskutil's listing names, an APFS image's container
+// beside its own disk, by each one's block and raw node; and a listing that fails is the error, with
+// lsof never asked, so a holder of the container alone is never unseen.
+//
+// What it costs when this fails: storagekitd on the image's disk alone is excused while a second
+// process holds its container, the shape go-files' daily run 49787054821 had beside again.dmg; or
+// a failed listing narrows lsof to the one disk, and the same hold passes unseen.
+func TestRootsHoldersAreAskedOfEveryDiskTheListingNamesAndAFailedListingIsAnError(t *testing.T) {
+	t.Parallel()
+	const own, container = "/dev/disk990", "/dev/disk991"
+	var asked []string
+	list := func(d string) ([]string, error) { return []string{d, container}, nil }
+	ask := func(nodes []string) ([]byte, error) {
+		asked = nodes
+		return []byte("p260\ncstoragekitd\nu0\nf3\n"), nil
+	}
+	got, err := rootHoldersBy(own, list, ask)
+	if err != nil || !slices.Equal(got, []Holder{{Command: "storagekitd", PID: 260, UID: 0}}) {
+		t.Errorf("rootHoldersBy = %+v, %v, and want storagekitd as root", got, err)
+	}
+	if want := []string{own, "/dev/rdisk990", container, "/dev/rdisk991"}; !slices.Equal(asked, want) {
+		t.Errorf("lsof was asked of %q, and want %q, the container's nodes among them", asked, want)
+	}
+	asked = nil
+	failed := func(string) ([]string, error) { return []string{own}, errors.New("exit status 1: Could not find disk") }
+	got, err = rootHoldersBy(own, failed, ask)
+	if err == nil || !strings.Contains(err.Error(), "diskutil list "+own) || got != nil {
+		t.Errorf("a failed listing: rootHoldersBy = %+v, %v, and want the listing's error", got, err)
+	}
+	if asked != nil {
+		t.Errorf("a failed listing asked lsof of %q, and want lsof not asked", asked)
 	}
 }

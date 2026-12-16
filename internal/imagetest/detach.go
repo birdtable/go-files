@@ -61,8 +61,8 @@ func Ejects() Plan {
 // id of the image's helper, as the listing names it, or 0 where it names none; and wait until a
 // process has exited, or until a time, whichever comes first, and say which; whether the run is
 // a GitHub Actions job's, GITHUB_ACTIONS "true", as a hosted runner's is; and each process root's
-// lsof names with a device node of the image's disks open. The system's is in the files of each
-// system.
+// lsof names with a device node of the image's disks open; and where an excused hold's fixed line is
+// reported, for the job log. The system's is in the files of each system.
 type host struct {
 	run     func(way []string, disk string) ([]byte, error)
 	disk    func() (string, error)
@@ -74,6 +74,7 @@ type host struct {
 	exited  func(pid int, until time.Time) (bool, error)
 	hosted  bool
 	holding func(disk string) ([]Holder, error)
+	report  func(line string) error
 }
 
 // detach takes the image at img off by the first of p's ways that does, as Plan says. A way that
@@ -93,8 +94,9 @@ type host struct {
 // when it began and how long it took, and names what is mounted on or beneath mnt and what holds
 // it. The one hold that is not red is storagekitd's alone, on a hosted runner, as excused says: the
 // system's StorageKit daemon opens each new image's raw disk itself, and no way of hdiutil's
-// revokes that open (go-files' daily run 49787054821, macos-26-intel). It is logged with its fixed
-// line instead, as heldLine says, and kept for Excused. A wait that fails (the mount table cannot
+// revokes that open (go-files' daily run 49787054821, macos-26-intel). Its fixed line is reported once by
+// h.report, as heldLine says, the hold is logged and kept for Excused, and the test goes on; a line
+// that cannot be reported is red. A wait that fails (the mount table cannot
 // be read or watched) is not a cleanup that got
 // there: the ways left are each tried once with no wait, so hdiutil's detach still runs, and the
 // test fails with the wait's error, the image off or not. An image the listing does not name is
@@ -153,10 +155,14 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		on, merr := h.mounted()
 		held, why := excused(h, disk, on, merr)
 		if why == nil {
-			line := heldLine(held, disk, t.Name())
-			holds.put(img, disk, line)
-			t.Logf("%s\nthe image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, held by storagekitd alone, and every way to take it off failed:\n%s",
-				line, img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n"))
+			if err := h.report(heldLine(held, disk, t.Name())); err != nil {
+				why = fmt.Errorf("the hold is %s's alone (pid %d), and its line was not reported: %w", storageKit, held.PID, err)
+			}
+		}
+		if why == nil {
+			holds.put(img, disk, held)
+			t.Logf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, held by %s alone (pid %d), whose line is in the job log, and every way to take it off failed:\n%s",
+				img, disk, h.now().Sub(first).Round(time.Millisecond), storageKit, held.PID, strings.Join(failed, "\n"))
 			break
 		}
 		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s\nnot storagekitd's hold alone: %v",

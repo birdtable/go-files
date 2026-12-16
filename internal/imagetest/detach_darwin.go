@@ -1,6 +1,7 @@
 package imagetest
 
 import (
+	"bytes"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -71,21 +72,42 @@ func system(img, mnt string) (host, func() error) {
 		exited:  exited,
 		hosted:  os.Getenv("GITHUB_ACTIONS") == "true",
 		holding: rootHolders,
+		report:  func(line string) error { return appendHeld(os.Getenv(HeldFile), line) },
 	}, w.close
 }
 
 // rootHolders is each process root's lsof names with a device node of disk's disks open, as
-// disksOf and deviceNodes find them, read from its field output by parseLsof, with each command
-// whole (+c 0). It runs by sudo -n, only once a disk is still held at its cleanup's deadline on a
-// hosted runner, read-only. lsof exits 1 where one node it was given is open by nobody, so exit 1
-// is read as an answer; sudo -n that would need a password exits 1 too, and prints nothing, which
-// names nobody. Any other failure is the error.
+// rootHoldersBy reads it, from diskutil's listing and root's lsof. It runs by sudo -n, only once a
+// disk is still held at its cleanup's deadline on a hosted runner, read-only. lsof exits 1 where
+// one node it was given is open by nobody, so exit 1 is read as an answer; sudo -n that would need
+// a password exits 1 too, and prints nothing, which names nobody. Any other failure is the error.
 func rootHolders(disk string) ([]Holder, error) {
-	disks, _ := disksOf(disk)
-	ask := append([]string{"-n", "/usr/sbin/lsof", "-n", "-P", "+c", "0", "-F", "pcu", "--"}, deviceNodes(disks)...)
-	out, err := exec.Command("/usr/bin/sudo", ask...).Output() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: sudo and lsof by their full paths, read-only, on the image's own device nodes
-	if exit := (*exec.ExitError)(nil); err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-		return nil, fmt.Errorf("sudo -n lsof: %w", err)
+	return rootHoldersBy(disk, func(disk string) ([]string, error) {
+		disks, _, err := disksOf(disk)
+		return disks, err
+	}, func(nodes []string) ([]byte, error) {
+		ask := append([]string{"-n", "/usr/sbin/lsof", "-n", "-P", "+c", "0", "-F", "pcu", "--"}, nodes...)
+		out, err := exec.Command("/usr/bin/sudo", ask...).Output() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: sudo and lsof by their full paths, read-only, on the image's own device nodes
+		if exit := (*exec.ExitError)(nil); err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
+			return nil, fmt.Errorf("sudo -n lsof: %w", err)
+		}
+		return out, nil
+	})
+}
+
+// rootHoldersBy is each process ask, root's lsof's field output (-F pcu) on device nodes, names
+// with a node of disk's disks open: disk and every disk list, diskutil's listing, names, an APFS
+// image's container among them, and their slices, as deviceNodes finds them, read by parseLsof. A
+// listing that fails is the error, and lsof is not asked: a holder of the container alone would go
+// unseen, and the hold is red.
+func rootHoldersBy(disk string, list func(disk string) ([]string, error), ask func(nodes []string) ([]byte, error)) ([]Holder, error) {
+	disks, err := list(disk)
+	if err != nil {
+		return nil, fmt.Errorf("diskutil list %s, so not every disk of the image is known: %w", disk, err)
+	}
+	out, err := ask(deviceNodes(disks))
+	if err != nil {
+		return nil, err
 	}
 	return parseLsof(out)
 }
@@ -235,7 +257,7 @@ func holders(mnt, disk string) string {
 	if disk == "" {
 		return b.String()
 	}
-	disks, listing := disksOf(disk)
+	disks, listing, _ := disksOf(disk)
 	fmt.Fprintf(&b, "; diskutil list %s:\n%s", disk, listing)
 	from, err := mountsFrom(disks)
 	fmt.Fprintf(&b, "mounted from %s anywhere: %q (%v)\n", strings.Join(disks, ", "), from, err)
@@ -253,19 +275,19 @@ func holders(mnt, disk string) string {
 
 // disksOf is disk and each disk diskutil's listing of it names, an APFS image's container among
 // them, by their device paths, and the listing, for a red. A listing that fails is named in it,
-// and disk alone is answered.
-func disksOf(disk string) ([]string, string) {
+// disk alone is answered, and the failure is the error.
+func disksOf(disk string) ([]string, string, error) {
 	out, err := exec.Command("/usr/sbin/diskutil", "list", disk).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: diskutil by its full path, on the image's own disk
 	disks := []string{disk}
 	if err != nil {
-		return disks, fmt.Sprintf("%v: %s", err, out)
+		return disks, fmt.Sprintf("%v: %s", err, out), fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
 	}
 	for _, m := range wholeDisk.FindAllString(string(out), -1) {
 		if d := "/dev/" + m; !slices.Contains(disks, d) {
 			disks = append(disks, d)
 		}
 	}
-	return disks, string(out)
+	return disks, string(out), nil
 }
 
 // wholeDisk is a whole disk's name in diskutil's listing: disk and its number, no slice.

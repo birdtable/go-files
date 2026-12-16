@@ -3,6 +3,7 @@ package imagetest
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -59,11 +60,31 @@ func soleHolder(hs []Holder, err error) (Holder, error) {
 	return hs[0], nil
 }
 
-// heldLine is the fixed line a hold that is storagekitd's alone is logged by, which the nightly's
-// job log counts by grep -c 'imagetest: held by storagekitd: ': the holder's pid, the disk and the
-// test.
+// heldLine is the fixed line a hold that is storagekitd's alone is reported by, once, for the job
+// log, which counts it by grep -c 'imagetest: held by storagekitd: ': the holder's pid, the disk and
+// the test. A passing test's own log reaches no job log in CI, so the line goes by h.report, and
+// nothing else this package logs begins with it.
 func heldLine(h Holder, disk, test string) string {
 	return fmt.Sprintf("imagetest: held by %s: pid=%d disk=%s test=%s", storageKit, h.PID, disk, test)
+}
+
+// HeldFile is the environment variable that names the file an excused hold's fixed line is
+// appended to, which go-files' CI cleanup step prints to the job log. prepare.sh sets it on macOS.
+const HeldFile = "GO_FILES_HELD"
+
+// appendHeld appends line to the file the environment's GO_FILES_HELD, env, names. An unset
+// variable or a write that fails is the error, and the hold it reports is red: its line would reach
+// no job log.
+func appendHeld(env, line string) error {
+	if env == "" {
+		return fmt.Errorf("%s names no file, so the line would reach no job log", HeldFile)
+	}
+	f, err := os.OpenFile(env, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // G304: the file the CI's own prepare step names, appended to
+	if err != nil {
+		return err
+	}
+	_, err = f.WriteString(line + "\n")
+	return errors.Join(err, f.Close())
 }
 
 // parseLsof is each process lsof's field output (-F pcu) names: a process's set begins at its p
@@ -109,10 +130,13 @@ func parseLsof(out []byte) ([]Holder, error) {
 }
 
 // holds is each hold excused as storagekitd's alone in this test binary, by the image's path.
-var holds = heldImages{by: map[string]heldImage{}}
+var holds = heldImages{by: map[string]heldImage{}} //nolint:gochecknoglobals // a cleanup's detach writes it and a test's later check reads it, in another package's test; the test binary's one record of the holds it excused
 
-// heldImage is an excused hold's disk, and the fixed line it was logged by.
-type heldImage struct{ disk, line string }
+// heldImage is an excused hold's disk, and its holder.
+type heldImage struct {
+	disk   string
+	holder Holder
+}
 
 // heldImages is the excused holds by image path, which parallel tests' cleanups write.
 type heldImages struct {
@@ -120,10 +144,10 @@ type heldImages struct {
 	by map[string]heldImage
 }
 
-func (m *heldImages) put(img, disk, line string) {
+func (m *heldImages) put(img, disk string, h Holder) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.by[img] = heldImage{disk: disk, line: line}
+	m.by[img] = heldImage{disk: disk, holder: h}
 }
 
 func (m *heldImages) get(img string) (heldImage, bool) {
@@ -135,15 +159,16 @@ func (m *heldImages) get(img string) (heldImage, bool) {
 
 // Excused says that the image at img, found still attached as disk once its cleanups have run, is
 // a hold a cleanup's detach in this test binary excused as storagekitd's alone, on that same disk,
-// and logs its fixed line to t. A test that checks its image is off asks it before it fails. Any
-// other image still attached, or this one on another disk, is not excused, and the test fails as
-// it would have.
+// and says so to t. The hold's fixed line was written once, by that cleanup, for the job log, and is
+// not written again here, so a count of the lines counts each hold once. A test that checks its
+// image is off asks it before it fails. Any other image still attached, or this one on another disk,
+// is not excused, and the test fails as it would have.
 func Excused(t testing.TB, img, disk string) bool {
 	t.Helper()
 	got, ok := holds.get(img)
 	if !ok || got.disk != disk {
 		return false
 	}
-	t.Logf("%s is still attached as %s, as its cleanup found it: %s", img, disk, got.line)
+	t.Logf("%s is still attached as %s, as its cleanup found it, held by %s alone (pid %d), and its line is in the job log", img, disk, storageKit, got.holder.PID)
 	return true
 }
