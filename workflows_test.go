@@ -122,13 +122,13 @@ func TestTheTestWorkflowRunsMacOSUnderALongTMPDIRInAGroupNotTheAccounts(t *testi
 // before go-lib ran it: it stops at its first failed command; every module is read as go.mod and
 // go.sum may need it and fetched through the public Go module proxy alone; a checkout of one commit
 // is made whole, with its tags; on Linux it lifts AppArmor's rule on unprivileged user namespaces,
-// makes the automount point and the two accounts of the group row, and names them in the
-// environment; on macOS it puts the account in a 17th group, and stops red after twenty made.
+// makes the automount point, the two accounts of the group row and a reflink file system (XFS, or
+// btrfs, loop-mounted and the runner's), and names them in the environment; on macOS it puts the account in a 17th group, and stops red after twenty made.
 //
 // What it costs when this fails: CI fetches a module past the proxy, which a program that imports
 // go-files never does; the contract test, which reads the last release tag, runs without it; or
-// confine's rows for ResolveVia, MkdirGroup and its membership pass in CI by skipping what no runner
-// set up.
+// confine's rows for ResolveVia, MkdirGroup and its membership, or clone's reflink row, pass in CI
+// by skipping what no runner set up.
 func TestThePrepareScriptSetsUpWhatTheTestsNeed(t *testing.T) {
 	t.Parallel()
 	text := prepareText(t)
@@ -142,6 +142,8 @@ func TestThePrepareScriptSetsUpWhatTheTestsNeed(t *testing.T) {
 		"\n    sudo systemd-mount --automount=yes --type=tmpfs tmpfs /run/go-files-automount\n    echo \"GO_FILES_AUTOMOUNT=/run/go-files-automount\" >> \"$GITHUB_ENV\"\n",
 		"\n    sudo useradd -M -N -g nogroup -G \"$group\" go-files-in\n    sudo useradd -M -N -g nogroup go-files-out\n",
 		"\n    echo \"GO_FILES_GROUP_ROW=/run/go-files-group $group go-files-in go-files-out\" >> \"$GITHUB_ENV\"\n",
+		"\n      mkfs.xfs -q -m reflink=1 \"$img\"\n    elif command -v mkfs.btrfs >/dev/null; then\n      mkfs.btrfs -q \"$img\"\n    else\n",
+		"\n    sudo mount -o loop \"$img\" /run/go-files-reflink\n    sudo chown \"$(id -un):$(id -gn)\" /run/go-files-reflink\n    echo \"GO_FILES_REFLINK=/run/go-files-reflink\" >> \"$GITHUB_ENV\"\n",
 		"\n  macOS)\n",
 		"\n    while [ \"$i\" -eq 0 ] || [ \"$(held)\" -lt 17 ]; do\n      if [ \"$i\" -ge 20 ]; then\n",
 		"\n      sudo dseditgroup -o edit -a \"$me\" -t user \"go-files-row-$i\"\n",
