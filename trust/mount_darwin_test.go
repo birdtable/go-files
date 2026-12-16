@@ -2,10 +2,11 @@ package trust
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec" //nolint:depguard // cli.process.1: the test makes and attaches a disk image with diskutil; the module has no runner
+	"os/exec" //nolint:depguard // cli.process.1: the test attaches and unmounts a disk image with hdiutil and umount; the module has no runner
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,29 +20,34 @@ import (
 // attach makes an 8 MB APFS disk image in d and mounts it on a new folder there, with owners off,
 // as an external disk usually is, unless owners, and answers that folder and the image's path. It
 // is detached when the test ends, before d is removed, however the test ends: the detach,
-// imagetest.Detach, which confine's tests share, is registered before the attach runs and finds
+// imagetest.Detach, which confine's tests share, is registered before the make runs and finds
 // the image by its path, so an attach that fails after the image is on, a test that fails or
 // panics after it, and a volume unmounted while its image stays attached each still leave no image
 // attached (go-files#41); and it waits, bounded, for a volume the system holds to let go
-// (go-files#55). diskutil is on every Mac, so nothing here skips: a Mac that cannot attach one
-// fails the test. The disk every other test here writes on keeps ownership, and their passing is
-// the owners-off image's other half.
+// (go-files#55). The image is made and attached by hdiutil, not diskutil, which asks storagekitd,
+// and storagekitd held an image's raw disk past every way of its cleanup on a hosted runner
+// (go-files' daily run 49693680610); a make that fails busy is made again (imagetest.MadeAgain). hdiutil is
+// on every Mac, so nothing here skips: a Mac that cannot attach one fails the test. The disk every
+// other test here writes on keeps ownership, and their passing is the owners-off image's other half.
 func attach(t *testing.T, d string, owners bool) (mnt, img string) {
 	t.Helper()
 	img, mnt = filepath.Join(d, "ext.dmg"), filepath.Join(d, "ext")
-	if out, err := exec.CommandContext(t.Context(), "/usr/sbin/diskutil", "image", "create", "blank", "--fs", "APFS", "--size", "8m", "--volumeName", "ext", img).CombinedOutput(); err != nil { //nolint:gosec // G204: diskutil by its full path, on the test's own folder
-		t.Fatalf("diskutil image create: %v: %s", err, out)
+	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })
+	ext := func(ctx context.Context, kind, path string) error {
+		return imagetest.Make(ctx, kind, "8m", "ext", path)
+	}
+	if err := imagetest.MadeAgain(t, ext, "APFS", img, mnt); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Mkdir(mnt, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"image", "attach", "--mountPoint", mnt, "--mountOptions", "nobrowse", img}
-	if args = append(args, "--mountOptions", "noowners"); owners {
-		args[len(args)-1] = "owners" // an image this account attaches ignores ownership unless asked
+	own := "off"
+	if owners {
+		own = "on" // an image this account attaches ignores ownership unless asked
 	}
-	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })
-	if out, err := exec.CommandContext(t.Context(), "/usr/sbin/diskutil", args...).CombinedOutput(); err != nil { //nolint:gosec // G204: diskutil by its full path, on the test's own folder
-		t.Fatalf("diskutil image attach: %v: %s", err, out)
+	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "attach", "-nobrowse", "-noautoopen", "-owners", own, "-mountpoint", mnt, img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
+		t.Fatalf("hdiutil attach: %v: %s", err, out)
 	}
 	var st unix.Statfs_t
 	if err := unix.Statfs(mnt, &st); err != nil || (st.Flags&unix.MNT_IGNORE_OWNERSHIP == 0) != owners {
@@ -62,9 +68,9 @@ func mounted(t testing.TB, mnt string) bool {
 	return unix.ByteSliceToString(st.Mntonname[:]) == mnt
 }
 
-// An image diskutil fails to eject comes off by the next way, and the failures are logged, not
-// the test's: imagetest.Ejects with each diskutil try a way that fails, and no time, so only
-// hdiutil's detach is left, at once. An image that no way takes off by the deadline fails the
+// An image a way fails to take off comes off by the next way, and the failures are logged, not
+// the test's: imagetest.Ejects with each way but its last one that fails, and no time, so only
+// hdiutil's forced detach is left, at once. An image that no way takes off by the deadline fails the
 // test, after waits on its volume, and the failure names its disk, the volume still mounted on its
 // folder and lsof of it. How the waits run is imagetest's own tests'.
 //
@@ -88,10 +94,8 @@ func TestAnImageAWayFailsToEjectComesOffByTheNextAndOnlyTheLogSaysSo(t *testing.
 		}
 	}
 	p := imagetest.Ejects()
-	for i, way := range p.Ways {
-		if way[0] == "/usr/sbin/diskutil" {
-			p.Ways[i] = []string{"/usr/bin/false"}
-		}
+	for i := range p.Ways[:len(p.Ways)-1] {
+		p.Ways[i] = []string{"/usr/bin/false"}
 	}
 	p.Within = 0
 	got := &said{TB: t}
@@ -161,8 +165,8 @@ func attachThenEnd(t *testing.T, how, d string) {
 	case "panics":
 		panic("a test that panics after the attach")
 	case "unmounts":
-		if out, err := exec.CommandContext(t.Context(), "/usr/sbin/diskutil", "unmount", mnt).CombinedOutput(); err != nil { //nolint:gosec // G204: diskutil by its full path, on the test's own folder
-			t.Fatalf("diskutil unmount: %v: %s", err, out)
+		if out, err := exec.CommandContext(t.Context(), "/sbin/umount", mnt).CombinedOutput(); err != nil { //nolint:gosec // G204: umount by its full path, on the test's own folder
+			t.Fatalf("umount: %v: %s", err, out)
 		}
 	default:
 		t.Fatalf("unknown way to end %q", how)

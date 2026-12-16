@@ -198,8 +198,8 @@ func TestABusyVolumeThatFreesItselfWithinTheDeadlineComesOffWithNoRed(t *testing
 // a fast Mac does, and a volume freed after the deadline but within them comes off with no red.
 // One held past them is red, and the red says when each try began and how long it took.
 //
-// What it costs when this fails: on a loaded runner diskutil's three ejects spend the 30 s,
-// hdiutil's detach is tried once, and a volume the system holds a little longer fails the test for
+// What it costs when this fails: on a loaded runner the first three ways spend the 30 s,
+// the forced detach is tried once, and a volume the system holds a little longer fails the test for
 // its cleanup, with no line that says where the time went (go-files' first release-tier run, at
 // 246bccce, macos-latest: four tries in all).
 func TestAWayThatTakesSecondsLeavesTheLastWayItsTries(t *testing.T) {
@@ -214,7 +214,7 @@ func TestAWayThatTakesSecondsLeavesTheLastWayItsTries(t *testing.T) {
 		{"freed at 100s", 100 * time.Second, seconds(0, 13, 26, 36, 49, 62, 75, 88, 101), "came off by /usr/bin/hdiutil detach -force after 8 tries failed", nil},
 		{"never freed", time.Hour, seconds(0, 13, 26, 36, 49, 62, 75, 88, 101, 114, 127), "", []string{
 			img + " is still attached as " + disk + " 2m17s after it was first tried",
-			"at 0s, took 10s: /usr/sbin/diskutil eject force " + disk + ": exit status 1",
+			"at 0s, took 10s: /usr/bin/hdiutil detach " + disk + ": exit status 1",
 			"at 2m7s, took 10s: /usr/bin/hdiutil detach -force " + disk + ": exit status 1",
 		}},
 	} {
@@ -370,7 +370,7 @@ func TestAWayThatPassesIsLookedAtAgainWhileTheListingLags(t *testing.T) {
 	}{
 		{"the first way passes and is listed 1s more", 1, time.Second, seconds(0), 1, "", ""},
 		{"hdiutil passes after 3 tries failed and is listed 1s more", 4, time.Second, seconds(0, 0, 0, 0), 1, "came off by /usr/bin/hdiutil detach -force after 3 tries failed", ""},
-		{"the first way passes and is listed past the gap", 1, time.Hour, seconds(0, 3, 3, 3), 1, "", "/usr/sbin/diskutil eject force " + disk + ": it passed, and the image is still attached"},
+		{"the first way passes and is listed past the gap", 1, time.Hour, seconds(0, 3, 3, 3), 1, "", "/usr/bin/hdiutil detach " + disk + ": it passed, and the image is still attached"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
