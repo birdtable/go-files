@@ -5,11 +5,12 @@ What each release of go-files changed. Made by changie from the files in .change
 
 ## v0.32.2 (2026-12-16)
 
-v0.32.2 is the library of v0.32.1, released again with one of keep's own tests made lighter, so that the daily run on a hosted Intel macOS runner can finish it. No exported name, promise or Go line of the library changes.
+v0.32.2 is the library of v0.32.1, released again with one of keep's own tests made lighter, so that the daily run on a hosted Intel macOS runner can finish it, and made able to fail. No exported name, promise or Go line of the library changes.
 
 ### Changed
 
-- For people working on go-files: keep's test of two processes writing one key at once has each writer make 200 puts instead of 2000, and each writer logs every 50th put as it goes. On a hosted Intel macOS runner, two writers of 2000 puts each, read all the while by the test's own loop, ran past the test's 2-minute deadline in two of three runs; the third took 35 seconds. The test still starts both writers at once and reads throughout, and its deadline is unchanged. A writer ended by the deadline now shows how far it got.
+- For people working on go-files: keep's test of two processes writing one key at once has each writer make 200 puts instead of 2000, and each writer logs every 50th put as it goes. On a hosted Intel macOS runner, two writers of 2000 puts each, read all the while by the test's own loop, ran past the test's 2-minute deadline in two of three runs; the third took 35 seconds. The test still starts both writers at once, and its deadline is unchanged. A writer ended by the deadline now shows how far it got.
+- For people working on go-files: the same test can now fail. Each writer puts a value of its own at each put, past a page long, that names the writer and the put and checks itself, and reads the key back after every put while the other writes, through keep and by the entry's file name; a read that finds part of an entry, both writers' bytes or a value not whole fails it. The test's own loop no longer reads. Before, a keep that wrote its entries over the file in place, with its sum checks off, passed the test at 200 puts and at 2000. A new test runs the two writers with a writer of the test's own that writes in place, and must see their reads catch it.
 
 ### API
 
