@@ -25,6 +25,15 @@ func fsType(t *testing.T, p, want string) {
 	}
 }
 
+// cloneable answers a folder of the test's own on a file system that can clone: on macOS, the
+// test's temporary folder, on the APFS volume the system is on.
+func cloneable(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	fsType(t, dir, "apfs")
+	return dir
+}
+
 // acl answers ls -le's lines for the entry p: its ACL, one entry a line, beneath its own line.
 func acl(t *testing.T, p string) string {
 	t.Helper()

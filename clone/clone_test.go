@@ -143,7 +143,10 @@ func TestTreeRefusesADstInsideSrcOrASrcInsideDst(t *testing.T) {
 // another folder that sits where the text points, and dst is made beside that one.
 func TestTreeFollowsALinkBeforeTheDotDotAfterIt(t *testing.T) {
 	t.Parallel()
-	dir := t.TempDir()
+	dir := cloneable(t)
+	if dir == "" {
+		return
+	}
 	// dir/link names dir/a/far, so the kernel reads dir/link/../s as dir/a/s; as text it is dir/s,
 	// another folder, a decoy. dir/link/../t is dir/a/t, and nothing is at dir/t.
 	for _, f := range []string{"a/far", "a/s", "a/t", "s"} {

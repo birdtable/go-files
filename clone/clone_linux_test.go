@@ -68,6 +68,13 @@ func reflinkMount(t *testing.T) string {
 	return dir
 }
 
+// cloneable answers a folder of the test's own on a file system that can clone: on Linux, one in
+// the reflink mount, or "" off CI with none named, where the row shows nothing.
+func cloneable(t *testing.T) string {
+	t.Helper()
+	return reflinkMount(t)
+}
+
 // magic answers st's file system magic as the kernel's unsigned 32 bits. Statfs_t.Type holds it
 // as an int64 on 64-bit systems and as an int32 on 32-bit ones, where btrfs's reads negative.
 func magic(st unix.Statfs_t) uint32 {
