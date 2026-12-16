@@ -31,9 +31,10 @@ func ExampleKept() {
 			log.Fatal(err)
 		}
 	}
-	read := func(began time.Time) (string, fileprint.Print, error) {
+	read := func() (string, fileprint.Print, error) {
+		look := fileprint.Begin(path)
 		body, err := os.ReadFile(path)
-		return string(body), fileprint.Take(began, path), err
+		return string(body), look.Take(), err
 	}
 
 	var settings fileprint.Kept[string, string]

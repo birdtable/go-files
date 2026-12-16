@@ -25,12 +25,15 @@ func write(t *testing.T, dir, name, body string, at ...time.Time) string {
 	return path
 }
 
-// settled is Take of paths, which must be settled and unmoved. Its read began past Settle after
-// now: on Unix a file the test just wrote has a change time of now, which no Chtimes sets back, so
-// a read that began now would find it not settled, and the test waits on no clock to show it.
+// later is Begin of paths for a read that began past Settle after now: on Unix a file the test just
+// wrote has a change time of now, which no Chtimes sets back, so a read that began now would find
+// it not settled, and the test waits on no clock to show it.
+func later(paths ...string) Look { return begin(system(), time.Now().Add(Settle+time.Second), paths) }
+
+// settled is a print of paths, as later begins it, which must be settled and unmoved.
 func settled(t *testing.T, paths ...string) Print {
 	t.Helper()
-	p := Take(time.Now().Add(Settle+time.Second), paths...)
+	p := later(paths...).Take()
 	if !p.Settled() {
 		t.Fatalf("a print of %q, read past Settle after their times, is not settled", paths)
 	}
@@ -58,7 +61,7 @@ func TestAFileChangedWithinTheClocksTickIsNotSettled(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now().Truncate(time.Second)
 	path := write(t, dir, "config", "one", now)
-	p := Take(now, path)
+	p := begin(system(), now, []string{path}).Take()
 	if p.Settled() {
 		t.Fatal("a print of a file changed at its read's start is settled")
 	}
@@ -68,9 +71,10 @@ func TestAFileChangedWithinTheClocksTickIsNotSettled(t *testing.T) {
 	var k Kept[string, int]
 	reads := 0
 	for range 2 {
-		if _, err := k.Get("config", func(began time.Time) (int, Print, error) {
+		if _, err := k.Get("config", func() (int, Print, error) {
+			l := Begin(path)
 			reads++
-			return reads, Take(began, path), nil
+			return reads, l.Take(), nil
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -116,4 +120,54 @@ func TestAFileRenamedOverThePathWithItsSizeAndTimeMovesThePrint(t *testing.T) {
 		t.Fatal(err)
 	}
 	movedAt(t, p, path, "a file renamed over the path with its size and time")
+}
+
+// A file removed during the read, an hour-old one whose Take finds its path empty, is not settled:
+// Begin found it there.
+//
+// What it costs when this fails: a marker or a lock file removed as the work it marks ends leaves
+// the fact read from it kept, with no time to settle by, for as long as the path stays empty.
+func TestAFileRemovedDuringTheReadIsNotSettled(t *testing.T) {
+	t.Parallel()
+	path := write(t, t.TempDir(), "marker", "in progress")
+	l := later(path)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	p := l.Take()
+	if p.Settled() {
+		t.Error("a print of a file removed during the read is settled")
+	}
+	movedAt(t, p, path, "a file removed during the read")
+}
+
+// A folder renamed away during the read, with another renamed in at its name, is not settled: the
+// file under it at Take is another file, whose size and times may match and whose identity does not.
+//
+// What it costs when this fails: a release folder swapped in during the read leaves the old
+// folder's fact kept under the new folder's file, which nobody touched, and Moved answers false
+// while the path reads otherwise.
+func TestAFolderSwappedAboveTheFileDuringTheReadIsNotSettled(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	at := time.Now().Add(-time.Hour)
+	for _, name := range []string{"current", "next"} {
+		if err := os.Mkdir(filepath.Join(dir, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := write(t, filepath.Join(dir, "current"), "conf", "from one", at)
+	write(t, filepath.Join(dir, "next"), "conf", "from two", at)
+	l := later(path)
+	if err := os.Rename(filepath.Join(dir, "current"), filepath.Join(dir, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, "next"), filepath.Join(dir, "current")); err != nil {
+		t.Fatal(err)
+	}
+	p := l.Take()
+	if p.Settled() {
+		t.Error("a print of a file whose folder was swapped during the read is settled")
+	}
+	movedAt(t, p, path, "a folder swapped above the file during the read")
 }

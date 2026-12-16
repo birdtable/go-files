@@ -18,28 +18,42 @@ The full API is on [pkg.go.dev](https://pkg.go.dev/github.com/birdtable/go-files
 
 ## How it works
 
-A print is each path's stat, taken just after the fact was read: there or not, and for what is
-there its size, modification time, mode and identity. A path that was not there is part of the
-print too, so a file made where the read looked for one moves it. A stat that fails for another
-reason than the path not being there moves it as well.
+A print is each path's stat: there or not, and for what is there its size, modification time,
+mode and identity. A path that was not there is part of the print too, so a file made where the
+read looked for one moves it. A stat that fails for another reason than the path not being there
+moves it as well.
 
-A file's time may tick in whole seconds, or coarser, so a file changed just before or during the
-read may change again and keep its size and its time. A print of a file whose time is within
-`Settle`, 2 seconds, of the read's start is not settled, and `Kept` never keeps a fact read with
-one. On Unix that time is the later of the modification and change times, so a file written or
-put in place during the read with an old time set, as rsync -t, tar, cp -p and touch -r set it, is
-not settled either. On Windows, whose stat gives no change time, such a file may settle and its
-stale fact be kept until the file next changes. cmd/go keeps the same window for the same reason.
+Each path is looked at twice: by `Begin`, just before the fact is read, and by `Take`, just after.
+A print is settled only where every path read the same at both looks, and `Kept` never keeps a
+fact read with a print that is not settled. So a file removed, made, renamed over the path or
+written with its size or time changed during the read is not settled, and on Unix neither is one
+whose folder, or a link on the way to it, was turned to another during the read, nor one written in
+place with its size and time kept, by its change time. Each look sees the path as it is then, not
+between: a path changed during the read and put back before the second look, with its size, times
+and identity, reads the same at both. On Windows, whose stat gives no change time, a file written
+in place during the read with its size kept and its time set back reads the same at both too, and
+its stale fact may be kept until the file next changes.
+
+A file's time may tick in whole seconds, or coarser, so a file changed just before the read may
+change again after it and keep its size and its time. A print of a file whose time is within
+`Settle`, 2 seconds, of the read's start is not settled either. On Unix that time is the later of
+the modification and change times, so a file put in place just before the read with an old time
+set, as rsync -t, tar, cp -p and touch -r set it, is not settled. The time is the file system's
+clock and the read's start is this host's: on a mount whose server's clock runs behind this host's
+by more than `Settle`, as an NFS or SMB server's may, a file changed just before `Begin` may
+settle, and a second change inside its clock's tick, with its size kept, is not seen until the file
+next changes. cmd/go keeps the same window for the same reason.
 
 ## What it holds
 
 | call | what it does |
 |---|---|
-| `Take(began, paths...)` | The print of `paths`, for a fact whose read began at `began`. Take it after the read, so a file changed during it is either seen changed or not settled. |
-| `Settled()` | Whether every path's time is older than `Settle` before `began` and every path's stat answered. Only a settled print says a fact still stands. |
+| `Begin(paths...)` | Notes the moment a read of a fact from `paths` begins and looks at each path. Call it just before the read. |
+| `Take()` | The print of the paths `Begin` looked at, each looked at again. Call it just after the read: a path that reads otherwise than at `Begin` is not settled, nor one whose time is within `Settle` of the read's start. The zero `Look`'s is the zero `Print`. |
+| `Settled()` | Whether every path read the same at `Begin` and at `Take`, every path's time is older than `Settle` before the read's start, and every path's stat answered. Only a settled print says a fact still stands. |
 | `Moved()` | The first path that no longer reads as the print found it, and true; or "" and false. A print not settled has moved at its first unsettled path, and the zero `Print` has moved at "". |
-| `Paths()` | The paths the print holds, in the order `Take` was given them. |
-| `Kept[K, V]`, `Get(key, read)`, `Counts()` | Facts by key, each with its print. `Get` hands back the fact kept at `key` while its print has not moved, and otherwise calls `read`, handing it the moment its read began. A fact read with a print not settled is handed back and not kept, and a read that fails keeps nothing. `Counts` says how many `Get`s found their fact kept and how many read it. The zero value is ready, and it is safe for several goroutines. |
+| `Paths()` | The paths the print holds, in the order `Begin` was given them. |
+| `Kept[K, V]`, `Get(key, read)`, `Counts()` | Facts by key, each with its print. `Get` hands back the fact kept at `key` while its print has not moved, and otherwise calls `read`, which calls `Begin` before it reads and hands back the `Take`. A fact read with a print not settled is handed back and not kept, and a read that fails keeps nothing. `Counts` says how many `Get`s found their fact kept and how many read it. The zero value is ready, and it is safe for several goroutines. |
 
 ## Per system
 

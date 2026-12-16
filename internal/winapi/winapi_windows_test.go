@@ -138,3 +138,60 @@ func mustWrite(t *testing.T, path, body string) {
 		t.Fatal(err)
 	}
 }
+
+// A file renamed over a path goes over it while OpenPath holds its handle there, as fileprint's
+// look and Stat hold it: the handle asks for attributes alone, which no share mode bars, so its
+// share mode of none refuses no writer. The control, a handle on the same file that reads its data
+// and shares nothing, refuses the same rename, so the row sees a refusal where there is one.
+//
+// What it costs when this fails: a program that asks fileprint often makes another program's save
+// by a rename over the file meet "Access is denied" now and then.
+func TestARenameOverAPathGoesOverOpenPathsHandleAndNotADataHandleSharingNothing(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what string
+		hold func(path string) (*os.File, error)
+		ok   bool
+	}{
+		{"OpenPath's handle", func(path string) (*os.File, error) { return OpenPath(path, true) }, true},
+		{"a handle reading data and sharing nothing", func(path string) (*os.File, error) {
+			p, err := windows.UTF16PtrFromString(path)
+			if err != nil {
+				return nil, err
+			}
+			h, err := CreateFile(p, windows.FILE_READ_DATA, 0, windows.OPEN_EXISTING, 0)
+			if err != nil {
+				return nil, err
+			}
+			return os.NewFile(uintptr(h), path), nil
+		}, false},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			mustWrite(t, dir+`\conf`, "old")
+			mustWrite(t, dir+`\next`, "new")
+			held, err := c.hold(dir + `\conf`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = os.Rename(dir+`\next`, dir+`\conf`)
+			t.Logf("os.Rename: %v", err)
+			if cerr := held.Close(); cerr != nil {
+				t.Fatal(cerr)
+			}
+			if !c.ok {
+				if !errors.Is(err, windows.ERROR_SHARING_VIOLATION) && !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+					t.Errorf("the rename over a file held reading data and sharing nothing: %v, and want a sharing violation or an access denial", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("the rename over a file OpenPath holds: %v", err)
+			}
+			if b, err := os.ReadFile(dir + `\conf`); err != nil || string(b) != "new" {
+				t.Errorf("conf holds %q (%v), and want new", b, err)
+			}
+		})
+	}
+}
