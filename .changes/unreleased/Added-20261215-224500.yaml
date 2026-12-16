@@ -1,3 +1,0 @@
-kind: Added
-body: '`treesum.TreeSizeGit(root, name, maxEntries)` is `TreeSize`, and answers too, from the same walk, each folder named `.git` below the top as a `GitFolder`, its path from the top in the system''s form, so `filepath.Join(name, Path)` is a name `TreeSize` takes, and the `Usage` `TreeSize` of it answers, sorted by path, so a caller that weighs a tree and its git folders walks it once. A `.git` folder counts in the tree''s `Usage` as any other folder does, and the names below one are not looked at for another. A `.git` that is a file, a link or a mounted volume is counted and not answered. `TreeSize` is unchanged.'
-time: 2026-12-15T22:45:00.000000+00:00
