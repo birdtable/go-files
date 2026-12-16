@@ -53,7 +53,10 @@ name of any of them as root's, so the field is only as good as the test's own pl
 account's. `Path`, `Held` and `ReadOwned` refuse it with `ErrOverflow`, reading nothing: off Linux, test binary or not,
 where the refusal matches `errors.ErrUnsupported` too; outside a test binary
 (`testing.Testing()`); and where `/proc/self/uid_map` cannot be read, maps root, maps host root
-under any id (a line whose outside range starts at 0), maps none, or maps the overflow id itself, which would make it an account the namespace maps as well. It is
+under any id (a line whose outside range starts at 0), maps none, or maps the overflow id itself, which would make it an account the namespace maps as well. A
+namespace nested in one that maps this account as root, which maps this account to that root (`<uid> 0 1`), is
+refused as one that maps host root: from inside, the two read the same, and where host root made it every other
+account shows as the overflow account. A test there needs its outer namespace to map this account as itself. It is
 never ignored. `ReadOwned` reads it from its `mounts`, set where any of them sets it, for the walk above each `Who.Mounts` entry and the owners it trusts as root.
 
 `OverflowAbove` is narrower, and a program may set it: a home folder, `/home/a`, above which the

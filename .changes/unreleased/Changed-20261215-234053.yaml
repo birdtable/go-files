@@ -1,0 +1,3 @@
+kind: Changed
+body: A lock note's `since`, which `lock.Note` writes, is in UTC, ending in `Z`, whatever the holder's local zone, so a note read in another zone or beside a UTC log compares as it is. `Holder` reads a note an older holder wrote with an offset as before, as the same instant.
+time: 2026-12-15T23:40:53.736366+01:00
