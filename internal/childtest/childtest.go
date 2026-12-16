@@ -53,10 +53,12 @@ const (
 // check is the job's, and the systems neither Linux nor macOS.
 var errNoScan = errors.New("childtest: this system's processes are not read by their marks")
 
-// A proc is one process a scan found: its id, and what it runs, for the failure to say.
+// A proc is one process a scan found: its id, what it runs, for the failure to say, and its
+// executable alone, its command line's first word, for Marked to name it by.
 type proc struct {
 	pid  int
 	argv string
+	exe  string
 }
 
 func (p proc) String() string { return fmt.Sprintf("pid %d (%s)", p.pid, p.argv) }
@@ -218,7 +220,7 @@ func Marked(name string) ([]int, error) {
 	}
 	var pids []int
 	for _, p := range found {
-		if filepath.Base(p.argv) == name {
+		if filepath.Base(p.exe) == name {
 			pids = append(pids, p.pid)
 		}
 	}

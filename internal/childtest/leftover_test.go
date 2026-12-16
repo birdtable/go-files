@@ -104,3 +104,25 @@ func TestMarkedNamesTheRunsProcessesByTheirExecutablesName(t *testing.T) {
 		t.Errorf("Marked(%q) once its process has ended = %v, %v, and want pid %d not among them", name, pids, err, cmd.Process.Pid)
 	}
 }
+
+// TestALinuxCommandLinesExecutableIsItsFirstArgumentAlone checks fromCmdline: Marked names a Linux
+// process by its first argument, whatever slashes the arguments after it carry, as a test binary's
+// own -test.run and -test.testlogfile do (go-files#206's run 49810301295, ubuntu-24.04-arm).
+func TestALinuxCommandLinesExecutableIsItsFirstArgumentAlone(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, raw, exe, argv string
+	}{
+		{"a slash after it", "/tmp/go-build1/b001/childtest.test\x00-test.run=^TestX$\x00-test.testlogfile=/tmp/go-build1/b001/testlog.txt\x00", "/tmp/go-build1/b001/childtest.test", "/tmp/go-build1/b001/childtest.test -test.run=^TestX$ -test.testlogfile=/tmp/go-build1/b001/testlog.txt"},
+		{"alone", "/usr/bin/sleep\x00", "/usr/bin/sleep", "/usr/bin/sleep"},
+		{"gone", "", "", ""},
+	} {
+		p := fromCmdline(7, []byte(c.raw))
+		if p.pid != 7 || p.exe != c.exe || p.argv != c.argv {
+			t.Errorf("%s: fromCmdline = %+v, and want pid 7, exe %q, argv %q", c.name, p, c.exe, c.argv)
+		}
+		if got := filepath.Base(p.exe); c.exe != "" && got != filepath.Base(c.exe) {
+			t.Errorf("%s: the name Marked reads is %q, and want %q", c.name, got, filepath.Base(c.exe))
+		}
+	}
+}

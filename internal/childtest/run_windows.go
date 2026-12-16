@@ -89,7 +89,8 @@ func members() ([]proc, error) {
 		if uint32(id) == self { //nolint:gosec // G115: a process id, which is 32 bits
 			continue
 		}
-		found = append(found, proc{pid: int(id), argv: image(uint32(id))}) //nolint:gosec // G115: a process id, which is 32 bits
+		exe := image(uint32(id)) //nolint:gosec // G115: a process id, which is 32 bits
+		found = append(found, proc{pid: int(id), argv: exe, exe: exe})
 	}
 	return found, nil
 }
