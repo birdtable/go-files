@@ -408,12 +408,12 @@ linters:
           allow: [$gostd, github.com/birdtable/go-files/fileprint$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # keep imports the standard library, syscall among it on Unix for a stat's owner and link
         # count and to open an entry without following a link, fileprint, whose prints hold its
-        # entries, and write, whose FileIn writes them; its tests keep, fileprint, write,
-        # internal/testtoken and testkit besides.
+        # entries, write, whose FileIn writes them, and trust, whose Listed reads an access list;
+        # its tests keep, fileprint, write, internal/testtoken and testkit besides.
         layer-keep:
           files: ["**/keep/*.go", "!$test"]
           list-mode: strict
-          allow: [$gostd, github.com/birdtable/go-files/fileprint$, github.com/birdtable/go-files/write$]
+          allow: [$gostd, github.com/birdtable/go-files/fileprint$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/trust$]
         layer-keep-tests:
           files: ["**/keep/*_test.go"]
           list-mode: strict

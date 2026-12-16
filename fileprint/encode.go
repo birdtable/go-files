@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"math"
+	"path/filepath"
 	"runtime"
 	"time"
 )
@@ -43,11 +44,12 @@ var ErrEncoding = errors.New("fileprint: not a print MarshalBinary writes on thi
 // fact past the process that took it. The bytes are led by a version and the system they were
 // written on, and DecodePrint refuses another of either. A settled print is written with each
 // path's stats; the zero Print, a print that is not settled, and on Windows every print, are
-// written as a print that has moved, which DecodePrint reads back as one that has moved at "". On
-// Windows a print's identity is the volume serial and file index os.SameFile compares, which its
+// written as a print that has moved, which DecodePrint reads back as one that has moved at "". So is
+// a print holding a path that is not absolute, whose stat would answer of whatever folder its reader
+// works in. On Windows a print's identity is the volume serial and file index os.SameFile compares, which its
 // stat does not hand out, so no print written there is ever read back as standing. It never fails.
 func (p Print) MarshalBinary() ([]byte, error) {
-	if !p.Settled() || !idEncodes {
+	if !p.Settled() || !idEncodes || !p.absolute() {
 		return head(formMoved), nil
 	}
 	b := head(formSettled)
@@ -68,6 +70,16 @@ func (p Print) MarshalBinary() ([]byte, error) {
 	return b, nil
 }
 
+// absolute is whether every path the print holds is absolute.
+func (p Print) absolute() bool {
+	for _, s := range p.seen {
+		if !filepath.IsAbs(s.path) {
+			return false
+		}
+	}
+	return true
+}
+
 func head(form byte) []byte {
 	b := append([]byte(nil), magic...)
 	b = append(b, encodingVersion)
@@ -85,7 +97,8 @@ func putTime(b []byte, t time.Time) []byte {
 // and Settled ask of the paths as a print Take gave does, and a print written as one that has
 // moved reads back as one that has moved at "". Any other bytes are ErrEncoding and the zero
 // Print, which has moved: bytes cut short or with more past their end, another version or
-// system, a field out of range, or bytes MarshalBinary would write otherwise.
+// system, a field out of range, a path that is not absolute, or bytes MarshalBinary would write
+// otherwise.
 func DecodePrint(b []byte) (Print, error) {
 	p, ok := decode(b)
 	if !ok {
@@ -119,7 +132,9 @@ func decode(b []byte) (Print, bool) {
 		return Print{}, false
 	}
 	n, ok := r.uvarint()
-	if !ok || n > uint64(len(r.b)) {
+	// Each path takes two bytes at the least, its length and its state, so a count past half of what
+	// is left is refused before room for it is made.
+	if !ok || n > uint64(len(r.b))/2 {
 		return Print{}, false
 	}
 	p := Print{by: system(), seen: make([]seen, 0, n)}

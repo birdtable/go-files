@@ -3,6 +3,7 @@
 package fileprint
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"os"
@@ -18,9 +19,9 @@ func TestAPrintReadBackHoldsEachPathAsTakeFoundIt(t *testing.T) {
 	t.Parallel()
 	old := time.Now().Add(-time.Hour).Truncate(time.Second).Add(123456789)
 	f := &files{by: map[string]info{
-		"there": {size: 42, mod: old, mode: 0o640, id: sysID{dev: 1 << 40, ino: 7, change: old.Add(time.Minute)}},
+		"/there": {size: 42, mod: old, mode: 0o640, id: sysID{dev: 1 << 40, ino: 7, change: old.Add(time.Minute)}},
 	}}
-	p := f.take(time.Now(), "there", "absent")
+	p := f.take(time.Now(), "/there", "/absent")
 	if !p.Settled() {
 		t.Fatal("a print of an hour-old file and a path not there is not settled")
 	}
@@ -79,7 +80,7 @@ func TestDecodePrintRefusesAFieldOutOfRangeOrWrittenOtherwise(t *testing.T) {
 		return binary.AppendUvarint(b, 0)
 	}
 	one := func(rest []byte) []byte { return append(binary.AppendUvarint(append([]byte(nil), h...), 1), rest...) }
-	good := one(there(path(nil, "a"), 1, 0, 0o600))
+	good := one(there(path(nil, "/a"), 1, 0, 0o600))
 	if _, err := DecodePrint(good); err != nil {
 		t.Fatalf("a settled print of one path, written as MarshalBinary writes it: %v", err)
 	}
@@ -87,10 +88,11 @@ func TestDecodePrintRefusesAFieldOutOfRangeOrWrittenOtherwise(t *testing.T) {
 		what string
 		b    []byte
 	}{
-		{"a state it never writes", one(append(path(nil, "a"), 2))},
-		{"a size past an int64", one(there(path(nil, "a"), 1<<63, 0, 0o600))},
-		{"a nanosecond past a second", one(there(path(nil, "a"), 1, uint64(time.Second), 0o600))},
-		{"a mode past 32 bits", one(there(path(nil, "a"), 1, 0, 1<<32))},
+		{"a state it never writes", one(append(path(nil, "/a"), 2))},
+		{"a relative path", one(there(path(nil, "a"), 1, 0, 0o600))},
+		{"a size past an int64", one(there(path(nil, "/a"), 1<<63, 0, 0o600))},
+		{"a nanosecond past a second", one(there(path(nil, "/a"), 1, uint64(time.Second), 0o600))},
+		{"a mode past 32 bits", one(there(path(nil, "/a"), 1, 0, 1<<32))},
 		{"more paths than bytes", append(binary.AppendUvarint(append([]byte(nil), h...), 1<<20), good[len(h)+1:]...)},
 		{"a count written long", append(append(append([]byte(nil), h...), 0x81, 0x00), good[len(h)+1:]...)},
 		{"a path's length past the end", one(binary.AppendUvarint(nil, 99))},
@@ -98,5 +100,59 @@ func TestDecodePrintRefusesAFieldOutOfRangeOrWrittenOtherwise(t *testing.T) {
 		if _, err := DecodePrint(c.b); !errors.Is(err, ErrEncoding) {
 			t.Errorf("%s: DecodePrint is %v, and want ErrEncoding", c.what, err)
 		}
+	}
+}
+
+// What it costs when this fails: a print holds a relative path as it was given, and a process
+// working in another folder, or this one after a chdir, stats another file by it and answers a fact
+// read from the first; or the path is cleaned as text, and a link before a .. is no longer followed
+// first, so the print watches another file than the read did.
+func TestBeginHoldsARelativePathJoinedToTheWorkingFolderAsTheKernelReadsIt(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "real", "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("real", "sub"), filepath.Join(dir, "l")); err != nil {
+		t.Fatal(err)
+	}
+	// dir/x is there and new, and real/x, which l/../x names as the kernel reads it, is not.
+	if err := os.WriteFile(filepath.Join(dir, "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	p := Begin("l/../x").Take()
+	want := dir + "/l/../x"
+	if got := p.Paths(); len(got) != 1 || got[0] != want {
+		t.Fatalf("Begin(\"l/../x\") in %s holds %q, and want %q", dir, got, want)
+	}
+	if !p.Settled() || p.seen[0].there {
+		t.Fatalf("l/../x is held as there %v and settled %v, and want real/x, not there: dir/x was read", p.seen[0].there, p.Settled())
+	}
+	b, err := p.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := DecodePrint(b)
+	if err != nil {
+		t.Fatalf("DecodePrint of a print Begin took of a relative path: %v", err)
+	}
+	t.Chdir(t.TempDir())
+	if path, moved := back.Moved(); moved {
+		t.Fatalf("read back in another working folder, the print has moved at %q with nothing changed", path)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "real", "x"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if path, moved := back.Moved(); !moved || path != want {
+		t.Errorf("read back in another working folder, the print has Moved %q %v once real/x is made, and want %q true", path, moved, want)
+	}
+
+	rel := (&files{by: map[string]info{}}).take(time.Now(), "x")
+	zero, _ := Print{}.MarshalBinary()
+	if b, err := rel.MarshalBinary(); !rel.Settled() || err != nil || !bytes.Equal(b, zero) {
+		t.Errorf("a settled print holding the relative path x is written as %x, %v, and want the zero Print's %x", b, err, zero)
 	}
 }

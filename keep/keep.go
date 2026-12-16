@@ -7,22 +7,27 @@
 // new one and never half of one. Two writers of one key both write a true answer and the last
 // rename wins; no lock is taken, so no reader waits.
 //
-// It trusts an entry only where no other account could have written it: the folder is a real
-// folder, no link, owned by this account and open to no group or other, and each entry is a
-// regular file of mode 0600 exactly, of this account, with one name, no larger than MaxEntry. Each
-// is checked on every read, and the whole key is kept in the entry and compared, so two keys whose
+// It trusts an entry only where no other account could have written it, and owner and mode alone
+// are not that test: an access list can let another account write a file of mode 0600. The folder
+// is a real folder, no link, owned by this account, open to no group or other, and carries no access
+// list; each entry is a regular file of mode 0600 exactly, of this account, with one name and no
+// access list, no larger than MaxEntry. Any list is doubt, one that only denies included. Each is
+// checked on every read, and the whole key is kept in the entry and compared, so two keys whose
 // names clash are two misses. Any doubt is a miss, never an error to the caller: an entry that
 // fails a check, is cut short, does not parse, holds another key, or whose print does not decode or
 // has moved.
 //
 // The folder holds at most MaxEntries entries: a write that finds more removes the oldest by
 // modification time, and removes the temp files of entries a killed writer left more than an hour
-// ago. A removal that races another process is a miss for someone, never a wrong answer.
+// ago. It removes only keep's own files: a file reached through the folder with no link followed,
+// with keep's head and version, and for a temp file a temp file's name as well. The folder should
+// be keep's alone. A removal that races another process is a miss for someone, never a wrong answer.
 //
-// On Windows nothing is kept: Open makes no folder, every Get is a miss and every Put keeps
-// nothing. A Windows stat gives no change time, so a file written in place with its size kept and
-// its time set back would leave a print standing, and fileprint writes no print there that reads
-// back as standing.
+// Off Linux and macOS nothing is kept: Open makes no folder, every Get is a miss and every Put
+// keeps nothing. A Windows stat gives no change time, so a file written in place with its size kept
+// and its time set back would leave a print standing, and fileprint writes no print there that reads
+// back as standing. On the other Unixes keep reads no access list, so it cannot tell that no other
+// account could write an entry.
 package keep
 
 import (
@@ -59,9 +64,9 @@ const staleTemp = time.Hour
 
 var (
 	// ErrNotTrusted is Open's and Put's error for a folder that is a link, is not a folder, is
-	// another account's, or is open to its group or to others: an entry in it could be another
-	// account's.
-	ErrNotTrusted = errors.New("is not a folder of this account's alone: a link, not a folder, another account's, or open to its group or others")
+	// another account's, is open to its group or to others, or carries an access list: an entry in
+	// it could be another account's.
+	ErrNotTrusted = errors.New("is not a folder of this account's alone: a link, not a folder, another account's, open to its group or others, or carrying an access list")
 
 	// ErrTooLarge is Put's error for an entry past MaxEntry, which is not written.
 	ErrTooLarge = fmt.Errorf("the entry is past %d bytes, so it is not kept", MaxEntry)
@@ -86,9 +91,12 @@ type Store struct {
 
 // Open is the store in folder, an absolute, clean path. It makes the folder, and any folder above
 // it that is missing, with mode 0700, and refuses with ErrNotTrusted a folder that is a link, is not
-// a folder, is not this account's, or has a group or other bit. It holds the folder open until
-// Close, so a folder renamed away or swapped afterwards is not followed. On Windows it makes nothing
-// and its Store keeps nothing.
+// a folder, is not this account's, has a group or other bit, or carries an access list, one it made
+// that inherited a list from the folder above among them: the list is refused, never taken off. The
+// folder should be keep's alone: keep removes only its own files from it, but a file of another's
+// there is read past on each write. It holds the folder open until Close, so a folder renamed away
+// or swapped afterwards is not followed. Off Linux and macOS it makes nothing and its Store keeps
+// nothing.
 func Open(folder string) (*Store, error) { return openWith(folder, nil) }
 
 func openWith(folder string, restat func(string, fs.FileInfo) fs.FileInfo) (*Store, error) {
@@ -176,8 +184,23 @@ func (s *Store) stat(name string, fi fs.FileInfo) fs.FileInfo {
 
 // folderTrusted is whether the folder held open is still a folder of this account's alone.
 func (s *Store) folderTrusted() bool {
-	fi, err := s.root.Stat(".")
-	return err == nil && s.trusted(s.stat(".", fi), true)
+	_, ok := s.heldFolder()
+	return ok
+}
+
+// heldFolder is the stat of the folder held open, and whether it is a folder of this account's
+// alone: trusted by its owner and mode, and carrying no access list, read on a handle of its own.
+func (s *Store) heldFolder() (fs.FileInfo, bool) {
+	d, err := s.root.Open(".")
+	if err != nil {
+		return nil, false
+	}
+	defer d.Close() //nolint:errcheck // read only: a close that fails loses nothing
+	fi, err := d.Stat()
+	if err != nil {
+		return nil, false
+	}
+	return fi, s.trusted(s.stat(".", fi), true) && unlisted(d)
 }
 
 // read is the whole of the entry at name, while it is a trusted entry.
@@ -195,7 +218,7 @@ func (s *Store) read(name string) ([]byte, bool) {
 	if err != nil || !os.SameFile(look, fi) {
 		return nil, false
 	}
-	if fi = s.stat(name, fi); !s.trusted(fi, false) || fi.Size() > MaxEntry {
+	if fi = s.stat(name, fi); !s.trusted(fi, false) || fi.Size() > MaxEntry || !unlisted(f) {
 		return nil, false
 	}
 	b, err := io.ReadAll(io.LimitReader(f, MaxEntry+1))
@@ -238,8 +261,10 @@ func isTemp(n string) bool {
 }
 
 // sweep removes the temp files of entries older than staleTemp, and the oldest entries but keep
-// while the folder holds max or more besides keep, so that keep's write leaves it at max. Each
-// failure is passed over: a removal that races another process's is a miss for someone.
+// while the folder holds max or more besides keep, so that keep's write leaves it at max. Only a
+// file that is keep's own (own) is counted or removed: another file in the folder, with an entry's
+// name or a temp file's or none, is passed over. Each failure is passed over too: a removal that
+// races another process's is a miss for someone.
 func (s *Store) sweep(keep string) {
 	d, err := s.root.Open(".")
 	if err != nil {
@@ -261,7 +286,7 @@ func (s *Store) sweep(keep string) {
 		case isEntry(n) && n != keep:
 			entries = append(entries, aged{name: n})
 		case isTemp(n):
-			if fi, err := s.root.Lstat(n); err == nil && fi.ModTime().Before(cutoff) {
+			if fi, ok := s.own(n); ok && fi.ModTime().Before(cutoff) {
 				s.root.Remove(n) //nolint:errcheck,gosec // a removal that races another's is passed over
 			}
 		}
@@ -269,15 +294,38 @@ func (s *Store) sweep(keep string) {
 	if len(entries) < s.max {
 		return
 	}
-	for i := range entries {
-		if fi, err := s.root.Lstat(entries[i].name); err == nil {
-			entries[i].mod = fi.ModTime()
+	owned := entries[:0]
+	for _, e := range entries {
+		if fi, ok := s.own(e.name); ok {
+			owned = append(owned, aged{name: e.name, mod: fi.ModTime()})
 		}
 	}
-	slices.SortFunc(entries, func(a, b aged) int { return a.mod.Compare(b.mod) })
-	for _, e := range entries[:len(entries)-s.max+1] {
+	if len(owned) < s.max {
+		return
+	}
+	slices.SortFunc(owned, func(a, b aged) int { return a.mod.Compare(b.mod) })
+	for _, e := range owned[:len(owned)-s.max+1] {
 		s.root.Remove(e.name) //nolint:errcheck,gosec // a removal that races another's is passed over
 	}
+}
+
+// own is the stat of the file at name, and true, where it is keep's own: a regular file, opened
+// beneath the folder without following a link at it, whose head is an entry's magic and version.
+func (s *Store) own(name string) (fs.FileInfo, bool) {
+	f, err := s.openEntry(name)
+	if err != nil {
+		return nil, false
+	}
+	defer f.Close() //nolint:errcheck // read only: a close that fails loses nothing
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil, false
+	}
+	head := make([]byte, len(entryMagic)+1)
+	if _, err := io.ReadFull(f, head); err != nil || !bytes.Equal(head, append([]byte(entryMagic), entryVersion)) {
+		return nil, false
+	}
+	return fi, true
 }
 
 // encodeEntry is an entry's bytes: its head; the key, the print and the value, each led by its

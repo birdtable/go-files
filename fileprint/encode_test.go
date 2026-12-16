@@ -2,7 +2,9 @@ package fileprint
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -83,8 +85,8 @@ func FuzzDecodePrint(f *testing.F) {
 	zero, _ := Print{}.MarshalBinary()
 	f.Add(zero)
 	old := time.Now().Add(-time.Hour)
-	fake := &files{by: map[string]info{"a": {size: 3, mod: old, mode: 0o600}}}
-	settled, _ := fake.take(time.Now(), "a", "b").MarshalBinary()
+	fake := &files{by: map[string]info{"/a": {size: 3, mod: old, mode: 0o600}}}
+	settled, _ := fake.take(time.Now(), "/a", "/b").MarshalBinary()
 	f.Add(settled)
 	f.Add([]byte("fileprint\x00"))
 	f.Fuzz(func(t *testing.T, b []byte) {
@@ -97,4 +99,23 @@ func FuzzDecodePrint(f *testing.F) {
 			t.Fatalf("DecodePrint read %x, and MarshalBinary writes it back as %x, %v", b, again, err)
 		}
 	})
+}
+
+// What it costs when this fails: a few bytes that claim many paths make DecodePrint set aside room
+// for each, about a hundred times the bytes given, and an entry on disk costs a reader far more
+// memory than its size.
+func TestDecodePrintMakesNoRoomForMorePathsThanItsBytesCanHold(t *testing.T) { //nolint:paralleltest // serial: it reads the process's TotalAlloc, which another test's allocations would move
+	const n = 1 << 16
+	b := binary.AppendUvarint(head(formSettled), n)
+	b = append(b, make([]byte, n)...)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := DecodePrint(b)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, ErrEncoding) {
+		t.Fatalf("DecodePrint of a count of %d paths in %d bytes is %v, and want ErrEncoding", n, n, err)
+	}
+	if made := after.TotalAlloc - before.TotalAlloc; made > 4*uint64(len(b)) {
+		t.Errorf("DecodePrint of %d bytes claiming %d paths set aside %d bytes, and want at most %d", len(b), n, made, 4*len(b))
+	}
 }

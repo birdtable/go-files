@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"syscall" //nolint:depguard // arch.ports.24: fileprint reads a Unix stat's device, inode and change time so a caller names no system call; go-files is the platform library that holds them
 	"time"
 )
@@ -13,6 +14,26 @@ import (
 // system is how a print looks on Unix: os.Stat, which follows a link at the path as the read of a
 // fact from it does, and the identity idFrom reads from its answer.
 func system() *looker { return &looker{stat: os.Stat, id: idFrom} }
+
+// absolute is path made absolute as the kernel would read it now: a relative path is joined as text
+// to the working folder's own path with every link in it followed, and nothing is cleaned, so a link
+// before a .. is still followed before the .. is taken, as clone's resolved does. The path itself is
+// not resolved: a link at it, or one on the way, is followed at each look, so one turned to another
+// moves the print. Where the working folder cannot be read, path is answered as it is, and a print
+// holding it is written as one that has moved.
+func absolute(path string) string {
+	if path == "" || filepath.IsAbs(path) {
+		return path
+	}
+	wd, err := os.Getwd()
+	if err == nil {
+		wd, err = filepath.EvalSymlinks(wd)
+	}
+	if err != nil {
+		return path
+	}
+	return wd + string(filepath.Separator) + path
+}
 
 // sysID is what a Unix stat gives besides the portable fields: the device and inode, which a file
 // renamed over the path changes, and the change time, which no program can set back.

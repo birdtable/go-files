@@ -787,6 +787,18 @@ service, a reply not asked for, or the deadline passing answers `ok` false, as d
 `ok` holds at the call, as `OwnGroup`'s does: a homed, a machined or a `DynamicUser` unit that starts
 later, or a drop-in written later, can give the gid to another account.
 
+## Listed
+
+`Listed(f)` answers whether the file or folder `f` holds open carries an access list of any kind,
+one that only denies included, for a caller that trusts nothing a list touches, since an access
+list can let another account write a file whose owner and mode read as this account's alone. On
+Linux it reads `f`'s POSIX access and default lists, and the NFSv4 and CIFS lists, by `fgetxattr` on
+its descriptor. On macOS it reads the extended list of the file `f` holds by `getattrlist` on its
+name, held to `f` by device and inode: a name renamed over is read again, up to eight tries, then
+refused with `ErrReplaced`. Elsewhere it answers false and an error matching
+`errors.ErrUnsupported`, which a caller reads as doubt. Any list it cannot read is an error, never
+false.
+
 ## Guards
 
 | refusal | test |
@@ -796,6 +808,7 @@ later, or a drop-in written later, can give the gid to another account.
 | a folder of `Who.Apart` that is not absolute and clean, before any name is read; one that cannot be read, as an error; each read once | `TestAnApartFolderThatIsNotAbsoluteOrCannotBeReadIsAnErrorNeverAPass`, `TestAPathThatIsOrLiesBelowAnApartFolderIsRefusedByItsFileID` |
 | a name that is not there, or whose facts cannot be read, as an error | `TestWhatTheWalkCannotReadIsAnErrorNeverAPass`, `TestRule6ANameWhoseListCannotBeReadIsAnErrorNeverAPass` |
 | a name of the wrong kind: a folder, a pipe, a device, a file where a folder or socket is asked | `TestEachRuleOfTheModeBitsRefusesItsNameWithItsFix`, `TestEachWindowsRuleRefusesItsNameWithItsFix` |
+| `Listed`: a file and a folder given an access list, and a folder made in one whose list it inherits, answered true, on Linux and macOS; off them, false with `errors.ErrUnsupported` | `TestListedAnswersWhetherAFileOrFolderCarriesAnAccessList`, `TestListedIsUnsupportedWhereNoListIsRead` |
 | on Windows, a path that names a device or a pipe (`\\.\`, or `\\?\` naming neither a drive nor a `Volume{GUID}`), as the path walked, a folder of `Who.Apart`, `ReadOwned`'s file and `MkdirPrivate`'s folder, matching `ErrNotPlain`, before anything is opened; a junction to `\??\pipe\` read, never followed, and its target refused | `TestAPathToAPipeOrADeviceIsRefusedBeforeAnyOpen` |
 | on Windows, each open trust makes of a name before it has judged the folders on the way asks for identification alone (`SECURITY_SQOS_PRESENT` with `SECURITY_IDENTIFICATION`), so a pipe a junction leads to learns who the caller is and may act as it in nothing: `MkdirPrivate`'s look for the part of its folder that is there among them, and a junction to the pipes' folder in that folder refused; a raw `CreateFile`, `NtCreateFile` or by-name `os` open is red in the lint | `TestAJunctionToAPipeInTheFolderMkdirPrivateMakesIsRefused`; the level in internal/winapi's `TestAPipeServerMayActAsTheClientOfNoOpenOfGoFiles`, read natively, and trust's and trusttest's own copies of its pair and its quality of service pinned to it by `TestTrustsOpensAskForTheSameIdentificationAloneAsWinapisDo` and `TestTrusttestsOpensAskForTheSameIdentificationAloneAsWinapisDo`; the lint's pipe-client and pipe-by-path rows |
 | on Windows, `/proc/self/uid_map` never read: the read opens nothing and answers `errors.ErrUnsupported`, where `os.ReadFile` of it would follow a junction planted in a `\proc` folder on the current drive | `TestOnWindowsReadProcOpensNothingAndAnswersErrUnsupported`; the lint's pipe-by-path row |

@@ -1,4 +1,4 @@
-//go:build unix
+//go:build linux || darwin
 
 package keep
 
@@ -519,4 +519,110 @@ func TestTwoProcessesWritingOneKeyEachReadIsOneOfTheirAnswers(t *testing.T) {
 		t.Fatalf("once both writers are done, Get is %q %v, and want one of their answers", got, ok)
 	}
 	t.Logf("%d reads hit while the two wrote", hits)
+}
+
+// What it costs when this fails: a print kept by a process in one working folder holds a relative
+// path, a process in another stats another file by it, and an answer read with no config.worktree
+// in the first is handed back after one is made there.
+func TestAnEntryKeptInOneWorkingFolderIsAMissInAnotherOnceItsFileMoves(t *testing.T) {
+	s, _ := opened(t)
+	a, b := t.TempDir(), t.TempDir()
+	t.Chdir(a)
+	p := fileprint.Begin("config.worktree").Take()
+	if !p.Settled() {
+		t.Fatal("a print of a path not there is not settled")
+	}
+	put(t, s, "k", "read with no config.worktree in a", p)
+	t.Chdir(b)
+	hit(t, s, "k", "read with no config.worktree in a", "asked after a chdir to b, with nothing made in a")
+	if err := os.WriteFile(filepath.Join(a, "config.worktree"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	miss(t, s, "k", "config.worktree made in a, asked after a chdir to b")
+}
+
+// What it costs when this fails: a Put into a folder that holds files of another program's, named
+// as entries are, counts and removes them as its own oldest entries.
+func TestTheSweepRemovesOnlyFilesThatAreKeepsOwn(t *testing.T) {
+	t.Parallel()
+	s, dir := opened(t)
+	p, _ := standing(t)
+	old := time.Now().Add(-2 * staleTemp)
+	var theirs []string
+	for i := range MaxEntries {
+		theirs = append(theirs, filepath.Join(dir, name("theirs "+strconv.Itoa(i))))
+	}
+	theirs = append(theirs, filepath.Join(dir, "."+name("t")+".0123abcd.tmp"))
+	for _, f := range theirs {
+		if err := os.WriteFile(f, []byte("another program's"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(f, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	print, _ := p.MarshalBinary()
+	elsewhere := filepath.Join(t.TempDir(), "an entry elsewhere")
+	if err := os.WriteFile(elsewhere, encodeEntry("x", print, nil), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, name("a link"))
+	if err := os.Symlink(elsewhere, link); err != nil {
+		t.Fatal(err)
+	}
+	put(t, s, "k", "v", p)
+	for _, f := range append(theirs, link) {
+		if _, err := os.Lstat(f); err != nil {
+			t.Errorf("%s, which is no file of keep's, is gone after a Put: %v", filepath.Base(f), err)
+		}
+	}
+	hit(t, s, "k", "v", "put beside 1,024 files of another's")
+}
+
+// What it costs when this fails: a folder whose access list, its own or one it inherits from the
+// folder above, lets another account add or change entries is trusted by its owner and mode alone,
+// and that account's entries are answered.
+func TestOpenRefusesAFolderThatCarriesOrInheritsAnAccessList(t *testing.T) {
+	t.Parallel()
+	parent := t.TempDir()
+	grant(t, parent, true)
+	if s, err := Open(filepath.Join(parent, "keep")); !errors.Is(err, ErrNotTrusted) {
+		t.Errorf("Open of a folder made beneath one whose list it inherits is %v, and want ErrNotTrusted", err)
+		if s != nil {
+			s.Close()
+		}
+	}
+	own := filepath.Join(t.TempDir(), "keep")
+	if err := os.Mkdir(own, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	grant(t, own, false)
+	if s, err := Open(own); !errors.Is(err, ErrNotTrusted) {
+		t.Errorf("Open of a folder of mode 0700 carrying an access list is %v, and want ErrNotTrusted", err)
+		if s != nil {
+			s.Close()
+		}
+	}
+}
+
+// What it costs when this fails: an entry, or the folder, given an access list after Open, through
+// which another account may write it while its owner and mode read as before, is still read.
+func TestAnEntryOrFolderGivenAnAccessListIsAMiss(t *testing.T) {
+	t.Parallel()
+	s, dir := opened(t)
+	p, _ := standing(t)
+	put(t, s, "k", "v", p)
+	put(t, s, "k2", "v2", p)
+	entry := filepath.Join(dir, name("k"))
+	grant(t, entry, false)
+	if fi, err := os.Lstat(entry); err != nil || fi.Mode() != 0o600 {
+		t.Fatalf("the entry given a list reads as %v, %v, and want mode 0600 as before", fi, err)
+	}
+	miss(t, s, "k", "an entry carrying an access list")
+	hit(t, s, "k2", "v2", "an entry beside one carrying a list")
+	grant(t, dir, false)
+	miss(t, s, "k2", "the folder carrying an access list")
+	if err := s.Put("k3", []byte("v3"), p); !errors.Is(err, ErrNotTrusted) {
+		t.Errorf("Put into a folder carrying an access list is %v, and want ErrNotTrusted", err)
+	}
 }

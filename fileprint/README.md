@@ -48,13 +48,13 @@ next changes. cmd/go keeps the same window for the same reason.
 
 | call | what it does |
 |---|---|
-| `Begin(paths...)` | Notes the moment a read of a fact from `paths` begins and looks at each path. Call it just before the read. |
+| `Begin(paths...)` | Notes the moment a read of a fact from `paths` begins and looks at each path. Call it just before the read. A relative path is held joined as text to the working folder, its links resolved, and is not cleaned: `link/..` is kept as the kernel reads it, so the print stands for the same file after a change of working folder. |
 | `Take()` | The print of the paths `Begin` looked at, each looked at again. Call it just after the read: a path that reads otherwise than at `Begin` is not settled, nor one whose time is within `Settle` of the read's start. The zero `Look`'s is the zero `Print`. |
 | `Settled()` | Whether every path read the same at `Begin` and at `Take`, every path's time is older than `Settle` before the read's start, and every path's stat answered. Only a settled print says a fact still stands. |
 | `Moved()` | The first path that no longer reads as the print found it, and true; or "" and false. A print not settled has moved at its first unsettled path, and the zero `Print` has moved at "". |
-| `Paths()` | The paths the print holds, in the order `Begin` was given them. |
+| `Paths()` | The paths the print holds, in the order `Begin` was given them, a relative one joined to the working folder. |
 | `Kept[K, V]`, `Get(key, read)`, `Counts()` | Facts by key, each with its print. `Get` hands back the fact kept at `key` while its print has not moved, and otherwise calls `read`, which calls `Begin` before it reads and hands back the `Take`. A fact read with a print not settled is handed back and not kept, and a read that fails keeps nothing. `Counts` says how many `Get`s found their fact kept and how many read it. The zero value is ready, and it is safe for several goroutines. |
-| `MarshalBinary()`, `DecodePrint(b)` | The print as bytes, and those bytes read back, so a print can be kept beside its fact past the process that took it, as `keep` keeps it. The bytes are led by a version and the system they were written on, and `DecodePrint` refuses another of either, bytes cut short or with more past their end, and any bytes `MarshalBinary` would write otherwise, with `ErrEncoding` and the zero `Print`, which has moved. A print that is not settled, and on Windows every print, is written as one that has moved. |
+| `MarshalBinary()`, `DecodePrint(b)` | The print as bytes, and those bytes read back, so a print can be kept beside its fact past the process that took it, as `keep` keeps it. The bytes are led by a version and the system they were written on, and `DecodePrint` refuses another of either, bytes cut short or with more past their end, and any bytes `MarshalBinary` would write otherwise, with `ErrEncoding` and the zero `Print`, which has moved. A print that is not settled, one holding a relative path, and on Windows every print, is written as one that has moved, and `DecodePrint` refuses a relative path. |
 
 ## Per system
 
