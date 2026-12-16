@@ -163,3 +163,18 @@ func Link(h, dir windows.Handle, name string) error {
 	st := windows.NtSetInformationFile(h, &windows.IO_STATUS_BLOCK{}, (*byte)(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info)), fileLinkInformation) //nolint:gosec // G103: the pointer is to info, a FILE_LINK_INFORMATION, for the one call
 	return Dos(st)
 }
+
+// ProgramFolders are the known folders programs are installed in, each asked without checking that
+// it is there and each "" where its call fails: the account's own, the native Program Files as a
+// 64-bit program asks for it, Program Files as the running program's build sees it, and the 32-bit
+// one. appdirs.HereApplications answers them.
+func ProgramFolders() (user, x64, files, x86 string) {
+	ask := func(id *windows.KNOWNFOLDERID) string {
+		p, err := windows.KnownFolderPath(id, windows.KF_FLAG_DONT_VERIFY)
+		if err != nil {
+			return ""
+		}
+		return p
+	}
+	return ask(windows.FOLDERID_UserProgramFiles), ask(windows.FOLDERID_ProgramFilesX64), ask(windows.FOLDERID_ProgramFiles), ask(windows.FOLDERID_ProgramFilesX86)
+}

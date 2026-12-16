@@ -4,8 +4,6 @@ import (
 	"slices"
 	"testing"
 
-	"golang.org/x/sys/windows"
-
 	"github.com/birdtable/go-files/appdirs"
 )
 
@@ -16,14 +14,10 @@ import (
 // What it costs when this fails: a program that looks for an installed program in the folders a
 // variable names, where the system moved Program Files, says a program installed there is not.
 func TestHereApplicationsAsksTheSystemNotTheVariables(t *testing.T) {
-	ask := func(id *windows.KNOWNFOLDERID) string {
-		p, err := windows.KnownFolderPath(id, windows.KF_FLAG_DONT_VERIFY)
-		if err != nil {
-			t.Fatalf("KnownFolderPath: %v", err)
-		}
-		return p
+	want := appdirs.KnownPrograms()
+	if slices.Contains(want, "") {
+		t.Fatalf("the system answered no folder for one of the known folders: %q", want)
 	}
-	want := []string{ask(windows.FOLDERID_UserProgramFiles), ask(windows.FOLDERID_ProgramFilesX64), ask(windows.FOLDERID_ProgramFilesX86)}
 	t.Setenv("LOCALAPPDATA", `C:\not-LOCALAPPDATA`) // serial: the process environment, which HereApplications may read
 	for _, k := range []string{"ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"} {
 		t.Setenv(k, `C:\not-`+k)
