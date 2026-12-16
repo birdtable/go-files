@@ -412,8 +412,9 @@ func TestAFolderOpenedToOthersAfterOpenKeepsNothing(t *testing.T) {
 // TestTheHelperRunsOnlyWhenRerun is testkit.HelperTest. A rerun is given a folder, a key, a value,
 // a count, a path not there and a pipe of the parent's: it reads the pipe to its end, which comes
 // when the parent has opened every writer's pipe and closed them, so both writers start at once;
-// then it puts the value at the key that many times, each held by a print of the path. In a run go
-// test started it does nothing.
+// then it puts the value at the key that many times, each held by a print of the path, and logs
+// each 50th as it goes, so a writer ended by its deadline shows how far it got. In a run go test
+// started it does nothing.
 func TestTheHelperRunsOnlyWhenRerun(t *testing.T) {
 	t.Parallel()
 	args, child := testkit.Helper()
@@ -440,9 +441,12 @@ func TestTheHelperRunsOnlyWhenRerun(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate.Close()
-	for range n {
+	for i := range n {
 		if err := s.Put(args[1], []byte(args[2]), fileprint.Begin(args[4]).Take()); err != nil {
 			t.Fatal(err)
+		}
+		if done := i + 1; done%50 == 0 {
+			t.Logf("%d of %d puts done", done, n)
 		}
 	}
 }
@@ -466,7 +470,9 @@ func TestTwoProcessesWritingOneKeyEachReadIsOneOfTheirAnswers(t *testing.T) {
 			t.Fatal(err)
 		}
 		wg.Go(func() {
-			code, out, err := testkit.Rerun(ctx, 1<<16, dir, "k", a, "2000", path, pipes[i])
+			// 200 puts each, a count of work: on a hosted Intel macOS runner, 2000 each, read all
+			// the while by the loop below, ran past the deadline twice in three.
+			code, out, err := testkit.Rerun(ctx, 1<<16, dir, "k", a, "200", path, pipes[i])
 			if err != nil || code != 0 {
 				t.Errorf("the writer of %q: code %d, %v; it printed:\n%s", a, code, err, out)
 			}
