@@ -52,6 +52,8 @@ func layerPlants() []layerPlant {
 		{"fileprint/p.go", "fileprint", testkit, "layer-fileprint"},
 		{"fileprint/p_windows.go", "fileprint", testkit, "layer-fileprint-windows"},
 		{"fileprint/p_test.go", "fileprint", lib, "layer-fileprint-tests"},
+		{"keep/p.go", "keep", testkit, "layer-keep"},
+		{"keep/p_test.go", "keep", lib, "layer-keep-tests"},
 		{"fileid/p.go", "fileid", testkit, "layer-fileid"},
 		{"fileid/p_test.go", "fileid", lib, "layer-fileid-tests"},
 		{"lock/p.go", "lock", testkit, "layer-lock"},
@@ -112,6 +114,8 @@ func pipePlants() []pipePlant {
 		{"write/p_unix.go", "write", "Unix"},
 		{"fileprint/p.go", "fileprint", "Plain"},
 		{"fileprint/p_unix.go", "fileprint", "Unix"},
+		{"keep/p.go", "keep", "Plain"},
+		{"keep/p_unix.go", "keep", "Unix"},
 	}
 }
 

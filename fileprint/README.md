@@ -54,6 +54,7 @@ next changes. cmd/go keeps the same window for the same reason.
 | `Moved()` | The first path that no longer reads as the print found it, and true; or "" and false. A print not settled has moved at its first unsettled path, and the zero `Print` has moved at "". |
 | `Paths()` | The paths the print holds, in the order `Begin` was given them. |
 | `Kept[K, V]`, `Get(key, read)`, `Counts()` | Facts by key, each with its print. `Get` hands back the fact kept at `key` while its print has not moved, and otherwise calls `read`, which calls `Begin` before it reads and hands back the `Take`. A fact read with a print not settled is handed back and not kept, and a read that fails keeps nothing. `Counts` says how many `Get`s found their fact kept and how many read it. The zero value is ready, and it is safe for several goroutines. |
+| `MarshalBinary()`, `DecodePrint(b)` | The print as bytes, and those bytes read back, so a print can be kept beside its fact past the process that took it, as `keep` keeps it. The bytes are led by a version and the system they were written on, and `DecodePrint` refuses another of either, bytes cut short or with more past their end, and any bytes `MarshalBinary` would write otherwise, with `ErrEncoding` and the zero `Print`, which has moved. A print that is not settled, and on Windows every print, is written as one that has moved. |
 
 ## Per system
 
@@ -63,6 +64,7 @@ next changes. cmd/go keeps the same window for the same reason.
 | size, modification time, mode | yes | yes | yes | yes |
 | identity, so a file renamed over the path moves it | device and inode | device and inode | volume serial and file index | device and inode |
 | change time, so a rewrite in place with the time set back moves it | yes | yes | no | yes |
+| a print written by `MarshalBinary` can read back as standing | yes | yes | no: its identity is not handed out by its stat, and it has no change time | yes |
 | the time a print settles by | the later of the modification and change times | the same | the modification time | as Linux |
 
 ## What it imports

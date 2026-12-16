@@ -1,6 +1,6 @@
 # .github/workflows/daily.yml: the go-nightly preset, as go-proc's daily.yml calls it, with the fuzz targets
-# (confine's FuzzLocal, jsonl's FuzzReader) run for fuzztime each night. What each job does and every
-# setting: birdtable/ci docs/go-nightly.md
+# (confine's FuzzLocal, jsonl's FuzzReader, fileprint's FuzzDecodePrint, keep's FuzzDecodeEntry) run for
+# fuzztime each night. What each job does and every setting: birdtable/ci docs/go-nightly.md
 name: daily
 on:
   schedule:

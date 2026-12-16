@@ -32,3 +32,14 @@ func idFrom(fi fs.FileInfo) sysID { return sysID{fi: fi} }
 // changed is the zero time: a Windows stat gives no change time, so a print settles by the
 // modification time alone.
 func (sysID) changed() time.Time { return time.Time{} }
+
+// idEncodes is whether MarshalBinary writes a settled print's paths: on Windows it never does. A
+// Windows stat does not hand out the volume serial and file index that os.SameFile compares, so
+// every print is written as one that has moved.
+const idEncodes = false
+
+// put is never called on Windows, where idEncodes is false.
+func (sysID) put(b []byte) []byte { return b }
+
+// readID reads no identity: MarshalBinary writes no settled print on Windows.
+func readID(*reader) (sysID, bool) { return sysID{}, false }
