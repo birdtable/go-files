@@ -1721,13 +1721,16 @@ func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing
 
 // TestTheReleaseSplitIsReleasesMembers holds the split release-tier.yml runs on Windows and macOS
 // to the tier it stands for: test, release-static's members and release-module's members are
-// exactly release-members', each once; test-part-1's packages and test-part-2's are release's, each once;
-// and each of the five systems the release tier runs on runs release, or test (or both its parts),
-// release-static and release-module.
+// exactly release-members' but lint, each once; test-part-1's packages and test-part-2's are
+// release's, each once; both Linux runners run release whole; and each of the five systems the
+// release tier runs on runs release, or test (or both its parts), release-static and
+// release-module. lint lints every system it names, which answers the same on any host, so it runs
+// on Linux alone, in release whole, and in no part.
 //
 // What it costs when this fails: a member added to release runs on Linux alone, or a system loses
 // a part of the tier, or a package added to the module is tested on Linux and macOS alone, and a
-// tag is released on a tier that did not run there.
+// tag is released on a tier that did not run there; or lint runs in release-static again, which
+// on macos-latest ran past CI's 10-minute cap (run 49787041711), or lint runs nowhere.
 func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("Taskfile.yml")
@@ -1745,10 +1748,14 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 	want := deps("release-members")
 	got := append([]string{"test"}, deps("release-static-members")...)
 	got = append(got, deps("release-module-members")...)
+	if slices.Contains(got, "lint") {
+		t.Errorf("a part runs lint, which runs on Linux alone, in release whole")
+	}
+	got = append(got, "lint")
 	slices.Sort(want)
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
-		t.Errorf("test, release-static and release-module run %q, and want release's members %q, each once", got, want)
+		t.Errorf("test, release-static, release-module and lint run %q, and want release's members %q, each once", got, want)
 	}
 
 	wf, err := os.ReadFile(filepath.Join(".github", "workflows", "release-tier.yml"))
@@ -1783,6 +1790,9 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 		split := tests && slices.Contains(tasks, "release-static") && slices.Contains(tasks, "release-module")
 		if !whole && !split {
 			t.Errorf("release-tier.yml runs %q on %s, and want release, or test (or test-part-1 and test-part-2), release-static and release-module", tasks, s)
+		}
+		if strings.HasPrefix(s, "ubuntu-") && !whole {
+			t.Errorf("release-tier.yml runs %q on %s, and want release whole, the one task that runs lint", tasks, s)
 		}
 	}
 
