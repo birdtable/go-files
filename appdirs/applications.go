@@ -130,10 +130,17 @@ func windowsApplications(home string, get func(string) string, kf known) []strin
 	if !drive(x86) {
 		x86 = get("ProgramFiles(x86)")
 	}
-	out := []string{windowsJoin(user)}
-	out = add(out, windowsJoin(native), strings.EqualFold)
+	// A drive root keeps its separator: "D:" alone is drive D's current folder, not its root.
+	folder := func(p string) string {
+		if p = windowsJoin(p); len(p) == 2 && p[1] == ':' {
+			return p + `\`
+		}
+		return p
+	}
+	out := []string{folder(user)}
+	out = add(out, folder(native), strings.EqualFold)
 	if drive(x86) {
-		out = add(out, windowsJoin(x86), strings.EqualFold)
+		out = add(out, folder(x86), strings.EqualFold)
 	}
 	return out
 }

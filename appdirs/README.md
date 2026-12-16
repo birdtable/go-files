@@ -157,7 +157,7 @@ everything. It makes no folder: the program makes the one it writes to, with the
 | a share or a relative path in a Program Files variable reads as unset | `TestApplicationsGivesEachSystemsFolders` |
 | a folder named twice is given once, without case on Windows | `TestApplicationsGivesEachSystemsFolders` |
 | a home that is not absolute is `ErrHome`, and an unknown system `ErrSystem` | `TestApplicationsRefusesABadHomeAndAnUnknownSystem` |
-| a known folder wins over its variable, and a 32-bit program's `ProgramFiles` is not taken for the native one | `TestWindowsTakesEachKnownFolderAndAVariableOnlyWhereItsCallFailed` |
+| a known folder wins over its variable, and a 32-bit program's `ProgramFiles` is not taken for the native one, and a drive root is kept `D:\`, not `D:`, drive D's current folder | `TestWindowsTakesEachKnownFolderAndAVariableOnlyWhereItsCallFailed` |
 | `HereApplications` is `Applications` with this account's home and environment | `TestHereApplicationsIsApplicationsOnTheSystemItIsBuiltFor` |
 | on Windows, `HereApplications` answers the known folders, not the variables | `TestHereApplicationsAsksTheSystemNotTheVariables` |
 

@@ -30,6 +30,8 @@ func TestWindowsTakesEachKnownFolderAndAVariableOnlyWhereItsCallFailed(t *testin
 			[]string{`K:\User\Programs`, `K:\PF`}},
 		{"a call that answers a share or a relative path: the variable", known{user: `Programs`, x64: `\\host\share`, x86: `\\host\share\x86`}, env,
 			[]string{`V:\Local\Programs`, `V:\PF64`, `V:\PF86`}},
+		{"a drive root, from a call or a variable, kept a root, not the drive's current folder", known{user: `D:\`, x64: `E:\\`}, map[string]string{"ProgramFiles(x86)": `F:/`},
+			[]string{`D:\`, `E:\`, `F:\`}},
 	}
 	for _, c := range cases {
 		got := windowsApplications(`C:\Users\u`, func(k string) string { return c.env[k] }, c.kf)
