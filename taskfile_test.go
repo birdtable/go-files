@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -1708,6 +1709,71 @@ func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing
 			t.Errorf("%s has no command with a timeout that builds or fetches, and want one", name)
 		case held != 0 && exempt:
 			t.Errorf("%s is listed as building nothing (%s), and has a command that builds or fetches", name, why)
+		}
+	}
+}
+
+// TestTheReleaseSplitIsReleasesMembers holds the split release-tier.yml runs on Windows and macOS
+// to the tier it stands for: test, release-static's members and release-module's members are
+// exactly release-members', each once; and each of the five systems the release tier runs on runs
+// release, or test, release-static and release-module.
+//
+// What it costs when this fails: a member added to release runs on Linux alone, or a system loses
+// a half of the tier, and a tag is released on a tier that did not run there.
+func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	deps := func(name string) []string {
+		m := regexp.MustCompile(`(?m)^  ` + name + `:\n    internal: true\n    deps: \[([a-z, -]*)\]$`).FindStringSubmatch(file)
+		if m == nil {
+			t.Fatalf("Taskfile.yml has no %s with a deps line of the shape the test reads", name)
+		}
+		return strings.Split(m[1], ", ")
+	}
+	want := deps("release-members")
+	got := append([]string{"test"}, deps("release-static-members")...)
+	got = append(got, deps("release-module-members")...)
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("test, release-static and release-module run %q, and want release's members %q, each once", got, want)
+	}
+
+	wf, err := os.ReadFile(filepath.Join(".github", "workflows", "release-tier.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each job of the workflow (proof, and tests) has its extra-checks line; the systems' tasks are
+	// read across them all.
+	lines := regexp.MustCompile(`(?m)^      extra-checks: '(.*)'\r?$`).FindAllSubmatch(wf, -1)
+	if lines == nil {
+		t.Fatal("release-tier.yml has no extra-checks line of the shape the test reads")
+	}
+	runs := map[string][]string{}
+	for _, line := range lines {
+		var checks []struct {
+			Task    string   `json:"task"`
+			Systems []string `json:"systems"`
+		}
+		if err := json.Unmarshal(line[1], &checks); err != nil {
+			t.Fatalf("release-tier.yml's extra-checks %s: %v", line[1], err)
+		}
+		for _, c := range checks {
+			for _, s := range c.Systems {
+				runs[s] = append(runs[s], c.Task)
+			}
+		}
+	}
+	for _, s := range []string{"ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-latest"} {
+		tasks := runs[s]
+		whole := slices.Contains(tasks, "release")
+		split := slices.Contains(tasks, "test") && slices.Contains(tasks, "release-static") && slices.Contains(tasks, "release-module")
+		if !whole && !split {
+			t.Errorf("release-tier.yml runs %q on %s, and want release, or test, release-static and release-module", tasks, s)
 		}
 	}
 }

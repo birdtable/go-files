@@ -94,6 +94,32 @@ tasks:
     internal: true
     deps: [fmt, vet, lint, unread, secrets-tree, build, test, api, size, tidy, secrets, vuln, verify, licenses, changelog]
 
+  # release-static and release-module are release's members beside test, in two halves, as
+  # release-tier.yml runs them on Windows and macOS: there the whole tier ran 12 to 16 minutes, past
+  # birdtable/ci's 10 a job, so test, release-static and release-module are three jobs. Like
+  # release, each removes every stamp first, so nothing in it skips. A hosted runner has no budget,
+  # so neither times itself. TestTheReleaseSplitIsReleasesMembers holds test and the two as exactly
+  # release-members, and release-tier.yml as running all three wherever it does not run release.
+  release-static:
+    desc: "release's members that read the code, beside test, none skipped: fmt, vet, lint, build, api, unread and size"
+    cmds:
+      - cmd: rm -rf .task/pass
+      - task: release-static-members
+
+  release-static-members:
+    internal: true
+    deps: [fmt, vet, lint, build, api, unread, size]
+
+  release-module:
+    desc: "release's members that read the module and the history, beside test, none skipped: tidy, verify, vuln, licenses, secrets, secrets-tree and changelog"
+    cmds:
+      - cmd: rm -rf .task/pass
+      - task: release-module-members
+
+  release-module-members:
+    internal: true
+    deps: [tidy, verify, vuln, licenses, secrets, secrets-tree, changelog]
+
   # warm is the step to run before a timed release run: it fills the Go cache with
   # what release builds, and runs no test and no tier. go list -export compiles each package with
   # its tests and their deps, and links nothing, for each system vet and build name and each lint

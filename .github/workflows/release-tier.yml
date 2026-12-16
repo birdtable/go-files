@@ -42,8 +42,9 @@ jobs:
       extra-checks-history: 'true'
       prepare: .github/ci/release-prepare.sh
       # Every job within birdtable/ci's 10 minutes. Linux runs the release tier whole; Windows and macOS,
-      # where it ran 12 to 16 minutes, run its tests in the tests job below.
-      extra-checks: '[{"task":"release", "systems":["ubuntu-latest", "ubuntu-24.04-arm"], "timeout":10}]'
+      # where it ran 12 to 16 minutes, run its members in three jobs: release-static and
+      # release-module here (the Taskfile says which members each holds), and test in the tests job.
+      extra-checks: '[{"task":"release", "systems":["ubuntu-latest", "ubuntu-24.04-arm"], "timeout":10}, {"task":"release-static", "systems":["windows-latest", "windows-11-arm", "macos-latest"], "timeout":10}, {"task":"release-module", "systems":["windows-latest", "windows-11-arm", "macos-latest"], "timeout":10}]'
       proof-sources: 'batch,push,nightly,merge_group,label'
   # The tests on Windows and macOS, a job of their own with prepare.sh alone: release-prepare.sh's
   # tools and builds are for the other members, and on windows-11-arm they took the time that put
