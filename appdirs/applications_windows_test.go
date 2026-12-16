@@ -24,8 +24,9 @@ func TestHereApplicationsAsksTheSystemNotTheVariables(t *testing.T) {
 		return p
 	}
 	want := []string{ask(windows.FOLDERID_UserProgramFiles), ask(windows.FOLDERID_ProgramFilesX64), ask(windows.FOLDERID_ProgramFilesX86)}
-	for _, k := range []string{"LOCALAPPDATA", "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"} {
-		t.Setenv(k, `C:\not-`+k) // serial: the process environment, which HereApplications may read
+	t.Setenv("LOCALAPPDATA", `C:\not-LOCALAPPDATA`) // serial: the process environment, which HereApplications may read
+	for _, k := range []string{"ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"} {
+		t.Setenv(k, `C:\not-`+k)
 	}
 	got, err := appdirs.HereApplications()
 	if err != nil || !slices.Equal(got, want) {

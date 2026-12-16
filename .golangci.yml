@@ -1234,12 +1234,19 @@ linters:
       # of the account that runs it, which For takes as an argument, so a
       # program needs no OS knowledge to find its folders. By file, at the
       # module's root, and by the call's own line: os.Getenv anywhere else in
-      # appdirs is red. The system comes from here_*.go build files, so
+      # appdirs, but HereApplications' line below, is red. The system comes from here_*.go build files, so
       # arch.ports.1 has no exclusion here.
       - path: ^appdirs/here\.go$
         linters: [forbidigo]
         text: "cli\\.config\\.3:"
         source: '^\tf, err := folders\(thisKind, app, home, os\.Getenv, layout\)$'
+      # HereApplications reads the account's environment as Here does, for the
+      # same reason, Applications taking it as an argument: by file and by its
+      # one line, which every system's build reads.
+      - path: ^appdirs/applications\.go$
+        linters: [forbidigo]
+        text: "cli\\.config\\.3:"
+        source: '^\tdirs, err := applications\(thisKind, home, os\.Getenv, knownFolders\(\)\)$'
       # The preset's row on os.UserConfigDir, os.UserCacheDir
       # and os.UserHomeDir is lifted in every file. It named a preference, the
       # paths helper, and no security or correctness reason.

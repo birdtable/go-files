@@ -2,19 +2,6 @@
 
 package appdirs
 
-import (
-	"errors"
-	"fmt"
-	"os"
-)
-
-// hereApplications is HereApplications on each system but Windows: Applications with the home
-// os.UserHomeDir gives and os.Getenv.
-func hereApplications() ([]string, error) {
-	home, herr := os.UserHomeDir()
-	dirs, err := applications(thisKind, home, os.Getenv, known{})
-	if herr != nil && errors.Is(err, ErrHome) {
-		return nil, fmt.Errorf("%w: %w", err, herr)
-	}
-	return dirs, err
-}
+// knownFolders is what HereApplications asks the system for each folder: on each system but
+// Windows there is no such call, so nothing, and Applications' own folders stand.
+func knownFolders() known { return known{} }

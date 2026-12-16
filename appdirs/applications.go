@@ -1,7 +1,9 @@
 package appdirs
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"path"
 	"strings"
 )
@@ -46,7 +48,12 @@ func HereApplications() ([]string, error) {
 	if thisKind == noKind {
 		return nil, fmt.Errorf("the system HereApplications is built for: %w", ErrSystem)
 	}
-	return hereApplications()
+	home, herr := os.UserHomeDir()
+	dirs, err := applications(thisKind, home, os.Getenv, knownFolders())
+	if herr != nil && errors.Is(err, ErrHome) {
+		return nil, fmt.Errorf("%w: %w", err, herr)
+	}
+	return dirs, err
 }
 
 // known is what Windows' known-folder calls answered, each "" where the call failed: the account's
@@ -130,19 +137,21 @@ func windowsApplications(home string, get func(string) string, kf known) []strin
 	if !drive(x86) {
 		x86 = get("ProgramFiles(x86)")
 	}
-	// A drive root keeps its separator: "D:" alone is drive D's current folder, not its root.
-	folder := func(p string) string {
-		if p = windowsJoin(p); len(p) == 2 && p[1] == ':' {
-			return p + `\`
-		}
-		return p
-	}
-	out := []string{folder(user)}
-	out = add(out, folder(native), strings.EqualFold)
+	out := []string{windowsFolder(user)}
+	out = add(out, windowsFolder(native), strings.EqualFold)
 	if drive(x86) {
-		out = add(out, folder(x86), strings.EqualFold)
+		out = add(out, windowsFolder(x86), strings.EqualFold)
 	}
 	return out
+}
+
+// windowsFolder is p with Windows' separator, and a drive root kept as its root: "D:" alone is
+// drive D's current folder, not its root.
+func windowsFolder(p string) string {
+	if p = windowsJoin(p); len(p) == 2 && p[1] == ':' {
+		return p + `\`
+	}
+	return p
 }
 
 // add is list with dir after it, unless same says list holds it already.
