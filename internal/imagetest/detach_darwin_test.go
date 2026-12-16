@@ -150,3 +150,47 @@ func TestRootsHoldersAreAskedOfEveryDiskTheListingNamesAndAFailedListingIsAnErro
 		t.Errorf("a failed listing asked lsof of %q, and want lsof not asked", asked)
 	}
 }
+
+// The run's loose diskimages-helpers are those it started, read by their name, that the listing
+// names for no image attached; the run's helpers are read before the listing, and the listing not
+// read where the run has none; either read failing is the error.
+//
+// What it costs when this fails: a cleanup waits for no helper of hdiutil create -fs's, which the
+// image's listing never names, and childtest ends it and fails a run whose every test passed
+// (go-files#205's run 49802205425, attempt 1, macos-latest: pid 9661); or it waits 30 s for the
+// helper of each other image still attached.
+func TestTheRunsLooseHelpersAreThoseItStartedThatNoAttachedImageNames(t *testing.T) {
+	t.Parallel()
+	no := errors.New("no")
+	for _, c := range []struct {
+		name      string
+		marked    []int
+		markedErr error
+		named     []int
+		namedErr  error
+		want      []int
+		err       error
+		asked     []string
+	}{
+		{"one loose", []int{9661, 812}, nil, []int{812, 77}, nil, []int{9661}, nil, []string{"marked diskimages-helper", "named"}},
+		{"all named", []int{812}, nil, []int{812}, nil, nil, nil, []string{"marked diskimages-helper", "named"}},
+		{"none started", nil, nil, []int{812}, nil, nil, nil, []string{"marked diskimages-helper"}},
+		{"marked fails", nil, no, nil, nil, nil, no, []string{"marked diskimages-helper"}},
+		{"named fails", []int{9661}, nil, nil, no, nil, no, []string{"marked diskimages-helper", "named"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			var asked []string
+			got, err := looseBy(func(name string) ([]int, error) {
+				asked = append(asked, "marked "+name)
+				return slices.Clone(c.marked), c.markedErr
+			}, func() ([]int, error) {
+				asked = append(asked, "named")
+				return c.named, c.namedErr
+			})
+			if !errors.Is(err, c.err) || !slices.Equal(got, c.want) || !slices.Equal(asked, c.asked) {
+				t.Errorf("looseBy = %v, %v, asking %q, and want %v, %v, asking %q", got, err, asked, c.want, c.err, c.asked)
+			}
+		})
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/birdtable/go-files/internal/childtest"
 	"golang.org/x/sys/unix"
 )
 
@@ -73,6 +74,7 @@ func system(img, mnt string) (host, func() error) {
 		hosted:  os.Getenv("GITHUB_ACTIONS") == "true", //nolint:forbidigo // cli.config.3: the runner's own mark of a GitHub Actions job: off it, no hold is excused
 		holding: rootHolders,
 		report:  func(line string) error { return appendHeld(os.Getenv(HeldFile), line) }, //nolint:forbidigo // cli.config.3: the one file CI's prepare step names for the job log
+		loose:   func() ([]int, error) { return looseBy(childtest.Marked, named) },
 	}, w.close
 }
 
@@ -339,15 +341,10 @@ func Disk(img string) (string, error) {
 // its hdid-pid ("process ID" in its text): the image's diskimages-helper, or 0 where it names none.
 // A pid that is not a number is an error.
 func attached(img string) (string, int, error) {
-	out, err := exec.Command("/usr/bin/hdiutil", "info", "-plist").Output() //nolint:noctx // run from cleanups too, after the test's context has ended
+	images, err := info()
 	if err != nil {
-		return "", 0, fmt.Errorf("hdiutil info: %w", err)
+		return "", 0, err
 	}
-	var doc plist
-	if err := xml.Unmarshal(out, &doc); err != nil || len(doc.Items) != 1 {
-		return "", 0, fmt.Errorf("hdiutil info -plist is not one plist: %w", err)
-	}
-	images, _ := doc.Items[0].get("images")
 	for _, image := range images.Items {
 		if path, _ := image.get("image-path"); path.Text != img {
 			continue
@@ -384,4 +381,58 @@ func (p plist) get(key string) (plist, bool) {
 		}
 	}
 	return plist{}, false
+}
+
+// helperName is the name of the executable hdiutil starts for each image it attaches, its
+// create -fs's own attach too.
+const helperName = "diskimages-helper"
+
+// looseBy is the process id of each diskimages-helper the run started, as marked lists them by
+// name, that the listing, as named reads it, names for no image attached: one whose image is off,
+// or one a make's own attach started. They are read before the listing, so the helper of an image
+// attached between the two is named by it, and not taken for loose. Either one failing is the error.
+func looseBy(marked func(name string) ([]int, error), named func() ([]int, error)) ([]int, error) {
+	pids, err := marked(helperName)
+	if err != nil || len(pids) == 0 {
+		return nil, err
+	}
+	in, err := named()
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(pids, func(p int) bool { return slices.Contains(in, p) }), nil
+}
+
+// named is the hdid-pid hdiutil info names for each image attached, the image's diskimages-helper;
+// one that is not a number is an error.
+func named() ([]int, error) {
+	images, err := info()
+	if err != nil {
+		return nil, err
+	}
+	var pids []int
+	for _, image := range images.Items {
+		if v, ok := image.get("hdid-pid"); ok {
+			pid, err := strconv.Atoi(strings.TrimSpace(v.Text))
+			if err != nil {
+				return nil, fmt.Errorf("hdiutil info names an image with the hdid-pid %q: %w", v.Text, err)
+			}
+			pids = append(pids, pid)
+		}
+	}
+	return pids, nil
+}
+
+// info is hdiutil info's list of the images attached, each image's plist dictionary.
+func info() (plist, error) {
+	out, err := exec.Command("/usr/bin/hdiutil", "info", "-plist").Output() //nolint:noctx,forbidigo // run from cleanups too, after the test's context has ended; cli.process.1: the module has no runner
+	if err != nil {
+		return plist{}, fmt.Errorf("hdiutil info: %w", err)
+	}
+	var doc plist
+	if err := xml.Unmarshal(out, &doc); err != nil || len(doc.Items) != 1 {
+		return plist{}, fmt.Errorf("hdiutil info -plist is not one plist: %w", err)
+	}
+	images, _ := doc.Items[0].get("images")
+	return images, nil
 }
