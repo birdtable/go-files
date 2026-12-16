@@ -42,6 +42,23 @@ jobs:
       extra-checks-history: 'true'
       prepare: .github/ci/release-prepare.sh
       # Every job within birdtable/ci's 10 minutes. Linux runs the release tier whole; Windows and macOS,
-      # where it ran 12 to 16 minutes, run its native part, the tests, as a job of its own.
-      extra-checks: '[{"task":"release", "systems":["ubuntu-latest", "ubuntu-24.04-arm"], "timeout":10}, {"task":"test", "systems":["windows-latest", "windows-11-arm", "macos-latest"], "timeout":10}]'
+      # where it ran 12 to 16 minutes, run its tests in the tests job below.
+      extra-checks: '[{"task":"release", "systems":["ubuntu-latest", "ubuntu-24.04-arm"], "timeout":10}]'
+      proof-sources: 'batch,push,nightly,merge_group,label'
+  # The tests on Windows and macOS, a job of their own with prepare.sh alone: release-prepare.sh's
+  # tools and builds are for the other members, and on windows-11-arm they took the time that put
+  # the job past 10 minutes (run 49684959979).
+  tests:
+    uses: birdtable/ci/.github/workflows/go-release-proof.yml@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
+    with:
+      tag-sha: ${{ inputs.sha }}
+      tag: ${{ inputs.version }}
+      workflow-paths: '[".github/workflows/test.yml"]'
+      os-proof: 'off'
+      modules: '["."]'
+      api: 'false'
+      build-targets: '[]'
+      extra-checks-history: 'true'
+      prepare: .github/ci/prepare.sh
+      extra-checks: '[{"task":"test", "systems":["windows-latest", "windows-11-arm", "macos-latest"], "timeout":10}]'
       proof-sources: 'batch,push,nightly,merge_group,label'
