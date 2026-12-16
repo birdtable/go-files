@@ -38,6 +38,23 @@ case "$RUNNER_OS" in
     sudo useradd -M -N -g nogroup go-files-out
     sudo install -d -m 0755 -o "$(id -un)" /run/go-files-group
     echo "GO_FILES_GROUP_ROW=/run/go-files-group $group go-files-in go-files-out" >> "$GITHUB_ENV"
+    # A file system that clones, for clone's reflink row: an XFS image with reflink on, or btrfs on a
+    # runner that carries no mkfs.xfs, loop-mounted and given to the runner's account. Neither is red.
+    img="$RUNNER_TEMP/go-files-reflink.img"
+    truncate -s 512M "$img"
+    if command -v mkfs.xfs >/dev/null; then
+      mkfs.xfs -q -m reflink=1 "$img"
+    elif command -v mkfs.btrfs >/dev/null; then
+      mkfs.btrfs -q "$img"
+    else
+      echo "the runner carries neither mkfs.xfs nor mkfs.btrfs for clone's reflink row" >&2
+      exit 1
+    fi
+    sudo install -d -m 0755 /run/go-files-reflink
+    sudo mount -o loop "$img" /run/go-files-reflink
+    sudo chown "$(id -un):$(id -gn)" /run/go-files-reflink
+    echo "GO_FILES_REFLINK=/run/go-files-reflink" >> "$GITHUB_ENV"
+    echo "clone's reflink row has $(findmnt -no FSTYPE /run/go-files-reflink) on /run/go-files-reflink"
     ;;
   macOS)
     # The membership row wants the account in 17 groups or more.
