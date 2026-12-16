@@ -3,7 +3,7 @@ package imagetest
 import (
 	"context"
 	"os"
-	"os/exec" //nolint:depguard // cli.process.1: the test makes, attaches and unmounts a disk image with hdiutil and diskutil; the module has no runner
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -20,7 +20,11 @@ import (
 // diskimages-helper, which hdiutil info names while the image is attached, to exit: once Detach
 // has run it is gone. Between the two, the image attached with nothing mounted, what holds it
 // says nothing is mounted there, or anywhere from its disk; with its raw disk open in the test,
-// lsof names the test's process on it, as a red where the disk stays held must. hdiutil and diskutil are on every Mac, so nothing here skips.
+// lsof names the test's process on it, as a red where the disk stays held must. The volume is
+// unmounted by umount, which asks the kernel alone, not by diskutil, which asks storagekitd: a
+// diskutil unmount here came before storagekitd held the image's raw disk past every way of its
+// cleanup (go-files' daily run 49693680610). hdiutil and umount are on every Mac, so
+// nothing here skips.
 //
 // What it costs when this fails: the wait never wakes on the mount table, so every wait between
 // two ways sits out its whole gap, and a cleanup that waits on a volume to let go never sees it;
@@ -75,8 +79,8 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 	wait := h.wait
 	h.wait = func(until time.Time) (bool, error) {
 		if len(woke) == 0 {
-			if out, err := exec.CommandContext(t.Context(), "/usr/sbin/diskutil", "unmount", mnt).CombinedOutput(); err != nil { //nolint:gosec // G204: diskutil by its full path, on the test's own folder
-				t.Fatalf("diskutil unmount: %v: %s", err, out)
+			if out, err := exec.CommandContext(t.Context(), "/sbin/umount", mnt).CombinedOutput(); err != nil { //nolint:gosec // G204: umount by its full path, on the test's own folder
+				t.Fatalf("umount: %v: %s", err, out)
 			}
 		}
 		changed, err := wait(until)

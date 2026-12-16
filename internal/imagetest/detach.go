@@ -22,24 +22,30 @@ type Plan struct {
 	Helper time.Duration
 }
 
-// Ejects is the plan every image's cleanup takes: diskutil's forced eject, three times, as it fails
-// once in a while on a busy Mac ("Resource busy") and passes on the next try, and last hdiutil's
-// forced detach, which goes to the image's device by another road and takes it off even when busy,
-// tried again until 30 s have passed, and 8 times at least, as many as fit in 30 s had each way
-// taken no time. diskarbitrationd and the system's own disk helpers hold a volume just used for a
-// short while (go-files#55), so a wait between two ways, of 3 s at most, lets them go first. On a
-// hosted macOS runner they hold an image for longer, and each way can take seconds to fail, so the
-// count, not the 30 s, is what leaves hdiutil's detach its tries there. Once the image is off its
-// diskimages-helper, which hdiutil attach started with the test's environment, is waited for, 30 s
+// Ejects is the plan every image's cleanup takes: hdiutil's detach, three times, as it fails once
+// in a while on a busy Mac ("Resource busy") and passes on the next try, and last hdiutil's forced
+// detach, which unmounts the volume however busy it is, tried again until 30 s have passed, and 8
+// times at least, as many as fit in 30 s had each way taken no time. diskarbitrationd and the
+// system's own disk helpers hold a volume just used for a short while (go-files#55), so a wait
+// between two ways, of 3 s at most, lets them go first. On a hosted macOS runner they hold an image
+// for longer, and each way can take seconds to fail, so the count, not the 30 s, is what leaves the
+// forced detach its tries there. No way is diskutil's: diskutil asks storagekitd, the system's
+// StorageKit daemon, which runs as root. On a hosted runner its eject hung 20 s to 34 s and failed,
+// and storagekitd went on holding the image's raw disk open for minutes after, so every forced
+// detach failed busy until the test was red (go-files' daily run 49693680610, and the
+// v0.31.0 tier's job 153131201911). hdiutil asks diskarbitrationd and the image's own helper, never
+// storagekitd; and a forced detach forces an unmount, not another process's open of the device
+// node, so once storagekitd holds the disk no way of hdiutil's takes it off. Once the image is off
+// its diskimages-helper, which hdiutil attach started with the test's environment, is waited for, 30 s
 // at most: it outlives the detach that took its image off for a while, and a test binary whose
 // TestMain is childtest.Main ends it, red, when it is still there as the tests end (go-files PR
 // 126, run 46998116665, macos-latest).
 func Ejects() Plan {
 	return Plan{
 		Ways: [][]string{
-			{"/usr/sbin/diskutil", "eject", "force"},
-			{"/usr/sbin/diskutil", "eject", "force"},
-			{"/usr/sbin/diskutil", "eject", "force"},
+			{"/usr/bin/hdiutil", "detach"},
+			{"/usr/bin/hdiutil", "detach"},
+			{"/usr/bin/hdiutil", "detach"},
 			{"/usr/bin/hdiutil", "detach", "-force"},
 		},
 		Within: 30 * time.Second,
