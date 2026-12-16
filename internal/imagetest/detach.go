@@ -51,16 +51,17 @@ func Ejects() Plan {
 // host is what a detach asks the system: run a way on the image's disk; the image's own disk, or
 // "" when it is off; every mount point on or beneath the image's folder; wait until the mount
 // table may have changed, or until a time, whichever comes first, and say which; the time; what
-// holds the image's folder, for a red; the process id of the image's helper, as the listing names
-// it, or 0 where it names none; and wait until a process has exited, or until a time, whichever
-// comes first, and say which. The system's is in the files of each system.
+// holds the image, by its folder and by its disk ("" where none is known), for a red; the process
+// id of the image's helper, as the listing names it, or 0 where it names none; and wait until a
+// process has exited, or until a time, whichever comes first, and say which. The system's is in
+// the files of each system.
 type host struct {
 	run     func(way []string, disk string) ([]byte, error)
 	disk    func() (string, error)
 	mounted func() ([]string, error)
 	wait    func(until time.Time) (changed bool, err error)
 	now     func() time.Time
-	holders func() string
+	holders func(disk string) string
 	helper  func() (int, error)
 	exited  func(pid int, until time.Time) (bool, error)
 }
@@ -123,7 +124,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	case disk != "":
 		on, merr := h.mounted()
 		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s",
-			img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n"), mnt, on, merr, h.holders())
+			img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n"), mnt, on, merr, h.holders(disk))
 	default:
 		helperGone(t, h, img, pid, p.Helper)
 	}
@@ -234,7 +235,7 @@ func listed(h host, mnt, disk string, err error, until time.Time, gap time.Durat
 		case !h.now().Before(until) && err != nil:
 			return "", err
 		case !h.now().Before(until):
-			return "", fmt.Errorf("the listing names no image from it, and %q is mounted on or beneath %s; what holds it:\n%s", on, mnt, h.holders())
+			return "", fmt.Errorf("the listing names no image from it, and %q is mounted on or beneath %s; what holds it:\n%s", on, mnt, h.holders(""))
 		}
 		end := h.now().Add(gap)
 		if until.Before(end) {

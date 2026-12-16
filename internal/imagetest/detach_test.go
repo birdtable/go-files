@@ -32,6 +32,7 @@ type busy struct {
 	tries    []time.Duration
 	waits    int
 	holderOf string
+	asked    []string
 	freeOn   int
 	lag      time.Duration
 	offAt    time.Duration
@@ -120,8 +121,11 @@ func (b *busy) host() host {
 			b.clock = until
 			return false, nil
 		},
-		now:     func() time.Time { return b.clock },
-		holders: func() string { return b.holderOf },
+		now: func() time.Time { return b.clock },
+		holders: func(d string) string {
+			b.asked = append(b.asked, d)
+			return b.holderOf
+		},
 		helper: func() (int, error) {
 			b.pidReads++
 			return b.pid, b.pidErr
@@ -239,34 +243,56 @@ func TestAWayThatTakesSecondsLeavesTheLastWayItsTries(t *testing.T) {
 }
 
 // A volume that never frees is red once the deadline has passed, and the red names the image's
-// disk, every try, what is still mounted on or beneath its folder, and what holds it.
+// disk, every try, what is still mounted on or beneath its folder, and what holds it, asked of the
+// image's disk. So is a disk held with nothing mounted from it, as a hosted Mac's system holds one
+// now and then (go-files daily runs 49181867581 and 49419263104): the cleanup fails, naming the
+// image and its holder, and is never a skip, which would read the same as a real fault.
 //
 // What it costs when this fails: an image left attached passes the test, and stays attached for
 // days (go-files#41); or a red says only that it failed, and the run that showed what held the
-// volume is gone before anyone reads it.
+// volume is gone before anyone reads it; or a disk the system holds passes unseen, and its holder
+// is never named.
 func TestAVolumeThatNeverFreesIsRedAtTheDeadlineWithItsHolderNamed(t *testing.T) {
 	t.Parallel()
-	b := newBusy(t, time.Hour)
-	got := &said{TB: t}
-	detach(got, b.host(), img, mnt, Ejects())
-	if want := seconds(0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30); !slices.Equal(b.tries, want) {
-		t.Errorf("the ways were tried at %v, and want %v, the last at the deadline", b.tries, want)
-	}
-	if len(got.errs) != 1 {
-		t.Fatalf("the test failed with %q, and want one failure", got.errs)
-	}
-	for _, part := range []string{
-		img + " is still attached as " + disk + " 30s after",
-		"/usr/bin/hdiutil detach -force " + disk + ": exit status 1: /usr/bin/hdiutil: Resource busy",
-		fmt.Sprintf("mounted on or beneath %s: %q", mnt, []string{mnt}),
-		b.holderOf,
+	for _, c := range []struct {
+		name    string
+		unmount time.Duration
+		on      []string
+	}{
+		{"a volume still on its folder", 0, []string{mnt}},
+		{"a disk held with nothing mounted", time.Second, nil},
 	} {
-		if !strings.Contains(got.errs[0], part) {
-			t.Errorf("the red is %q, and want it to say %q", got.errs[0], part)
-		}
-	}
-	if n := strings.Count(got.errs[0], "Resource busy"); n != 11 {
-		t.Errorf("the red names %d tries, and want all 11", n)
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBusy(t, time.Hour)
+			b.unmount = c.unmount
+			got := &said{TB: t}
+			detach(got, b.host(), img, mnt, Ejects())
+			if want := seconds(0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30); c.unmount == 0 && !slices.Equal(b.tries, want) {
+				t.Errorf("the ways were tried at %v, and want %v, the last at the deadline", b.tries, want)
+			}
+			if len(got.errs) != 1 {
+				t.Fatalf("the test failed with %q, and want one failure", got.errs)
+			}
+			for _, part := range []string{
+				"the image's cleanup, not the rule: " + img + " is still attached as " + disk + " 30s after",
+				"/usr/bin/hdiutil detach -force " + disk + ": exit status 1: /usr/bin/hdiutil: Resource busy",
+				fmt.Sprintf("mounted on or beneath %s: %q", mnt, c.on),
+				b.holderOf,
+			} {
+				if !strings.Contains(got.errs[0], part) {
+					t.Errorf("the red is %q, and want it to say %q", got.errs[0], part)
+				}
+			}
+			if !slices.Contains(b.asked, disk) {
+				t.Errorf("what holds it was asked of the disks %q, and want %s among them", b.asked, disk)
+			}
+			if c.unmount == 0 {
+				if n := strings.Count(got.errs[0], "Resource busy"); n != 11 {
+					t.Errorf("the red names %d tries, and want all 11", n)
+				}
+			}
+		})
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os/exec" //nolint:depguard // cli.process.1: the tests take their disk images off with diskutil and hdiutil; the module has no runner
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -60,7 +62,7 @@ func system(img, mnt string) (host, func() error) {
 		mounted: func() ([]string, error) { return mountsBeneath(mnt) },
 		wait:    wait,
 		now:     time.Now,
-		holders: func() string { return holders(mnt) },
+		holders: func(disk string) string { return holders(mnt, disk) },
 		helper: func() (int, error) {
 			_, pid, err := attached(img)
 			return pid, err
@@ -158,16 +160,12 @@ func exited(pid int, until time.Time) (bool, error) {
 
 // mountsBeneath is every mount point on or beneath mnt that getfsstat lists, the deepest first.
 func mountsBeneath(mnt string) ([]string, error) {
-	n, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
+	all, err := fsstat()
 	if err != nil {
-		return nil, fmt.Errorf("getfsstat: %w", err)
-	}
-	all := make([]unix.Statfs_t, n)
-	if n, err = unix.Getfsstat(all, unix.MNT_NOWAIT); err != nil {
-		return nil, fmt.Errorf("getfsstat: %w", err)
+		return nil, err
 	}
 	var on []string
-	for _, m := range all[:n] {
+	for _, m := range all {
 		if at := unix.ByteSliceToString(m.Mntonname[:]); at == mnt || strings.HasPrefix(at, mnt+"/") {
 			on = append(on, at)
 		}
@@ -176,23 +174,117 @@ func mountsBeneath(mnt string) ([]string, error) {
 	return on, nil
 }
 
-// holders is what lsof says this account has open on each volume mounted on or beneath mnt, for a
-// red. Where nothing is mounted lsof is not asked, as it would list the volume mnt is on: the image
-// is then held by its disk alone, which the log says.
-func holders(mnt string) string {
+// fsstat is every mount getfsstat lists.
+func fsstat() ([]unix.Statfs_t, error) {
+	n, err := unix.Getfsstat(nil, unix.MNT_NOWAIT)
+	if err != nil {
+		return nil, fmt.Errorf("getfsstat: %w", err)
+	}
+	all := make([]unix.Statfs_t, n)
+	if n, err = unix.Getfsstat(all, unix.MNT_NOWAIT); err != nil {
+		return nil, fmt.Errorf("getfsstat: %w", err)
+	}
+	return all[:n], nil
+}
+
+// holders is what holds the image whose disk is disk ("" where none is known), attached on mnt,
+// for a red. Something mounted on or beneath mnt is named with what lsof says this account has
+// open on it; lsof is asked on no bare folder, as it would list the volume the folder is on.
+// Where nothing is mounted there, the image's disks are looked at: the disk, and each disk
+// diskutil lists from it (an APFS image's container, a disk of its own). It names a volume
+// mounted from one of them anywhere, and what has a device node of one open, as lsof and fuser
+// say, as this account and as root by sudo -n. sudo -n asks for no password and fails where it
+// would need one; a hosted runner's needs none, so the red names a holder of the system's, which
+// this account cannot see (go-files daily run 49419263104 named none). Root's lsof and fuser are
+// read-only and run only for a red; where a sudo ticket is still cached they run as root without
+// asking, and on a hosted runner what they print (each holder's command, pid, user and node) goes
+// into the job's log, which a public repository's readers can see.
+func holders(mnt, disk string) string {
 	on, err := mountsBeneath(mnt)
 	if err != nil {
 		return err.Error()
 	}
-	if len(on) == 0 {
-		return "nothing is mounted there, so its disk alone is held, by no file this account has open"
-	}
 	var b strings.Builder
-	for _, at := range on {
-		out, err := exec.Command("/usr/sbin/lsof", "-n", "-P", "+f", "--", at).CombinedOutput() //nolint:noctx,gosec // run from cleanups, after the test's context has ended; G204: lsof by its full path, on the test's own mount point
-		fmt.Fprintf(&b, "lsof +f -- %s (%v):\n%s", at, err, out)
+	if len(on) > 0 {
+		for _, at := range on {
+			out, err := exec.Command("/usr/sbin/lsof", "-n", "-P", "+f", "--", at).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: lsof by its full path, on the test's own mount point
+			fmt.Fprintf(&b, "lsof +f -- %s (%v):\n%s", at, err, out)
+		}
+		return b.String()
+	}
+	b.WriteString("nothing is mounted there")
+	if disk == "" {
+		return b.String()
+	}
+	disks, listing := disksOf(disk)
+	fmt.Fprintf(&b, "; diskutil list %s:\n%s", disk, listing)
+	from, err := mountsFrom(disks)
+	fmt.Fprintf(&b, "mounted from %s anywhere: %q (%v)\n", strings.Join(disks, ", "), from, err)
+	nodes := deviceNodes(disks)
+	for _, ask := range [][]string{
+		append([]string{"/usr/sbin/lsof", "-n", "-P", "--"}, nodes...),
+		append([]string{"/usr/bin/sudo", "-n", "/usr/sbin/lsof", "-n", "-P", "--"}, nodes...),
+		append([]string{"/usr/bin/sudo", "-n", "/usr/bin/fuser"}, nodes...),
+	} {
+		out, err := exec.Command(ask[0], ask[1:]...).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: sudo, lsof and fuser by their full paths, read-only, on the image's own device nodes
+		fmt.Fprintf(&b, "%s (%v):\n%s", strings.Join(ask, " "), err, out)
 	}
 	return b.String()
+}
+
+// disksOf is disk and each disk diskutil's listing of it names, an APFS image's container among
+// them, by their device paths, and the listing, for a red. A listing that fails is named in it,
+// and disk alone is answered.
+func disksOf(disk string) ([]string, string) {
+	out, err := exec.Command("/usr/sbin/diskutil", "list", disk).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: diskutil by its full path, on the image's own disk
+	disks := []string{disk}
+	if err != nil {
+		return disks, fmt.Sprintf("%v: %s", err, out)
+	}
+	for _, m := range wholeDisk.FindAllString(string(out), -1) {
+		if d := "/dev/" + m; !slices.Contains(disks, d) {
+			disks = append(disks, d)
+		}
+	}
+	return disks, string(out)
+}
+
+// wholeDisk is a whole disk's name in diskutil's listing: disk and its number, no slice.
+var wholeDisk = regexp.MustCompile(`\bdisk[0-9]+\b`)
+
+// mountsFrom is every mount point getfsstat lists whose volume is mounted from one of disks, by
+// their device paths, or from a slice of one.
+func mountsFrom(disks []string) ([]string, error) {
+	all, err := fsstat()
+	if err != nil {
+		return nil, err
+	}
+	var from []string
+	for _, m := range all {
+		dev := unix.ByteSliceToString(m.Mntfromname[:])
+		for _, d := range disks {
+			if dev == d || strings.HasPrefix(dev, d+"s") {
+				from = append(from, unix.ByteSliceToString(m.Mntonname[:]))
+			}
+		}
+	}
+	return from, nil
+}
+
+// deviceNodes is every device node of disks, by their device paths: each disk's block and raw
+// node, and each of its slices', as /dev lists them.
+func deviceNodes(disks []string) []string {
+	var nodes []string
+	for _, d := range disks {
+		raw := "/dev/r" + strings.TrimPrefix(d, "/dev/")
+		for _, n := range []string{d, raw} {
+			nodes = append(nodes, n)
+			if parts, err := filepath.Glob(n + "s*"); err == nil { // a pattern of digits and a star, which is never malformed
+				nodes = append(nodes, parts...)
+			}
+		}
+	}
+	return nodes
 }
 
 // Disk is the disk hdiutil info names first for the image attached from img, its own, or "" when
