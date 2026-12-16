@@ -124,6 +124,32 @@ func TestRenamePOSIXGoesOverAFileHeldWithDeleteSharedAndNotOverOneHeldWithout(t 
 	}
 }
 
+// ProgramFolders answers each known folder in its own place: the account's, the native, the
+// build's own and the 32-bit Program Files, each named here by its FOLDERID and asked on its own.
+//
+// What it costs when this fails: appdirs.HereApplications, whose own test reads its folders from
+// ProgramFolders, gives a folder in another's place, or the wrong folder, and no test of appdirs
+// can see it, so a program installed in Program Files is looked for where it is not.
+func TestProgramFoldersAnswersEachKnownFolderInItsPlace(t *testing.T) {
+	t.Parallel()
+	user, x64, files, x86 := ProgramFolders()
+	for _, c := range []struct {
+		name string
+		got  string
+		id   *windows.KNOWNFOLDERID
+	}{
+		{"UserProgramFiles", user, windows.FOLDERID_UserProgramFiles},
+		{"ProgramFilesX64", x64, windows.FOLDERID_ProgramFilesX64},
+		{"ProgramFiles", files, windows.FOLDERID_ProgramFiles},
+		{"ProgramFilesX86", x86, windows.FOLDERID_ProgramFilesX86},
+	} {
+		want, err := windows.KnownFolderPath(c.id, windows.KF_FLAG_DONT_VERIFY)
+		if err != nil || want == "" || c.got != want {
+			t.Errorf("ProgramFolders' %s: %q, and the system answers %q, %v", c.name, c.got, want, err)
+		}
+	}
+}
+
 // closeOnce closes *h once, and makes it 0 so a second call does nothing.
 func closeOnce(h *windows.Handle) {
 	if *h != 0 {

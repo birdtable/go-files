@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -1590,12 +1591,18 @@ func taskBlock(t *testing.T, file, name string) string {
 // whole dry run, for what else it runs.
 func releaseTestRuns(t *testing.T, env ...string) (runs []string, out []byte) {
 	t.Helper()
-	cmd := taskCmd(t, "--dry", "--force", "release", "VERSION=v0.0.1")
+	return taskTestRuns(t, "release", env...)
+}
+
+// taskTestRuns is releaseTestRuns for any task.
+func taskTestRuns(t *testing.T, task string, env ...string) (runs []string, out []byte) {
+	t.Helper()
+	cmd := taskCmd(t, "--dry", "--force", task, "VERSION=v0.0.1")
 	isolate(cmd)
 	cmd.Env = append(cmd.Env, env...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("task --dry --force release: %v\n%s", err, out)
+		t.Fatalf("task --dry --force %s: %v\n%s", task, err, out)
 	}
 	for line := range strings.Lines(string(out)) {
 		if strings.Contains(line, "hatch tests --timeout") {
@@ -1709,6 +1716,98 @@ func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing
 		case held != 0 && exempt:
 			t.Errorf("%s is listed as building nothing (%s), and has a command that builds or fetches", name, why)
 		}
+	}
+}
+
+// TestTheReleaseSplitIsReleasesMembers holds the split release-tier.yml runs on Windows and macOS
+// to the tier it stands for: test, release-static's members and release-module's members are
+// exactly release-members', each once; test-part-1's packages and test-part-2's are release's, each once;
+// and each of the five systems the release tier runs on runs release, or test (or both its parts),
+// release-static and release-module.
+//
+// What it costs when this fails: a member added to release runs on Linux alone, or a system loses
+// a part of the tier, or a package added to the module is tested on Linux and macOS alone, and a
+// tag is released on a tier that did not run there.
+func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
+	t.Parallel()
+	raw, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	deps := func(name string) []string {
+		m := regexp.MustCompile(`(?m)^  ` + name + `:\n    internal: true\n    deps: \[([a-z, -]*)\]$`).FindStringSubmatch(file)
+		if m == nil {
+			t.Fatalf("Taskfile.yml has no %s with a deps line of the shape the test reads", name)
+		}
+		return strings.Split(m[1], ", ")
+	}
+	want := deps("release-members")
+	got := append([]string{"test"}, deps("release-static-members")...)
+	got = append(got, deps("release-module-members")...)
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("test, release-static and release-module run %q, and want release's members %q, each once", got, want)
+	}
+
+	wf, err := os.ReadFile(filepath.Join(".github", "workflows", "release-tier.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Each job of the workflow (proof, and tests) has its extra-checks line; the systems' tasks are
+	// read across them all.
+	lines := regexp.MustCompile(`(?m)^      extra-checks: '(.*)'\r?$`).FindAllSubmatch(wf, -1)
+	if lines == nil {
+		t.Fatal("release-tier.yml has no extra-checks line of the shape the test reads")
+	}
+	runs := map[string][]string{}
+	for _, line := range lines {
+		var checks []struct {
+			Task    string   `json:"task"`
+			Systems []string `json:"systems"`
+		}
+		if err := json.Unmarshal(line[1], &checks); err != nil {
+			t.Fatalf("release-tier.yml's extra-checks %s: %v", line[1], err)
+		}
+		for _, c := range checks {
+			for _, s := range c.Systems {
+				runs[s] = append(runs[s], c.Task)
+			}
+		}
+	}
+	for _, s := range []string{"ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-latest"} {
+		tasks := runs[s]
+		whole := slices.Contains(tasks, "release")
+		tests := slices.Contains(tasks, "test") || slices.Contains(tasks, "test-part-1") && slices.Contains(tasks, "test-part-2")
+		split := tests && slices.Contains(tasks, "release-static") && slices.Contains(tasks, "release-module")
+		if !whole && !split {
+			t.Errorf("release-tier.yml runs %q on %s, and want release, or test (or test-part-1 and test-part-2), release-static and release-module", tasks, s)
+		}
+	}
+
+	// The packages each run names, as go list expands them.
+	packages := func(task string) []string {
+		runs, out := taskTestRuns(t, task)
+		if len(runs) != 1 {
+			t.Fatalf("task --dry --force %s runs hatch tests %d times, and want once:\n%s", task, len(runs), out)
+		}
+		_, pats, ok := strings.Cut(strings.TrimSpace(runs[0]), " -timeout=18m ")
+		if !ok {
+			t.Fatalf("task %s runs hatch tests with no -timeout=18m before its packages:\n%s", task, runs[0])
+		}
+		list, err := exec.CommandContext(t.Context(), "go", append([]string{"list"}, strings.Fields(pats)...)...).CombinedOutput() //nolint:gosec // G204: go list, and the patterns the Taskfile spells out; no shell reads them
+		if err != nil {
+			t.Fatalf("go list %s, for task %s: %v\n%s", pats, task, err, list)
+		}
+		return strings.Fields(string(list))
+	}
+	want = packages("release")
+	got = append(packages("test-part-1"), packages("test-part-2")...)
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Errorf("test-part-1 and test-part-2 test %q, and want release's packages %q, each once", got, want)
 	}
 }
 
