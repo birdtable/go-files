@@ -59,7 +59,7 @@ next changes. cmd/go keeps the same window for the same reason.
 
 | what the print holds | Linux | macOS | Windows | FreeBSD and the others |
 |---|---|---|---|---|
-| the look | `os.Stat`, which follows a link | the same | one handle opened on the path and closed, asking that a named pipe's server reached on the way may not act as the caller, and sharing read, write and delete, so no other program's write, delete or POSIX rename is refused while it is open (a rename by MoveFileEx, as Go's `os.Rename` does, is refused for that moment, as NTFS refuses it over any open file); no content is read | as Linux |
+| the look | `os.Stat`, which follows a link | the same | one handle opened on the path and closed, asking that a named pipe's server reached on the way may not act as the caller, for the file's attributes alone; another program's rename over the path with POSIX semantics goes over it, and one by MoveFileEx, as Go's `os.Rename` does, is refused with "Access is denied" for that moment, as NTFS refuses it over any open file; no content is read | as Linux |
 | size, modification time, mode | yes | yes | yes | yes |
 | identity, so a file renamed over the path moves it | device and inode | device and inode | volume serial and file index | device and inode |
 | change time, so a rewrite in place with the time set back moves it | yes | yes | no | yes |
