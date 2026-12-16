@@ -122,7 +122,8 @@ tasks:
 
   # test-part-1 and test-part-2 are test's run in two parts, each its own job on Windows, where
   # the whole run with -race and no cache came within a minute of birdtable/ci's 10 a job (go-files'
-  # run 49688021915). Each part is test with its packages named, about half the tests by size.
+  # run 49688021915). test-part-1 names its packages, about half the tests by size, and test-part-2
+  # is every other package.
   # TestTheReleaseSplitIsReleasesMembers holds the two as every package of the module, each once.
   test-part-1:
     desc: "test's run over confine, write and appdirs"
@@ -133,10 +134,23 @@ tasks:
 
   test-part-2:
     desc: "test's run over every package that test-part-1 leaves"
+    vars:
+      # Every package go list names but test-part-1's, so a package added to the module is in this
+      # part with no change here. go-task's own shell runs the loop, on Windows too.
+      PACKAGES:
+        sh: |
+          for p in $(go list ./...); do
+            case "$p" in
+              github.com/birdtable/go-files/confine|github.com/birdtable/go-files/confine/*) ;;
+              github.com/birdtable/go-files/write|github.com/birdtable/go-files/write/*) ;;
+              github.com/birdtable/go-files/appdirs|github.com/birdtable/go-files/appdirs/*) ;;
+              *) printf '%s ' "$p" ;;
+            esac
+          done
     cmds:
       - task: test
         vars:
-          TEST_PACKAGES: . ./fileid/... ./filestest/... ./internal/... ./journal/... ./jsonl/... ./jsonmerge/... ./lock/... ./nowait/... ./splice/... ./treesum/... ./trust/...
+          TEST_PACKAGES: '{{.PACKAGES}}'
 
   # warm is the step to run before a timed release run: it fills the Go cache with
   # what release builds, and runs no test and no tier. go list -export compiles each package with
