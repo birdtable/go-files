@@ -23,7 +23,7 @@ const (
 // errGoing is the remove of a name another process removed first and still held open, as deniedGone
 // finds it: nothing is there to remove, and nothing refused this account. It holds no denial, so
 // it matches fs.ErrNotExist alone, and retried does not try it again.
-var errGoing = fmt.Errorf("another process removed it, and still held it open when this removal was tried: %w", fs.ErrNotExist)
+var _ = fmt.Errorf("another process removed it, and still held it open when this removal was tried: %w", fs.ErrNotExist)
 
 // Remove removes name in root, a file, a link or an empty folder, with no link followed at any
 // component before the last. A link or junction at the last is removed as the link itself, and
@@ -143,12 +143,9 @@ func removeName(dir *os.Root, part, at string, reached func(step string), goneOK
 		if err != nil {
 			reached(stepTried)
 		}
-		if deniedGone(dir, part, err) {
-			return errGoing
-		}
 		return err
 	}, emptying)
-	if err == nil || goneOK && errors.Is(err, fs.ErrNotExist) {
+	if err == nil || goneOK && goneAt(dir, part, err) {
 		return nil
 	}
 	if pe, ok := errors.AsType[*fs.PathError](err); ok {
