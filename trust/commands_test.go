@@ -97,3 +97,33 @@ func shown(steps []Step) string {
 	}
 	return b.String()
 }
+
+// What it costs when this fails: a fix whose path is a whole drive or share gives icacls steps, and
+// a person who runs them rewrites the list of every name on it that inherits from its top; or a
+// folder's fix gives none because its path looks like one.
+func TestNoWindowsFixOfAVolumesTopGivesSteps(t *testing.T) {
+	t.Parallel()
+	const guid = `\\?\Volume{0a1b2c3d-0000-1111-2222-333344445555}`
+	fixes := func(p string) []Fix {
+		return []Fix{{Path: p, Reset: true}, {Path: p, Revoke: evilSID}, {Path: p, Owner: administrators}}
+	}
+	for _, p := range []string{
+		`D:\`, `d:\`, `D:\\`, `D:\.`, `D:\. .\`, `D:\x\..`, `D:\..\x\..\`, `D:\/`, `\\?\D:\`, `\\?\D:`, `\\.\D:\`, guid + `\`, guid,
+		`\\host\share\`, `\\host\share`, `\\host/share/`, `\\?\UNC\host\share\`, `\\?\unc\host\share`,
+	} {
+		for _, f := range fixes(p) {
+			if steps, ok := f.Commands(); ok || steps != nil {
+				t.Errorf("%+v: %s, %v, and want no steps", f, shown(steps), ok)
+			}
+		}
+	}
+	for _, p := range []string{
+		`D:\x`, `D:\x\`, `D:\x\.`, `D:\x\y\..`, `D:\..\x`, `D:\.x`, `\\?\D:\x`, guid + `\x`, `\\host\share\x`, `\\?\UNC\host\share\x`,
+	} {
+		for _, f := range fixes(p) {
+			if steps, ok := f.Commands(); !ok || len(steps) == 0 {
+				t.Errorf("%+v: %s, %v, and want its steps", f, shown(steps), ok)
+			}
+		}
+	}
+}

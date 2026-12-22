@@ -230,7 +230,7 @@ func TestThePartCFoldersGiveTheirRecordedVerdictsOnThisSystem(t *testing.T) {
 	}
 	top := filepath.VolumeName(profile) + `\`
 	_, err = Path(top, Folder, Who{})
-	wantRefused(t, top+" as the last name", err, refusal{want: ErrOthersWrite, fix: removeGrant(top, authed), says: authed})
+	wantRefused(t, top+" as the last name", err, refusal{want: ErrOthersWrite, says: authed + " change it, with the rights 0x4; it is the top of a volume, so no fix is given"})
 }
 
 // What it costs when this fails: a program's config is refused wherever Windows lets an

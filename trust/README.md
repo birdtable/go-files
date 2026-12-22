@@ -357,6 +357,11 @@ the last two and refuse `C:\` as the last name.
    never a pass, and so is a SID that cannot be written as a string, the owner's or this account's
    own, read from its token. An entry of a type that is neither allow nor deny is refused.
 
+A refusal by rules 1 to 4 at the top of a volume, `C:\` or `\\host\share\`, as the last name or above it,
+carries the zero `Fix`: a change of the list there reaches every name on the volume that inherits from
+it. The refusal says in words what to use: a folder under the profile, or a folder whose
+inheritance is off and that only this account can write.
+
 A deny entry gives nothing. One allow entry passes that rule 2 would refuse: an entry that gives
 only the right to add a folder (`FILE_ADD_SUBDIRECTORY`, 0x4), on a folder above the last name.
 That account may add a name there and may not rename or remove one, as on a sticky folder, since
@@ -540,7 +545,9 @@ system this runs on, so the same `Fix` gives the same steps everywhere.
 
 It gives no steps and `ok` false when no command here makes the whole fix: the zero `Fix`; a path
 that is not absolute in the form of the system the fix is for (a drive or a share on Windows, `/`
-on Unix), so no path is read as a switch, or that holds a NUL; mode bits beyond the nine; an owner
+on Unix), so no path is read as a switch, or that holds a NUL; a Windows path that names the top of a
+volume by its spelling (`D:\`, `\\?\D:\`, `\\?\Volume{GUID}\`, `\\host\share\`, or one that comes back to it, as
+`D:\x\..`), where a step would change the whole volume; mode bits beyond the nine; an owner
 not in `Account`'s form (a name, a uid with a leading zero or more than ten digits, a SID with
 words after it); a revoke from a macOS or an NFSv4 list, whose entries take
 more than a name to remove; a SID that is not one; and a fix that mixes Windows's changes with
@@ -808,6 +815,8 @@ false.
 | a folder of `Who.Apart` that is not absolute and clean, before any name is read; one that cannot be read, as an error; each read once | `TestAnApartFolderThatIsNotAbsoluteOrCannotBeReadIsAnErrorNeverAPass`, `TestAPathThatIsOrLiesBelowAnApartFolderIsRefusedByItsFileID` |
 | a name that is not there, or whose facts cannot be read, as an error | `TestWhatTheWalkCannotReadIsAnErrorNeverAPass`, `TestRule6ANameWhoseListCannotBeReadIsAnErrorNeverAPass` |
 | a name of the wrong kind: a folder, a pipe, a device, a file where a folder or socket is asked | `TestEachRuleOfTheModeBitsRefusesItsNameWithItsFix`, `TestEachWindowsRuleRefusesItsNameWithItsFix` |
+| on Windows, a refusal by the owner or the list at the top of a volume gives no fix, and says what to use in its place | `TestARefusalAtTheTopOfAWindowsVolumeGivesNoFixAndSaysWhatToUse`, `TestThePartCFoldersGiveTheirRecordedVerdictsOnThisSystem` |
+| a Windows fix whose path names the top of a volume, however it is spelled, gives no steps | `TestNoWindowsFixOfAVolumesTopGivesSteps` |
 | `Listed`: a file and a folder given an access list, and a folder made in one whose list it inherits, answered true, on Linux and macOS; off them, false with `errors.ErrUnsupported` | `TestListedAnswersWhetherAFileOrFolderCarriesAnAccessList`, `TestListedIsUnsupportedWhereNoListIsRead` |
 | on Windows, a path that names a device or a pipe (`\\.\`, or `\\?\` naming neither a drive nor a `Volume{GUID}`), as the path walked, a folder of `Who.Apart`, `ReadOwned`'s file and `MkdirPrivate`'s folder, matching `ErrNotPlain`, before anything is opened; a junction to `\??\pipe\` read, never followed, and its target refused | `TestAPathToAPipeOrADeviceIsRefusedBeforeAnyOpen` |
 | on Windows, each open trust makes of a name before it has judged the folders on the way asks for identification alone (`SECURITY_SQOS_PRESENT` with `SECURITY_IDENTIFICATION`), so a pipe a junction leads to learns who the caller is and may act as it in nothing: `MkdirPrivate`'s look for the part of its folder that is there among them, and a junction to the pipes' folder in that folder refused; a raw `CreateFile`, `NtCreateFile` or by-name `os` open is red in the lint | `TestAJunctionToAPipeInTheFolderMkdirPrivateMakesIsRefused`; the level in internal/winapi's `TestAPipeServerMayActAsTheClientOfNoOpenOfGoFiles`, read natively, and trust's and trusttest's own copies of its pair and its quality of service pinned to it by `TestTrustsOpensAskForTheSameIdentificationAloneAsWinapisDo` and `TestTrusttestsOpensAskForTheSameIdentificationAloneAsWinapisDo`; the lint's pipe-client and pipe-by-path rows |

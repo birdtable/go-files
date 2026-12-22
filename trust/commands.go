@@ -21,17 +21,39 @@ type Step struct {
 // of its switches.
 var winAbs = regexp.MustCompile(`^([A-Za-z]:\\|\\\\)`)
 
+// winRoot is the start of a Windows path that names its volume: \\?\UNC\host\share, a drive or a
+// Volume{GUID} after \\?\ or \\.\, \\host\share, or a drive.
+var winRoot = regexp.MustCompile(`(?i)^(\\\\[?.]\\UNC\\[^\\]+\\[^\\]+|\\\\[?.]\\[^\\]+|\\\\[^\\]+\\[^\\]+|[A-Z]:)`)
+
+// volumeRoot is whether the Windows path p names the top of a volume, by its spelling alone: its
+// volume, then no name but those Windows drops or takes back, as C:\. and C:\x\.. are C:\ too.
+func volumeRoot(p string) bool {
+	p = strings.ReplaceAll(p, "/", `\`)
+	top := winRoot.FindString(p)
+	depth := 0
+	for _, name := range strings.Split(p[len(top):], `\`) {
+		switch {
+		case name == "..":
+			depth = max(depth-1, 0)
+		case strings.Trim(name, " .") != "":
+			depth++
+		}
+	}
+	return top != "" && depth == 0
+}
+
 // sidForm is a SID as a Windows Fix names one.
 var sidForm = regexp.MustCompile(`^S-1(-[0-9]+)+$`)
 
 // Commands is f as the steps that make it, in order, with ok true, or no steps and ok false when
 // no command here makes the whole of it: the zero Fix; a path that is not absolute in the form of
-// the system the fix is for, or that holds a NUL; mode bits beyond the nine; an owner not in
-// Account's form; a revoke from a macOS or an NFSv4 list, whose entries take more than a name to
-// remove; and a fix that mixes Windows's changes with Unix's. What the fix holds decides the
-// system its commands are for, not the system this runs on: a reset and a SID, as an owner or a
-// revoke, are Windows's, the mode bits and a uid Unix's. Nothing in trust quotes or joins a step:
-// a Windows argv is quoted differently for cmd and PowerShell.
+// the system the fix is for, or that holds a NUL; a Windows path that names the top of a volume, as
+// D:\ and \\host\share\ do, where a step would change the whole volume; mode bits beyond the nine;
+// an owner not in Account's form; a revoke from a macOS or an NFSv4 list, whose entries take more
+// than a name to remove; and a fix that mixes Windows's changes with Unix's. What the fix holds
+// decides the system its commands are for, not the system this runs on: a reset and a SID, as an
+// owner or a revoke, are Windows's, the mode bits and a uid Unix's. Nothing in trust quotes or joins
+// a step: a Windows argv is quoted differently for cmd and PowerShell.
 //
 // An owner is given by chown -h with the uid's number, root for uid:0, or by icacls /setowner
 // with the SID, so a caller's own Fix gives a name to this account with Account's answer as its
@@ -56,7 +78,7 @@ func (f Fix) Commands() (steps []Step, ok bool) {
 	switch {
 	case win == unix, strings.ContainsRune(p, 0):
 		return nil, false
-	case win && !winAbs.MatchString(p), unix && !strings.HasPrefix(p, "/"):
+	case win && (!winAbs.MatchString(p) || volumeRoot(p)), unix && !strings.HasPrefix(p, "/"):
 		return nil, false
 	case f.Owner != "" && !ownerForm.MatchString(f.Owner):
 		return nil, false
