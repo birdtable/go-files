@@ -69,6 +69,8 @@ func TestOnMacOSFinalOfANameThisAccountMayNotReadIsErrPermission(t *testing.T) {
 // fail with it still attached ("Resource busy"), and it finds the image by its path (go-files#41).
 // As cleanups run last registered first, a volume attached beneath another comes off before it
 // only where its detach is registered after the other's, as the HFS+ test's nested APFS image does.
+// Its caller has the turn at the images (imagetest.Turn), taken once for the test and not here, as a
+// test may have two.
 // hdiutil is on every Mac, so nothing here skips: a Mac that cannot make or attach one fails the test.
 func volume(t testing.TB, kind, want, img, mnt string) {
 	t.Helper()
@@ -196,6 +198,7 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 	})
 	t.Run("nested", func(t *testing.T) {
 		t.Parallel()
+		imagetest.Turn(t) // one turn for the two images
 		// The APFS image is made while the HFS+ one is made and used; a cleanup waits for it, so
 		// a test that stops early leaves no hdiutil writing in its folder. Its detach is registered
 		// first, to run after that wait: a test that stops before the image's own attach cancels
@@ -261,6 +264,7 @@ func TestOnMacOSFinalRefusesEveryNameOnAVolumeOfATypeNotListed(t *testing.T) {
 	for _, fat := range []struct{ kind, want string }{{"MS-DOS", "msdos"}, {"ExFAT", "exfat"}} {
 		t.Run(fat.want, func(t *testing.T) {
 			t.Parallel()
+			imagetest.Turn(t)
 			d := finalTemp(t)
 			mnt := filepath.Join(d, fat.want)
 			volume(t, fat.kind, fat.want, filepath.Join(d, fat.want+".dmg"), mnt)
@@ -386,6 +390,7 @@ func (f *fatals) Cleanup(fn func()) {
 // makes the image, and a make that fails with its image attached leaves no image attached.
 func TestOnMacOSAVolumeWhoseMakeFailsWithItsImageAttachedLeavesNoImageAttached(t *testing.T) {
 	t.Parallel()
+	imagetest.Turn(t)
 	d := finalTemp(t)
 	img, mnt := filepath.Join(d, "half.dmg"), filepath.Join(d, "half")
 	// This test's own detach, registered first, so it runs last: a red run leaves no image either.
@@ -491,6 +496,7 @@ func TestOnMacOSAVolumeWhoseMakeFailsBusyIsMadeAgain(t *testing.T) {
 	}
 	t.Run("busy once, half-made", func(t *testing.T) {
 		t.Parallel()
+		imagetest.Turn(t)
 		d := finalTemp(t)
 		img, mnt := filepath.Join(d, "again.dmg"), filepath.Join(d, "again")
 		// This test's own detach, registered first, so it runs last: a red run leaves no image either.

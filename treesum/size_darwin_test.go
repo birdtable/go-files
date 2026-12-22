@@ -15,6 +15,7 @@ import (
 // measured as the agent's, and its folders are pruned with the tree.
 func TestOnMacOSAVolumeMountedInTheTreeIsCountedByItsNameAlone(t *testing.T) {
 	t.Parallel()
+	imagetest.Turn(t)
 	dir, tree := t.TempDir(), t.TempDir()
 	img, mnt := filepath.Join(dir, "mounted.dmg"), filepath.Join(tree, "mnt")
 	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })

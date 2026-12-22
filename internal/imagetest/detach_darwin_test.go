@@ -34,6 +34,7 @@ import (
 // childtest.Main is red for the helper it finds still running (go-files PR 126, run 46998116665).
 func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 	t.Parallel()
+	Turn(t)
 	d, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
