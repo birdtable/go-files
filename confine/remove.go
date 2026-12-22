@@ -140,21 +140,21 @@ func folderOfName(root *os.Root, name string, reached func(step string)) (*os.Ro
 func removeName(dir *os.Root, part, at string, reached func(step string), goneOK bool, emptying func() bool) error {
 	err := retried(func() error {
 		err := dir.Remove(part)
-		if err != nil {
-			reached(stepTried)
+		if err == nil {
+			return nil
 		}
+		reached(stepTried)
 		if deniedGone(dir, part, err) {
-			return errGoing
+			err = errGoing
+		} else if pe, ok := errors.AsType[*fs.PathError](err); ok {
+			err = pe.Err
 		}
-		return err
+		return &fs.PathError{Op: opRemove, Path: at, Err: heldPast(err)}
 	}, emptying)
-	if err == nil || goneOK && errors.Is(err, fs.ErrNotExist) {
+	if goneOK && errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
-	if pe, ok := errors.AsType[*fs.PathError](err); ok {
-		err = pe.Err
-	}
-	return &fs.PathError{Op: opRemove, Path: at, Err: heldPast(err)}
+	return err
 }
 
 // removeTree removes part in dir, and first, when it is a folder and not a link, everything in it.
