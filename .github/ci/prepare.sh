@@ -101,6 +101,14 @@ esac
 # - fuzz runs the fuzz targets, all in packages that run no tool.
 # Any other job builds them. A name that is wrong here costs seconds and never the tools: a job left
 # out builds what it does not need, and a test in a job named by mistake builds the tool it wants.
+#
+# GO_FILES_NO_TEST_TOOLS, set to anything, says the same of a job by hand: no test runs after this
+# script, so it builds no tool. release-prepare.sh sets it, for its jobs share the id extra-check
+# with the release tier's test jobs, which need the tools and never set it.
+if [ -n "${GO_FILES_NO_TEST_TOOLS:-}" ]; then
+  echo "GO_FILES_NO_TEST_TOOLS is set, so this job runs no test that wants a tool: none is built"
+  exit 0
+fi
 case "${GITHUB_JOB:-}" in
   changes|static|deps|deps-leg|deps-leg-macos|build-matrix|fuzz)
     echo "the job $GITHUB_JOB runs no test that wants a tool: none is built"

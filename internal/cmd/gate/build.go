@@ -127,12 +127,13 @@ func (g gate) buildAPIGate(step, dir string) (string, bool) {
 // go build -o keeps no program in the cache, only packages, whose writes at once are safe. GOOS and
 // GOARCH are left out of the build, so a run for another system still starts here.
 //
-// CI's workflows build golangci-lint and apigate into GO_FILES_TOOLS once, from their tools/*.mod,
-// in a step before the tier or the lint and api steps, so a cold build of the linter, which on a
-// three-core macOS runner under the release tier's other members took lint past its 10 m timeout,
-// is not timed as lint (go-files' run 46765442913). With GO_FILES_TOOLS unset, as on a
-// contributor's machine, or naming no such tool, the step builds its own. Whoever sets
-// GO_FILES_TOOLS vouches that what it holds was built from this tree's tools/*.mod.
+// CI builds tools into GO_FILES_TOOLS once, from their tools/*.mod, before the steps that run them:
+// ci-checks.sh golangci-lint and apigate, and release-prepare.sh apigate alone, as no job it prepares
+// runs lint. So a cold build of the linter, which on a three-core macOS runner under the release
+// tier's other members took lint past its 10 m timeout, is not timed as lint (go-files' run
+// 46765442913). With GO_FILES_TOOLS unset, as on a contributor's machine and in CI's release whole,
+// or naming no such tool, the step builds its own. Whoever sets GO_FILES_TOOLS vouches that what it
+// holds was built from this tree's tools/*.mod.
 func (g gate) buildTool(step, dir, tool string, build func(bin string) error) (string, bool) {
 	exe, err := g.output("go", "env", "GOEXE")
 	if err != nil {

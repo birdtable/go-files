@@ -31,11 +31,14 @@ const wholeGit = "#!/bin/sh\necho false\n"
 // git of the test's own first on PATH and a RUNNER_OS it sets nothing up for. In a job that runs
 // tests, one it does not know among them, its calls of go are pushToolBuilds, one for one and in
 // order, each with the GOFLAGS and GOPROXY it hands the later steps. In a job that runs no test wanting a
-// tool it calls go never. A build that fails ends it red, with the tool's name and no later build.
+// tool it calls go never, nor in any job where GO_FILES_NO_TEST_TOOLS is set, as release-prepare.sh,
+// which runs before no test, sets it. A build that fails ends it red, with the tool's name and no
+// later build.
 //
 // What it costs when this fails: a tool warmPushTools gained is built inside a test again, beside
 // every other test, where a runner with no cache waited 29 minutes for one (go-files' run
-// 51063267958); or the job every other job waits for builds tools it never runs.
+// 51063267958); or the job every other job waits for, or a release job that runs no test, builds
+// tools it never runs.
 func TestThePrepareScriptBuildsWhatTheTestsWarm(t *testing.T) {
 	t.Parallel()
 	var builds []string
@@ -49,20 +52,29 @@ func TestThePrepareScriptBuildsWhatTheTestsWarm(t *testing.T) {
 	type row struct {
 		name, job, fails string
 		calls            []string
-		said             string // in what the script says, on a red
+		said             string // in what the script says
+		noTools          string // GO_FILES_NO_TEST_TOOLS, unset where empty
 	}
 	rows := []row{
-		{"a job of no name", "", "", builds, ""},
-		{"a job the script does not know", "a-job-of-tomorrow", "", builds, ""},
-		{"hatch fails", "unit", "hatch", builds[:1], "prepare.sh: the tool hatch did not build"},
-		{"gitleaks fails", "unit", "gitleaks", builds[:2], "prepare.sh: the tool gitleaks did not build"},
-		{"task fails", "unit", "task", builds[:3], "prepare.sh: the tool task did not build"},
+		{"a job of no name", "", "", builds, "", ""},
+		{"a job the script does not know", "a-job-of-tomorrow", "", builds, "", ""},
+		{"hatch fails", "unit", "hatch", builds[:1], "prepare.sh: the tool hatch did not build", ""},
+		{"gitleaks fails", "unit", "gitleaks", builds[:2], "prepare.sh: the tool gitleaks did not build", ""},
+		{"task fails", "unit", "task", builds[:3], "prepare.sh: the tool task did not build", ""},
+		{"no tests: GO_FILES_NO_TEST_TOOLS set in extra-check", "extra-check", "", nil, "GO_FILES_NO_TEST_TOOLS is set", "1"},
 	}
 	for _, job := range []string{"unit", "os-leg", "os-leg-macos", "os-report", "race", "race-macos", "hunt", "hunt-macos", "extra-check", "extra-check-macos"} {
-		rows = append(rows, row{"tests: " + job, job, "", builds, ""})
+		rows = append(rows, row{"tests: " + job, job, "", builds, "", ""})
 	}
 	for _, job := range []string{"changes", "static", "deps", "deps-leg", "deps-leg-macos", "build-matrix", "fuzz"} {
-		rows = append(rows, row{"no tests: " + job, job, "", nil, ""})
+		rows = append(rows, row{"no tests: " + job, job, "", nil, "", ""})
+	}
+	release, err := os.ReadFile(filepath.Join(".github", "ci", "release-prepare.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "\nGO_FILES_NO_TEST_TOOLS=1 bash .github/ci/prepare.sh\n"; !strings.Contains(string(release), want) {
+		t.Errorf(".github/ci/release-prepare.sh does not hold %q", strings.TrimSpace(want))
 	}
 	for _, c := range rows {
 		t.Run(c.name, func(t *testing.T) {
@@ -76,12 +88,15 @@ func TestThePrepareScriptBuildsWhatTheTestsWarm(t *testing.T) {
 			calls := filepath.Join(dir, "calls")
 			cmd := exec.CommandContext(t.Context(), "bash", filepath.Join(".github", "ci", "prepare.sh")) //nolint:gosec // G204: bash and the script the tree has, by names spelled out here
 			for _, kv := range os.Environ() {
-				if !strings.HasPrefix(kv, "CGO_ENABLED=") {
+				if !strings.HasPrefix(kv, "CGO_ENABLED=") && !strings.HasPrefix(kv, "GO_FILES_NO_TEST_TOOLS=") {
 					cmd.Env = append(cmd.Env, kv)
 				}
 			}
 			cmd.Env = append(cmd.Env, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "RUNNER_OS=none",
 				"GITHUB_ENV="+filepath.Join(dir, "env"), "GITHUB_JOB="+c.job, "GO_CALLS="+calls, "GO_FAILS="+c.fails)
+			if c.noTools != "" {
+				cmd.Env = append(cmd.Env, "GO_FILES_NO_TEST_TOOLS="+c.noTools)
+			}
 			out, err := cmd.CombinedOutput()
 			if red := c.fails != ""; (err != nil) != red {
 				t.Fatalf("prepare.sh: %v, and wants a failure: %t:\n%s", err, red, out)

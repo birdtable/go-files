@@ -1237,8 +1237,8 @@ func TestTheAPIGateAtATaggedHeadHoldsTheBreaksSinceTheTagBefore(t *testing.T) {
 			cmd := taskCmd(t, "api")
 			cmd.Dir = dir
 			// A folder that holds no apigate, so the gate's api step builds its own from
-			// tools/apigate.mod wherever the run's GO_FILES_TOOLS holds one, as the release
-			// tier's does; apigate builds apidiff from tools/apidiff.mod.
+			// tools/apigate.mod even where the run's own GO_FILES_TOOLS holds one; apigate
+			// builds apidiff from tools/apidiff.mod.
 			cmd.Env = append(cmd.Environ(), "GO_FILES_TOOLS="+t.TempDir())
 			isolate(cmd)
 			out, err := cmd.CombinedOutput()
@@ -1352,10 +1352,11 @@ func TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool(t *testing.T) {
 // tools/apigate.mod to build from, with GO_FILES_TOOLS naming that folder: each must say it took
 // its tool from there, run the stand-in, and be red at its exit.
 //
-// What it costs when this fails: CI's workflows build both tools once before the tier, and lint and
-// the API gate build them again regardless, cold and inside their timeouts, at the same time as
-// every other member of the release tier: on macOS's three cores that took lint past its 10-minute
-// timeout, and the release tier was red with no line of the tree wrong (run 46765442913).
+// What it costs when this fails: CI builds a tool once before the step that runs it (ci-checks.sh
+// both, release-prepare.sh apigate), and lint and the API gate build them again regardless, cold and
+// inside their timeouts. Beside every other member of the release tier, on macOS's three cores, that
+// took lint past its 10-minute timeout, and the tier was red with no line of the tree wrong (run
+// 46765442913).
 func TestLintAndTheAPIGateTakeTheToolsGOFILESTOOLSHolds(t *testing.T) {
 	t.Parallel()
 	src := t.TempDir()
@@ -1757,18 +1758,21 @@ func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing
 	}
 }
 
-// TestTheReleaseSplitIsReleasesMembers holds the split release-tier.yml runs on Windows and macOS
-// to the tier it stands for: test, release-static's members and release-module's members are
-// exactly release-members' but lint, each once; test-part-1's packages and test-part-2's are
-// release's, each once; both Linux runners run release whole; and each of the five systems the
-// release tier runs on runs release, or test (or both its parts), release-static and
-// release-module. lint lints every system it names, which answers the same on any host, so it runs
-// on Linux alone, in release whole, and in no part.
+// TestTheReleaseSplitIsReleasesMembers holds the split release-tier.yml runs on ubuntu-latest,
+// Windows and macOS to the tier it stands for: test, release-static's members and release-module's
+// members are exactly release-members' but lint, each once; test-part-1's packages and test-part-2's
+// are release's, each once; ubuntu-24.04-arm runs release whole and nothing else, and no other system
+// runs release; and each of the other four runs test (or both its parts), release-static and
+// release-module, each once. lint lints every system it names, which answers the same on any host,
+// so it runs once, in release whole, and in no part. A job that runs test, a part of it or release
+// has prepare.sh, never release-prepare.sh, which tells prepare.sh to build none of the tests' tools.
 //
-// What it costs when this fails: a member added to release runs on Linux alone, or a system loses
-// a part of the tier, or a package added to the module is tested on Linux and macOS alone, and a
+// What it costs when this fails: a member added to release runs on ubuntu-24.04-arm alone, or a
+// system loses a part of the tier, or a package added to the module is not tested on Windows, and a
 // tag is released on a tier that did not run there; or lint runs in release-static again, which
-// on macos-latest ran past CI's 10-minute cap (run 49787041711), or lint runs nowhere.
+// on macos-latest ran past CI's 10-minute cap (run 49787041711), or lint runs nowhere; or release
+// runs whole on ubuntu-latest again, 30 s short of that cap (run 51189018020); or the tests build
+// their tools inside a test, beside every other test's load.
 func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("Taskfile.yml")
@@ -1787,7 +1791,7 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 	got := append([]string{"test"}, deps("release-static-members")...)
 	got = append(got, deps("release-module-members")...)
 	if slices.Contains(got, "lint") {
-		t.Errorf("a part runs lint, which runs on Linux alone, in release whole")
+		t.Errorf("a part runs lint, which runs once, in release whole")
 	}
 	got = append(got, "lint")
 	slices.Sort(want)
@@ -1800,37 +1804,54 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Each job of the workflow (proof, and tests) has its extra-checks line; the systems' tasks are
-	// read across them all.
-	lines := regexp.MustCompile(`(?m)^      extra-checks: '(.*)'\r?$`).FindAllSubmatch(wf, -1)
-	if lines == nil {
-		t.Fatal("release-tier.yml has no extra-checks line of the shape the test reads")
-	}
+	// Each job of the workflow (proof, and tests) has its prepare line and, after it, its
+	// extra-checks line; the systems' tasks are read across them all.
+	lines := regexp.MustCompile(`(?m)^      (prepare|extra-checks): '?(.*?)'?\r?$`).FindAllSubmatch(wf, -1)
 	runs := map[string][]string{}
+	prepare := ""
 	for _, line := range lines {
+		if string(line[1]) == "prepare" {
+			prepare = string(line[2])
+			continue
+		}
 		var checks []struct {
 			Task    string   `json:"task"`
 			Systems []string `json:"systems"`
 		}
-		if err := json.Unmarshal(line[1], &checks); err != nil {
-			t.Fatalf("release-tier.yml's extra-checks %s: %v", line[1], err)
+		if err := json.Unmarshal(line[2], &checks); err != nil {
+			t.Fatalf("release-tier.yml's extra-checks %s: %v", line[2], err)
 		}
 		for _, c := range checks {
+			script := ".github/ci/prepare.sh"
+			if c.Task == "release-static" || c.Task == "release-module" {
+				script = ".github/ci/release-prepare.sh"
+			}
+			if prepare != script {
+				t.Errorf("release-tier.yml runs %s after %q, and wants %s", c.Task, prepare, script)
+			}
 			for _, s := range c.Systems {
 				runs[s] = append(runs[s], c.Task)
 			}
 		}
+		prepare = "" // the next job's extra-checks line has its own
 	}
-	for _, s := range []string{"ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-latest"} {
-		tasks := runs[s]
-		whole := slices.Contains(tasks, "release")
-		tests := slices.Contains(tasks, "test") || slices.Contains(tasks, "test-part-1") && slices.Contains(tasks, "test-part-2")
-		split := tests && slices.Contains(tasks, "release-static") && slices.Contains(tasks, "release-module")
-		if !whole && !split {
-			t.Errorf("release-tier.yml runs %q on %s, and want release, or test (or test-part-1 and test-part-2), release-static and release-module", tasks, s)
+	systems := []string{"ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-latest"}
+	for s, tasks := range runs {
+		if !slices.Contains(systems, s) {
+			t.Errorf("release-tier.yml runs %q on %s, and want the tier on %q alone", tasks, s, systems)
 		}
-		if strings.HasPrefix(s, "ubuntu-") && !whole {
-			t.Errorf("release-tier.yml runs %q on %s, and want release whole, the one task that runs lint", tasks, s)
+	}
+	for _, s := range systems {
+		tasks := slices.Sorted(slices.Values(runs[s]))
+		if s == "ubuntu-24.04-arm" {
+			if !slices.Equal(tasks, []string{"release"}) {
+				t.Errorf("release-tier.yml runs %q on %s, and want release whole alone, the one task that runs lint", tasks, s)
+			}
+			continue
+		}
+		if !slices.Equal(tasks, []string{"release-module", "release-static", "test"}) &&
+			!slices.Equal(tasks, []string{"release-module", "release-static", "test-part-1", "test-part-2"}) {
+			t.Errorf("release-tier.yml runs %q on %s, and want test (or test-part-1 and test-part-2), release-static and release-module, each once", tasks, s)
 		}
 	}
 
