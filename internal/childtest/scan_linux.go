@@ -8,6 +8,11 @@ import (
 	"strings"
 )
 
+// ownEnv is the environment this process started with, which never changes. It is read before any
+// test runs, as a test in a mount namespace of its own may mount over /proc, and the scan after it
+// then finds no process there, and is no error.
+var ownEnv, errOwnEnv = os.ReadFile("/proc/self/environ") //nolint:gochecknoglobals // read once, before the tests, and never set again
+
 // scan is each process, but this one, whose environment, read in /proc/<pid>/environ as it
 // started, carries a mark match takes, and each not yet past its exec, unread. A process gone since
 // /proc was read, another account's, a kernel thread and a zombie have no environment to read,
@@ -17,9 +22,8 @@ func scan(match func(string) bool) (look, error) {
 	if err != nil {
 		return look{}, fmt.Errorf("childtest: reading /proc: %w", err)
 	}
-	own, err := os.ReadFile("/proc/self/environ")
-	if err != nil {
-		return look{}, fmt.Errorf("childtest: reading this process's own environment: %w", err)
+	if errOwnEnv != nil {
+		return look{}, fmt.Errorf("childtest: reading this process's own environment: %w", errOwnEnv)
 	}
 	self := os.Getpid()
 	var seen look
@@ -31,7 +35,7 @@ func scan(match func(string) bool) (look, error) {
 		read := func(name string) ([]byte, error) {
 			return os.ReadFile("/proc/" + e.Name() + "/" + name) //nolint:gosec // G304: a process's own files, in /proc
 		}
-		carries, unread := carried(read, match, self, own)
+		carries, unread := carried(read, match, self, ownEnv)
 		if unread {
 			seen.unread = append(seen.unread, pid)
 		}
