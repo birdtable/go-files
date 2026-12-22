@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -74,7 +75,9 @@ func mounted(t testing.TB, mnt string) bool {
 // test, after waits on its volume, and the failure names its disk, the volume still mounted on its
 // folder and lsof of it. How the waits run is imagetest's own tests'. A disk storagekitd alone holds
 // past hdiutil's detach on a hosted runner is logged, not red, as every cleanup's is; any other hold,
-// or none seen, is red.
+// or none seen, is red. A helper of the run's still running when the cleanup's wait ends, the
+// image's own or one the listing names for no image, is a line of its own in the log, which says
+// nothing of the ways, and whether it outlives the tests is childtest.Main's check.
 //
 // What it costs when this fails: the owners-off test fails now and then on a busy Mac for its
 // cleanup, not for the rule it checks, and a push waits on a retry that says nothing; or an
@@ -108,8 +111,11 @@ func TestAnImageAWayFailsToEjectComesOffByTheNextAndOnlyTheLogSaysSo(t *testing.
 		t.Errorf("a way that failed failed the test: %q, and want it logged", got.errs)
 	}
 	held := imagetest.HeldIn(t, strings.Join(got.logs, "\n"), img)
-	if held == "" && (len(got.logs) != 1 || !strings.Contains(got.logs[0], "came off by /usr/bin/hdiutil detach -force after 3 tries failed")) {
-		t.Errorf("the log is %q, and want one line that it came off by hdiutil after 3 tries failed", got.logs)
+	ways := slices.DeleteFunc(slices.Clone(got.logs), func(l string) bool {
+		return strings.HasPrefix(l, "the image's cleanup: "+img+" came off, and ") && strings.Contains(l, ", was still running ")
+	})
+	if held == "" && (len(ways) != 1 || !strings.Contains(ways[0], "came off by /usr/bin/hdiutil detach -force after 3 tries failed")) {
+		t.Errorf("the log is %q, and want one line that it came off by hdiutil after 3 tries failed, and no other but a helper's still running", got.logs)
 	}
 	if disk, err := imagetest.Disk(img); disk != "" && disk != held || err != nil {
 		t.Errorf("%s is still attached as %q (%v), and want the image off by hdiutil", img, disk, err)

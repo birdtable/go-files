@@ -2,8 +2,9 @@ package treesum
 
 import (
 	"bytes"
+	"context"
 	"os"
-	"os/exec" //nolint:depguard // cli.process.1: the test runs hdiutil to make and mount the volume it measures; the module has no runner
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -17,8 +18,11 @@ func TestOnMacOSAVolumeMountedInTheTreeIsCountedByItsNameAlone(t *testing.T) {
 	dir, tree := t.TempDir(), t.TempDir()
 	img, mnt := filepath.Join(dir, "mounted.dmg"), filepath.Join(tree, "mnt")
 	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })
-	if out, err := exec.CommandContext(t.Context(), "/usr/bin/hdiutil", "create", "-fs", "APFS", "-size", "20m", "-volname", "mounted", img).CombinedOutput(); err != nil { //nolint:gosec // G204: hdiutil by its full path, on the test's own folder
-		t.Fatalf("hdiutil create: %v: %s", err, out)
+	make20m := func(ctx context.Context, kind, path string) error {
+		return imagetest.Make(ctx, kind, "20m", "mounted", path)
+	}
+	if err := imagetest.MadeAgain(t, make20m, "APFS", img, mnt); err != nil {
+		t.Fatal(err)
 	}
 	if err := os.Mkdir(mnt, 0o700); err != nil {
 		t.Fatal(err)
