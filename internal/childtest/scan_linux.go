@@ -9,13 +9,17 @@ import (
 )
 
 // scan is each process, but this one, whose environment, read in /proc/<pid>/environ as it
-// started, carries a mark match takes, and each still in its exec, unread. A process gone since
+// started, carries a mark match takes, and each not yet past its exec, unread. A process gone since
 // /proc was read, another account's, a kernel thread and a zombie have no environment to read,
 // and are neither.
 func scan(match func(string) bool) (look, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return look{}, fmt.Errorf("childtest: reading /proc: %w", err)
+	}
+	own, err := os.ReadFile("/proc/self/environ")
+	if err != nil {
+		return look{}, fmt.Errorf("childtest: reading this process's own environment: %w", err)
 	}
 	self := os.Getpid()
 	var seen look
@@ -27,7 +31,7 @@ func scan(match func(string) bool) (look, error) {
 		read := func(name string) ([]byte, error) {
 			return os.ReadFile("/proc/" + e.Name() + "/" + name) //nolint:gosec // G304: a process's own files, in /proc
 		}
-		carries, unread := carried(read, match)
+		carries, unread := carried(read, match, self, own)
 		if unread {
 			seen.unread = append(seen.unread, pid)
 		}
@@ -40,10 +44,13 @@ func scan(match func(string) bool) (look, error) {
 	return seen, nil
 }
 
-// carried is whether the process whose /proc files read gives carries a mark match takes, or is
-// still in its exec, so that its environment cannot be read yet. An environment read without the
+// carried is whether the process whose /proc files read gives carries a mark match takes, or is not
+// yet past its exec, so that its environment cannot be read yet. An environment read without the
 // mark is read once more after stat has said the exec is past: it may have ended between the two.
-func carried(read func(name string) ([]byte, error), match func(string) bool) (carries, unread bool) {
+// A child of this process, self, whose environment first read as own, the one this process started
+// with, is unread too: it may still have this process's memory, from before its exec. It is the
+// first read that says so, as the exec may start after it.
+func carried(read func(name string) ([]byte, error), match func(string) bool, self int, own []byte) (carries, unread bool) {
 	env, err := read("environ")
 	if err != nil {
 		return false, false
@@ -58,8 +65,14 @@ func carried(read func(name string) ([]byte, error), match func(string) bool) (c
 	if inExec(string(stat)) {
 		return false, true
 	}
-	env, err = read("environ")
-	return err == nil && marked(bytes.Split(env, []byte{0}), match), false
+	again, err := read("environ")
+	if err != nil {
+		return false, false
+	}
+	if marked(bytes.Split(again, []byte{0}), match) {
+		return true, false
+	}
+	return false, childOf(string(stat), self) && bytes.Equal(env, own)
 }
 
 // The flags of /proc/<pid>/stat, include/linux/sched.h's, of a process that has no environment
@@ -75,12 +88,27 @@ const (
 // until that last step startcode reads 0, and environ reads empty. A process with an empty
 // environment has a startcode, and another account's reads 1.
 func inExec(stat string) bool {
-	// The fields after the name, which is in parentheses and may hold any byte: the state is the
-	// line's third, the flags its ninth and startcode its 26th.
+	f := running(stat)
+	return f != nil && f[23] == "0"
+}
+
+// childOf is whether stat, a process's /proc/<pid>/stat, is that of a child of the process parent.
+func childOf(stat string, parent int) bool {
+	f := running(stat)
+	return f != nil && f[1] == strconv.Itoa(parent)
+}
+
+// running is the fields of stat, a process's /proc/<pid>/stat, from its state on, and none for a
+// process that has no environment and will have none. They are read after the name, which is in
+// parentheses and may hold any byte: the state is the line's third field, the parent its fourth,
+// the flags its ninth and startcode its 26th.
+func running(stat string) []string {
 	f := strings.Fields(stat[strings.LastIndexByte(stat, ')')+1:])
 	if len(f) < 24 || f[0] == "Z" || f[0] == "X" {
-		return false
+		return nil
 	}
-	flags, err := strconv.ParseUint(f[6], 10, 64)
-	return err == nil && flags&(pfExiting|pfKthread) == 0 && f[23] == "0"
+	if flags, err := strconv.ParseUint(f[6], 10, 64); err != nil || flags&(pfExiting|pfKthread) != 0 {
+		return nil
+	}
+	return f
 }
