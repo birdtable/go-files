@@ -862,7 +862,7 @@ func TestTwoRunsOfATierInOneTreeEachTimeThemselves(t *testing.T) {
 	}
 }
 
-// pushTools is hatch and go-task built once as pre-push's step runs them: with cgo off, as
+// pushTools is hatch, gitleaks and go-task built once as pre-push's step runs them: with cgo off, as
 // Taskfile.yml's env has every cmd, where taskProgram's task is built with cgo on. A run of
 // pre-push whose step builds either counts that build in its CPU time, and on a cold build cache,
 // with tests building it at once, runs past a hang guard of 10 s.
@@ -882,9 +882,13 @@ func taskProgramBuild() toolBuild { return toolBuild{tool: "task"} }
 
 // pushToolBuilds is every build warmPushTools asks for, and the one list of them:
 // .github/ci/prepare.sh makes the same calls in the same order before a job's tests start, and
-// TestThePrepareScriptBuildsWhatTheTestsWarm is red where the two differ.
+// TestThePrepareScriptBuildsWhatTheTestsWarm is red where the two differ. gitleaks is here for
+// hatch leak, which builds it with the cgo it inherits, from a copy of tools/gitleaks.mod in a
+// module of its own: it finds the packages built, and may link the program again.
 func pushToolBuilds() []toolBuild {
-	return []toolBuild{{tool: "hatch", cgoOff: true}, {tool: "task", cgoOff: true}, taskProgramBuild()}
+	return []toolBuild{
+		{tool: "hatch", cgoOff: true}, {tool: "gitleaks", cgoOff: true}, {tool: "task", cgoOff: true}, taskProgramBuild(),
+	}
 }
 
 // ask is the run of go tool -n that builds b and names the program, in an isolated environment.
@@ -898,7 +902,7 @@ func (b toolBuild) ask(ctx context.Context) *exec.Cmd {
 }
 
 // warmPushTools builds pushTools once, as Taskfile.yml's warm does, and fails the test where a
-// build fails. It asks for taskProgram beside them, so the three runs of go tool -n go at once:
+// build fails. It asks for taskProgram beside them, so the four runs of go tool -n go at once:
 // one after another they were near a second on a loaded Mac, all of it before the hang guard's
 // tier could start (go-files#34).
 func warmPushTools(t *testing.T) {
@@ -2105,7 +2109,8 @@ func TestThePushTierRefusesANameOnTheListAndAPushWithoutTheList(t *testing.T) {
 		cmd := exec.CommandContext(t.Context(), "go", "tool", "-modfile="+hatchMod, "hatch", "leak", "--names-list-env", "SI_TEST_NAMES") //nolint:gosec // G204: go tool, with the tree's own pin
 		cmd.Dir = repo
 		isolate(cmd)
-		cmd.Env = append(cmd.Env, env...)
+		// Cgo off, as Taskfile.yml's env has it: the hatch and the gitleaks pushToolBuilds names.
+		cmd.Env = append(append(cmd.Env, "CGO_ENABLED=0"), env...)
 		out, err := cmd.CombinedOutput()
 		t.Logf("hatch leak (%v):\n%s", env, out)
 		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {

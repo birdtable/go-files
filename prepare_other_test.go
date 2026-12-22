@@ -1,5 +1,9 @@
 //go:build !windows
 
+// Not built on Windows: the go and the git the test puts first on PATH are /bin/sh scripts, which
+// Windows does not start by those names. What it holds of prepare.sh has no branch by system, and
+// each Windows job of CI runs the script itself.
+
 package gofiles_test
 
 import (
@@ -31,7 +35,7 @@ const wholeGit = "#!/bin/sh\necho false\n"
 //
 // What it costs when this fails: a tool warmPushTools gained is built inside a test again, beside
 // every other test, where a runner with no cache waited 29 minutes for one (go-files' run
-// 51063267958); or the job every other job waits for builds three tools it never runs.
+// 51063267958); or the job every other job waits for builds tools it never runs.
 func TestThePrepareScriptBuildsWhatTheTestsWarm(t *testing.T) {
 	t.Parallel()
 	var builds []string
@@ -51,7 +55,8 @@ func TestThePrepareScriptBuildsWhatTheTestsWarm(t *testing.T) {
 		{"a job of no name", "", "", builds, ""},
 		{"a job the script does not know", "a-job-of-tomorrow", "", builds, ""},
 		{"hatch fails", "unit", "hatch", builds[:1], "prepare.sh: the tool hatch did not build"},
-		{"task fails", "unit", "task", builds[:2], "prepare.sh: the tool task did not build"},
+		{"gitleaks fails", "unit", "gitleaks", builds[:2], "prepare.sh: the tool gitleaks did not build"},
+		{"task fails", "unit", "task", builds[:3], "prepare.sh: the tool task did not build"},
 	}
 	for _, job := range []string{"unit", "os-leg", "os-leg-macos", "os-report", "race", "race-macos", "hunt", "hunt-macos", "extra-check", "extra-check-macos"} {
 		rows = append(rows, row{"tests: " + job, job, "", builds, ""})

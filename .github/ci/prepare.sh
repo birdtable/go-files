@@ -118,5 +118,6 @@ build_tool() {
   echo "built $1, CGO_ENABLED=${CGO_ENABLED:-as the job has it}, in $((SECONDS - start)) s"
 }
 CGO_ENABLED=0 build_tool hatch
+CGO_ENABLED=0 build_tool gitleaks
 CGO_ENABLED=0 build_tool task
 build_tool task
