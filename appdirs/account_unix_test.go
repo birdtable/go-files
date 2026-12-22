@@ -42,14 +42,14 @@ func TestOnUnixPasswdIsReadForTheUIDsOwnHomeAlone(t *testing.T) {
 		name, passwd, want string
 		unknown            bool
 	}{
-		{"its line", head + "u:x:1000:1000:U:/home/u:/bin/sh\nv:x:1000:1000:V:/home/v:/bin/sh\n", "/home/u", false},
-		{"a name's field that is the uid", head + "1000:x:1001:1001::/home/n:/bin/sh\n", "", true},
+		{"its line", head + "u:x:1000:1000:U:/home/x:/bin/sh\nv:x:1000:1000:V:/home/someone:/bin/sh\n", "/home/x", false},
+		{"a name's field that is the uid", head + "1000:x:1001:1001::/home/x:/bin/sh\n", "", true},
 		{"no line of the uid", head, "", true},
-		{"a line of six fields", head + "u:x:1000:1000:U:/home/u\n", "", false},
-		{"a line of eight fields", head + "u:x:1000:1000:U:/home/u:/bin/sh:x\n", "", false},
+		{"a line of six fields", head + "u:x:1000:1000:U:/home/x\n", "", false},
+		{"a line of eight fields", head + "u:x:1000:1000:U:/home/x:/bin/sh:x\n", "", false},
 		{"an empty home", head + "u:x:1000:1000:U::/bin/sh\n", "", false},
-		{"a relative home", head + "u:x:1000:1000:U:home/u:/bin/sh\n", "", false},
-		{"a line longer than a read takes", strings.Repeat("x", 1<<17) + "\nu:x:1000:1000:U:/home/u:/bin/sh\n", "", false},
+		{"a relative home", head + "u:x:1000:1000:U:home/x:/bin/sh\n", "", false},
+		{"a line longer than a read takes", strings.Repeat("x", 1<<17) + "\nu:x:1000:1000:U:/home/x:/bin/sh\n", "", false},
 	} {
 		got, err := homeOf(homeInPasswd(strings.NewReader(row.passwd), 1000))
 		var unknown user.UnknownUserIdError

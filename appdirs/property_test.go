@@ -62,9 +62,9 @@ func generate(args []reflect.Value, r *rand.Rand) {
 		}
 	}
 	if d.goos == "windows" {
-		d.home = pick(r, `C:\Users\u`, `c:/Users/u`, `D:\`, `\\srv\homes\u`, `C:\Users\u\`)
+		d.home = pick(r, `C:\Users\x`, `c:/Users/x`, `D:\`, `\\srv\homes\u`, `C:\Users\x\`)
 	} else {
-		d.home = pick(r, "/home/u", "/", "/Users/u/", "/var/../home/u", "//home/u")
+		d.home = pick(r, "/home/x", "/", "/Users/x/", "/var/../home/x", "//home/x")
 	}
 	for range r.Intn(len(keys()) + 1) {
 		d.env[pick(r, keys()...)] = pick(r, values()...)

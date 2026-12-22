@@ -72,17 +72,17 @@ func TestDarwinSyncRule(t *testing.T) {
 	t.Parallel()
 	denied := errors.New("listxattr denied")
 	attrs := map[string][]string{
-		"/Users/a/Library/Mobile Documents":                       {"com.apple.file-provider-domain-id"},
-		"/Users/a/Library/Mobile Documents/com~apple~CloudDocs/b": {"com.apple.FinderInfo"},
-		"/Users/a/Booking":     {"com.apple.fileprovider.dir#N"},
-		"/Users/a/Domain":      {"com.apple.file-provider-domain-id#PN"},
-		"/Users/a/Documents":   {"com.apple.FinderInfo", "com.apple.metadata:kMDItemWhereFroms"},
-		"/Users/a/Downloads/f": {"com.apple.fileprovider.fpfs#P"},
+		"/Users/x/Library/Mobile Documents":                       {"com.apple.file-provider-domain-id"},
+		"/Users/x/Library/Mobile Documents/com~apple~CloudDocs/b": {"com.apple.FinderInfo"},
+		"/Users/x/Booking":     {"com.apple.fileprovider.dir#N"},
+		"/Users/x/Domain":      {"com.apple.file-provider-domain-id#PN"},
+		"/Users/x/Documents":   {"com.apple.FinderInfo", "com.apple.metadata:kMDItemWhereFroms"},
+		"/Users/x/Downloads/f": {"com.apple.fileprovider.fpfs#P"},
 	}
-	fails := map[string]bool{"/Users/b": true, "/Users/c/Library/Mobile Documents": true}
+	fails := map[string]bool{"/Users/someone": true, "/Users/<user>/Library/Mobile Documents": true}
 	// The volume's entries beyond the path's own folders, and those whose lstat fails.
-	there := []string{"/Users/f/Library/CloudStorage", "/Users/g/Library", "/Users/g/Library/CloudStorage"}
-	readFails := map[string]bool{"/Users/f/Library/CloudStorage": true, "/Users/h/Library": true}
+	there := []string{"/home/someone/Library/CloudStorage", "/home/<user>/Library", "/home/<user>/Library/CloudStorage"}
+	readFails := map[string]bool{"/home/someone/Library/CloudStorage": true, "/home/x/Library": true}
 	fold := strings.NewReplacer("\u017f", "s", "\ufb05", "st", "\ufb06", "st")
 	for _, c := range []struct {
 		path      string
@@ -90,33 +90,33 @@ func TestDarwinSyncRule(t *testing.T) {
 		byteNames bool // the volume matches names by their bytes; otherwise it folds them as APFS does
 		want      appdirs.SyncAnswer
 	}{
-		{"/Users/a/Library/Mobile Documents", false, false, appdirs.SyncMarked},
-		{"/Users/a/Library/Mobile Documents/com~apple~CloudDocs/b/data", false, false, appdirs.SyncMarked},
-		{"/Users/a/Booking/data", false, false, appdirs.SyncMarked},
-		{"/Users/a/Domain/data", false, false, appdirs.SyncMarked},
-		{"/Users/a/Downloads/f", false, false, appdirs.SyncMarked},
-		{"/Users/a/Library/Application Support/app", true, false, appdirs.SyncMarked},
-		{"/Users/a/Library/CloudStorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
-		{"/Users/a/Library/CloudStorage", false, false, appdirs.SyncCannotTell},
-		{"/Users/a/library/CloudStorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
-		{"/Users/a/library/cloudstorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
-		{"/Users/a/Library/Cloud\u017ftorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
-		{"/Users/a/Library/Cloud\ufb05orage/Dropbox/data", false, false, appdirs.SyncCannotTell},
-		{"/Users/a/Library/Cloud\ufb06orage/Dropbox/data", false, false, appdirs.SyncCannotTell},
-		{"/Users/a/library/Mobile Documents/x/data", false, false, appdirs.SyncCannotTell},
-		{"/Users/a/LIBRARY/mobile documents/x/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/x/Library/Mobile Documents", false, false, appdirs.SyncMarked},
+		{"/Users/x/Library/Mobile Documents/com~apple~CloudDocs/b/data", false, false, appdirs.SyncMarked},
+		{"/Users/x/Booking/data", false, false, appdirs.SyncMarked},
+		{"/Users/x/Domain/data", false, false, appdirs.SyncMarked},
+		{"/Users/x/Downloads/f", false, false, appdirs.SyncMarked},
+		{"/Users/x/Library/Application Support/app", true, false, appdirs.SyncMarked},
+		{"/Users/x/Library/CloudStorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/x/Library/CloudStorage", false, false, appdirs.SyncCannotTell},
+		{"/Users/x/library/CloudStorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/x/library/cloudstorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/x/Library/Cloud\u017ftorage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/x/Library/Cloud\ufb05orage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/x/Library/Cloud\ufb06orage/Dropbox/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/x/library/Mobile Documents/x/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/x/LIBRARY/mobile documents/x/data", false, false, appdirs.SyncCannotTell},
 		{"/Library/Mobile Documents/x", false, false, appdirs.SyncCannotTell},
-		{"/Users/b/data", false, false, appdirs.SyncCannotTell},
-		{"/Users/c/Library/Mobile Documents/x", false, false, appdirs.SyncCannotTell},
-		{"/Users/f/Library/Other/data", false, false, appdirs.SyncCannotTell},
-		{"/Users/h/Library/CloudStorage/x", false, false, appdirs.SyncCannotTell},
-		{"/Users/g/Library/CloudStorage/x", false, true, appdirs.SyncCannotTell},
-		{"/Users/g/Library/cloudstorage/x", false, true, appdirs.SyncNone},
-		{"/Users/g/library/CloudStorage/x", false, true, appdirs.SyncNone},
-		{"/Users/a/Library/Application Support/app", false, false, appdirs.SyncNone},
-		{"/Users/a/Documents/data", false, false, appdirs.SyncNone},
-		{"/Users/a/CloudStorage/data", false, false, appdirs.SyncNone},
-		{"/Users/a/Library/Caches/CloudStorage/data", false, false, appdirs.SyncNone},
+		{"/Users/someone/data", false, false, appdirs.SyncCannotTell},
+		{"/Users/<user>/Library/Mobile Documents/x", false, false, appdirs.SyncCannotTell},
+		{"/home/someone/Library/Other/data", false, false, appdirs.SyncCannotTell},
+		{"/home/x/Library/CloudStorage/x", false, false, appdirs.SyncCannotTell},
+		{"/home/<user>/Library/CloudStorage/x", false, true, appdirs.SyncCannotTell},
+		{"/home/<user>/Library/cloudstorage/x", false, true, appdirs.SyncNone},
+		{"/home/<user>/library/CloudStorage/x", false, true, appdirs.SyncNone},
+		{"/Users/x/Library/Application Support/app", false, false, appdirs.SyncNone},
+		{"/Users/x/Documents/data", false, false, appdirs.SyncNone},
+		{"/Users/x/CloudStorage/data", false, false, appdirs.SyncNone},
+		{"/Users/x/Library/Caches/CloudStorage/data", false, false, appdirs.SyncNone},
 		{"/", false, false, appdirs.SyncNone},
 	} {
 		var asked []string
@@ -230,7 +230,7 @@ func TestMountTypeIsTheLongestMountPointThatHoldsThePath(t *testing.T) {
 	const table = `22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/sda1 rw
 23 22 0:21 / /proc rw,nosuid shared:12 - proc proc rw
 30 22 8:2 / /home rw,relatime shared:2 - xfs /dev/sda2 rw
-31 30 0:45 / /home/a/remote\040box rw,nosuid,nodev shared:3 - fuse.sshfs host:/ rw,user_id=1000
+31 30 0:45 / /home/x/remote\040box rw,nosuid,nodev shared:3 - fuse.sshfs host:/ rw,user_id=1000
 32 22 0:46 / /homes rw shared:4 - nfs4 srv:/homes rw
 33 22 0:47 / /mnt rw shared:5 - ext4 /dev/sdb1 rw
 34 33 0:48 / /mnt rw shared:6 - cifs //srv/share rw
@@ -243,10 +243,10 @@ func TestMountTypeIsTheLongestMountPointThatHoldsThePath(t *testing.T) {
 		{"/etc/hosts", "ext4"},
 		{"/proc/self", "proc"},
 		{"/home", "xfs"},
-		{"/home/a/data", "xfs"},
-		{"/home/a/remote box", "fuse.sshfs"},
-		{"/home/a/remote box/data", "fuse.sshfs"},
-		{"/home/a/remote boxes", "xfs"},
+		{"/home/x/data", "xfs"},
+		{"/home/x/remote box", "fuse.sshfs"},
+		{"/home/x/remote box/data", "fuse.sshfs"},
+		{"/home/x/remote boxes", "xfs"},
 		{"/homes/b", "nfs4"},
 		{"/homesick", "ext4"},
 		{"/mnt/x", "cifs"},
@@ -273,7 +273,7 @@ func TestMountTypeIsTheLongestMountPointThatHoldsThePath(t *testing.T) {
 // a OneDrive folder is answered Local.
 func TestWindowsVolumeRule(t *testing.T) {
 	t.Parallel()
-	const disk, mup, dokan = `\Device\HarddiskVolume3\Users\a\data`, `\Device\Mup\srv\share\data`, `\Device\Volume{d6cc17c5-1734-4085-bce7-964f1e9f5de9}\data`
+	const disk, mup, dokan = `\Device\HarddiskVolume3\Users\x\data`, `\Device\Mup\srv\share\data`, `\Device\Volume{d6cc17c5-1734-4085-bce7-964f1e9f5de9}\data`
 	for _, c := range []struct {
 		nt, fsName string
 		drive      uint32
@@ -324,40 +324,40 @@ func TestWindowsSyncRule(t *testing.T) {
 	t.Parallel()
 	denied := errors.New("access denied")
 	tags := map[string]uint32{
-		`C:\Users\a\OneDrive`:          0x9000601a,
-		`C:\Users\a\Box\f`:             0x9000001a,
-		`C:\Users\a\Junction`:          0xa0000003,
-		`C:\Users\a\Dedup\f`:           0x80000013,
-		`C:\Users\a\Cloud7`:            0x9000701a,
-		`C:\Users\a\NotCloud`:          0x9000101b,
-		`C:\Users\a\AppData\Local\app`: 0,
+		`C:\Users\x\OneDrive`:          0x9000601a,
+		`C:\Users\x\Box\f`:             0x9000001a,
+		`C:\Users\x\Junction`:          0xa0000003,
+		`C:\Users\x\Dedup\f`:           0x80000013,
+		`C:\Users\x\Cloud7`:            0x9000701a,
+		`C:\Users\x\NotCloud`:          0x9000101b,
+		`C:\Users\x\AppData\Local\app`: 0,
 	}
-	fails := map[string]bool{`C:\Users\b`: true}
-	roots := []string{`C:\Users\a\Sync Root\`, `\\?\D:\Provider`, `C:\Users\a\Deep\Below\Root`, `e:\`}
+	fails := map[string]bool{`C:\Users\someone`: true}
+	roots := []string{`C:\Users\x\Sync Root\`, `\\?\D:\Provider`, `C:\Users\x\Deep\Below\Root`, `e:\`}
 	for _, c := range []struct {
 		path     string
 		roots    []string
 		rootsErr error
 		want     appdirs.SyncAnswer
 	}{
-		{`C:\Users\a\OneDrive`, nil, nil, appdirs.SyncMarked},
-		{`C:\Users\a\OneDrive\Documents\data`, nil, nil, appdirs.SyncMarked},
-		{`C:\Users\a\Box\f`, nil, nil, appdirs.SyncMarked},
-		{`C:\Users\a\Cloud7\x`, nil, nil, appdirs.SyncMarked},
-		{`C:\Users\a\OneDrive\x`, nil, denied, appdirs.SyncMarked},
-		{`C:\Users\a\sync root\data`, roots, nil, appdirs.SyncMarked},
-		{`C:\USERS\A\SYNC ROOT`, roots, nil, appdirs.SyncMarked},
+		{`C:\Users\x\OneDrive`, nil, nil, appdirs.SyncMarked},
+		{`C:\Users\x\OneDrive\Documents\data`, nil, nil, appdirs.SyncMarked},
+		{`C:\Users\x\Box\f`, nil, nil, appdirs.SyncMarked},
+		{`C:\Users\x\Cloud7\x`, nil, nil, appdirs.SyncMarked},
+		{`C:\Users\x\OneDrive\x`, nil, denied, appdirs.SyncMarked},
+		{`C:\Users\x\sync root\data`, roots, nil, appdirs.SyncMarked},
+		{`C:\USERS\X\SYNC ROOT`, roots, nil, appdirs.SyncMarked},
 		{`D:\Provider\x\y`, roots, nil, appdirs.SyncMarked},
 		{`E:\anything`, roots, nil, appdirs.SyncMarked},
-		{`C:\Users\b\data`, roots, nil, appdirs.SyncCannotTell},
-		{`C:\Users\a\AppData\Local\app`, nil, denied, appdirs.SyncCannotTell},
-		{`C:\Users\a\AppData\Local\app`, roots, nil, appdirs.SyncNone},
-		{`C:\Users\a\Junction\data`, nil, nil, appdirs.SyncNone},
-		{`C:\Users\a\Dedup\f`, nil, nil, appdirs.SyncNone},
-		{`C:\Users\a\NotCloud\x`, nil, nil, appdirs.SyncNone},
-		{`C:\Users\a\Sync Roots\data`, roots, nil, appdirs.SyncNone},
+		{`C:\Users\someone\data`, roots, nil, appdirs.SyncCannotTell},
+		{`C:\Users\x\AppData\Local\app`, nil, denied, appdirs.SyncCannotTell},
+		{`C:\Users\x\AppData\Local\app`, roots, nil, appdirs.SyncNone},
+		{`C:\Users\x\Junction\data`, nil, nil, appdirs.SyncNone},
+		{`C:\Users\x\Dedup\f`, nil, nil, appdirs.SyncNone},
+		{`C:\Users\x\NotCloud\x`, nil, nil, appdirs.SyncNone},
+		{`C:\Users\x\Sync Roots\data`, roots, nil, appdirs.SyncNone},
 		{`D:\Provider2`, roots, nil, appdirs.SyncNone},
-		{`C:\Users\a\Deep`, roots, nil, appdirs.SyncNone},
+		{`C:\Users\x\Deep`, roots, nil, appdirs.SyncNone},
 		{`C:\`, roots, nil, appdirs.SyncNone},
 	} {
 		var asked []string

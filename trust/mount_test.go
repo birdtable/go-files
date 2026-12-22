@@ -104,7 +104,7 @@ func TestANameOnAVolumeAnAccountNotTrustedMountedIsRefused(t *testing.T) {
 func TestTheMounterOfAFUSEFileSystemIsReadFromMountinfo(t *testing.T) {
 	t.Parallel()
 	const info = `22 1 259:2 / / rw,relatime shared:1 - ext4 /dev/nvme0n1p2 rw
-41 22 0:52 / /home/a rw,nosuid,nodev,relatime shared:30 master:2 - fuse.sshfs a@b:/ rw,user_id=1000,group_id=1000,allow_other
+41 22 0:52 / /home/x rw,nosuid,nodev,relatime shared:30 master:2 - fuse.sshfs a@b:/ rw,user_id=1000,group_id=1000,allow_other
 42 22 0:53 / /mnt/disk rw,relatime - fuseblk /dev/sdb1 rw,user_id=0,group_id=0,default_permissions
 43 22 0:54 / /mnt/share rw,relatime - virtiofs share rw
 44 22 0:55 / /mnt/plain rw,relatime - fuse plain rw,group_id=0
@@ -112,7 +112,7 @@ func TestTheMounterOfAFUSEFileSystemIsReadFromMountinfo(t *testing.T) {
 45 22 0:56 / /mnt/cut rw,relatime fuse
 `
 	cases := []struct{ dev, who, on string }{
-		{"0:52", "uid:1000", "/home/a"},
+		{"0:52", "uid:1000", "/home/x"},
 		{"0:53", "uid:0", "/mnt/disk"},
 		{"0:54", "", "/mnt/share"},
 		{"0:55", unnamed, "/mnt/plain"},
@@ -159,14 +159,14 @@ func TestAMountinfoLineIsSplitOnTheKernelsSpaceAlone(t *testing.T) {
 			"41 22 0:52 / " + point + " rw,nosuid,nodev,relatime shared:30 - " + tail + opts
 	}
 	cases := []struct{ name, info, on string }{
-		{"the plain line", line("/home/b", "fuse x"), "/home/b"},
-		{"a \\r in the source", line("/home/b", "fuse x\rrw,user_id=1000"), "/home/b"},
-		{"a U+00A0 in the source", line("/home/b", "fuse x rw,user_id=1000"), "/home/b"},
-		{"a \\r in a fuse. subtype", line("/home/b", "fuse.x\ry\rrw,user_id=1000 src"), "/home/b"},
-		{"a mount point spelling a virtiofs tail", line("/home/b/m\rx\ry\r-\rvirtiofs\rs\rrw", "fuse x"), "/home/b/m\rx\ry\r-\rvirtiofs\rs\rrw"},
-		{"a \\v in the source", line("/home/b", "fuse x\vrw,user_id=1000"), "/home/b"},
-		{"a \\f in the source", line("/home/b", "fuse x\frw,user_id=1000"), "/home/b"},
-		{"a U+0085 in the source", line("/home/b", "fuse x\u0085rw,user_id=1000"), "/home/b"},
+		{"the plain line", line("/home/someone", "fuse x"), "/home/someone"},
+		{"a \\r in the source", line("/home/someone", "fuse x\rrw,user_id=1000"), "/home/someone"},
+		{"a U+00A0 in the source", line("/home/someone", "fuse x rw,user_id=1000"), "/home/someone"},
+		{"a \\r in a fuse. subtype", line("/home/someone", "fuse.x\ry\rrw,user_id=1000 src"), "/home/someone"},
+		{"a mount point spelling a virtiofs tail", line("/home/someone/m\rx\ry\r-\rvirtiofs\rs\rrw", "fuse x"), "/home/someone/m\rx\ry\r-\rvirtiofs\rs\rrw"},
+		{"a \\v in the source", line("/home/someone", "fuse x\vrw,user_id=1000"), "/home/someone"},
+		{"a \\f in the source", line("/home/someone", "fuse x\frw,user_id=1000"), "/home/someone"},
+		{"a U+0085 in the source", line("/home/someone", "fuse x\u0085rw,user_id=1000"), "/home/someone"},
 	}
 	for _, c := range cases {
 		if who, on := fuseMounter(c.info, "0:52"); who != "uid:1001" || on != c.on {
@@ -174,11 +174,11 @@ func TestAMountinfoLineIsSplitOnTheKernelsSpaceAlone(t *testing.T) {
 		}
 	}
 	h := disk(nil).host("uid:1000")
-	n, err := mounterOf(file("uid:1000", 0o600), "/home/b/f", "0:52", []byte(line("/home/b", "fuse x\rrw,user_id=1000")), nil)
+	n, err := mounterOf(file("uid:1000", 0o600), "/home/someone/f", "0:52", []byte(line("/home/someone", "fuse x\rrw,user_id=1000")), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantRefused(t, "ReadOwned, of uid 1000's file on uid 1001's mount, its source spelling user_id=1000", judgeRead(n, "/home/b/f", "uid:1000", true, 10, h),
+	wantRefused(t, "ReadOwned, of uid 1000's file on uid 1001's mount, its source spelling user_id=1000", judgeRead(n, "/home/someone/f", "uid:1000", true, 10, h),
 		refusal{ErrNotOwners, Fix{}, " by uid:1001, which is not trusted"})
 	if got := mountKind(line("/mnt/x\ry\r-\rbtrfs\rs\rrw", "fuse x"), "41"); got != "fuse" {
 		t.Errorf("a mount point spelling a btrfs tail: of type %q, and want %q", got, "fuse")
@@ -218,8 +218,8 @@ func TestAFUSEMounterIsReadOnlyInTheInitialUserNamespace(t *testing.T) {
 // mounter, or names root as user_id=, and the name passes.
 func TestAMountinfoNotOnProcfsNamesNoMounter(t *testing.T) {
 	t.Parallel()
-	const info = "41 22 0:52 / /home/a rw - fuse.sshfs a@b:/ rw,user_id=0,group_id=0,allow_other\n"
-	const f = "/home/a/f"
+	const info = "41 22 0:52 / /home/x rw - fuse.sshfs a@b:/ rw,user_id=0,group_id=0,allow_other\n"
+	const f = "/home/x/f"
 	other := errors.New("a read that failed")
 	cases := []struct {
 		name    string
@@ -229,7 +229,7 @@ func TestAMountinfoNotOnProcfsNamesNoMounter(t *testing.T) {
 		fails   error
 		refusal refusal
 	}{
-		{"read from procfs", []byte(info), nil, "uid:0", "/home/a", nil, refusal{}},
+		{"read from procfs", []byte(info), nil, "uid:0", "/home/x", nil, refusal{}},
 		{"not on procfs", []byte(info), &fs.PathError{Op: "fstatfs", Path: "/proc/self/mountinfo", Err: errNotProc}, unnamed, f, nil,
 			refusal{ErrNotOwners, Fix{}, unnamed}},
 		{"not read", nil, other, "", "", other, refusal{}},
