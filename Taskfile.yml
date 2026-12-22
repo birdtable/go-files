@@ -432,16 +432,21 @@ tasks:
   #
   # go mod verify reads go.mod's whole build list, and a plain go mod download fetches only what
   # go.mod itself requires. The rest of that list comes with the tools' modules, whose modfiles name
-  # the same versions today. The loop takes every modfile of tools/ as it finds them, so it names no
-  # tool and a new one is in it, and it is red at the first that fails.
+  # the same versions today. MODFILES is every modfile of tools/ as go-task's own shell finds them,
+  # on Windows too, so verify names no tool and a new one is in it. The for: is go-task's and no loop
+  # in shell, and is red at the first that fails.
   # tools/taskfile/go.mod is not in it, as no member of release reads it.
   # TestVerifyRunsAloneAfterTidyAndItsDownloads holds the order and every line of the task.
   verify:
     desc: "download go.mod's modules and the tools', then check that go.mod's are in the cache as they were downloaded"
+    vars:
+      MODFILES:
+        sh: printf '%s ' tools/*.mod
     cmds:
       - cmd: go mod download
         timeout: 10m
-      - cmd: for mod in tools/*.mod; do go mod download -modfile="$mod" || exit 1; done
+      - for: { var: MODFILES }
+        cmd: go mod download -modfile={{.ITEM}}
         timeout: 10m
       - cmd: go mod verify
         timeout: 10m

@@ -1828,9 +1828,9 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 
 // TestVerifyRunsAloneAfterTidyAndItsDownloads holds tidy, then verify, to one place each in release
 // and in release-module, the two steps before their members, and to no list of deps, so nothing runs
-// beside either; and verify's lines after its desc to go mod download, the same for each modfile of
-// tools/, then go mod verify, with nothing more, so no status:, sources: or ignore_error: skips or
-// softens it.
+// beside either; and verify's lines after its desc to the list of tools/'s modfiles, go mod download,
+// the same for each of that list, then go mod verify, with nothing more, so no status:, sources: or
+// ignore_error: skips or softens it.
 //
 // What it costs when this fails: go mod verify runs beside a member that downloads modules, and on
 // Windows fails on a zip that member holds, so a release tier is red with nothing wrong; or it runs
@@ -1858,10 +1858,14 @@ func TestVerifyRunsAloneAfterTidyAndItsDownloads(t *testing.T) {
 		t.Errorf("tidy or verify is among deps, which run side by side: %s", strings.TrimSpace(line))
 	}
 
-	want := `    cmds:
+	want := `    vars:
+      MODFILES:
+        sh: printf '%s ' tools/*.mod
+    cmds:
       - cmd: go mod download
         timeout: 10m
-      - cmd: for mod in tools/*.mod; do go mod download -modfile="$mod" || exit 1; done
+      - for: { var: MODFILES }
+        cmd: go mod download -modfile={{.ITEM}}
         timeout: 10m
       - cmd: go mod verify
         timeout: 10m`
