@@ -94,13 +94,13 @@ func plantHelper(t *testing.T, exe, line string, hosted, spared bool) {
 	}
 }
 
-// gone is whether no process carrying a mark has pid within the check's grace, polled as
+// gone is whether no process carrying a mark, or not read yet, has pid within the check's grace, polled as
 // settled polls: a process killed as its parent ended may be there a moment longer, until its new
 // parent reaps it. A scan that fails is not gone.
 func gone(pid int) bool {
 	for end := time.Now().Add(grace); ; {
-		found, err := scan(func(string) bool { return true })
-		if err == nil && !slices.ContainsFunc(found, func(p proc) bool { return p.pid == pid }) {
+		seen, err := scan(func(string) bool { return true })
+		if err == nil && !slices.Contains(seen.unread, pid) && !slices.ContainsFunc(seen.found, func(p proc) bool { return p.pid == pid }) {
 			return true
 		}
 		if time.Now().After(end) {

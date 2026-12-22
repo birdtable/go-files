@@ -36,7 +36,10 @@ func enclose() error {
 // runLeft is the run's job's processes but this one, given grace to end, then killed, each said.
 // The marks are not read: Windows keeps no environment one process reads of another's.
 func runLeft(func(string) bool) (left, spare []string, err error) {
-	left, err = ended(members)
+	left, err = ended(func() (look, error) {
+		found, err := members()
+		return look{found: found}, err
+	}, kill)
 	return left, nil, err
 }
 

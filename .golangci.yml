@@ -772,6 +772,13 @@ linters:
           msg: "register (pipe-by-path): look by internal/winapi's Stat, Lstat, Readlink or OpenPath; security: os's open by name lets a pipe's server reached on the way act as the caller"
         - pattern: ^nowait\.Open$
           msg: "register (pipe-by-path): look by internal/winapi's Stat, Lstat, Readlink or OpenPath; security: os's open by name lets a pipe's server reached on the way act as the caller"
+        # A signal by number is childtest's kill alone, which refuses a pid below
+        # 2 first: kill(-1) is every process of the account, kill(0) the caller's
+        # own group, and a pid below -1 a group. os.Process's Kill and Signal, on
+        # a process not yet waited on, are the call everywhere else. An exclusion
+        # below names the one line.
+        - pattern: ^(syscall|unix)\.Kill$
+          msg: "signal-by-number: a process is ended by os.Process, or in childtest by its kill, which refuses a pid below 2; security: a bare Kill given -1 ends every process of the account"
         # slot forbid-extra end
         # per-project (cli.errors.2, cli.look.4, cli.look.5, cli.output.5): the
         # shared UI module's literals and constructors, for example
@@ -1179,6 +1186,13 @@ linters:
       - path: ^(internal/loghold/loghold_(unix|windows)|lock/(flock|lock_windows))\.go$
         linters: [forbidigo]
         text: "register \\(path-lock\\):"
+      # The signal-by-number row holds outside the one line of childtest's kill,
+      # which has refused a pid below 2 by then. By file, at the module's root,
+      # and by the call's own line: a bare Kill on any other line is red.
+      - path: ^internal/childtest/run_marked\.go$
+        linters: [forbidigo]
+        text: "signal-by-number:"
+        source: '^\treturn syscall\.Kill\(pid, syscall\.SIGKILL\)$'
       # The pipe-client row holds outside internal/winapi and the tests, at the
       # module's root alone. trust and trusttest may not import winapi, so each
       # makes its CreateFile in one function, flags|identify, and trusttest its
