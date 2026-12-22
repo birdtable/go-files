@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/birdtable/go-testkit"
 )
 
 // HeldFile is the environment variable that names the file each excused hold's fixed line is
@@ -32,6 +34,10 @@ func RunMark() string {
 	defer run.mu.Unlock()
 	return run.mark
 }
+
+// KeepHeld keeps for the tests the two variables held reads, GITHUB_ACTIONS and HeldFile, which
+// testkit.Main clears unless it is told to keep them.
+func KeepHeld() testkit.Option { return testkit.Keep("GITHUB_ACTIONS", HeldFile) }
 
 // held is what spared reads of the environment: whether the run is a GitHub Actions job's, and the
 // lines of the file HeldFile names, none where it names none or no file is there. A file that is
