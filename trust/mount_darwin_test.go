@@ -75,9 +75,9 @@ func mounted(t testing.TB, mnt string) bool {
 // test, after waits on its volume, and the failure names its disk, the volume still mounted on its
 // folder and lsof of it. How the waits run is imagetest's own tests'. A disk storagekitd alone holds
 // past hdiutil's detach on a hosted runner is logged, not red, as every cleanup's is; any other hold,
-// or none seen, is red. A helper of the image's still running when its wait ends is a line of its
-// own in the log, which says nothing of the ways, and whether it outlives the tests is
-// childtest.Main's check.
+// or none seen, is red. A helper of the run's still running when the cleanup's wait ends, the
+// image's own or one the listing names for no image, is a line of its own in the log, which says
+// nothing of the ways, and whether it outlives the tests is childtest.Main's check.
 //
 // What it costs when this fails: the owners-off test fails now and then on a busy Mac for its
 // cleanup, not for the rule it checks, and a push waits on a retry that says nothing; or an
