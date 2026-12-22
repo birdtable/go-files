@@ -7,10 +7,10 @@
 # system or downloads modules gets 10 minutes or more, as does release's start step, which builds
 # hatch, since a cold CI runner builds each tool and fetches the module graph from nothing. The
 # budgets in gate/budgets.yaml judge speed. A member waits only for one it needs; none of these
-# needs another, so none waits. verify is in no such list: release and release-module run it alone
-# before their members, as its own comment says. pre-push is the leak tier: hatch leak alone, which
-# reads what a push sends out and tests nothing; the tests, lint and the rest run in CI on the pull
-# request.
+# needs another, so none waits. tidy and verify are in no such list: release and release-module run
+# tidy, then verify, each by itself, before their members, as verify's comment says. pre-push is the
+# leak tier: hatch leak alone, which reads what a push sends out and tests nothing; the tests, lint
+# and the rest run in CI on the pull request.
 # pre-commit and release start and end with gate/budget.sh, which has hatch budget hold their
 # elapsed seconds to their budgets in gate/budgets.yaml. hatch is pinned in tools/hatch.mod and
 # called through go tool, as test calls hatch tests.
@@ -27,8 +27,9 @@
 # again under another, as go.mod's go line is a minimum and a newer Go may run in its place.
 # vuln's stamp most of all: govulncheck's findings in the standard
 # library are the Go it runs under.
-# The members that read more than the tree never skip: test, secrets and secrets-tree, verify (the module cache), changelog and contract
-# (the tags, which give the base of its removed-line check); so does
+# The members that read more than the tree never skip: test, secrets and secrets-tree, changelog and
+# contract (the tags, which give the base of its removed-line check); nor does verify, which is no
+# member and reads the module cache; nor does
 # unread, which reads every file of the tree, of any name, and so has no sources: to list. release
 # removes every stamp first and runs the tests uncached, so nothing in it skips, vuln included, whose
 # database moves.
@@ -87,6 +88,7 @@ tasks:
         silent: true
         timeout: 10m
       - cmd: rm -rf .task/pass
+      - task: tidy
       - task: verify
       - task: release-members
       - cmd: tier=release; step=end; . ./gate/budget.sh
@@ -95,7 +97,7 @@ tasks:
 
   release-members:
     internal: true
-    deps: [fmt, vet, lint, unread, secrets-tree, build, test, api, size, tidy, secrets, vuln, licenses, changelog]
+    deps: [fmt, vet, lint, unread, secrets-tree, build, test, api, size, secrets, vuln, licenses, changelog]
 
   # release-static and release-module are release's members beside test, in two halves, as
   # release-tier.yml runs them on Windows and macOS: there the whole tier ran 12 to 16 minutes, past
@@ -105,7 +107,8 @@ tasks:
   # are for windows whatever system runs them, so it answers the same on any host, and it runs on
   # Linux alone, in release whole. On macos-latest, release-static with lint in it ran past the 10
   # minutes, lint taking 6 of them (go-files' run 49787041711, v0.32.0's release tier).
-  # verify runs before the members of release and of release-module, and in no list of members.
+  # tidy, then verify, run before the members of release and of release-module, and are in no list of
+  # members.
   # TestTheReleaseSplitIsReleasesMembers holds test, the two and lint as exactly release-members, no
   # half as running lint, and release-tier.yml as running release on both Linux runners and all
   # three wherever it does not run release.
@@ -120,15 +123,16 @@ tasks:
     deps: [fmt, vet, build, api, unread, size]
 
   release-module:
-    desc: "release's members that read the module and the history, beside test, none skipped: verify by itself, then tidy, vuln, licenses, secrets, secrets-tree and changelog"
+    desc: "release's members that read the module and the history, beside test, none skipped: tidy, then verify, each by itself, then vuln, licenses, secrets, secrets-tree and changelog"
     cmds:
       - cmd: rm -rf .task/pass
+      - task: tidy
       - task: verify
       - task: release-module-members
 
   release-module-members:
     internal: true
-    deps: [tidy, vuln, licenses, secrets, secrets-tree, changelog]
+    deps: [vuln, licenses, secrets, secrets-tree, changelog]
 
   # test-part-1 and test-part-2 are test's run in two parts, each its own job on Windows, where
   # the whole run with -race and no cache came within a minute of birdtable/ci's 10 a job (go-files'
@@ -423,11 +427,14 @@ tasks:
   # meet a zip that another process holds, and fail. It downloads first, as go mod verify passes a
   # module that is not in the cache without a word, so on a fresh runner it would check nothing.
   #
+  # tidy runs before it, by itself too: go mod download repairs go.mod, go.sum and the modfiles in
+  # place, whatever -mod says, so a tidy that ran after it could pass on files no commit holds.
+  #
   # go mod verify reads go.mod's whole build list, and a plain go mod download fetches only what
   # go.mod itself requires. The rest of that list comes with the tools' modules, whose modfiles name
   # the same versions today. The for: names every modfile of tools/, as tidy reads each of them.
   # tools/taskfile/go.mod is not in it, as no member of release reads it.
-  # TestVerifyDownloadsFirstAndRunsAlone holds the order and the list.
+  # TestVerifyRunsAloneAfterTidyAndItsDownloads holds the order and every line of the task.
   verify:
     desc: "download go.mod's modules and the tools', then check that go.mod's are in the cache as they were downloaded"
     cmds:

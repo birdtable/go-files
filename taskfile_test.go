@@ -729,11 +729,11 @@ func startsLeft(t *testing.T, dir string) []string {
 // that does nothing. pre-push, the leak tier, has none: its one command is hatch leak.
 var members = regexp.MustCompile(`(?m)^(  (?:pre-commit|release)-members:\n(?:    internal: true\n)?)    deps: \[[^\]\n]*\]$`)
 
-// verifyAlone is the step of release, and of release-module, that runs verify before the members.
-const verifyAlone = "      - task: verify\n"
+// tidyThenVerify is the two steps of release, and of release-module, before the members.
+const tidyThenVerify = "      - task: tidy\n      - task: verify\n"
 
 // stubTiers is Taskfile.yml with each tier's members put by the one command cmd, a line of YAML,
-// and with no verify before release's, which would download every module.
+// and with no tidy and no verify before release's, which would read and download every module.
 func stubTiers(t *testing.T, cmd string) string {
 	t.Helper()
 	b, err := os.ReadFile("Taskfile.yml")
@@ -743,7 +743,7 @@ func stubTiers(t *testing.T, cmd string) string {
 	if n := len(members.FindAllIndex(b, -1)); n != 2 {
 		t.Fatalf("Taskfile.yml has %d members tasks of the shape the test stubs, and want 2: pre-commit-members and release-members", n)
 	}
-	b = bytes.ReplaceAll(b, []byte(verifyAlone), nil)
+	b = bytes.ReplaceAll(b, []byte(tidyThenVerify), nil)
 	return string(members.ReplaceAll(b, []byte("${1}    cmds: ["+strings.ReplaceAll(cmd, "$", "$$")+"]")))
 }
 
@@ -1667,9 +1667,9 @@ func TestTheReleaseTierRunsEveryTestUncachedAndShuffled(t *testing.T) {
 var buildsOrFetches = regexp.MustCompile(`\bgo (?:tool|run|build|vet|test|list|mod)\b|\bgo -C\b`)
 
 // TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang holds every command of each
-// release member, of verify, which runs before them, and release's start step, that builds a tool,
-// builds for a system or downloads modules to a timeout of 10 minutes or more. The members are read
-// from release-members' deps, so a member added there is held too, and each must have at least one
+// release member, of tidy and verify, which run before them, and release's start step, that builds a
+// tool, builds for a system or downloads modules to a timeout of 10 minutes or more. The members are
+// read from release-members' deps, so a member added there is held too, and each must have at least one
 // such command with a timeout. A cold CI runner builds each tool and fetches the module graph from
 // nothing, and go-socket's first release-tier run failed its API check on a timeout of 2 minutes
 // there; the Mac's budget, in gate/budgets.yaml, judges speed.
@@ -1698,7 +1698,7 @@ func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing
 	// is now: fmt and secrets, which once ran gofmt and git alone, run the gate's step by go run,
 	// which builds it.
 	buildsNothing := map[string]string{}
-	for _, name := range append(names, "verify", "release") {
+	for _, name := range append(names, "tidy", "verify", "release") {
 		if !regexp.MustCompile(`^[a-z-]+$`).MatchString(name) {
 			t.Fatalf("release-members' deps hold %q, which the test cannot read as a task", name)
 		}
@@ -1826,14 +1826,18 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 	}
 }
 
-// TestVerifyDownloadsFirstAndRunsAlone holds verify to one place in release and one in
-// release-module, the step before their members, and to no list of deps, so no member runs beside
-// it; and its commands to go mod download, the same for each modfile of tools/, then go mod verify.
+// TestVerifyRunsAloneAfterTidyAndItsDownloads holds tidy, then verify, to one place each in release
+// and in release-module, the two steps before their members, and to no list of deps, so nothing runs
+// beside either; and verify's lines after its desc to go mod download, the same for each modfile of
+// tools/, then go mod verify, with nothing more, so no status:, sources: or ignore_error: skips or
+// softens it.
 //
 // What it costs when this fails: go mod verify runs beside a member that downloads modules, and on
 // Windows fails on a zip that member holds, so a release tier is red with nothing wrong; or it runs
-// before the download, finds an empty cache, and passes having checked nothing.
-func TestVerifyDownloadsFirstAndRunsAlone(t *testing.T) {
+// before the download, finds an empty cache, and passes having checked nothing; or tidy runs after
+// the download, which repairs go.mod, go.sum and the modfiles in place, and passes on files the
+// commit does not hold.
+func TestVerifyRunsAloneAfterTidyAndItsDownloads(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile("Taskfile.yml")
 	if err != nil {
@@ -1841,15 +1845,17 @@ func TestVerifyDownloadsFirstAndRunsAlone(t *testing.T) {
 	}
 	file := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	for _, name := range []string{"release", "release-module"} {
-		if want := verifyAlone + "      - task: " + name + "-members\n"; !strings.Contains(taskBlock(t, file, name), want) {
-			t.Errorf("%s does not run verify in the step before its members, and want:\n%s", name, want)
+		if want := tidyThenVerify + "      - task: " + name + "-members\n"; !strings.Contains(taskBlock(t, file, name), want) {
+			t.Errorf("%s does not run tidy, then verify, in the two steps before its members, and want:\n%s", name, want)
 		}
 	}
-	if n := strings.Count(file, "task: verify"); n != 2 {
-		t.Errorf("Taskfile.yml calls verify %d times, and want 2, release's and release-module's", n)
+	for _, name := range []string{"tidy", "verify"} {
+		if n := len(regexp.MustCompile(`\btask: `+name+`\b`).FindAllString(file, -1)); n != 2 {
+			t.Errorf("Taskfile.yml calls %s %d times, and want 2, release's and release-module's", name, n)
+		}
 	}
-	for _, line := range regexp.MustCompile(`(?m)^    deps: .*\bverify\b.*$`).FindAllString(file, -1) {
-		t.Errorf("verify is among deps, which run side by side: %s", strings.TrimSpace(line))
+	for _, line := range regexp.MustCompile(`(?m)^    deps: .*\b(?:tidy|verify)\b.*$`).FindAllString(file, -1) {
+		t.Errorf("tidy or verify is among deps, which run side by side: %s", strings.TrimSpace(line))
 	}
 
 	mods, err := filepath.Glob(filepath.Join("tools", "*.mod"))
@@ -1861,23 +1867,18 @@ func TestVerifyDownloadsFirstAndRunsAlone(t *testing.T) {
 		tools = append(tools, strings.TrimSuffix(filepath.Base(mod), ".mod"))
 	}
 	slices.Sort(tools)
-	want := []string{
-		"cmd: go mod download",
-		"for: [" + strings.Join(tools, ", ") + "] cmd: go mod download -modfile=tools/{{.ITEM}}.mod",
-		"cmd: go mod verify",
-	}
-	_, cmds, _ := strings.Cut(taskBlock(t, file, "verify"), "    cmds:\n")
-	cmds, _, _ = strings.Cut(cmds, "\n\n")
-	var got []string
-	for item := range strings.SplitSeq("\n"+strings.TrimSuffix(cmds, "\n"), "\n      - ") {
-		if item == "" {
-			continue
-		}
-		item, _, _ = strings.Cut(item, "\n        timeout: ")
-		got = append(got, strings.Join(strings.Fields(item), " "))
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("verify runs %q, and want %q, the download first and every modfile of tools/ in it", got, want)
+	want := `    cmds:
+      - cmd: go mod download
+        timeout: 10m
+      - for: [` + strings.Join(tools, ", ") + `]
+        cmd: go mod download -modfile=tools/{{.ITEM}}.mod
+        timeout: 10m
+      - cmd: go mod verify
+        timeout: 10m`
+	desc, got, _ := strings.Cut(taskBlock(t, file, "verify"), "\n")
+	got, _, _ = strings.Cut(got, "\n\n")
+	if !strings.HasPrefix(desc, "    desc: ") || got != want {
+		t.Errorf("verify is\n%s\n%s\nand want its desc, then these lines alone, the download first and every modfile of tools/ in it:\n%s", desc, got, want)
 	}
 }
 
