@@ -33,7 +33,7 @@ permissions:
 
 jobs:
   hunt:
-    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@4fd87015dc8c24fac38f2cf29ba79f15dc496982 # main
+    uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@main
     with:
       test: ${{ inputs.run }}
       count: ${{ inputs.repeat }}
