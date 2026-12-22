@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
-	"os/exec" //nolint:depguard // cli.process.1: the test runs hdiutil to mount the volume it measures; the module has no runner
+	"os/exec"
 	"path/filepath"
 	"testing"
 
