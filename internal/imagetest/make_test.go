@@ -2,6 +2,7 @@ package imagetest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -74,8 +75,8 @@ func TestTheNextMakeWaitsUntilTheListingNamesTheHalfMadeImageNoMore(t *testing.T
 				}
 				return
 			}
-			if err == nil || len(got.errs) != 1 {
-				t.Fatalf("madeAgain answered %v, and the test failed with %q, and want an error and the detach's one failure", err, got.errs)
+			if err == nil || errors.Is(err, ErrHeld) || len(got.errs) != 1 {
+				t.Fatalf("madeAgain answered %v, and the test failed with %q, and want an error, not ErrHeld, and the detach's one failure", err, got.errs)
 			}
 			for _, part := range c.red {
 				if !strings.Contains(err.Error(), part) {
@@ -83,5 +84,36 @@ func TestTheNextMakeWaitsUntilTheListingNamesTheHalfMadeImageNoMore(t *testing.T
 				}
 			}
 		})
+	}
+}
+
+// A half-made image storagekitd alone holds past the deadline, on a hosted runner, is an error that
+// matches ErrHeld and no failure of its cleanup's, and no make is tried over it; one held so on a
+// developer's Mac, or by another process, is an error that does not match, and the cleanup's red.
+//
+// What it costs when this fails: confine's test of a make that fails busy cannot tell the hold its
+// cleanup excused from an image any other process keeps attached, so it is red on the one, or passes
+// on the other; or the next make runs over the held image.
+func TestAHalfMadeImageStorageKitdAloneHoldsIsErrHeldAndIsNotMadeOver(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		hosted  bool
+		holding []Holder
+		held    bool
+	}{
+		{"storagekitd alone, hosted", true, []Holder{storagekitd()}, true},
+		{"storagekitd alone, a developer's Mac", false, []Holder{storagekitd()}, false},
+		{"another process, hosted", true, []Holder{{Command: "mds", PID: 99}}, false},
+		{"no process seen, hosted", true, nil, false},
+	} {
+		b := newBusy(t, time.Hour)
+		b.gone, b.hosted, b.holding = true, c.hosted, c.holding
+		image, got, makes := ownImage(t), &said{TB: t}, 0
+		err := madeAgain(got, func(context.Context, string, string) error { makes++; return ErrMakeBusy }, "APFS", image,
+			func() error { return cleared(got, b.host(), image, mnt, Ejects()) })
+		if err == nil || errors.Is(err, ErrHeld) != c.held || (len(got.errs) == 0) != c.held || makes != 1 {
+			t.Errorf("%s: madeAgain answered %v after %d makes, and the test failed with %q; and want one make, and ErrHeld with no failure: %t", c.name, err, makes, got.errs, c.held)
+		}
 	}
 }

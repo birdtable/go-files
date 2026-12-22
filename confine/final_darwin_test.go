@@ -191,9 +191,7 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 	// The parent's cleanup runs once its parallel subtest has ended, and the subtest's cleanups with it.
 	t.Cleanup(func() {
 		for _, img := range []string{inner, outer} {
-			if disk, err := imagetest.Disk(img); err != nil || disk != "" && !imagetest.Excused(t, img, disk) {
-				t.Errorf("after the test that attached it ended, %s is still attached as %q (%v), and want no image attached", img, disk, err)
-			}
+			imagetest.WantOff(t, "after the test that attached it ended", img)
 		}
 	})
 	t.Run("nested", func(t *testing.T) {
@@ -420,8 +418,44 @@ func TestOnMacOSAVolumeWhoseMakeFailsWithItsImageAttachedLeavesNoImageAttached(t
 	for _, fn := range slices.Backward(f.cleanups) {
 		fn()
 	}
-	if disk, err := imagetest.Disk(img); disk != "" || err != nil {
-		t.Errorf("after volume's cleanups ran, its make having failed with %s attached, it is still attached as %q (%v), and want no image attached", img, disk, err)
+	imagetest.WantOff(t, "after volume's cleanups ran, its make having failed with its image attached", img)
+}
+
+// madeAgainOrHeld says that volume, its first make failing busy with its image attached, did as it
+// must, by what it stopped with, said, its makes, and ownBusy, those after the first that hdiutil
+// itself failed busy: it did not stop, and made the image once more than those; or storagekitd alone
+// held a half-made image past its cleanup's deadline, on a hosted runner, and it stopped once, by
+// that error, with no make over the held image.
+func madeAgainOrHeld(said []string, makes, ownBusy int) bool {
+	if len(said) == 1 && strings.Contains(said[0], imagetest.ErrHeld.Error()) {
+		return makes == 1+ownBusy
+	}
+	return len(said) == 0 && makes == 2+ownBusy
+}
+
+// What it costs when this fails: the test below is red on a hold its image's cleanup excused, or
+// passes where the image was made over one still attached, or where any other failure stopped volume.
+func TestAVolumeMadeAgainStopsWithNoRedOnAnExcusedHoldAlone(t *testing.T) {
+	t.Parallel()
+	held := "its half-made image is not off: " + imagetest.ErrHeld.Error()
+	for _, c := range []struct {
+		name           string
+		said           []string
+		makes, ownBusy int
+		want           bool
+	}{
+		{"made again", nil, 2, 0, true},
+		{"made again after hdiutil's own busy", nil, 3, 1, true},
+		{"never made again", nil, 1, 0, false},
+		{"held, and not made over", []string{held}, 1, 0, true},
+		{"held after hdiutil's own busy, and not made over", []string{held}, 2, 1, true},
+		{"held, and made over", []string{held}, 2, 0, false},
+		{"held, and stopped by more", []string{held, "hdiutil attach: exit status 1"}, 1, 0, false},
+		{"still attached, no hold excused", []string{"its half-made image is not off: it is still attached as /dev/disk9"}, 1, 0, false},
+	} {
+		if got := madeAgainOrHeld(c.said, c.makes, c.ownBusy); got != c.want {
+			t.Errorf("%s: %t, and want %t", c.name, got, c.want)
+		}
 	}
 }
 
@@ -431,6 +465,8 @@ func TestOnMacOSAVolumeWhoseMakeFailsWithItsImageAttachedLeavesNoImageAttached(t
 // test once, by the last make's error, after imagetest.MakeTries makes. The makes after the first
 // are hdiutil's own, which may fail busy too on a loaded Mac, and are made again as any is: they
 // are counted, not failed (go-files runs 46908485793 and 46916825979, each attached at the third make).
+// A half-made image storagekitd alone holds past its cleanup's deadline, on a hosted runner, is not
+// made over, and volume stops, which is no red here: the hold's line is in the job log.
 //
 // What it costs when this fails: hdiutil create answers "Resource busy" now and then on a busy Mac
 // and passes on the next try, and a confine test fails for its image's make, not for the rule
@@ -486,15 +522,13 @@ func TestOnMacOSAVolumeWhoseMakeFailsBusyIsMadeAgain(t *testing.T) {
 			return busy(kind)
 		}
 		f := volumeOn(t, halfMadeOnce, img, mnt)
-		if len(f.said) != 0 || makes != 2+ownBusy {
-			t.Fatalf("volume, its first make failing busy with its image attached, stopped with %q after %d makes, %d of them hdiutil's own busy, and want the volume attached after 2 and those", f.said, makes, ownBusy)
+		if !madeAgainOrHeld(f.said, makes, ownBusy) {
+			t.Fatalf("volume, its first make failing busy with its image attached, stopped with %q after %d makes, %d of them hdiutil's own busy, and want the volume attached after 2 and those, or no make over an image storagekitd alone holds", f.said, makes, ownBusy)
 		}
 		for _, fn := range slices.Backward(f.cleanups) {
 			fn()
 		}
-		if disk, err := imagetest.Disk(img); err != nil || disk != "" && !imagetest.Excused(t, img, disk) {
-			t.Errorf("after volume's cleanups ran, %s is still attached as %q (%v), and want no image attached", img, disk, err)
-		}
+		imagetest.WantOff(t, "after volume's cleanups ran", img)
 	})
 	t.Run("busy every time", func(t *testing.T) {
 		t.Parallel()

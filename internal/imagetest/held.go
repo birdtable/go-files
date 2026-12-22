@@ -142,10 +142,12 @@ func parseLsof(out []byte) ([]Holder, error) {
 // holds is each hold excused as storagekitd's alone in this test binary, by the image's path.
 var holds = heldImages{by: map[string]heldImage{}} //nolint:gochecknoglobals // a cleanup's detach writes it and a test's later check reads it, in another package's test; the test binary's one record of the holds it excused
 
-// heldImage is an excused hold's disk, and its holder.
+// heldImage is an excused hold's disk, its holder, and the image's helper as the hold's line names
+// it, 0 where it names none.
 type heldImage struct {
 	disk   string
 	holder Holder
+	helper int
 }
 
 // heldImages is the excused holds by image path, which parallel tests' cleanups write.
@@ -154,10 +156,10 @@ type heldImages struct {
 	by map[string]heldImage
 }
 
-func (m *heldImages) put(img, disk string, h Holder) {
+func (m *heldImages) put(img string, held heldImage) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.by[img] = heldImage{disk: disk, holder: h}
+	m.by[img] = held
 }
 
 func (m *heldImages) get(img string) (heldImage, bool) {
@@ -184,6 +186,20 @@ func Excused(t testing.TB, img, disk string) bool {
 	return true
 }
 
+// ErrHeld is an image storagekitd alone still holds, its hold excused, where the caller needs the
+// image off to go on: MadeAgain makes none over it.
+var ErrHeld = errors.New("its cleanup excused it as held by storagekitd alone")
+
+// wantOff fails t unless the image at img, found attached as disk, or not listed, "", by a look
+// whose error is err, is off, or is a hold its cleanup excused, as Excused says. when starts the
+// red, and says what has run.
+func wantOff(t testing.TB, when, img, disk string, err error) {
+	t.Helper()
+	if err != nil || disk != "" && !Excused(t, img, disk) {
+		t.Errorf("%s, %s is still attached as %q (%v), and want no image attached", when, img, disk, err)
+	}
+}
+
 // HeldIn is the disk a cleanup's detach excused the image at img on, as storagekitd's hold alone,
 // read from said, what that detach logged, and "" where said has no such log: the image came off, or
 // was left attached by any other hold, or by none seen, which is a red. It is for a test that judges
@@ -200,7 +216,7 @@ func HeldIn(t testing.TB, said, img string) string {
 	if err != nil {
 		return ""
 	}
-	holds.put(img, m[1], Holder{Command: storageKit, PID: pid})
+	holds.put(img, heldImage{disk: m[1], holder: Holder{Command: storageKit, PID: pid}})
 	t.Logf("%s was left attached as %s by its cleanup, held by %s alone (pid %d), and its line is in the job log", img, m[1], storageKit, pid)
 	return m[1]
 }

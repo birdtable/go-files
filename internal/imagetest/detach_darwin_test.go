@@ -19,8 +19,9 @@ import (
 // wait unmounts it; it must end on that one wake, not at the end of its gap. The image's own
 // cleanup, Detach, then takes the unmounted image off by its disk, and waits for the image's
 // diskimages-helper, which hdiutil info names while the image is attached, to exit: once Detach
-// has run it is gone. Between the two, the image attached with nothing mounted, what holds it
-// says nothing is mounted there, or anywhere from its disk; with its raw disk open in the test,
+// has run it is gone, or it is the helper an excused hold's line names, which serves the disk as
+// long as storagekitd alone holds it, on a hosted runner (helperGoneOrHeld). Between the two, the
+// image attached with nothing mounted, what holds it says nothing is mounted there, or anywhere from its disk; with its raw disk open in the test,
 // lsof names the test's process on it, as a red where the disk stays held must. The volume is
 // unmounted by umount, which asks the kernel alone, not by diskutil, which asks storagekitd: a
 // diskutil unmount here came before storagekitd held the image's raw disk past every way of its
@@ -38,15 +39,14 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 		t.Fatal(err)
 	}
 	img, mnt := filepath.Join(d, "ext.dmg"), filepath.Join(d, "ext")
+	var dev string
 	var pid int
 	// Registered before Detach, so it runs after it.
 	t.Cleanup(func() {
 		if pid == 0 {
 			return
 		}
-		if gone, err := exited(pid, time.Now()); !gone || err != nil {
-			t.Errorf("the image's helper, pid %d, is still running once Detach has run (%v), and want it gone", pid, err)
-		}
+		helperGoneOrHeld(t, img, dev, pid, exited)
 	})
 	// Registered before the make, as MadeAgain wants: a make that fails busy may leave its image attached.
 	t.Cleanup(func() { Detach(t, img, mnt, Ejects()) })
@@ -61,11 +61,9 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 		t.Fatalf("hdiutil attach: %v: %s", err, out)
 	}
 	Quiet(t, mnt)
-	dev, p, err := attached(img)
-	if dev == "" || p <= 0 || err != nil {
-		t.Fatalf("hdiutil info names the attached image's disk %q and helper pid %d (%v), and want both", dev, p, err)
+	if dev, pid, err = attached(img); dev == "" || pid <= 0 || err != nil {
+		t.Fatalf("hdiutil info names the attached image's disk %q and helper pid %d (%v), and want both", dev, pid, err)
 	}
-	pid = p
 	if on, err := mountsBeneath(mnt); err != nil || !slices.Equal(on, []string{mnt}) {
 		t.Fatalf("getfsstat lists %q (%v) on or beneath %s after the attach, and want it alone", on, err, mnt)
 	}
