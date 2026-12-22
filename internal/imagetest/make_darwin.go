@@ -24,7 +24,8 @@ func Make(ctx context.Context, kind, size, volname, img string) error {
 // all: each busy make is logged, the image it may have left attached is taken off by its path on
 // mnt, as a cleanup takes it off, the next make waiting until hdiutil's listing names it no more,
 // within Ejects' deadline (cleared), and its file is removed before the next. An image still
-// listed at that deadline is the error it answers, and no make is tried over it; otherwise it
+// listed at that deadline is the error it answers, and no make is tried over it, a hold the cleanup
+// excused among them, whose error matches ErrHeld: there is no image to go on with. Otherwise it
 // answers the last make's error, or the remove's. It calls no Fatal, so a test may make an image
 // on a goroutine of its own; a detach that fails is t's Errorf. Its caller registers the image's
 // detach first.

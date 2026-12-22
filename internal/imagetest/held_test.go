@@ -144,10 +144,92 @@ func TestAHoldHasOneLineNamingTheHelperTheListingNamesAtTheExcuse(t *testing.T) 
 	// An image excused on another disk before, held now on this one: another hold, whose line is written.
 	other, oh := held(func(int) (int, error) { return 4182, nil })
 	moved := ownImage(t)
-	holds.put(moved, "/dev/disk8", storagekitd())
+	holds.put(moved, heldImage{disk: "/dev/disk8", holder: storagekitd()})
 	detach(&said{TB: t}, oh, moved, mnt, Ejects())
 	if !slices.Equal(other.reported, []string{want("4182")}) {
 		t.Errorf("the image held again on another disk reported %q, and want its own line %q", other.reported, want("4182"))
+	}
+}
+
+// helperGoneOrHeld fails t unless the process pid, the helper that served the image at img on disk
+// before its cleanup, has exited by now, as exited says, or is the helper the line of a hold that
+// cleanup excused on that disk names, which serves the disk for as long as storagekitd holds it. A
+// wait that fails is red, whatever the hold.
+func helperGoneOrHeld(t testing.TB, img, disk string, pid int, exited func(pid int, until time.Time) (bool, error)) {
+	t.Helper()
+	gone, err := exited(pid, time.Now())
+	if err == nil && gone {
+		return
+	}
+	if held, ok := holds.get(img); err == nil && ok && pid > 0 && held.helper == pid && Excused(t, img, disk) {
+		return
+	}
+	t.Errorf("the image's helper, pid %d, is still running once Detach has run (%v), and want it gone, or named by an excused hold of %s on %s", pid, err, img, disk)
+}
+
+// Once a cleanup has excused a hold, the checks a test makes after it pass on that hold, and on it
+// alone: the image still attached on that disk, and its helper, the one the hold's line names, still
+// running. A second cleanup of the image, which writes no line, keeps the helper the first one named.
+// Another disk, another image, another process, a line that names no helper, a look or a wait that
+// fails, and every hold the cleanup did not excuse stay red.
+//
+// What it costs when this fails: a test of the image is red on a hosted runner for the hold its
+// cleanup had excused, as TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted was at v0.32.4's release
+// tier, on macos-latest; or an image or a helper that anything else left behind passes.
+func TestTheChecksAfterACleanupPassOnItsExcusedHoldAlone(t *testing.T) {
+	t.Parallel()
+	running := func(int, time.Time) (bool, error) { return false, nil }
+	exit := func(int, time.Time) (bool, error) { return true, nil }
+	failing := func(int, time.Time) (bool, error) { return false, errors.New("kqueue: too many open files") }
+	listing := errors.New("hdiutil info: exit status 1")
+	for _, c := range []struct {
+		name      string
+		set       func(b *busy)
+		cleanups  int
+		other     bool // the checks ask of another image
+		disk      string
+		lookErr   error
+		pid       int
+		exited    func(int, time.Time) (bool, error)
+		offRed    bool
+		helperRed bool
+	}{
+		{name: "the excused hold", disk: disk, pid: 4182, exited: running},
+		{name: "the excused hold, cleaned up twice", cleanups: 2, disk: disk, pid: 4182, exited: running},
+		{name: "the excused hold, its helper gone", disk: disk, pid: 4182, exited: exit},
+		{name: "the image off since", disk: "", pid: 4182, exited: exit},
+		{name: "another process", disk: disk, pid: 4183, exited: running, helperRed: true},
+		{name: "a line that names no helper", set: func(b *busy) { b.pid = 0 }, disk: disk, pid: 4182, exited: running, helperRed: true},
+		{name: "no process, and none named", set: func(b *busy) { b.pid = 0 }, disk: disk, pid: 0, exited: running, helperRed: true},
+		{name: "another disk", disk: "/dev/disk8", pid: 4182, exited: running, offRed: true, helperRed: true},
+		{name: "another image", other: true, disk: disk, pid: 4182, exited: running, offRed: true, helperRed: true},
+		{name: "a look and a wait that fail", disk: disk, lookErr: listing, pid: 4182, exited: failing, offRed: true, helperRed: true},
+		{name: "a look that fails and names no disk", disk: "", lookErr: listing, pid: 4182, exited: exit, offRed: true},
+		{name: "a developer's Mac", set: func(b *busy) { b.hosted = false }, disk: disk, pid: 4182, exited: running, offRed: true, helperRed: true},
+		{name: "another holder", set: func(b *busy) { b.holding = []Holder{{Command: "mds", PID: 99}} }, disk: disk, pid: 4182, exited: running, offRed: true, helperRed: true},
+		{name: "no holder seen", set: func(b *busy) { b.holding = nil }, disk: disk, pid: 4182, exited: running, offRed: true, helperRed: true},
+	} {
+		b := newBusy(t, time.Hour)
+		b.unmount, b.hosted, b.holding, b.pid = time.Second, true, []Holder{storagekitd()}, 4182
+		if c.set != nil {
+			c.set(b)
+		}
+		image := ownImage(t)
+		for range max(c.cleanups, 1) {
+			detach(&said{TB: t}, b.host(), image, mnt, Ejects())
+		}
+		if c.other {
+			image = ownImage(t)
+		}
+		off, helper := &said{TB: t}, &said{TB: t}
+		wantOff(off, "after its cleanup", image, c.disk, c.lookErr)
+		helperGoneOrHeld(helper, image, c.disk, c.pid, c.exited)
+		if (len(off.errs) != 0) != c.offRed {
+			t.Errorf("%s: the check that the image is off failed with %q, and want it red: %t", c.name, off.errs, c.offRed)
+		}
+		if (len(helper.errs) != 0) != c.helperRed {
+			t.Errorf("%s: the check that the helper is gone failed with %q, and want it red: %t", c.name, helper.errs, c.helperRed)
+		}
 	}
 }
 

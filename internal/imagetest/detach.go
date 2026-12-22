@@ -160,24 +160,25 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	case disk != "":
 		on, merr := h.mounted()
 		held, why := excused(h, disk, on, merr)
+		helper := 0
 		if prev, ok := holds.get(img); ok && prev.disk == disk && why == nil {
 			// One line a hold: a cleanup of this test binary excused this image on this disk
 			// already, and wrote its line, so this one, registered twice or run again, writes none.
-			held = prev.holder
+			held, helper = prev.holder, prev.helper
 		} else if why == nil {
 			// The helper as the listing names it now, at the excuse, not as it was before the
 			// ways: the line says which process serves the disk, and 0 where the listing names
 			// none, or cannot be read, which spares nothing.
 			now, herr := h.helper()
-			if herr != nil {
-				now = 0
+			if herr == nil {
+				helper = now
 			}
-			if err := h.report(heldLine(held, disk, now, h.mark(), t.Name())); err != nil {
+			if err := h.report(heldLine(held, disk, helper, h.mark(), t.Name())); err != nil {
 				why = fmt.Errorf("the hold is %s's alone (pid %d), and its line was not reported: %w", storageKit, held.PID, err)
 			}
 		}
 		if why == nil {
-			holds.put(img, disk, held)
+			holds.put(img, heldImage{disk: disk, holder: held, helper: helper})
 			t.Logf(cleanupOf+"%s is still attached as %s %s after it was first tried, held by %s alone (pid %d), whose line is in the job log, and every way to take it off failed:\n%s",
 				img, disk, h.now().Sub(first).Round(time.Millisecond), storageKit, held.PID, strings.Join(failed, "\n"))
 			break
@@ -198,8 +199,9 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 // macos-latest: the next make found it attached). So it looks again after detach, and while the
 // listing still names the image it waits on the mount table, p's Gap at most, and takes it off by
 // p again, until p's Within has passed from its start: the bound of detach, not one of its own.
-// The image still named then is its error, which says so; a look or a wait that fails is its error
-// too. A detach that fails is t's Errorf, as detach says.
+// The image still named then is its error, which says so, and matches ErrHeld where detach excused
+// the hold; a look or a wait that fails is its error too. A detach that fails is t's Errorf, as
+// detach says.
 func cleared(t testing.TB, h host, img, mnt string, p Plan) error {
 	t.Helper()
 	first := h.now()
@@ -214,6 +216,8 @@ func cleared(t testing.TB, h host, img, mnt string, p Plan) error {
 			return err
 		case !h.now().Before(until) && err != nil:
 			return fmt.Errorf("%s is not off %s after its detach began: %w", img, h.now().Sub(first).Round(time.Millisecond), err)
+		case !h.now().Before(until) && Excused(t, img, disk):
+			return fmt.Errorf("%s is still attached as %s %s after its detach began: %w", img, disk, h.now().Sub(first).Round(time.Millisecond), ErrHeld)
 		case !h.now().Before(until):
 			return fmt.Errorf("%s is still attached as %s %s after its detach began", img, disk, h.now().Sub(first).Round(time.Millisecond))
 		}

@@ -338,6 +338,16 @@ func Disk(img string) (string, error) {
 	return disk, err
 }
 
+// WantOff fails t unless the image at img is off, or is still attached by a hold its cleanup in this
+// test binary excused as storagekitd's alone, as Excused says; when starts the red, and says what
+// has run. It is the one check a test makes that its image came off, so none is red on a hold its
+// cleanup excused.
+func WantOff(t testing.TB, when, img string) {
+	t.Helper()
+	disk, err := Disk(img)
+	wantOff(t, when, img, disk, err)
+}
+
 // attached is Disk's disk, and the process id hdiutil info names for the image attached from img,
 // its hdid-pid ("process ID" in its text): the image's diskimages-helper, or 0 where it names none.
 // A pid that is not a number is an error.
