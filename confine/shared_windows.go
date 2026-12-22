@@ -173,7 +173,7 @@ func deniedGone(dir *os.Root, part string, err error) bool {
 	}
 	d, err := dir.Open(".")
 	if err != nil {
-		return false
+		return true
 	}
 	defer d.Close() //nolint:errcheck // read only; nothing is written through it
 	return going(d, part)

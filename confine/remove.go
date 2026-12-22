@@ -143,7 +143,7 @@ func removeName(dir *os.Root, part, at string, reached func(step string), goneOK
 		if err != nil {
 			reached(stepTried)
 		}
-		if deniedGone(dir, part, err) {
+		if err != nil {
 			return errGoing
 		}
 		return err
