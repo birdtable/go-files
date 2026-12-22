@@ -1858,20 +1858,10 @@ func TestVerifyRunsAloneAfterTidyAndItsDownloads(t *testing.T) {
 		t.Errorf("tidy or verify is among deps, which run side by side: %s", strings.TrimSpace(line))
 	}
 
-	mods, err := filepath.Glob(filepath.Join("tools", "*.mod"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var tools []string
-	for _, mod := range mods {
-		tools = append(tools, strings.TrimSuffix(filepath.Base(mod), ".mod"))
-	}
-	slices.Sort(tools)
 	want := `    cmds:
       - cmd: go mod download
         timeout: 10m
-      - for: [` + strings.Join(tools, ", ") + `]
-        cmd: go mod download -modfile=tools/{{.ITEM}}.mod
+      - cmd: for mod in tools/*.mod; do go mod download -modfile="$mod" || exit 1; done
         timeout: 10m
       - cmd: go mod verify
         timeout: 10m`

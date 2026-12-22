@@ -432,7 +432,8 @@ tasks:
   #
   # go mod verify reads go.mod's whole build list, and a plain go mod download fetches only what
   # go.mod itself requires. The rest of that list comes with the tools' modules, whose modfiles name
-  # the same versions today. The for: names every modfile of tools/, as tidy reads each of them.
+  # the same versions today. The loop takes every modfile of tools/ as it finds them, so it names no
+  # tool and a new one is in it, and it is red at the first that fails.
   # tools/taskfile/go.mod is not in it, as no member of release reads it.
   # TestVerifyRunsAloneAfterTidyAndItsDownloads holds the order and every line of the task.
   verify:
@@ -440,8 +441,7 @@ tasks:
     cmds:
       - cmd: go mod download
         timeout: 10m
-      - for: [apidiff, apigate, changie, gitleaks, go-licenses, golangci-lint, govulncheck, gragas, hatch, task]
-        cmd: go mod download -modfile=tools/{{.ITEM}}.mod
+      - cmd: for mod in tools/*.mod; do go mod download -modfile="$mod" || exit 1; done
         timeout: 10m
       - cmd: go mod verify
         timeout: 10m
