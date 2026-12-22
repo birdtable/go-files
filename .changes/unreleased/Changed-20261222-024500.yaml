@@ -1,3 +1,0 @@
-kind: Changed
-body: '`trust`: on Windows, a folder on a second drive can pass. The top of a real volume, above the last name and not under `RootOnly`, passes when the rights it gives other accounts are all among adding a file or a folder, writing its attributes or extended attributes, and deleting it, as Windows gives Authenticated Users on every drive but the system''s. A name right in it must then be a folder of a trusted owner whose own list lets no other account change it: a file, program, socket or link there is refused, and so is a folder that inherits the drive''s entries. The top is known by the handle its list was read from, so a letter `subst` puts on a folder, or one mapped to a share, does not pass by this.'
-time: 2026-12-22T02:45:00.000000+00:00

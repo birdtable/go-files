@@ -370,21 +370,6 @@ signed-in account, so without it every path on the system drive is refused. It h
 `RootOnly` too, for the same reason, and a folder such an account adds is that account's, which
 rule 1 refuses.
 
-The top of a real volume passes with more, above the last name and not under `RootOnly`: an entry whose
-rights to change it are all among adding a file (0x2) or a folder (0x4), writing its extended
-attributes (0x10) or attributes (0x100), and deleting it (0x10000), which Windows refuses at a
-volume's top. That is what Windows gives Authenticated Users on every drive but the system's, so
-without it nothing on a second drive passes, however it is locked. The right to delete a child
-(0x40), to change the list (0x40000) or the owner (0x80000), or any generic right is refused as ever,
-whoever holds it. The top is known by the handle its list was read from, whose name must be
-`\\?\Volume{GUID}\` and nothing after it, never by its spelling: a letter `subst` puts on a folder, or
-one mapped to a share, is judged as any folder is.
-
-A name right in a top that passes so is held further, as one in root's sticky folder is on Unix. It
-must be a folder: a file, a program, a socket or a link there is refused, whoever owns it. Its owner is one
-rule 1 trusts, and its own list passes rule 2 in full, with no pass for adding a folder. So a plain
-`mkdir D:\src` is refused, since it inherits the drive's entries, and the fix is given there, on `D:\src`.
-
 An entry of an AppContainer's SID is not judged at all. That is an app package's SID,
 `S-1-15-2-...` (ALL APPLICATION PACKAGES, `S-1-15-2-1`, is one), or a capability's,
 `S-1-15-3-...`. The walk knows one by the SID's parts, never by its string: identifier authority
@@ -410,9 +395,8 @@ drive's current folder, is not.
 - **A trusted folder moved in under a new name.** An account with the right to add a folder on
   `C:\` and the right to delete a child in a folder where a folder of a trusted owner sits can move
   that folder into `C:\` under a new name, and the walk passes it there, still its owner's, with its
-  own list. The same holds of the top of any other volume, where only a folder can come in so. On
-  Unix, root's sticky folder refuses a folder of root's there; Windows has no twin of that rule.
-  OpenSSH's StrictModes for Windows does not guard this either.
+  own list. On Unix, root's sticky folder holds a name right in it further; Windows has no twin of
+  that hold. OpenSSH's StrictModes for Windows does not guard this either.
 - **A remote volume.** A path on a share or a mapped drive is judged by that server's accounts, on
   the descriptor as the server hands it, and opening the name signs this account in to the server
   before anything is judged. Remote volumes are not refused: that would refuse profile folders
@@ -833,8 +817,6 @@ false.
 | a name of the wrong kind: a folder, a pipe, a device, a file where a folder or socket is asked | `TestEachRuleOfTheModeBitsRefusesItsNameWithItsFix`, `TestEachWindowsRuleRefusesItsNameWithItsFix` |
 | on Windows, a refusal by the owner or the list at the top of a volume gives no fix, and says what to use in its place | `TestARefusalAtTheTopOfAWindowsVolumeGivesNoFixAndSaysWhatToUse`, `TestThePartCFoldersGiveTheirRecordedVerdictsOnThisSystem` |
 | a Windows fix whose path names the top of a volume, however it is spelled, gives no steps | `TestNoWindowsFixOfAVolumesTopGivesSteps` |
-| on Windows, the top of a real volume above the last name passes with the rights 0x2, 0x4, 0x10, 0x100 and 0x10000 given to others and none besides, and not under `RootOnly` nor where a letter stands for a folder | `TestEachRightThatReachesPastAVolumesTopRefusesIt`, `TestAnOwnedFolderRightInASharedVolumesTopPassesAndNothingElseThereDoes`, `TestAFolderRightInARealVolumesTopIsHeldAgainstAnotherAccount` |
-| a file, program, socket or link right in such a top, whoever owns it; a folder there whose list lets another account change it, or add a folder to it | `TestAnOwnedFolderRightInASharedVolumesTopPassesAndNothingElseThereDoes`, `TestAFolderRightInARealVolumesTopIsHeldAgainstAnotherAccount` |
 | `Listed`: a file and a folder given an access list, and a folder made in one whose list it inherits, answered true, on Linux and macOS; off them, false with `errors.ErrUnsupported` | `TestListedAnswersWhetherAFileOrFolderCarriesAnAccessList`, `TestListedIsUnsupportedWhereNoListIsRead` |
 | on Windows, a path that names a device or a pipe (`\\.\`, or `\\?\` naming neither a drive nor a `Volume{GUID}`), as the path walked, a folder of `Who.Apart`, `ReadOwned`'s file and `MkdirPrivate`'s folder, matching `ErrNotPlain`, before anything is opened; a junction to `\??\pipe\` read, never followed, and its target refused | `TestAPathToAPipeOrADeviceIsRefusedBeforeAnyOpen` |
 | on Windows, each open trust makes of a name before it has judged the folders on the way asks for identification alone (`SECURITY_SQOS_PRESENT` with `SECURITY_IDENTIFICATION`), so a pipe a junction leads to learns who the caller is and may act as it in nothing: `MkdirPrivate`'s look for the part of its folder that is there among them, and a junction to the pipes' folder in that folder refused; a raw `CreateFile`, `NtCreateFile` or by-name `os` open is red in the lint | `TestAJunctionToAPipeInTheFolderMkdirPrivateMakesIsRefused`; the level in internal/winapi's `TestAPipeServerMayActAsTheClientOfNoOpenOfGoFiles`, read natively, and trust's and trusttest's own copies of its pair and its quality of service pinned to it by `TestTrustsOpensAskForTheSameIdentificationAloneAsWinapisDo` and `TestTrusttestsOpensAskForTheSameIdentificationAloneAsWinapisDo`; the lint's pipe-client and pipe-by-path rows |
