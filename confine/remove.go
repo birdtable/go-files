@@ -23,7 +23,7 @@ const (
 // errGoing is the remove of a name another process removed first and still held open, as deniedGone
 // finds it: nothing is there to remove, and nothing refused this account. It holds no denial, so
 // it matches fs.ErrNotExist alone, and retried does not try it again.
-var errGoing = fmt.Errorf("another process removed it, and still held it open when this removal was tried: %w", fs.ErrNotExist)
+var errGoing = fmt.Errorf("another process removed it, and still held it open when this removal was tried: %w, %w", fs.ErrNotExist, fs.ErrPermission)
 
 // Remove removes name in root, a file, a link or an empty folder, with no link followed at any
 // component before the last. A link or junction at the last is removed as the link itself, and
