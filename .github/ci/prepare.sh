@@ -86,3 +86,38 @@ case "$RUNNER_OS" in
     echo "GO_FILES_HELD=$RUNNER_TEMP/go-files-held.log" >> "$GITHUB_ENV"
     ;;
 esac
+
+# The tools the root package's tests run, built before any test starts: on a runner whose cache holds
+# none, the first test to want one waited for the build beside every other test's load, 29 minutes
+# on an Intel Mac. Each call is one of pushToolBuilds in taskfile_test.go, in its order, and
+# TestThePrepareScriptBuildsWhatTheTestsWarm holds the two alike.
+#
+# The jobs named here build none, each by its id in birdtable/ci's workflows, as none of them runs a
+# test that wants a tool:
+# - changes lists the packages, and every other job waits for it;
+# - static runs gofmt, go vet and golangci-lint;
+# - deps, deps-leg and deps-leg-macos check the modules, with govulncheck;
+# - build-matrix runs go vet and go build for one system, a job for each;
+# - fuzz runs the fuzz targets, all in packages that run no tool.
+# Any other job builds them. A name that is wrong here costs seconds and never the tools: a job left
+# out builds what it does not need, and a test in a job named by mistake builds the tool it wants.
+case "${GITHUB_JOB:-}" in
+  changes|static|deps|deps-leg|deps-leg-macos|build-matrix|fuzz)
+    echo "the job $GITHUB_JOB runs no test that wants a tool: none is built"
+    exit 0
+    ;;
+esac
+# GITHUB_ENV reaches the steps after this one alone, and these calls read modules as the tests do.
+export GOFLAGS=-mod=mod GOPROXY=https://proxy.golang.org
+build_tool() {
+  local start=$SECONDS
+  if ! go tool -modfile="tools/$1.mod" -n "$1"; then
+    echo "prepare.sh: the tool $1 did not build, from tools/$1.mod with CGO_ENABLED=${CGO_ENABLED:-as the job has it}" >&2
+    exit 1
+  fi
+  echo "built $1, CGO_ENABLED=${CGO_ENABLED:-as the job has it}, in $((SECONDS - start)) s"
+}
+CGO_ENABLED=0 build_tool hatch
+CGO_ENABLED=0 build_tool gitleaks
+CGO_ENABLED=0 build_tool task
+build_tool task

@@ -20,7 +20,7 @@ You need Go and nothing else. Every tool is pinned in its own modfile under `too
     go tool -modfile=tools/task.mod task test        # every test, with -race, in a random order
     go tool -modfile=tools/task.mod task release     # everything, as a release runs it
 
-A push runs the leak tier alone (`hatch leak`, then `hatch fmt`): what the push adds is read for
+A push runs the leak tier alone (`hatch leak`, then `gofmt -l`): what the push adds is read for
 public text, for the names on a private list and for secrets, a change under `hooks/` is refused, the
 changed packages are built and vetted, and a file gofmt would change is refused. It runs no test. The private list's path is in `GRAGAS_NAMES_FILE`, and a push
 without it is refused, so a push comes from a machine that holds the list. The tests, with `-race`,

@@ -3,6 +3,7 @@ package gofiles_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -416,8 +417,7 @@ func askTaskOnce(t *testing.T) {
 // which waits in taskProgram until the ask is done.
 func askTask(t *testing.T) (string, error) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "go", "tool", "-modfile=tools/task.mod", "-n", "task")
-	isolate(cmd)
+	cmd := taskProgramBuild().ask(t.Context())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -867,7 +867,7 @@ func TestTwoRunsOfATierInOneTreeEachTimeThemselves(t *testing.T) {
 	}
 }
 
-// pushTools is hatch and go-task built once as pre-push's step runs them: with cgo off, as
+// pushTools is hatch, gitleaks and go-task built once as pre-push's step runs them: with cgo off, as
 // Taskfile.yml's env has every cmd, where taskProgram's task is built with cgo on. A run of
 // pre-push whose step builds either counts that build in its CPU time, and on a cold build cache,
 // with tests building it at once, runs past a hang guard of 10 s.
@@ -876,28 +876,59 @@ var pushTools struct { //nolint:gochecknoglobals // the test binary builds pre-p
 	err  error
 }
 
+// toolBuild is one build of a tool from its modfile in tools/.
+type toolBuild struct {
+	tool   string
+	cgoOff bool // false leaves cgo as the environment has it
+}
+
+// taskProgramBuild is the build taskProgram asks for: the task the tests here start themselves.
+func taskProgramBuild() toolBuild { return toolBuild{tool: "task"} }
+
+// pushToolBuilds is every build warmPushTools asks for, and the one list of them:
+// .github/ci/prepare.sh makes the same calls in the same order before a job's tests start, and
+// TestThePrepareScriptBuildsWhatTheTestsWarm is red where the two differ. gitleaks is here for
+// hatch leak, which builds it with the cgo it inherits, from a copy of tools/gitleaks.mod in a
+// module of its own: it finds the packages built, and may link the program again.
+func pushToolBuilds() []toolBuild {
+	return []toolBuild{
+		{tool: "hatch", cgoOff: true}, {tool: "gitleaks", cgoOff: true}, {tool: "task", cgoOff: true}, taskProgramBuild(),
+	}
+}
+
+// ask is the run of go tool -n that builds b and names the program, in an isolated environment.
+func (b toolBuild) ask(ctx context.Context) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "go", "tool", "-modfile=tools/"+b.tool+".mod", "-n", b.tool) //nolint:gosec // G204: go tool and a name pushToolBuilds spells out; no shell reads them
+	isolate(cmd)
+	if b.cgoOff {
+		cmd.Env = append(cmd.Env, "CGO_ENABLED=0")
+	}
+	return cmd
+}
+
 // warmPushTools builds pushTools once, as Taskfile.yml's warm does, and fails the test where a
-// build fails. It asks for taskProgram beside them, so the three runs of go tool -n go at once:
+// build fails. It asks for taskProgram beside them, so the four runs of go tool -n go at once:
 // one after another they were near a second on a loaded Mac, all of it before the hang guard's
 // tier could start (go-files#34).
 func warmPushTools(t *testing.T) {
 	t.Helper()
 	pushTools.once.Do(func() {
 		var wg sync.WaitGroup
-		errs := make([]error, 2)
-		for i, tool := range []string{"hatch", "task"} {
+		builds := pushToolBuilds()
+		errs := make([]error, len(builds))
+		for i, b := range builds {
 			wg.Go(func() {
-				cmd := exec.CommandContext(t.Context(), "go", "tool", "-modfile=tools/"+tool+".mod", "-n", tool) //nolint:gosec // G204: go tool and a name spelled out here; no shell reads them
-				isolate(cmd)
-				cmd.Env = append(cmd.Env, "CGO_ENABLED=0")
-				if out, err := cmd.CombinedOutput(); err != nil {
-					errs[i] = fmt.Errorf("go tool -n %s with cgo off: %w: %s", tool, err, out)
+				if b == taskProgramBuild() {
+					// taskProgram's own ask, which returns its error rather than failing t, so it may
+					// run here; taskProgram fails the test that wants the program where it failed.
+					askTaskOnce(t)
+					return
+				}
+				if out, err := b.ask(t.Context()).CombinedOutput(); err != nil {
+					errs[i] = fmt.Errorf("go tool -n %s, cgo off %t: %w: %s", b.tool, b.cgoOff, err, out)
 				}
 			})
 		}
-		// taskProgram's own ask, which returns its error rather than failing t, so it may run here;
-		// taskProgram fails the test that wants the program where it failed.
-		wg.Go(func() { askTaskOnce(t) })
 		wg.Wait()
 		pushTools.err = errors.Join(errs...)
 	})
@@ -1421,9 +1452,11 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 const shimSum = "a8ce21b0bc10b03e761dc07300efbdcf3705c892cf6a90e576c08858178dd4ea"
 
 // TestThePushTierIsTheLeakTierAlone reads Taskfile.yml and hooks/pre-push: pre-push runs hatch
-// leak, with the private-names list named by GRAGAS_NAMES_FILE, then hatch fmt, the two checks the
-// shim's hatch runs at a push, and it has no deps, so no test, lint or other member runs; and the
-// hook is hatch's shim byte for byte, which runs the published hatch release the checked-out tree's
+// leak, with the private-names list named by GRAGAS_NAMES_FILE, then gofmt -l, the two checks the
+// shim's hatch runs at a push, and it has no deps, so no test, lint or other member runs. The gofmt
+// line is held by its exact text: it prints the files gofmt would change, and keeps gofmt's exit 2
+// on a file that does not parse, which test -z of the list alone would pass. And the hook is
+// hatch's shim byte for byte, which runs the published hatch release the checked-out tree's
 // tools/hatch.mod pins and no other code of the tree's. A branch's pin is its own, so CONTRIBUTING
 // has its tools/hatch.mod and tools/hatch.sum read before it is checked out.
 // TestThePrePushHookPassesGitsArgumentsAsValues runs the shim.
@@ -1439,7 +1472,7 @@ func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 	}
 	block := taskBlock(t, string(tf), "pre-push")
 	if strings.Contains(block, "deps:") {
-		t.Errorf("pre-push has deps, and want hatch leak and hatch fmt alone:\n%s", block)
+		t.Errorf("pre-push has deps, and want hatch leak and gofmt -l alone:\n%s", block)
 	}
 	var cmds []string
 	for line := range strings.Lines(block) {
@@ -1449,7 +1482,7 @@ func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 	}
 	want := []string{
 		"go tool -modfile=tools/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE",
-		"go tool -modfile=tools/hatch.mod hatch fmt --dir .",
+		`l=$(gofmt -l .) && { [ -z "$l" ] || { echo "gofmt would change:"; echo "$l"; exit 1; }; }`,
 	}
 	if !slices.Equal(cmds, want) {
 		t.Errorf("pre-push runs %q, and want %q, in that order:\n%s", cmds, want, block)
@@ -1811,9 +1844,13 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 		if !ok {
 			t.Fatalf("task %s runs hatch tests with no -timeout=18m before its packages:\n%s", task, runs[0])
 		}
-		list, err := exec.CommandContext(t.Context(), "go", append([]string{"list"}, strings.Fields(pats)...)...).CombinedOutput() //nolint:gosec // G204: go list, and the patterns the Taskfile spells out; no shell reads them
+		cmd := exec.CommandContext(t.Context(), "go", append([]string{"list"}, strings.Fields(pats)...)...) //nolint:gosec // G204: go list, and the patterns the Taskfile spells out; no shell reads them
+		// Apart from the list: with a module not in the cache, go says there that it downloads it.
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		list, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("go list %s, for task %s: %v\n%s", pats, task, err, list)
+			t.Fatalf("go list %s, for task %s: %v\n%s", pats, task, err, stderr.String())
 		}
 		return strings.Fields(string(list))
 	}
@@ -2133,7 +2170,8 @@ func TestThePushTierRefusesANameOnTheListAndAPushWithoutTheList(t *testing.T) {
 		cmd := exec.CommandContext(t.Context(), "go", "tool", "-modfile="+hatchMod, "hatch", "leak", "--names-list-env", "SI_TEST_NAMES") //nolint:gosec // G204: go tool, with the tree's own pin
 		cmd.Dir = repo
 		isolate(cmd)
-		cmd.Env = append(cmd.Env, env...)
+		// Cgo off, as Taskfile.yml's env has it: the hatch and the gitleaks pushToolBuilds names.
+		cmd.Env = append(append(cmd.Env, "CGO_ENABLED=0"), env...)
 		out, err := cmd.CombinedOutput()
 		t.Logf("hatch leak (%v):\n%s", env, out)
 		if exit := (*exec.ExitError)(nil); errors.As(err, &exit) {
