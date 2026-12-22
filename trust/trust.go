@@ -954,7 +954,7 @@ func noRootFix(n node, path string, err error) error {
 	if errors.Is(err, ErrNotOwners) || errors.Is(err, ErrOthersWrite) || errors.Is(err, ErrOthersRead) {
 		u.Fix = Fix{}
 		u.Observed += "; it is the top of a volume, so no fix is given, as one would change the whole volume:" +
-			" use a folder under the profile, or a folder whose inheritance is off and that only this account can write"
+			" use a folder under the profile"
 	}
 	return err
 }

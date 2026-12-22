@@ -26,12 +26,14 @@ var winAbs = regexp.MustCompile(`^([A-Za-z]:\\|\\\\)`)
 var winRoot = regexp.MustCompile(`(?i)^(\\\\[?.]\\UNC\\[^\\]+\\[^\\]+|\\\\[?.]\\[^\\]+|\\\\[^\\]+\\[^\\]+|[A-Z]:)`)
 
 // volumeRoot is whether the Windows path p names the top of a volume, by its spelling alone: its
-// volume, then no name but those Windows drops or takes back, as C:\. and C:\x\.. are C:\ too.
+// volume, then no name but those Windows drops or takes back, as C:\. and C:\x\.. are C:\ too, and
+// so is a stream of the top itself, C:\::$INDEX_ALLOCATION, a name with nothing before its colon.
 func volumeRoot(p string) bool {
 	p = strings.ReplaceAll(p, "/", `\`)
 	top := winRoot.FindString(p)
 	depth := 0
 	for _, name := range strings.Split(p[len(top):], `\`) {
+		name, _, _ = strings.Cut(name, ":")
 		switch {
 		case name == "..":
 			depth = max(depth-1, 0)

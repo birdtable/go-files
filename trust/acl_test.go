@@ -291,7 +291,7 @@ func TestAWindowsLinkAnotherAccountMayChangeIsRefusedBeforeItIsFollowed(t *testi
 // not say what to use in its place. A name below the top keeps its fix.
 func TestARefusalAtTheTopOfAWindowsVolumeGivesNoFixAndSaysWhatToUse(t *testing.T) {
 	t.Parallel()
-	const says = "use a folder under the profile, or a folder whose inheritance is off and that only this account can write"
+	const says = "use a folder under the profile"
 	p := at("p")
 	for _, c := range []struct {
 		name string

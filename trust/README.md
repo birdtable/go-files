@@ -359,8 +359,13 @@ the last two and refuse `C:\` as the last name.
 
 A refusal by rules 1 to 4 at the top of a volume, `C:\` or `\\host\share\`, as the last name or above it,
 carries the zero `Fix`: a change of the list there reaches every name on the volume that inherits from
-it. The refusal says in words what to use: a folder under the profile, or a folder whose
-inheritance is off and that only this account can write.
+it. The refusal says in words what to use: a folder under the profile. Where the top is refused above
+the last name, so is every folder on that volume, whatever its own list.
+
+Modify for another account at the top is refused so, and Windows 11 gives it to Authenticated Users on
+a new volume. An account that holds it can set a reparse tag on the top itself, with names in it: in
+CI, on Windows 11, another account did so on a real volume, and the walk then read the top as a link.
+Whether such a tag sends a walk to another folder was not tried.
 
 A deny entry gives nothing. One allow entry passes that rule 2 would refuse: an entry that gives
 only the right to add a folder (`FILE_ADD_SUBDIRECTORY`, 0x4), on a folder above the last name.
@@ -547,7 +552,7 @@ It gives no steps and `ok` false when no command here makes the whole fix: the z
 that is not absolute in the form of the system the fix is for (a drive or a share on Windows, `/`
 on Unix), so no path is read as a switch, or that holds a NUL; a Windows path that names the top of a
 volume by its spelling (`D:\`, `\\?\D:\`, `\\?\Volume{GUID}\`, `\\host\share\`, or one that comes back to it, as
-`D:\x\..`), where a step would change the whole volume; mode bits beyond the nine; an owner
+`D:\x\..`, or a stream of it, as `D:\::$INDEX_ALLOCATION`), where a step would change the whole volume; mode bits beyond the nine; an owner
 not in `Account`'s form (a name, a uid with a leading zero or more than ten digits, a SID with
 words after it); a revoke from a macOS or an NFSv4 list, whose entries take
 more than a name to remove; a SID that is not one; and a fix that mixes Windows's changes with
@@ -815,7 +820,7 @@ false.
 | a folder of `Who.Apart` that is not absolute and clean, before any name is read; one that cannot be read, as an error; each read once | `TestAnApartFolderThatIsNotAbsoluteOrCannotBeReadIsAnErrorNeverAPass`, `TestAPathThatIsOrLiesBelowAnApartFolderIsRefusedByItsFileID` |
 | a name that is not there, or whose facts cannot be read, as an error | `TestWhatTheWalkCannotReadIsAnErrorNeverAPass`, `TestRule6ANameWhoseListCannotBeReadIsAnErrorNeverAPass` |
 | a name of the wrong kind: a folder, a pipe, a device, a file where a folder or socket is asked | `TestEachRuleOfTheModeBitsRefusesItsNameWithItsFix`, `TestEachWindowsRuleRefusesItsNameWithItsFix` |
-| on Windows, a refusal by the owner or the list at the top of a volume gives no fix, and says what to use in its place | `TestARefusalAtTheTopOfAWindowsVolumeGivesNoFixAndSaysWhatToUse`, `TestThePartCFoldersGiveTheirRecordedVerdictsOnThisSystem` |
+| on Windows, a refusal by the owner or the list at the top of a volume gives no fix, and says what to use in its place | `TestARefusalAtTheTopOfAWindowsVolumeGivesNoFixAndSaysWhatToUse`, `TestThePartCFoldersGiveTheirRecordedVerdictsOnThisSystem`; Modify at a real volume's top, for the top and for a folder in it only this account may write, `TestModifyAtARealVolumesTopIsRefusedWithNoFix` |
 | a Windows fix whose path names the top of a volume, however it is spelled, gives no steps | `TestNoWindowsFixOfAVolumesTopGivesSteps` |
 | `Listed`: a file and a folder given an access list, and a folder made in one whose list it inherits, answered true, on Linux and macOS; off them, false with `errors.ErrUnsupported` | `TestListedAnswersWhetherAFileOrFolderCarriesAnAccessList`, `TestListedIsUnsupportedWhereNoListIsRead` |
 | on Windows, a path that names a device or a pipe (`\\.\`, or `\\?\` naming neither a drive nor a `Volume{GUID}`), as the path walked, a folder of `Who.Apart`, `ReadOwned`'s file and `MkdirPrivate`'s folder, matching `ErrNotPlain`, before anything is opened; a junction to `\??\pipe\` read, never followed, and its target refused | `TestAPathToAPipeOrADeviceIsRefusedBeforeAnyOpen` |
