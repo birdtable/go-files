@@ -70,15 +70,17 @@ tasks:
   # hatch run at a push, in its order, so cmds: and not deps:. hatch leak refuses a change under
   # hooks/, public text and private names in what the push adds (GRAGAS_NAMES_FILE names the list,
   # and a push without it is refused), and gitleaks over the range, and runs go build and go vet of
-  # the changed packages; hatch fmt refuses a file gofmt would change. It tests nothing: the tests
-  # with the race detector, lint, the API, vulnerability, size and the rest run in CI on the pull
-  # request, on Linux, macOS and Windows, and a pull request lands on that.
+  # the changed packages; gofmt -l names each file gofmt would change, and one is red. The list is
+  # assigned first, so gofmt's own exit 2, on a file it cannot parse, is red too: test -z of the
+  # list alone would pass it. It tests nothing: the tests with the race detector, lint, the API,
+  # vulnerability, size and the rest run in CI on the pull request, on Linux, macOS and Windows, and
+  # a pull request lands on that.
   pre-push:
     desc: the tier that runs on every push, what leaves and no test (CI runs the tests on the pull request)
     cmds:
       - cmd: go tool -modfile=tools/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE
         timeout: 10m
-      - cmd: go tool -modfile=tools/hatch.mod hatch fmt --dir .
+      - cmd: l=$(gofmt -l .) && { [ -z "$l" ] || { echo "gofmt would change:"; echo "$l"; exit 1; }; }
         timeout: 10m
 
   release:

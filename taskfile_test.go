@@ -1452,9 +1452,11 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 const shimSum = "a8ce21b0bc10b03e761dc07300efbdcf3705c892cf6a90e576c08858178dd4ea"
 
 // TestThePushTierIsTheLeakTierAlone reads Taskfile.yml and hooks/pre-push: pre-push runs hatch
-// leak, with the private-names list named by GRAGAS_NAMES_FILE, then hatch fmt, the two checks the
-// shim's hatch runs at a push, and it has no deps, so no test, lint or other member runs; and the
-// hook is hatch's shim byte for byte, which runs the published hatch release the checked-out tree's
+// leak, with the private-names list named by GRAGAS_NAMES_FILE, then gofmt -l, the two checks the
+// shim's hatch runs at a push, and it has no deps, so no test, lint or other member runs. The gofmt
+// line is held by its exact text: it prints the files gofmt would change, and keeps gofmt's exit 2
+// on a file that does not parse, which test -z of the list alone would pass. And the hook is
+// hatch's shim byte for byte, which runs the published hatch release the checked-out tree's
 // tools/hatch.mod pins and no other code of the tree's. A branch's pin is its own, so CONTRIBUTING
 // has its tools/hatch.mod and tools/hatch.sum read before it is checked out.
 // TestThePrePushHookPassesGitsArgumentsAsValues runs the shim.
@@ -1470,7 +1472,7 @@ func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 	}
 	block := taskBlock(t, string(tf), "pre-push")
 	if strings.Contains(block, "deps:") {
-		t.Errorf("pre-push has deps, and want hatch leak and hatch fmt alone:\n%s", block)
+		t.Errorf("pre-push has deps, and want hatch leak and gofmt -l alone:\n%s", block)
 	}
 	var cmds []string
 	for line := range strings.Lines(block) {
@@ -1480,7 +1482,7 @@ func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 	}
 	want := []string{
 		"go tool -modfile=tools/hatch.mod hatch leak --names-list-env GRAGAS_NAMES_FILE",
-		"go tool -modfile=tools/hatch.mod hatch fmt --dir .",
+		`l=$(gofmt -l .) && { [ -z "$l" ] || { echo "gofmt would change:"; echo "$l"; exit 1; }; }`,
 	}
 	if !slices.Equal(cmds, want) {
 		t.Errorf("pre-push runs %q, and want %q, in that order:\n%s", cmds, want, block)
