@@ -67,23 +67,31 @@ func TestOnWindowsRemoveAllCountsADeletePendingNameAsRemoved(t *testing.T) {
 	for _, c := range []struct {
 		name, step string
 		makeIt     func(string) error
+		tries      int // removes refused: the one the look ends the wait at, or none
 	}{
-		{"a file delete-pending at its remove", stepRemoving, func(p string) error { return os.WriteFile(p, []byte("i"), 0o644) }},
-		{"a folder delete-pending at its open, to empty it", stepLooked, func(p string) error { return os.Mkdir(p, 0o755) }},
+		{"a file delete-pending at its remove", stepRemoving, func(p string) error { return os.WriteFile(p, []byte("i"), 0o644) }, 1},
+		{"a folder delete-pending at its open, to empty it", stepLooked, func(p string) error { return os.Mkdir(p, 0o755) }, 0},
 	} {
 		dir := t.TempDir()
 		must(t, os.Mkdir(filepath.Join(dir, "tree"), 0o755))
 		inner := filepath.Join(dir, "tree", "inner")
 		must(t, c.makeIt(inner))
 		var let func()
+		tries := 0
 		err := removeAll(rootAt(t, dir), filepath.Join("tree", "inner"), func(step string) {
 			if step == c.step && let == nil {
 				let = pending(t, inner)
+			}
+			if step == stepTried {
+				tries++
 			}
 		}, noOwner)
 		if let == nil || err != nil {
 			t.Errorf("RemoveAll of %s (reached %v): %v, and want nil", c.name, let != nil, err)
 			continue
+		}
+		if tries != c.tries {
+			t.Errorf("RemoveAll of %s had its remove refused %d times, and want %d: no wait", c.name, tries, c.tries)
 		}
 		let()
 		gone(t, dir, filepath.Join("tree", "inner"))
@@ -125,16 +133,104 @@ func TestOnWindowsRemoveAllCountsANameGoneSinceItsDenialAsRemoved(t *testing.T) 
 	}
 }
 
-// A denial that is not a name's being delete-pending stays the refusal it is: a file whose list
-// denies its removal, in a folder that grants no removal of what it holds, is refused by RemoveAll
-// and RemoveAllOwned, of the file and of the folder holding it, with an *fs.PathError naming the
-// file and matching fs.ErrPermission, and the file stays.
+// Remove of a name another process removed and still holds open answers, at the try that finds it
+// so, an *fs.PathError that names it, matches fs.ErrNotExist and not fs.ErrPermission, and says
+// what became of it: a file and an empty folder at the first try, with no wait taken; one let go
+// between that try and the look into its denial, there too; and a file first held open live, at
+// the first try after its removal. The tries are counted, never timed.
 //
-// What it costs when this fails: a tree RemoveAll could not clear answers nil, a denial taken for a
-// name another process removed, and a caller that checks the error goes on with the tree still there.
-func TestOnWindowsRemoveAllKeepsADenialThatIsNotDeletePendingARefusal(t *testing.T) {
+// What it costs when this fails: a caller racing another remover waits 635 ms and is told it may not
+// remove a file that is on its way out, or is told it removed one it did not.
+func TestOnWindowsRemoveOfADeletePendingNameIsNotExistAtOnce(t *testing.T) {
 	t.Parallel()
+	file := func(p string) error { return os.WriteFile(p, []byte("f"), 0o644) }
+	for _, c := range []struct {
+		name   string
+		makeIt func(string) error
+		before func(path string) (at func(try int)) // run once made; at, at each try refused
+		tries  int
+	}{
+		{"a file delete-pending", file, func(p string) func(int) { pending(t, p); return func(int) {} }, 1},
+		{"a folder delete-pending", func(p string) error { return os.Mkdir(p, 0o755) }, func(p string) func(int) { pending(t, p); return func(int) {} }, 1},
+		{"a file let go before its denial is looked into", file, func(p string) func(int) { let := pending(t, p); return func(int) { let() } }, 1},
+		{"a file held live for two tries, then delete-pending", file, func(p string) func(int) {
+			let := heldOpen(t, p)
+			return func(try int) {
+				if try == 2 {
+					let()
+					pending(t, p)
+				}
+			}
+		}, 3},
+	} {
+		dir := t.TempDir()
+		path := filepath.Join(dir, "x")
+		must(t, c.makeIt(path))
+		at, tries := c.before(path), 0
+		err := remove(rootAt(t, dir), "x", func(step string) {
+			if step == stepTried {
+				tries++
+				at(tries)
+			}
+		})
+		if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != "x" || !errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), "another process removed it") {
+			t.Errorf("Remove of %s: %v, and want an *fs.PathError naming x that says another process removed it, matching fs.ErrNotExist and not fs.ErrPermission", c.name, err)
+		}
+		if tries != c.tries {
+			t.Errorf("Remove of %s was refused %d times, and want %d: no wait once it is delete-pending", c.name, tries, c.tries)
+		}
+	}
+}
+
+// Remove of a file that is there keeps its window and its refusal: one another process holds open,
+// and one this account may not remove, are each tried in the window's every try, and past it
+// answer fs.ErrPermission and not fs.ErrNotExist, and the file stays. A denial that cannot be
+// looked into, as its folder cannot be opened again, stays a denial, though its name is
+// delete-pending.
+//
+// What it costs when this fails: a caller that takes fs.ErrNotExist for done goes on with the file
+// still there, or a scanner's moment on a file fails its removal.
+func TestOnWindowsRemoveOfALiveFileKeepsItsWindowAndItsRefusal(t *testing.T) {
+	t.Parallel()
+	const windowTries = 8 // the first, and one after each wait of 5, 10, 20, 40, 80, 160 and 320 ms
+	for what, makeIt := range map[string]func(dir string) (name string){
+		"a file held open": func(dir string) string {
+			must(t, os.WriteFile(filepath.Join(dir, "live.txt"), []byte("d"), 0o644))
+			heldOpen(t, filepath.Join(dir, "live.txt"))
+			return "live.txt"
+		},
+		"a file whose list denies its removal": func(dir string) string { return removalDenied(t, dir) },
+	} {
+		dir := t.TempDir()
+		name, tries := makeIt(dir), 0
+		err := remove(rootAt(t, dir), name, func(step string) {
+			if step == stepTried {
+				tries++
+			}
+		})
+		if _, ok := errors.AsType[*fs.PathError](err); !ok || !errors.Is(err, fs.ErrPermission) || errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Remove of %s: %v, and want an *fs.PathError matching fs.ErrPermission and not fs.ErrNotExist", what, err)
+		}
+		if tries != windowTries {
+			t.Errorf("Remove of %s was refused %d times, and want %d, the window's every try", what, tries, windowTries)
+		}
+		holds(t, dir, name, "d")
+	}
 	dir := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(dir, "x"), []byte("x"), 0o644))
+	pending(t, filepath.Join(dir, "x"))
+	root := rootAt(t, dir)
+	must(t, root.Close())
+	if deniedGone(root, "x", windows.ERROR_ACCESS_DENIED) {
+		t.Error("a denial in a folder that cannot be opened again counts as its name's going, and want it kept a denial")
+	}
+}
+
+// removalDenied makes held/denied.txt in dir, holding d, a file whose list denies its removal, in a
+// folder that grants no removal of what it holds, and answers its name. The test's end lets both
+// be removed.
+func removalDenied(t *testing.T, dir string) (name string) {
+	t.Helper()
 	held := filepath.Join(dir, "held")
 	must(t, os.Mkdir(held, 0o755))
 	file := filepath.Join(held, "denied.txt")
@@ -151,15 +247,29 @@ func TestOnWindowsRemoveAllKeepsADenialThatIsNotDeletePendingARefusal(t *testing
 	if err := os.Remove(file); !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("os.Remove of a file whose removal its list and its folder's deny: %v, and want a denial", err)
 	}
+	return filepath.Join("held", "denied.txt")
+}
+
+// A denial that is not a name's being delete-pending stays the refusal it is: a file whose list
+// denies its removal, in a folder that grants no removal of what it holds, is refused by RemoveAll
+// and RemoveAllOwned, of the file and of the folder holding it, with an *fs.PathError naming the
+// file and matching fs.ErrPermission, and the file stays.
+//
+// What it costs when this fails: a tree RemoveAll could not clear answers nil, a denial taken for a
+// name another process removed, and a caller that checks the error goes on with the tree still there.
+func TestOnWindowsRemoveAllKeepsADenialThatIsNotDeletePendingARefusal(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	denied := removalDenied(t, dir)
 	for what, remove := range map[string]func(*os.Root, string) error{"RemoveAll": RemoveAll, "RemoveAllOwned": RemoveAllOwned} {
-		for _, name := range []string{filepath.Join("held", "denied.txt"), "held"} {
+		for _, name := range []string{denied, "held"} {
 			err := remove(rootAt(t, dir), name)
 			if pe, ok := errors.AsType[*fs.PathError](err); !ok || pe.Path != "held/denied.txt" || !errors.Is(err, fs.ErrPermission) {
 				t.Errorf("%s of %s, whose file is denied its removal: %v, and want an *fs.PathError naming held/denied.txt and matching fs.ErrPermission", what, name, err)
 			}
 		}
 	}
-	holds(t, dir, filepath.Join("held", "denied.txt"), "d")
+	holds(t, dir, denied, "d")
 }
 
 // nothingLive, asked of a folder whose removal was refused as not empty, is true where waiting

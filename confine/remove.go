@@ -2,6 +2,7 @@ package confine
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -13,10 +14,16 @@ const (
 
 	stepLooked   = "between the look at a folder and its open, to empty it"
 	stepRemoving = "between the look at a name, and a folder's emptying, and its remove"
+	stepTried    = "between a remove refused and the look that tells its name going from a refusal"
 	stepRefused  = "between a look refused and the look again that tells a name gone from a refusal"
 	stepOpened   = "between a folder's open, to empty it, and the read of its names"
 	stepWaiting  = "between a folder's removal refused, every name left in it going, and its next try, if the window has one"
 )
+
+// errGoing is the remove of a name another process removed first and still held open, as deniedGone
+// finds it: nothing is there to remove, and nothing refused this account. It holds no denial, so
+// it matches fs.ErrNotExist alone, and retried does not try it again.
+var errGoing = fmt.Errorf("another process removed it, and still held it open when this removal was tried: %w", fs.ErrNotExist)
 
 // Remove removes name in root, a file, a link or an empty folder, with no link followed at any
 // component before the last. A link or junction at the last is removed as the link itself, and
@@ -35,6 +42,11 @@ const (
 // a file with the read-only attribute is removed. Past the window the system's error is returned
 // in an *fs.PathError, and matches fs.ErrPermission. Nothing else here refuses the removal of a
 // held file, so it is tried once. The window is a fact of the system, and takes no option.
+//
+// On Windows a name another process removed and still holds open, which is delete-pending, counts
+// as not there: the error matches fs.ErrNotExist and not fs.ErrPermission, at once, with no wait.
+// It is never nil, as this call removed nothing. The name is not free yet: until that process lets
+// go, making a file or folder at it can still be refused.
 func Remove(root *os.Root, name string) error {
 	return remove(root, name, func(string) {})
 }
@@ -46,7 +58,7 @@ func remove(root *os.Root, name string, reached func(step string)) (err error) {
 		return err
 	}
 	defer closing(in, &err)
-	return removeName(in, part, filepath.ToSlash(name), false, func() bool { return false })
+	return removeName(in, part, filepath.ToSlash(name), reached, false, func() bool { return false })
 }
 
 // RemoveAll removes name in root and everything beneath it, under Remove's refusals of the name.
@@ -122,11 +134,21 @@ func folderOfName(root *os.Root, name string, reached func(step string)) (*os.Ro
 
 // removeName removes part in dir, by os.Root's Remove, which follows no link at a last component;
 // on Windows it is tried again as Remove's doc says, and in the walk while emptying holds, as
-// retried says. A refusal is an *fs.PathError naming at, and with goneOK a part gone, as goneAt
-// says, is nil, as removed.
-func removeName(dir *os.Root, part, at string, goneOK bool, emptying func() bool) error {
-	err := retried(func() error { return dir.Remove(part) }, emptying)
-	if err == nil || goneOK && goneAt(dir, part, err) {
+// retried says. Each try's denial is looked into, so a part going (deniedGone) ends the tries there,
+// as errGoing. A refusal is an *fs.PathError naming at, and with goneOK a part gone or going is
+// nil, as removed.
+func removeName(dir *os.Root, part, at string, reached func(step string), goneOK bool, emptying func() bool) error {
+	err := retried(func() error {
+		err := dir.Remove(part)
+		if err != nil {
+			reached(stepTried)
+		}
+		if deniedGone(dir, part, err) {
+			return errGoing
+		}
+		return err
+	}, emptying)
+	if err == nil || goneOK && errors.Is(err, fs.ErrNotExist) {
 		return nil
 	}
 	if pe, ok := errors.AsType[*fs.PathError](err); ok {
@@ -155,7 +177,7 @@ func removeTree(dir *os.Root, part, at string, reached func(step string), owner 
 		}
 	}
 	reached(stepRemoving)
-	return removeName(dir, part, at, true, func() bool {
+	return removeName(dir, part, at, reached, true, func() bool {
 		if !look.IsDir() || !nothingLive(dir, part, look, at) {
 			return false
 		}
@@ -210,8 +232,8 @@ func lookedAgain(dir *os.Root, part string, err error) (gone bool, _ error) {
 	return false, err
 }
 
-// goneAt is whether err, from a look at part in dir or its remove, says nothing is there: not
-// there, or on Windows a denial of a name going, as deniedGone tells it from every other denial.
+// goneAt is whether err, from a look at part in dir or its open, says nothing is there: not there,
+// or on Windows a denial of a name going, as deniedGone tells it from every other denial.
 func goneAt(dir *os.Root, part string, err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || deniedGone(dir, part, err)
 }
