@@ -17,8 +17,10 @@
 // among them, no process is read and neither a test nor the run is checked.
 //
 // A process is found by the mark its environment started with, so a zombie, which has none, is
-// never one, nor a process another account runs. A process found is given a grace of
-// a second or two to end, as one whose parent the test just ended may be ending, and then killed.
+// never one, nor a process another account runs. One still in its exec, whose environment cannot
+// be read yet, is looked at again, and is found only once its mark is read. A process found is
+// given a grace of a second or two to end, as one whose parent the test just ended may be ending,
+// and then killed.
 package childtest
 
 import (
@@ -62,6 +64,14 @@ type proc struct {
 }
 
 func (p proc) String() string { return fmt.Sprintf("pid %d (%s)", p.pid, p.argv) }
+
+// A look is what one scan saw: the processes that carry a mark, and the ids of those whose
+// environment could not be read yet, as a process still in its exec has none to read. An unread
+// one is never killed nor said to be left: only a mark read makes a process one of the tests'.
+type look struct {
+	found  []proc
+	unread []int
+}
 
 // run is the binary's state: its mark, set once Main's tests start, and the end armed for its
 // deadline.
@@ -214,7 +224,8 @@ func armDeadline(t testing.TB, mark string) {
 // Marked is the process id of each process of this account, but this one, whose executable is
 // named name and whose environment carries the run's mark, as Main finds the processes the tests
 // started that outlive them, while the run's tests run; none where the run has no mark, as one
-// whose TestMain is not Main has none, and before or after its tests. A scan that fails is its
+// whose TestMain is not Main has none, and before or after its tests. One still in its exec at the
+// first look is looked at again, as Main does. A scan that fails is its
 // error, as it is on a system whose processes are not read by their marks.
 func Marked(name string) ([]int, error) {
 	run.mu.Lock()
@@ -223,7 +234,9 @@ func Marked(name string) ([]int, error) {
 	if mark == "" {
 		return nil, nil
 	}
-	found, err := scan(func(v string) bool { return within(v, mark) })
+	found, err := settle(func() (look, error) {
+		return scan(func(v string) bool { return within(v, mark) })
+	}, func([]proc) bool { return true })
 	if err != nil {
 		return nil, err
 	}
@@ -256,19 +269,19 @@ func newMark() (string, error) {
 // names, on a GitHub Actions job's run, as spared says. A system whose processes are not read by
 // mark is errNoScan.
 func leftover(match func(string) bool) (left, spare []string, err error) {
-	left, err = ended(func() ([]proc, error) {
-		found, err := scan(match)
+	left, err = ended(func() (look, error) {
+		seen, err := scan(match)
 		if err != nil {
-			return nil, err
+			return look{}, err
 		}
 		hosted, lines, err := held()
 		if err != nil {
-			return nil, err
+			return look{}, err
 		}
-		end, said := spared(found, hosted, lines, match, listing())
+		end, said := spared(seen.found, hosted, lines, match, listing())
 		spare = said
-		return end, nil
-	})
+		return look{found: end, unread: seen.unread}, nil
+	}, kill)
 	return left, spare, err
 }
 
@@ -283,14 +296,14 @@ func listing() func(pid int) ([]string, error) {
 	return serves
 }
 
-// ended is leftover of the processes list finds.
-func ended(list func() ([]proc, error)) ([]string, error) {
+// ended is leftover of the processes list finds, each ended by end, which is given no other's id.
+func ended(list func() (look, error), end func(pid int) error) ([]string, error) {
 	found, err := settled(list)
 	if err != nil || len(found) == 0 {
 		return nil, err
 	}
 	for _, p := range found {
-		_ = kill(p.pid) //nolint:errcheck // one gone since it was read is gone, and the scan after says each still there
+		_ = end(p.pid) //nolint:errcheck // one gone since it was read is gone, and the scan after says each still there
 	}
 	after, err := settled(list)
 	if err != nil {
@@ -307,15 +320,30 @@ func ended(list func() ([]proc, error)) ([]string, error) {
 	return said, nil
 }
 
-// settled is list's answer once it is empty, or once grace has passed with it not.
-func settled(list func() ([]proc, error)) ([]proc, error) {
+// settled is the processes list finds once there are none, or once grace has passed with some left.
+func settled(list func() (look, error)) ([]proc, error) {
+	return settle(list, func(found []proc) bool { return len(found) == 0 })
+}
+
+// settle is the processes list finds once done takes them and none it waits for is unread, or once
+// grace has passed. It waits for each process unread at the first look, and at a look after one done
+// did not take, which may have started it; not for one that starts later, so a machine where some
+// process is always in its exec does not hold it. One unread to the end is passed over.
+func settle(list func() (look, error), done func([]proc) bool) ([]proc, error) {
 	end := time.Now().Add(grace)
 	tick := time.NewTicker(poll)
 	defer tick.Stop()
-	for {
-		found, err := list()
-		if err != nil || len(found) == 0 || time.Now().After(end) {
-			return found, err
+	var unread []int
+	for all := true; ; {
+		seen, err := list()
+		if err != nil {
+			return nil, err
+		}
+		waited := unread
+		unread = slices.DeleteFunc(slices.Clone(seen.unread), func(pid int) bool { return !all && !slices.Contains(waited, pid) })
+		all = !done(seen.found)
+		if !all && len(unread) == 0 || time.Now().After(end) {
+			return seen.found, nil
 		}
 		// No process a scan finds is this one's child to wait on, so the scan is read again.
 		<-tick.C
