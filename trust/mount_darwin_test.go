@@ -86,7 +86,9 @@ func TestAnImageAWayFailsToEjectComesOffByTheNextAndOnlyTheLogSaysSo(t *testing.
 	stuck := &said{TB: t}
 	imagetest.Detach(stuck, img, mnt, imagetest.Plan{Ways: [][]string{{"/usr/bin/false"}}, Within: 2 * time.Second, Gap: 500 * time.Millisecond})
 	if len(stuck.errs) != 1 {
-		t.Fatalf("no way took the image off, and the test failed with %q, and want one failure", stuck.errs)
+		disk, err := imagetest.Disk(img)
+		t.Fatalf("no way took the image off, and the test failed with %q, and want one failure; its log is %q; now hdiutil lists the image as %q (%v), and a volume is mounted on %s: %t",
+			stuck.errs, stuck.logs, disk, err, mnt, mounted(t, mnt))
 	}
 	for _, part := range []string{img + " is still attached as /dev/disk", fmt.Sprintf("mounted on or beneath %s: %q", mnt, []string{mnt}), "lsof +f -- " + mnt + " ("} {
 		if !strings.Contains(stuck.errs[0], part) {

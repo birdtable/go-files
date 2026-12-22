@@ -160,11 +160,11 @@ func TestAddingAFolderAlonePassesOnAFolderAboveTheLastName(t *testing.T) {
 		t.Errorf("a folder of TrustedInstaller's in C:\\: %v", err)
 	}
 	_, err := walk(top(), Folder, Who{}, h)
-	wantRefused(t, "C:\\ as the last name", err, refusal{ErrOthersWrite, removeGrant(top(), authed), "lets " + authed + " change it, with the rights 0x4"})
+	wantRefused(t, "C:\\ as the last name", err, refusal{ErrOthersWrite, Fix{}, "change it, with the rights 0x4; it is the top of a volume, so no fix is given"})
 	for _, m := range []uint32{addSubdirectory | 0x2, addSubdirectory | 0x40, addSubdirectory | 0x10000, addSubdirectory | 0x10000000} {
 		d.nodes[top()] = winDir(installer, allow(authed, m, 0))
 		_, err := walk(at("Program Files"), Folder, Who{}, h)
-		wantRefused(t, "C:\\ adding a folder and "+hex(m&^addSubdirectory), err, refusal{ErrOthersWrite, removeGrant(top(), authed), "with the rights " + hex(m)})
+		wantRefused(t, "C:\\ adding a folder and "+hex(m&^addSubdirectory), err, refusal{ErrOthersWrite, Fix{}, "with the rights " + hex(m)})
 	}
 	// Adding a folder with the rights to read and traverse besides is still adding alone.
 	d.nodes[top()] = winDir(installer, allow(authed, addSubdirectory|0x1200a9, 0))
@@ -218,7 +218,7 @@ func TestThePartCFoldersGiveTheirRecordedVerdictsOnTheirFacts(t *testing.T) {
 		{git, Who{}, refusal{}},
 		{git, Who{RootOnly: true}, refusal{}},
 		{profile, Who{RootOnly: true}, refusal{ErrOthersWrite, removeGrant(profile, userSID), "lets " + userSID}},
-		{top(), Who{}, refusal{ErrOthersWrite, removeGrant(top(), authed), "lets " + authed}},
+		{top(), Who{}, refusal{ErrOthersWrite, Fix{}, "lets " + authed}},
 	} {
 		_, err := walk(c.path, Folder, c.who, h)
 		wantRefused(t, c.path, err, c.r)
@@ -283,5 +283,42 @@ func TestAWindowsLinkAnotherAccountMayChangeIsRefusedBeforeItIsFollowed(t *testi
 		if c.r != (refusal{}) && len(d.read) != 0 {
 			t.Errorf("%s: read the link %v before it passed", c.name, d.read)
 		}
+	}
+}
+
+// What it costs when this fails: a refusal at the top of a volume gives a fix, and a person who runs
+// it rewrites the list of every name on the drive that inherits from its top; or the refusal does
+// not say what to use in its place. A name below the top keeps its fix.
+func TestARefusalAtTheTopOfAWindowsVolumeGivesNoFixAndSaysWhatToUse(t *testing.T) {
+	t.Parallel()
+	const says = "use a folder under the profile"
+	p := at("p")
+	for _, c := range []struct {
+		name string
+		n    node
+		k    Kind
+		want error
+	}{
+		{"another may write", winDir(installer, allow(evilSID, 0x2, 0)), Folder, ErrOthersWrite},
+		{"another may write its list", winDir(installer, allow(evilSID, 0x40000, 0)), Folder, ErrOthersWrite},
+		{"another may read, private", winDir(installer, allow(evilSID, 0x1, 0)), PrivateFolder, ErrOthersRead},
+		{"a null list", node{typ: fs.ModeDir, owner: installer, dacl: &dacl{null: true}}, Folder, ErrOthersWrite},
+		{"another's", winDir(evilSID), Folder, ErrNotOwners},
+	} {
+		d, h := winDisk(map[string]node{p: winDir(userSID)})
+		d.nodes[top()] = c.n
+		_, err := walk(top(), c.k, Who{}, h)
+		wantRefused(t, c.name+", the last name", err, refusal{c.want, Fix{}, says})
+		if c.k == PrivateFolder {
+			continue // the kind of the last name alone
+		}
+		_, err = walk(p, Folder, Who{}, h)
+		wantRefused(t, c.name+", above the last name", err, refusal{c.want, Fix{}, says})
+	}
+	_, h := winDisk(map[string]node{p: winDir(userSID, allow(evilSID, 0x2, 0))})
+	_, err := walk(p, Folder, Who{}, h)
+	wantRefused(t, "a folder right in the top", err, refusal{ErrOthersWrite, removeGrant(p, evilSID), "with the rights 0x2"})
+	if u, ok := errors.AsType[*Unsafe](err); ok && strings.Contains(u.Observed, says) {
+		t.Errorf("a folder right in the top: %q, and want no word of a volume's top", u.Observed)
 	}
 }

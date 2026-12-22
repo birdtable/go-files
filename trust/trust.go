@@ -514,7 +514,7 @@ func pass(rest string, last Kind, who Who, h host, apart []apartee) (got, again 
 		if n.typ == fs.ModeSymlink {
 			target, err := follow(n, at, who, h)
 			if err != nil {
-				return "", "", err
+				return "", "", noRootFix(n, next, err)
 			}
 			return "", spell(target, steps[i+1:]...), nil
 		}
@@ -523,7 +523,7 @@ func pass(rest string, last Kind, who Who, h host, apart []apartee) (got, again 
 			k = last
 		}
 		if err := judge(n, k, at, who, h); err != nil {
-			return "", "", err
+			return "", "", noRootFix(n, next, err)
 		}
 		way = append(way, reached{path: next, in: opened(n, h), dev: n.id.vol})
 	}
@@ -941,6 +941,23 @@ func judgeEntries(d *dacl, path string, read, inherit bool, skip func(ace) bool)
 }
 
 func removeGrant(path, sid string) Fix { return Fix{Path: path, Revoke: sid} }
+
+// noRootFix is err, a refusal of n at path, with no Fix where n has a Windows list and path is the
+// top of its volume, and its owner or its list is what is refused: a step on that list or owner is
+// one on the whole volume, since what the top's list gives is inherited by every name below that
+// takes its folder's entries. Observed says what to use in its place.
+func noRootFix(n node, path string, err error) error {
+	u, ok := errors.AsType[*Unsafe](err)
+	if !ok || n.dacl == nil || filepath.Dir(path) != path {
+		return err
+	}
+	if errors.Is(err, ErrNotOwners) || errors.Is(err, ErrOthersWrite) || errors.Is(err, ErrOthersRead) {
+		u.Fix = Fix{}
+		u.Observed += "; it is the top of a volume, so no fix is given, as one would change the whole volume:" +
+			" use a folder under the profile"
+	}
+	return err
+}
 
 func hex(m uint32) string { return "0x" + strconv.FormatUint(uint64(m), 16) }
 
