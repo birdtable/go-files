@@ -14,7 +14,8 @@ import (
 // waited for within Ejects' deadline. A first listing that misses the image, attached with nothing
 // mounted as hdiutil create's own attach leaves it, or a look after a way that answers it off while
 // the disk is still named, does not let the next make run over it: the image is taken off before
-// that make, or, still named at the deadline, is the error, and no make is tried over it.
+// that make, or, still named at the deadline, is the error, and no make is tried over it. So is one
+// the listing never names while its volume is mounted.
 //
 // What it costs when this fails: the next make runs while the half-made image is still attached,
 // and a confine test fails for its image's make, not for the rule (go-files run 47579315121,
@@ -22,25 +23,33 @@ import (
 func TestTheNextMakeWaitsUntilTheListingNamesTheHalfMadeImageNoMore(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
-		name   string
-		blind  []int
-		freeAt time.Duration
-		tries  []time.Duration
-		makes  int
-		red    []string
+		name    string
+		blind   []int
+		mounted bool // its volume is, and no look names it
+		freeAt  time.Duration
+		tries   []time.Duration
+		makes   int
+		red     []string
 	}{
-		{"listed, it comes off", nil, 0, seconds(0), 2, nil},
-		{"the first listing misses it", []int{1}, 0, seconds(3), 2, nil},
-		{"answered off after a busy try, still named", []int{2}, 5 * time.Second, seconds(0, 3, 6), 2, nil},
-		{"the first listing misses it, and it never comes off", []int{1}, time.Hour, nil, 1, []string{
+		{"listed, it comes off", nil, false, 0, seconds(0), 2, nil},
+		{"the first listing misses it", []int{1}, false, 0, seconds(3), 2, nil},
+		{"answered off after a busy try, still named", []int{2}, false, 5 * time.Second, seconds(0, 3, 6), 2, nil},
+		{"the first listing misses it, and it never comes off", []int{1}, false, time.Hour, nil, 1, []string{
 			"try 1 of 3 failed busy, and its half-made image is not off, so it is not made again over it",
 			img + " is still attached as " + disk,
+		}},
+		{"no listing names it, its volume mounted", nil, true, time.Hour, nil, 1, []string{
+			"try 1 of 3 failed busy, and its half-made image is not off, so it is not made again over it",
+			"the listing names no image from it, and ",
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			b := newBusy(t, c.freeAt)
-			b.gone, b.blind = true, c.blind
+			b.gone, b.blind = !c.mounted, c.blind
+			if c.mounted {
+				b.blindFrom = 1
+			}
 			got := &said{TB: t}
 			makes := 0
 			var stillOn []bool

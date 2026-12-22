@@ -240,7 +240,8 @@ func TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt(t *testing.T)
 		finalRefusedWhileLooked(t, apfs, y)
 
 		stuck := &said{TB: t}
-		imagetest.Detach(stuck, inner, apfs, imagetest.Plan{Ways: [][]string{{"/usr/bin/false"}}})
+		// The gap is a look's again, where the listing misses the image once: false is still tried once.
+		imagetest.Detach(stuck, inner, apfs, imagetest.Plan{Ways: [][]string{{"/usr/bin/false"}}, Gap: imagetest.Ejects().Gap})
 		if len(stuck.errs) != 1 || !strings.Contains(stuck.errs[0], inner+" is still attached as /dev/disk") {
 			t.Errorf("no way took the image off, and the test failed with %q, and want one failure that it is still attached", stuck.errs)
 		}
