@@ -337,6 +337,9 @@ type node struct {
 	// nfsUnshown is whether the name is on a Linux NFS mount that cannot show the server's list, as
 	// NFSv3, so a private kind is refused.
 	nfsUnshown bool
+	// volumeRoot is whether the folder is the top of a Windows volume, as the handle its list was read
+	// from tells it: a drive letter mapped to a share, or by subst to a folder, is none.
+	volumeRoot bool
 	// ownersIgnored is the folder the name's volume is mounted on, when that volume ignores
 	// ownership (macOS), and "" otherwise.
 	ownersIgnored string
@@ -510,7 +513,7 @@ func pass(rest string, last Kind, who Who, h host, apart []apartee) (got, again 
 		if i := slices.IndexFunc(apart, func(a apartee) bool { return a.id == n.id }); i >= 0 {
 			return "", "", refuse(next, next+" is "+apart[i].path+", a folder named to be kept apart, so the path is in it", Fix{}, ErrInside)
 		}
-		at := place{path: next, last: i == len(steps)-1, in: from.in, dev: from.dev}
+		at := place{path: next, last: i == len(steps)-1, in: from.in, held: from.held, dev: from.dev}
 		if n.typ == fs.ModeSymlink {
 			target, err := follow(n, at, who, h)
 			if err != nil {
@@ -525,17 +528,17 @@ func pass(rest string, last Kind, who Who, h host, apart []apartee) (got, again 
 		if err := judge(n, k, at, who, h); err != nil {
 			return "", "", noRootFix(n, next, err)
 		}
-		way = append(way, reached{path: next, in: opened(n, h), dev: n.id.vol})
+		way = append(way, reached{path: next, in: opened(n, h), held: shared(n, at, who, h), dev: n.id.vol})
 	}
 	return way[len(way)-1].path, "", nil
 }
 
 // reached is a folder the walk passed: its path, with no link in it, whether opened answers true
-// for it, and its device, which a name right in it is judged by.
+// for it and whether shared does, and its device, which a name right in it is judged by.
 type reached struct {
-	path string
-	in   bool
-	dev  uint64
+	path     string
+	in, held bool
+	dev      uint64
 }
 
 // enter is where step, the i-th name of the walk, leads from way, the folders it passed: the path
@@ -598,11 +601,12 @@ func split(path string) []string {
 }
 
 // place is where a name is: its path, whether it is the last name, whether it is right in a
-// folder opened answers true for, and the device of the folder it is right in.
+// folder opened answers true for, or right in one shared does, and the device of the folder it is
+// right in.
 type place struct {
-	path     string
-	last, in bool
-	dev      uint64
+	path           string
+	last, in, held bool
+	dev            uint64
 }
 
 // follow judges the link n and answers its target, absolute, read only once the link passes. On
@@ -822,6 +826,9 @@ func owned(n node, at place, who Who, h host) error {
 		return ignoresOwners(n, at.path)
 	case n.mounter != "" && !trusted(n.mounter, who, h):
 		return mountedBy(n, at.path)
+	case at.held && n.typ != fs.ModeDir:
+		return refuse(at.path, at.path+" is right in "+filepath.Dir(at.path)+", the top of a volume other accounts can write, where only a folder passes",
+			Fix{}, ErrNotOwners)
 	case at.in && n.typ != fs.ModeDir:
 		return refuse(at.path, at.path+" is right in "+filepath.Dir(at.path)+", where any account can add a hard link to a file or link of root's or of this account's",
 			Fix{}, ErrNotOwners)
@@ -909,11 +916,35 @@ func writers(perm fs.FileMode) string {
 
 // judgeACL is the rule of a Windows access list, rules 2 to 4 and 6, by judgeEntries. An entry
 // passes that is an AppContainer's, a trusted account's, or one that gives only the right
-// to add a folder, on a folder above the last name, as a sticky folder does.
+// to add a folder, on a folder above the last name, as a sticky folder does; on the top of a volume
+// above the last name, but under RootOnly, one that gives no right of writeClass outside rootRights.
 func judgeACL(n node, k Kind, at place, who Who, h host) error {
+	err := judgeList(n, k, at, who, h, addSubdirectory)
+	if err != nil && n.volumeRoot && !at.last && !who.RootOnly {
+		return judgeList(n, k, at, who, h, rootRights)
+	}
+	return err
+}
+
+// rootRights are the rights of writeClass that let an account change nothing of a folder right in the
+// top of a volume that others have no right to: add a file (0x2) or a folder (0x4), write the extended
+// attributes (0x10) or the attributes (0x100) of the top, and delete it (0x10000), which Windows
+// refuses there. To remove a name in it (0x40), or change its list or owner, is not among them.
+const rootRights = 0x2 | addSubdirectory | 0x10 | 0x100 | 0x10000
+
+// shared is whether n, a folder the walk passed at at, is the top of a volume that passed by
+// rootRights alone. A name right in it is held further, as one in a sticky folder is on Unix: it is
+// a folder, and no entry of its list passes for giving only the right to add one.
+func shared(n node, at place, who Who, h host) bool {
+	return n.volumeRoot && !at.last && judgeList(n, Folder, at, who, h, addSubdirectory) != nil
+}
+
+// judgeList is judgeACL, passing on a folder above the last name an entry that gives no right of
+// writeClass outside above, but none of them on a name right in a folder shared answers true for.
+func judgeList(n node, k Kind, at place, who Who, h host, above uint32) error {
 	return judgeEntries(n.dacl, at.path, private(k), k == PrivateFolder, func(e ace) bool {
-		addOnly := e.mask&writeClass == addSubdirectory && k == Folder && !at.last
-		return e.sandbox || trusted(e.sid, who, h) || addOnly || e.sid == creatorOwner && e.flags&inheritOnly != 0
+		passed := e.mask&writeClass&^above == 0 && k == Folder && !at.last && !at.held
+		return e.sandbox || trusted(e.sid, who, h) || passed || e.sid == creatorOwner && e.flags&inheritOnly != 0
 	})
 }
 

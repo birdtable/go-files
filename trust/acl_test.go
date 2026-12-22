@@ -3,6 +3,7 @@ package trust
 import (
 	"errors"
 	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -320,5 +321,87 @@ func TestARefusalAtTheTopOfAWindowsVolumeGivesNoFixAndSaysWhatToUse(t *testing.T
 	wantRefused(t, "a folder right in the top", err, refusal{ErrOthersWrite, removeGrant(p, evilSID), "with the rights 0x2"})
 	if u, ok := errors.AsType[*Unsafe](err); ok && strings.Contains(u.Observed, says) {
 		t.Errorf("a folder right in the top: %q, and want no word of a volume's top", u.Observed)
+	}
+}
+
+// winDrive is the top of a second drive as Windows formats it: Administrators', with Administrators
+// and SYSTEM in full, Authenticated Users Modify and Users read, each inherited, and more besides.
+func winDrive(more ...ace) node {
+	n := winDir("S-1-5-32-544", append([]ace{allow("S-1-5-32-544", full, 0x3), allow("S-1-5-18", full, 0x3),
+		allow(authed, 0x1301bf, 0x3), allow("S-1-5-32-545", 0x1200a9, 0x3)}, more...)...)
+	n.volumeRoot = true
+	return n
+}
+
+// What it costs when this fails: on a second drive with the list Windows gives it, either no folder
+// passes, however it is locked, or one passes that another account can change: the drive itself, a
+// folder that inherits the drive's entries, a file or a link right in it, or a folder in the top of
+// what is no volume, as a letter subst makes.
+func TestAnOwnedFolderRightInASharedVolumesTopPassesAndNothingElseThereDoes(t *testing.T) {
+	t.Parallel()
+	p, below := at("p"), at("p", "q")
+	locked := winDir(userSID, allow(userSID, full, 0x3), allow("S-1-5-18", full, 0x3))
+	noVolume := winDrive()
+	noVolume.volumeRoot = false
+	const held = "the top of a volume other accounts can write, where only a folder passes"
+	link, socket := winFile(userSID), winFile(userSID)
+	link.typ, socket.typ = fs.ModeSymlink, fs.ModeSocket
+	for _, c := range []struct {
+		name string
+		top  node
+		n    node
+		path string
+		k    Kind
+		who  Who
+		r    refusal
+	}{
+		{"an owned folder, inheritance off", winDrive(), locked, p, Folder, Who{}, refusal{}},
+		{"the same as a private folder", winDrive(), locked, p, PrivateFolder, Who{}, refusal{}},
+		{"a file in it", winDrive(), locked, below, File, Who{}, refusal{}},
+		{"a folder of Administrators'", winDrive(), winDir("S-1-5-32-544"), p, Folder, Who{}, refusal{}},
+		{"the top itself", winDrive(), locked, top(), Folder, Who{}, refusal{ErrOthersWrite, Fix{}, "lets " + authed}},
+		{"root alone", winDrive(), winDir("S-1-5-18"), p, Folder, Who{RootOnly: true}, refusal{ErrOthersWrite, Fix{}, "lets " + authed}},
+		{"no volume's top", noVolume, locked, p, Folder, Who{}, refusal{ErrOthersWrite, Fix{}, "lets " + authed}},
+		{"a folder that inherits the drive's entries", winDrive(), winDir(userSID, allow(authed, 0x1301bf, 0x3)), p, Folder, Who{}, refusal{ErrOthersWrite, removeGrant(p, authed), "lets " + authed}},
+		{"the same, above the last name", winDrive(), winDir(userSID, allow(authed, 0x1301bf, 0x3)), below, File, Who{}, refusal{ErrOthersWrite, removeGrant(p, authed), "lets " + authed}},
+		{"a folder others may add a folder to, above the last name", winDrive(), winDir(userSID, allow(evilSID, addSubdirectory, 0)), below, File, Who{}, refusal{ErrOthersWrite, removeGrant(p, evilSID), "with the rights 0x4"}},
+		{"another's folder", winDrive(), winDir(evilSID), p, Folder, Who{}, refusal{ErrNotOwners, Fix{Path: p, Owner: administrators}, "is owned by " + evilSID}},
+		{"a file", winDrive(), winFile(userSID), p, File, Who{}, refusal{ErrNotOwners, Fix{}, held}},
+		{"a program", winDrive(), winFile(userSID), p, Program, Who{}, refusal{ErrNotOwners, Fix{}, held}},
+		{"a socket", winDrive(), socket, p, Socket, Who{}, refusal{ErrNotOwners, Fix{}, held}},
+		{"a link", winDrive(), link, p, Folder, Who{}, refusal{ErrNotOwners, Fix{}, held}},
+		{"a file, where others may add a folder alone", winTop(), winFile(userSID), p, File, Who{}, refusal{}},
+	} {
+		d, h := winDisk(map[string]node{p: c.n, below: winFile(userSID)})
+		d.nodes[top()] = c.top
+		_, err := walk(c.path, c.k, c.who, h)
+		wantRefused(t, c.name, err, c.r)
+	}
+}
+
+// What it costs when this fails: an account that can remove, rename or take over what is right in a
+// drive's top puts its own folder where this account's was, and the walk passes it. Each right of
+// writeClass is tried alone beside the drive's own list, for an account and for a well-known group.
+func TestEachRightThatReachesPastAVolumesTopRefusesIt(t *testing.T) {
+	t.Parallel()
+	p := at("p")
+	pass := []uint32{0x2, 0x4, 0x10, 0x100, 0x10000}
+	for bit := uint32(1); bit != 0; bit <<= 1 {
+		if writeClass&bit == 0 {
+			continue
+		}
+		for _, sid := range []string{evilSID, "S-1-1-0"} {
+			d, h := winDisk(map[string]node{p: winDir(userSID)})
+			d.nodes[top()] = winDrive(allow(sid, bit, 0))
+			_, err := walk(p, Folder, Who{}, h)
+			want := refusal{ErrOthersWrite, Fix{}, "lets " + sid + " change it, with the rights " + hex(bit)}
+			if slices.Contains(pass, bit) {
+				want = refusal{}
+			}
+			wantRefused(t, hex(bit)+" for "+sid, err, want)
+		}
+	}
+	if rest := writeClass &^ uint32(rootRights); rest != 0x40|0x40000|0x80000|0x2000000|0x10000000|0x40000000 {
+		t.Errorf("the rights refused at a volume's top are %s", hex(rest))
 	}
 }

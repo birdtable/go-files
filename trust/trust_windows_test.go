@@ -172,12 +172,8 @@ func setOwnList(t *testing.T, p, sddl string) {
 	}
 }
 
-// junction makes the empty folder at at a junction to the folder target, as mklink /J does.
-func junction(t *testing.T, at, target string) {
-	t.Helper()
-	if err := os.Mkdir(at, 0o700); err != nil {
-		t.Fatal(err)
-	}
+// mountPoint is the reparse data of a junction to the folder target.
+func mountPoint(target string) []byte {
 	substitute, shown := utf16.Encode([]rune(`\??\`+target)), utf16.Encode([]rune(target))
 	names := make([]uint16, 0, len(substitute)+len(shown)+2)
 	names = append(append(append(append(names, substitute...), 0), shown...), 0)
@@ -188,6 +184,16 @@ func junction(t *testing.T, at, target string) {
 	for _, c := range names {
 		b = binary.LittleEndian.AppendUint16(b, c)
 	}
+	return b
+}
+
+// junction makes the empty folder at at a junction to the folder target, as mklink /J does.
+func junction(t *testing.T, at, target string) {
+	t.Helper()
+	if err := os.Mkdir(at, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b := mountPoint(target)
 	h, err := openName(at, windows.GENERIC_WRITE)
 	if err != nil {
 		t.Fatal(err)

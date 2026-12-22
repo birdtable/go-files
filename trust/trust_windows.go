@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"regexp"
 	"unsafe"
 
 	"github.com/birdtable/go-files/internal/fileid"
@@ -168,8 +170,22 @@ func facts(h windows.Handle, path string) (node, error) {
 		return node{}, &fs.PathError{Op: "GetAce", Path: path, Err: err}
 	}
 	n.owner, n.dacl = o, d
+	n.volumeRoot = n.typ == fs.ModeDir && filepath.Dir(path) == path && volumeTop(h)
 	return n, nil
 }
+
+// volumeTop is whether h is open on the top of a volume of this system: its name by the volume's GUID
+// is \\?\Volume{GUID}\ and nothing after it. A share has no such name, and a folder a letter stands
+// for by subst has more, so neither is one; nor is a handle whose name cannot be read.
+func volumeTop(h windows.Handle) bool {
+	const volumeNameGUID = 0x1 // VOLUME_NAME_GUID, which x/sys does not name
+	var buf [windows.MAX_PATH]uint16
+	n, err := windows.GetFinalPathNameByHandle(h, &buf[0], uint32(len(buf)), volumeNameGUID)
+	return err == nil && int(n) < len(buf) && guidTop.MatchString(windows.UTF16ToString(buf[:n]))
+}
+
+// guidTop is the name of a volume's top by its GUID.
+var guidTop = regexp.MustCompile(`^\\\\\?\\Volume\{[0-9A-Fa-f-]{36}\}\\$`)
 
 // typeOf is the file ID, type and size of the name open at h. A reparse point is a link (rule 5),
 // but for a Unix socket's; a pipe, a console or a device is none of the kinds, and has no ID.
