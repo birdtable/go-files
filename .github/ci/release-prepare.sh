@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# What the release tier needs on a runner beyond the tests' setup, run by release-tier.yml before its
-# release task: prepare.sh's setup, then the tools built once, and the build cache warmed for api.
+# What release-static and release-module need on a runner, run by release-tier.yml before each:
+# prepare.sh's setup without the tests' tools, as neither runs a test, then the tools the checks run,
+# built once, and the build cache warmed for api. A job that runs test, a part of it or release has
+# prepare.sh instead.
 set -euo pipefail
 
-bash .github/ci/prepare.sh
+GO_FILES_NO_TEST_TOOLS=1 bash .github/ci/prepare.sh
 
-# The tools the release task's lint and API gates run, built here with no cgo and found through
-# GO_FILES_TOOLS, so no step of the task builds them under its own timeout.
+# The tools the lint and API gates run, built here with no cgo and found through GO_FILES_TOOLS, so
+# no step of the task builds them under its own timeout.
 tools="$RUNNER_TEMP/go-files-tools"
 mkdir -p "$tools"
 exe=$(go env GOEXE | tr -d '\r')

@@ -102,20 +102,21 @@ tasks:
     deps: [fmt, vet, lint, unread, secrets-tree, build, test, api, size, secrets, vuln, licenses, changelog]
 
   # release-static and release-module are release's members beside test, in two halves, as
-  # release-tier.yml runs them on Windows and macOS: there the whole tier ran 12 to 16 minutes, past
-  # birdtable/ci's 10 a job, so test, release-static and release-module are three jobs. Like
-  # release, each removes every stamp first, so nothing in it skips. A hosted runner has no budget,
-  # so neither times itself. lint is in neither half: it lints every system it names, and its plants
-  # are for windows whatever system runs them, so it answers the same on any host, and it runs on
-  # Linux alone, in release whole. On macos-latest, release-static with lint in it ran past the 10
-  # minutes, lint taking 6 of them (go-files' run 49787041711, v0.32.0's release tier).
+  # release-tier.yml runs them on ubuntu-latest, Windows and macOS: the whole tier ran 12 to 16
+  # minutes on Windows and macOS, past birdtable/ci's 10 a job, and 9 and a half on ubuntu-latest,
+  # so test, release-static and release-module are three jobs there. Like release, each removes every
+  # stamp first, so nothing in it skips. A hosted runner has no budget, so neither times itself. lint
+  # is in neither half: it lints every system it names, and its plants are for windows whatever system
+  # runs them, so it answers the same on any host, and it runs once, in release whole, on
+  # ubuntu-24.04-arm. On macos-latest, release-static with lint in it ran past the 10 minutes, lint
+  # taking 6 of them (go-files' run 49787041711, v0.32.0's release tier).
   # tidy, then verify, run before the members of release and of release-module, and are in no list of
   # members.
   # TestTheReleaseSplitIsReleasesMembers holds test, the two and lint as exactly release-members, no
-  # half as running lint, and release-tier.yml as running release on both Linux runners and all
-  # three wherever it does not run release.
+  # half as running lint, and release-tier.yml as running release on ubuntu-24.04-arm alone and all
+  # three on every other system.
   release-static:
-    desc: "release's members that read the code, beside test, none skipped: fmt, vet, build, api, unread and size. lint, which answers the same on any host, runs in release whole on Linux alone"
+    desc: "release's members that read the code, beside test, none skipped: fmt, vet, build, api, unread and size. lint, which answers the same on any host, runs once, in release whole"
     cmds:
       - cmd: rm -rf .task/pass
       - task: release-static-members
