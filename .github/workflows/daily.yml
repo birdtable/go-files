@@ -34,12 +34,12 @@ jobs:
       no-test-packages: '["github.com/birdtable/go-files/internal/loghold", "github.com/birdtable/go-files/internal/procfs"]'
       count: '3'
       fuzztime: 3m
-  verdict:
+  nightly-verdict:
     if: always()
     needs: nightly
     runs-on: ubuntu-latest
     steps:
-      - uses: birdtable/ci/actions/verdict@8d904117d48a494267015dec96ef792ecc9946b6 # main
+      - uses: birdtable/ci/actions/verdict@main
         with:
           needs: ${{ toJSON(needs) }}
           proof: true
@@ -51,8 +51,7 @@ jobs:
       issues: write
       actions: write
     steps:
-      # A commit of birdtable/ci's main: this repository requires a full sha for an action.
-      - uses: birdtable/ci/actions/nightly-report@8d904117d48a494267015dec96ef792ecc9946b6 # main
+      - uses: birdtable/ci/actions/nightly-report@main
         with:
           result: ${{ needs.nightly.result }}
           moved: ${{ needs.nightly.outputs.moved }}
