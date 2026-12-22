@@ -323,7 +323,7 @@ linters:
         layer-treesum-tests:
           files: ["**/treesum/*_test.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$, github.com/birdtable/go-files/internal/sockettest$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$, github.com/birdtable/go-files/internal/childtest$, github.com/birdtable/go-files/internal/sockettest$]
         # journal imports the standard library, write, confine, lock and trust, and its tests, inside
         # the package for its crash seam, those and trusttest, testtoken, childtest and testkit besides.
         # Only the second consumer's row allows journal, so no go-files package imports it.

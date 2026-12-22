@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/birdtable/go-files/internal/childtest"
 )
 
 // keptArg, after the test flags' --, starts a test binary as Kept's child, which reads the
@@ -21,7 +23,9 @@ const keptHeld = "/imagetest-kept/held"
 // keep, so a TestMain that drops either leaves an excused hold with no file to write its line to,
 // and childtest with no line to spare the disk's helper by, and every hosted hold red. Kept starts
 // the binary again, running t's test alone with both set, and that child fails unless it sees
-// both as they were given. t is the package's test that calls Kept and nothing else.
+// both as they were given, and a mark on its run (childtest.RunMark), without which that line names
+// no run: a TestMain that is not childtest.Main gives none. t is the package's test that calls Kept
+// and nothing else.
 func Kept(t *testing.T) {
 	t.Helper()
 	if slices.Contains(os.Args, keptArg) {
@@ -29,6 +33,9 @@ func Kept(t *testing.T) {
 			if got := os.Getenv(name); got != want { //nolint:forbidigo // cli.config.3: the variables the TestMain must keep, read where its tests run
 				t.Errorf("%s is %q in the tests, and was %q where the binary started: the TestMain does not keep it (testkit.Keep)", name, got, want)
 			}
+		}
+		if childtest.RunMark() == "" {
+			t.Error("the run has no mark while its tests run: the TestMain is not childtest.Main")
 		}
 		return
 	}
