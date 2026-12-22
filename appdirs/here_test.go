@@ -42,7 +42,7 @@ func TestHereWithNoHomeIsErrHome(t *testing.T) {
 // credentials.
 func TestSystemGivesEachSystemsFolder(t *testing.T) {
 	t.Parallel()
-	steer := map[string]string{"XDG_CONFIG_DIRS": "/home/u/mine", "XDG_CONFIG_HOME": "/home/u/mine", "HOME": "/home/u"}
+	steer := map[string]string{"XDG_CONFIG_DIRS": "/home/x/mine", "XDG_CONFIG_HOME": "/home/x/mine", "HOME": "/home/x"}
 	cases := []struct {
 		what, goos string
 		env        map[string]string
@@ -59,7 +59,7 @@ func TestSystemGivesEachSystemsFolder(t *testing.T) {
 		{"windows, PROGRAMDATA with a trailing separator", "windows", map[string]string{"PROGRAMDATA": `D:\Data\`}, `D:\Data\app`},
 		{"windows, PROGRAMDATA relative", "windows", map[string]string{"PROGRAMDATA": `Data`}, `C:\ProgramData\app`},
 		{"windows, PROGRAMDATA a device path", "windows", map[string]string{"PROGRAMDATA": `\\?\D:\Data`}, `C:\ProgramData\app`},
-		{"windows, PROGRAMDATA climbing out", "windows", map[string]string{"PROGRAMDATA": `C:\Users\u\..\..\Temp`}, `C:\ProgramData\app`},
+		{"windows, PROGRAMDATA climbing out", "windows", map[string]string{"PROGRAMDATA": `C:\Users\x\..\..\Temp`}, `C:\ProgramData\app`},
 		{"windows, PROGRAMDATA a share", "windows", map[string]string{"PROGRAMDATA": `\\host\share`}, `C:\ProgramData\app`},
 		{"windows, PROGRAMDATA a share in slashes", "windows", map[string]string{"PROGRAMDATA": `//host/share/x`}, `C:\ProgramData\app`},
 	}

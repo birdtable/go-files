@@ -22,7 +22,7 @@ func TestWindowsTakesEachKnownFolderAndAVariableOnlyWhereItsCallFailed(t *testin
 	}{
 		{"every call answers: the variables unread", all, env, []string{`K:\User\Programs`, `K:\PF64`, `K:\PF86`}},
 		{"no call answers: the variables", known{}, env, []string{`V:\Local\Programs`, `V:\PF64`, `V:\PF86`}},
-		{"no call and no variable: the defaults", known{}, nil, []string{`C:\Users\u\AppData\Local\Programs`, `C:\Program Files`}},
+		{"no call and no variable: the defaults", known{}, nil, []string{`C:\Users\x\AppData\Local\Programs`, `C:\Program Files`}},
 		{"ProgramFilesX64 fails: ProgramFiles", known{user: all.user, files: `K:\PF`, x86: all.x86}, env, []string{`K:\User\Programs`, `K:\PF`, `K:\PF86`}},
 		{"a 32-bit program on 64-bit Windows, whose ProgramFiles is the 32-bit folder: ProgramW6432", known{user: all.user, files: `K:\PF86`, x86: `K:\PF86`}, env,
 			[]string{`K:\User\Programs`, `V:\PF64`, `K:\PF86`}},
@@ -34,7 +34,7 @@ func TestWindowsTakesEachKnownFolderAndAVariableOnlyWhereItsCallFailed(t *testin
 			[]string{`D:\`, `E:\`, `F:\`}},
 	}
 	for _, c := range cases {
-		got := windowsApplications(`C:\Users\u`, func(k string) string { return c.env[k] }, c.kf)
+		got := windowsApplications(`C:\Users\x`, func(k string) string { return c.env[k] }, c.kf)
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: %q, want %q", c.what, got, c.want)
 		}

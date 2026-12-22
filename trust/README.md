@@ -59,11 +59,11 @@ refused as one that maps host root: from inside, the two read the same, and wher
 account shows as the overflow account. A test there needs its outer namespace to map this account as itself. It is
 never ignored. `ReadOwned` reads it from its `mounts`, set where any of them sets it, for the walk above each `Who.Mounts` entry and the owners it trusts as root.
 
-`OverflowAbove` is narrower, and a program may set it: a home folder, `/home/a`, above which the
+`OverflowAbove` is narrower, and a program may set it: a home folder, `/home/x`, above which the
 folders show as the overflow account's in such a namespace, as a program in a rootless container
 or a sandbox's own user namespace meets them. It trusts the overflow account as owner on `/` and
 on each folder strictly between `/` and the home it names, matched by whole names, and nowhere
-else: never on the home itself or any name below it, on another home (`/home/b`), or on a folder
+else: never on the home itself or any name below it, on another home (`/home/someone`), or on a folder
 whose name only begins like one (`/hom`). `OverflowAbove: "/"` names no folder above it, and trusts
 nothing. It counts for the owner alone: the mode bits are judged as without it, so a folder
 above the home that others may write is refused as ever, and a sticky folder of the overflow
@@ -74,8 +74,8 @@ for every group the namespace leaves out, and a namespace with no `gid_map`, as 
 each folder the walk reaches, so a home named through a link matches no folder the walk reads
 through it, and the names above it are then judged as without the field; a program names the home
 as the walk reaches it (`filepath.EvalSymlinks` first). It trusts every folder above the one it
-names, so a program names the home itself and nothing deeper: `/home/a/.config/app` would trust the
-overflow account on `/home/a` too. It applies only on Linux, in a user namespace whose
+names, so a program names the home itself and nothing deeper: `/home/x/.config/app` would trust the
+overflow account on `/home/x` too. It applies only on Linux, in a user namespace whose
 `/proc/self/uid_map` maps neither root, nor host root under any id, nor the overflow id, where
 this account is not the overflow account; anywhere else, off Linux, in the first namespace, in
 one that maps root or host root, or where the map cannot be read, it adds nothing and is no error, and the walk judges the folders

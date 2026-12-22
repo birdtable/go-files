@@ -14,8 +14,8 @@ func vars(kv map[string]string) func(string) string {
 
 // The homes the table gives For, one per kind of system.
 const (
-	unixHome = "/home/u"
-	winHome  = `C:\Users\u`
+	unixHome = "/home/x"
+	winHome  = `C:\Users\x`
 )
 
 // every is each XDG variable set to an absolute folder of its own.
@@ -32,10 +32,10 @@ func every() map[string]string {
 // defaults is the XDG layout under home, with no variable set, so no Run.
 func defaults() appdirs.Folders {
 	return appdirs.Folders{
-		Config: "/home/u/.config/app",
-		State:  "/home/u/.local/state/app",
-		Cache:  "/home/u/.cache/app",
-		Data:   "/home/u/.local/share/app",
+		Config: "/home/x/.config/app",
+		State:  "/home/x/.local/state/app",
+		Cache:  "/home/x/.cache/app",
+		Data:   "/home/x/.local/share/app",
 	}
 }
 
@@ -62,11 +62,11 @@ func fromEvery() appdirs.Folders {
 // nativeLayout is macOS's own layout under unixHome.
 func nativeLayout() appdirs.Folders {
 	return appdirs.Folders{
-		Config: "/home/u/Library/Application Support/app",
-		State:  "/home/u/Library/Application Support/app",
-		Cache:  "/home/u/Library/Caches/app",
-		Run:    "/home/u/Library/Application Support/app",
-		Data:   "/home/u/Library/Application Support/app",
+		Config: "/home/x/Library/Application Support/app",
+		State:  "/home/x/Library/Application Support/app",
+		Cache:  "/home/x/Library/Caches/app",
+		Run:    "/home/x/Library/Application Support/app",
+		Data:   "/home/x/Library/Application Support/app",
 	}
 }
 
@@ -128,15 +128,15 @@ func TestForGivesEachSystemsFolders(t *testing.T) {
 		{"darwin XDG, every variable relative", "darwin", unixHome, relative, appdirs.XDG, defaults()},
 		{"darwin Native, no variable", "darwin", unixHome, nil, appdirs.Native, nativeLayout()},
 		{"darwin Native, every variable, which it does not read", "darwin", unixHome, every(), appdirs.Native, nativeLayout()},
-		{"windows, no variable", "windows", winHome, nil, appdirs.XDG, windowsUnder(`C:\Users\u\AppData\Local`)},
+		{"windows, no variable", "windows", winHome, nil, appdirs.XDG, windowsUnder(`C:\Users\x\AppData\Local`)},
 		{"windows, LOCALAPPDATA", "windows", winHome, map[string]string{"LOCALAPPDATA": `D:\Local`}, appdirs.XDG, windowsUnder(`D:\Local`)},
 		{"windows, LOCALAPPDATA with a trailing separator", "windows", winHome, map[string]string{"LOCALAPPDATA": `D:\Local\`}, appdirs.XDG, windowsUnder(`D:\Local`)},
-		{"windows, LOCALAPPDATA relative", "windows", winHome, relative, appdirs.XDG, windowsUnder(`C:\Users\u\AppData\Local`)},
-		{"windows, LOCALAPPDATA a device path", "windows", winHome, map[string]string{"LOCALAPPDATA": `\\?\D:\Local`}, appdirs.XDG, windowsUnder(`C:\Users\u\AppData\Local`)},
-		{"windows, the roaming APPDATA, which it does not read", "windows", winHome, map[string]string{"APPDATA": `D:\Roaming`}, appdirs.XDG, windowsUnder(`C:\Users\u\AppData\Local`)},
-		{"windows, the XDG variables, which it does not read", "windows", winHome, every(), appdirs.XDG, windowsUnder(`C:\Users\u\AppData\Local`)},
-		{"windows, Native changes nothing", "windows", winHome, nil, appdirs.Native, windowsUnder(`C:\Users\u\AppData\Local`)},
-		{"windows, a home with forward slashes", "windows", "C:/Users/u", nil, appdirs.XDG, windowsUnder(`C:\Users\u\AppData\Local`)},
+		{"windows, LOCALAPPDATA relative", "windows", winHome, relative, appdirs.XDG, windowsUnder(`C:\Users\x\AppData\Local`)},
+		{"windows, LOCALAPPDATA a device path", "windows", winHome, map[string]string{"LOCALAPPDATA": `\\?\D:\Local`}, appdirs.XDG, windowsUnder(`C:\Users\x\AppData\Local`)},
+		{"windows, the roaming APPDATA, which it does not read", "windows", winHome, map[string]string{"APPDATA": `D:\Roaming`}, appdirs.XDG, windowsUnder(`C:\Users\x\AppData\Local`)},
+		{"windows, the XDG variables, which it does not read", "windows", winHome, every(), appdirs.XDG, windowsUnder(`C:\Users\x\AppData\Local`)},
+		{"windows, Native changes nothing", "windows", winHome, nil, appdirs.Native, windowsUnder(`C:\Users\x\AppData\Local`)},
+		{"windows, a home with forward slashes", "windows", "C:/Users/x", nil, appdirs.XDG, windowsUnder(`C:\Users\x\AppData\Local`)},
 		{"windows, a home on a share", "windows", `\\server\homes\u`, nil, appdirs.XDG, windowsUnder(`\\server\homes\u\AppData\Local`)},
 	}
 	ran := 0
@@ -245,10 +245,10 @@ func homeOf(goos string) string {
 // planted there.
 func TestABadHomeIsRefusedWithErrHome(t *testing.T) {
 	t.Parallel()
-	unix := []string{"", "home/u", "./u", "~", "~/u", `C:\Users\u`, `\\server\homes\u`}
+	unix := []string{"", "home/x", "./u", "~", "~/u", `C:\Users\x`, `\\server\homes\u`}
 	windows := []string{
-		"", `Users\u`, `.\u`, "~", "/home/u", `\Users\u`, `C:Users\u`, "C:", `\\?\C:\Users\u`, `\\.\C:\Users\u`,
-		`\\server`, `\\server\`, `\\\homes\u`, `C:\Users\..\..\Windows`, `C:\Users\.\u`, `1:\Users\u`,
+		"", `Users\x`, `.\u`, "~", "/home/x", `\Users\x`, `C:Users\x`, "C:", `\\?\C:\Users\x`, `\\.\C:\Users\x`,
+		`\\server`, `\\server\`, `\\\homes\u`, `C:\Users\..\..\Windows`, `C:\Users\.\u`, `1:\Users\x`,
 	}
 	ran := 0
 	for _, s := range systems() {

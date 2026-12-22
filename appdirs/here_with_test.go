@@ -32,18 +32,18 @@ func TestHereWithReadsTheHomeAndEveryVariableFromEnv(t *testing.T) {
 	}{
 		{
 			"windows", windowsKind, "USERPROFILE", XDG,
-			map[string]string{"USERPROFILE": `C:\Users\u`, "HOME": "/home/not"},
-			Folders{Config: `C:\Users\u\AppData\Local\app`, State: `C:\Users\u\AppData\Local\app\State`, Cache: `C:\Users\u\AppData\Local\app\Cache`, Run: `C:\Users\u\AppData\Local\app\Run`, Data: `C:\Users\u\AppData\Local\app`},
+			map[string]string{"USERPROFILE": `C:\Users\x`, "HOME": "/home/not"},
+			Folders{Config: `C:\Users\x\AppData\Local\app`, State: `C:\Users\x\AppData\Local\app\State`, Cache: `C:\Users\x\AppData\Local\app\Cache`, Run: `C:\Users\x\AppData\Local\app\Run`, Data: `C:\Users\x\AppData\Local\app`},
 		},
 		{
 			"darwin, Native", darwinKind, "HOME", Native,
-			map[string]string{"HOME": "/Users/u", "USERPROFILE": `C:\Users\not`, "XDG_CONFIG_HOME": "/cfg", "XDG_RUNTIME_DIR": "/run/u"},
-			Folders{Config: "/Users/u/Library/Application Support/app", State: "/Users/u/Library/Application Support/app", Cache: "/Users/u/Library/Caches/app", Run: "/Users/u/Library/Application Support/app", Data: "/Users/u/Library/Application Support/app"},
+			map[string]string{"HOME": "/Users/x", "USERPROFILE": `C:\Users\not`, "XDG_CONFIG_HOME": "/cfg", "XDG_RUNTIME_DIR": "/run/u"},
+			Folders{Config: "/Users/x/Library/Application Support/app", State: "/Users/x/Library/Application Support/app", Cache: "/Users/x/Library/Caches/app", Run: "/Users/x/Library/Application Support/app", Data: "/Users/x/Library/Application Support/app"},
 		},
 		{
 			"xdg", xdgKind, "HOME", XDG,
-			map[string]string{"HOME": "/home/u", "USERPROFILE": `C:\Users\not`, "XDG_CONFIG_HOME": "/cfg", "XDG_RUNTIME_DIR": "/run/user/1"},
-			Folders{Config: "/cfg/app", State: "/home/u/.local/state/app", Cache: "/home/u/.cache/app", Run: "/run/user/1/app", Data: "/home/u/.local/share/app"},
+			map[string]string{"HOME": "/home/x", "USERPROFILE": `C:\Users\not`, "XDG_CONFIG_HOME": "/cfg", "XDG_RUNTIME_DIR": "/run/user/1"},
+			Folders{Config: "/cfg/app", State: "/home/x/.local/state/app", Cache: "/home/x/.cache/app", Run: "/run/user/1/app", Data: "/home/x/.local/share/app"},
 		},
 	}
 	for _, c := range cases {
@@ -79,9 +79,9 @@ func TestHereWithNoHomeInEnvIsErrHome(t *testing.T) {
 		relative  string
 		elsewhere string
 	}{
-		{"windows", windowsKind, "USERPROFILE", "HOME", `Users\u`, `C:\Users\u`},
-		{"darwin", darwinKind, "HOME", "USERPROFILE", "Users/u", "/Users/u"},
-		{"xdg", xdgKind, "HOME", "USERPROFILE", "home/u", "/home/u"},
+		{"windows", windowsKind, "USERPROFILE", "HOME", `Users\x`, `C:\Users\x`},
+		{"darwin", darwinKind, "HOME", "USERPROFILE", "Users/x", "/Users/x"},
+		{"xdg", xdgKind, "HOME", "USERPROFILE", "home/x", "/home/x"},
 	} {
 		for _, layout := range []Layout{XDG, Native} {
 			for what, env := range map[string]func(string) string{
@@ -130,8 +130,8 @@ func TestHereWithIsForOnTheSystemItIsBuiltFor(t *testing.T) {
 	layouts := []Layout{XDG, Native, 0, 3}
 	keys := []string{"HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR"}
 	values := []string{
-		"", "rel", "./rel", "../up", "~/x", "/home/u", "/Users/u/", "/", "//two", "/abs/../up", "/abs/app",
-		`C:\Users\u`, `c:/Users/u`, `D:\`, `\\srv\homes\u`, `\\?\D:\x`, `\\.\pipe\x`, `D:\a\..\b`, `D:rel`, `\rooted`,
+		"", "rel", "./rel", "../up", "~/x", "/home/x", "/Users/x/", "/", "//two", "/abs/../up", "/abs/app",
+		`C:\Users\x`, `c:/Users/x`, `D:\`, `\\srv\homes\u`, `\\?\D:\x`, `\\.\pipe\x`, `D:\a\..\b`, `D:rel`, `\rooted`,
 	}
 	r := rand.New(rand.NewSource(11)) //nolint:gosec // G404: a fixed seed, so a failure is the same on every run
 	const draws = 20000
