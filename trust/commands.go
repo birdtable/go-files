@@ -32,7 +32,7 @@ func volumeRoot(p string) bool {
 	p = strings.ReplaceAll(p, "/", `\`)
 	top := winRoot.FindString(p)
 	depth := 0
-	for _, name := range strings.Split(p[len(top):], `\`) {
+	for name := range strings.SplitSeq(p[len(top):], `\`) {
 		name, _, _ = strings.Cut(name, ":")
 		switch {
 		case name == "..":
