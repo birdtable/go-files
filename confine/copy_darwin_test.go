@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/birdtable/go-files/internal/imagetest"
 )
 
 // CopyTree from the temp folder's APFS, which ignores case, onto a case-sensitive APFS volume
@@ -14,6 +16,7 @@ import (
 // that lead to nothing, so a build or a checkout made from the copy fails where the source did not.
 func TestOnMacOSCopyTreeOntoACaseSensitiveVolumeMakesALinkByTheNameOnDisk(t *testing.T) {
 	t.Parallel()
+	imagetest.Turn(t)
 	dir := t.TempDir()
 	mnt := filepath.Join(dir, "cs")
 	volume(t, "Case-sensitive APFS", "apfs", filepath.Join(dir, "cs.dmg"), mnt)

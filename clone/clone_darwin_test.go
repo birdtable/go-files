@@ -104,6 +104,7 @@ func TestTreeClonesATreeOnAPFS(t *testing.T) {
 // instead" from a failure.
 func TestTreeRefusesOnHFSAndAcrossVolumesWithErrNoClone(t *testing.T) {
 	t.Parallel()
+	imagetest.Turn(t)
 	dir := t.TempDir()
 	img, mnt := filepath.Join(dir, "hfs.dmg"), filepath.Join(dir, "hfs")
 	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })

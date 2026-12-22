@@ -30,8 +30,10 @@ import (
 // (go-files' daily run 49693680610); a make that fails busy is made again (imagetest.MadeAgain). hdiutil is
 // on every Mac, so nothing here skips: a Mac that cannot attach one fails the test. The disk every
 // other test here writes on keeps ownership, and their passing is the owners-off image's other half.
+// It takes the test's turn at the images (imagetest.Turn), so a test calls it once.
 func attach(t *testing.T, d string, owners bool) (mnt, img string) {
 	t.Helper()
+	imagetest.Turn(t)
 	img, mnt = filepath.Join(d, "ext.dmg"), filepath.Join(d, "ext")
 	t.Cleanup(func() { imagetest.Detach(t, img, mnt, imagetest.Ejects()) })
 	ext := func(ctx context.Context, kind, path string) error {
@@ -132,6 +134,7 @@ const attachHelper = "attach-helper"
 // test, in this test's folder, and once it has ended hdiutil names no image from there, or names it
 // on the disk that test's own cleanup logged as storagekitd's hold alone, on a hosted runner. Any
 // other image left there, held by another or by nobody seen, is red.
+// The turn at the images is that test's, in its own process: this one makes none, and takes none.
 //
 // What it costs when this fails: a test that ends any other way than a pass leaves its disk
 // image attached for days, its folder held, and every later run of the tests on that Mac with
