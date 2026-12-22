@@ -57,7 +57,7 @@ func linkChecked(root *os.Root, target, at string, folder bool) error {
 // folder: target is what is checked.
 func linkAs(root *os.Root, target, text, at string, folder bool) error {
 	if err := clean(at); err != nil || at == "." {
-		return &fs.PathError{Op: opLink, Path: filepath.ToSlash(at), Err: fmt.Errorf("it is not a clean name below the root: %w", ErrOutside)}
+		return &fs.PathError{Op: opLink, Path: filepath.ToSlash(at), Err: unclean(at, "it is not a clean name below the root")}
 	}
 	if stripsTrail && trailed(at, string(filepath.Separator)) {
 		return &fs.PathError{Op: opLink, Path: filepath.ToSlash(at), Err: fmt.Errorf("a component of it ends in a dot or a space, which the Win32 name rules strip, so it would name one file to os.Root and another to the link: %w", ErrOutside)}

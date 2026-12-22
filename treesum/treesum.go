@@ -96,10 +96,11 @@ type entry struct {
 }
 
 // Sum gives the digest of the folder tree at name in root and the listing it hashes, in the
-// README's format. name is clean and local, as confine.Local gives it; "." is the root. A
-// refusal of a path is an *fs.PathError naming the entry, slash-separated from the tree's top;
-// a link that leads out of the tree or loops, a link or reparse point on the way, and a file
-// with a second name, match confine.ErrOutside.
+// README's format. name is clean and local, as confine.Local gives it; "." is the root. On Windows
+// a /-joined name is refused, and the refusal says confine.Local gives the form to pass. A refusal
+// of a path is an *fs.PathError naming the entry, slash-separated from the tree's top; a link that
+// leads out of the tree or loops, a link or reparse point on the way, and a file with a second
+// name, match confine.ErrOutside.
 func Sum(root *os.Root, name string, caps Caps) (string, []byte, error) {
 	return sum(root, name, caps, func(string, string) {})
 }

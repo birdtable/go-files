@@ -23,7 +23,9 @@ import (
 // looseReads, or the read fails with looseErr; one of them that is not the image's helper exits at
 // once, or never when looseStays is set.
 // Its listing counts its looks, and the looks blind names, by their count from 1, name no image
-// whatever is attached, as hdiutil's can miss one a moment after its attach, or after a way.
+// whatever is attached, as hdiutil's can miss one a moment after its attach, or after a way; every
+// look from blindFrom on does, none when 0. A way is given the disk the last look named, or the test
+// fails. The tries empty names, by their count from 1, pass and take nothing off.
 // Its image comes off by itself at offBy, none when 0, as an eject that failed can land later;
 // from then its disk is another image's, so the listing names it for that one, a way run on it
 // passes and takes that image off, and each such way is recorded in strays.
@@ -55,6 +57,9 @@ type busy struct {
 	takes      time.Duration
 	listedAt   time.Duration
 	blind      []int
+	blindFrom  int
+	named      string
+	empty      []int
 	looks      int
 	noDisk     bool
 	pid        int
@@ -101,12 +106,18 @@ func (b *busy) host() host {
 			if d != disk {
 				b.t.Fatalf("a way was given %q, and want the image's own disk %s", d, disk)
 			}
+			if d != b.named {
+				b.t.Errorf("a way ran on %s at %s, and the last look named %q", d, b.elapsed(), b.named)
+			}
 			if b.tries = append(b.tries, b.elapsed()); len(b.tries) > 100 {
 				b.t.Fatalf("a hundred tries, and still trying: the deadline does not end them")
 			}
 			defer func() { b.clock = b.clock.Add(b.takes) }()
 			if b.another() {
 				b.strays = append(b.strays, fmt.Sprintf("at %s: %s %s", b.elapsed(), strings.Join(way, " "), d))
+				return nil, nil
+			}
+			if slices.Contains(b.empty, len(b.tries)) {
 				return nil, nil
 			}
 			if b.elapsed() >= b.freeAt || len(b.tries) == b.freeOn {
@@ -118,8 +129,9 @@ func (b *busy) host() host {
 			}
 			return []byte(way[0] + ": Resource busy"), errors.New("exit status 1")
 		},
-		disk: func() (string, error) {
-			if b.looks++; slices.Contains(b.blind, b.looks) {
+		disk: func() (named string, _ error) {
+			defer func() { b.named = named }()
+			if b.looks++; slices.Contains(b.blind, b.looks) || b.blindFrom > 0 && b.looks >= b.blindFrom {
 				return "", nil
 			}
 			if b.another() {
@@ -530,6 +542,61 @@ func TestAnImageTheListingDoesNotNameYetIsLookedForAgainWhileItsVolumeIsMounted(
 				if !strings.Contains(got.errs[0], part) {
 					t.Errorf("the red is %q, and want it to say %q", got.errs[0], part)
 				}
+			}
+		})
+	}
+}
+
+// An image a look at the listing misses is not off while its volume is mounted on its folder,
+// whichever look misses it: the one after a way that failed, after one that passed, or the one before
+// a way. It is looked for again after a wait on the mount table, and the next way takes it off. One
+// the listing names no more, its volume mounted to the end, is red: the red names the volume and the
+// tries that failed, and no way runs on the disk an earlier look named. Where no wait can be made, it
+// is red with no look again.
+//
+// What it costs when this fails: a cleanup says the image came off, and leaves it attached, its
+// folder held, for days; and trust's eject test is red now and then for the listing, not for the
+// cleanup (go-files run 50963638497, macos-latest: "came off by /usr/bin/false after 2 tries
+// failed", with /dev/disk7 listed and its volume mounted right after).
+func TestAnImageALookMissesIsNotOffWhileItsVolumeIsMounted(t *testing.T) {
+	t.Parallel()
+	unnamed := img + ": the listing names no image from it, and " + fmt.Sprintf("%q", []string{mnt}) + " is mounted on or beneath " + mnt
+	for _, c := range []struct {
+		name  string
+		set   func(b *busy)
+		tries []time.Duration
+		log   string
+		reds  []string
+	}{
+		{"after a way that failed", func(b *busy) { b.blind, b.freeOn = []int{2}, 2 }, seconds(0, 6), "came off by /usr/bin/hdiutil detach after 1 tries failed", nil},
+		{"after a way that passed", func(b *busy) { b.blind, b.freeOn, b.empty = []int{2}, 2, []int{1} }, seconds(0, 9), "came off by /usr/bin/hdiutil detach after 1 tries failed", nil},
+		{"before a way", func(b *busy) { b.blind, b.freeOn = []int{3}, 2 }, seconds(0, 6), "came off by /usr/bin/hdiutil detach after 1 tries failed", nil},
+		{"every look after a way", func(b *busy) { b.blindFrom = 2 }, seconds(0), "", []string{unnamed}},
+		{"every look from the one before a way", func(b *busy) { b.blindFrom = 3 }, seconds(0), "", []string{unnamed}},
+		{"before a way, and no wait can be made", func(b *busy) { b.blind, b.waitErr = []int{3}, errors.New("kqueue: no") }, seconds(0), "", []string{"the wait between two ways failed", unnamed}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			b := newBusy(t, time.Hour)
+			c.set(b)
+			got := &said{TB: t}
+			detach(got, b.host(), img, mnt, Ejects())
+			if !slices.Equal(b.tries, c.tries) {
+				t.Errorf("tried at %v, and want %v", b.tries, c.tries)
+			}
+			if c.log == "" && len(got.logs) != 0 || c.log != "" && (len(got.logs) != 1 || !strings.Contains(got.logs[0], c.log)) {
+				t.Errorf("the log is %q, and want %q", got.logs, c.log)
+			}
+			if len(got.errs) != len(c.reds) {
+				t.Fatalf("the test failed with %q, and want %d failures, saying %q", got.errs, len(c.reds), c.reds)
+			}
+			for i, part := range c.reds {
+				if !strings.Contains(got.errs[i], part) {
+					t.Errorf("failure %d is %q, and want it to say %q", i, got.errs[i], part)
+				}
+			}
+			if n := len(got.errs); n > 0 && (!strings.Contains(got.errs[n-1], "at 0s, took 0s: /usr/bin/hdiutil detach "+disk) || !strings.Contains(got.errs[n-1], b.holderOf)) {
+				t.Errorf("the red is %q, and want it to name the try that failed and what holds the volume", got.errs[n-1])
 			}
 		})
 	}
