@@ -3,6 +3,31 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.32.4 (2026-12-22)
+
+v0.32.4 changes the words of one refusal on Windows. A name joined by `/`, such as `a/b/c`, is refused there by every call of `confine` that takes a name in a root, and by `treesum.Sum`; the refusal now says to pass the form `confine.Local` gives. What is taken and what is refused does not change. The rest is go-files' own tests: the macOS disk-image cleanup no longer takes an image for off because one listing missed it. No exported name changes.
+
+### Changed
+
+- `confine`, `treesum`: on Windows, the refusal of a `/`-joined name that `confine.Local` would take says `it is /-joined, and confine.Local gives this system's form to pass`, in place of `it is not a clean name inside the root`. It is still an `*fs.PathError` matching `confine.ErrOutside`. A name `Local` refuses too, such as `a/../b`, `a//b`, `C:x` or one that starts with `\\?\`, is refused in the words it was. confine's README and `treesum.Sum`'s doc say so.
+- For people working on go-files: two of trust's tests, of an image a way fails to eject and of an image detached however its test ends, no longer fail on a disk that storagekitd alone still holds when the cleanup ends, on a GitHub Actions macOS runner. They read the cleanup's own log, and take the image only on the disk the log names. The hold's fixed line is in the job log as before, once. Any other holder, or none seen, still fails them. In v0.32.2 they stayed red on such a hold.
+
+### Fixed
+
+- For people working on go-files: the tests' macOS disk-image cleanup took an attached image for off when one `hdiutil info` missed it, at the look after a way to take it off or at the look before the next. It then said the image came off and left it attached, its volume mounted. It turned trust's eject test red on macos-latest in run 50963638497. Now each look that finds no disk is made again, after a wait on the mount table and within the cleanup's own time, while a volume is mounted on or beneath the image's folder. An image still not listed at the end fails the test, naming the volume, and no way runs on a disk number the last look did not give. An image with no volume mounted can still be missed, as the listing alone cannot tell it from one that is off.
+
+### API
+
+No exported name is added, removed, moved or changed since v0.32.3. There is no `api/breaks/v0.32.3.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` is unchanged.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 24,711 to 24,715, the new ceiling, up 4, all in `confine`: the refusal's words. treesum goes from 934 to 935, its new ceiling, a line of `Sum`'s doc. journal stays 1,268, its ceiling.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the two Linux runners alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says.
+
 ## v0.32.3 (2026-12-22)
 
 v0.32.3 fixes what `trust` tells a person to do when it refuses the top of a Windows volume, `C:\` or `D:\`. It gave a fix whose steps would have changed the access list of the whole drive. It gives none there now, and says what to use instead. What `trust` passes and refuses does not change. Two of go-files' own tests now pass when they run more than once in one process. No exported name changes.
