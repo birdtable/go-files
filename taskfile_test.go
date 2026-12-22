@@ -3,6 +3,7 @@ package gofiles_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -416,8 +417,7 @@ func askTaskOnce(t *testing.T) {
 // which waits in taskProgram until the ask is done.
 func askTask(t *testing.T) (string, error) {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), "go", "tool", "-modfile=tools/task.mod", "-n", "task")
-	isolate(cmd)
+	cmd := taskProgramBuild().ask(t.Context())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -871,6 +871,32 @@ var pushTools struct { //nolint:gochecknoglobals // the test binary builds pre-p
 	err  error
 }
 
+// toolBuild is one build of a tool from its modfile in tools/.
+type toolBuild struct {
+	tool   string
+	cgoOff bool // false leaves cgo as the environment has it
+}
+
+// taskProgramBuild is the build taskProgram asks for: the task the tests here start themselves.
+func taskProgramBuild() toolBuild { return toolBuild{tool: "task"} }
+
+// pushToolBuilds is every build warmPushTools asks for, and the one list of them:
+// .github/ci/prepare.sh makes the same calls in the same order before a job's tests start, and
+// TestThePrepareScriptBuildsWhatTheTestsWarm is red where the two differ.
+func pushToolBuilds() []toolBuild {
+	return []toolBuild{{tool: "hatch", cgoOff: true}, {tool: "task", cgoOff: true}, taskProgramBuild()}
+}
+
+// ask is the run of go tool -n that builds b and names the program, in an isolated environment.
+func (b toolBuild) ask(ctx context.Context) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "go", "tool", "-modfile=tools/"+b.tool+".mod", "-n", b.tool) //nolint:gosec // G204: go tool and a name pushToolBuilds spells out; no shell reads them
+	isolate(cmd)
+	if b.cgoOff {
+		cmd.Env = append(cmd.Env, "CGO_ENABLED=0")
+	}
+	return cmd
+}
+
 // warmPushTools builds pushTools once, as Taskfile.yml's warm does, and fails the test where a
 // build fails. It asks for taskProgram beside them, so the three runs of go tool -n go at once:
 // one after another they were near a second on a loaded Mac, all of it before the hang guard's
@@ -879,20 +905,21 @@ func warmPushTools(t *testing.T) {
 	t.Helper()
 	pushTools.once.Do(func() {
 		var wg sync.WaitGroup
-		errs := make([]error, 2)
-		for i, tool := range []string{"hatch", "task"} {
+		builds := pushToolBuilds()
+		errs := make([]error, len(builds))
+		for i, b := range builds {
 			wg.Go(func() {
-				cmd := exec.CommandContext(t.Context(), "go", "tool", "-modfile=tools/"+tool+".mod", "-n", tool) //nolint:gosec // G204: go tool and a name spelled out here; no shell reads them
-				isolate(cmd)
-				cmd.Env = append(cmd.Env, "CGO_ENABLED=0")
-				if out, err := cmd.CombinedOutput(); err != nil {
-					errs[i] = fmt.Errorf("go tool -n %s with cgo off: %w: %s", tool, err, out)
+				if b == taskProgramBuild() {
+					// taskProgram's own ask, which returns its error rather than failing t, so it may
+					// run here; taskProgram fails the test that wants the program where it failed.
+					askTaskOnce(t)
+					return
+				}
+				if out, err := b.ask(t.Context()).CombinedOutput(); err != nil {
+					errs[i] = fmt.Errorf("go tool -n %s, cgo off %t: %w: %s", b.tool, b.cgoOff, err, out)
 				}
 			})
 		}
-		// taskProgram's own ask, which returns its error rather than failing t, so it may run here;
-		// taskProgram fails the test that wants the program where it failed.
-		wg.Go(func() { askTaskOnce(t) })
 		wg.Wait()
 		pushTools.err = errors.Join(errs...)
 	})
