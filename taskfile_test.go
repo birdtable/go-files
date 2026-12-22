@@ -1865,7 +1865,7 @@ func TestVerifyRunsAloneAfterTidyAndItsDownloads(t *testing.T) {
       - cmd: go mod download
         timeout: 10m
       - for: { var: MODFILES }
-        cmd: go mod download -modfile={{.ITEM}}
+        cmd: go mod download -modfile='{{.ITEM}}'
         timeout: 10m
       - cmd: go mod verify
         timeout: 10m`

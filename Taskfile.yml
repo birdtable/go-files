@@ -434,7 +434,8 @@ tasks:
   # go.mod itself requires. The rest of that list comes with the tools' modules, whose modfiles name
   # the same versions today. MODFILES is every modfile of tools/ as go-task's own shell finds them,
   # on Windows too, so verify names no tool and a new one is in it. The for: is go-task's and no loop
-  # in shell, and is red at the first that fails.
+  # in shell, and is red at the first that fails. On Windows the paths come with a backslash, which
+  # the shell drops from a word that is not quoted.
   # tools/taskfile/go.mod is not in it, as no member of release reads it.
   # TestVerifyRunsAloneAfterTidyAndItsDownloads holds the order and every line of the task.
   verify:
@@ -446,7 +447,7 @@ tasks:
       - cmd: go mod download
         timeout: 10m
       - for: { var: MODFILES }
-        cmd: go mod download -modfile={{.ITEM}}
+        cmd: go mod download -modfile='{{.ITEM}}'
         timeout: 10m
       - cmd: go mod verify
         timeout: 10m
