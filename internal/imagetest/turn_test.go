@@ -15,7 +15,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.24: the test tries the turn's flock, makes a pipe and reads a descriptor's flags; go-files is the platform library that holds the system calls
 
@@ -117,19 +116,59 @@ func TestATurnIsOneTestsAcrossProcessesAndFreeOnceItsHolderDies(t *testing.T) {
 		t.Fatalf("a second taker did not wait for the turn another process has: %v", got.err)
 	}
 	kill()
+	got := <-second // where the turn never comes, go test's limit ends this, and its stacks show the flock
+	if got.err != nil {
+		t.Fatalf("the turn, once its holder was killed: %v", got.err)
+	}
+	if got.early {
+		t.Error("a second taker had the turn before its holder was killed")
+	}
+	if err := got.giveBack(); err != nil {
+		t.Error(err)
+	}
+}
+
+// The turn's file is removed while a second taker waits for it, as a sweep of /tmp may do. That
+// taker then has the turn on the file now at the name, which the next taker opens.
+//
+// What it costs when this fails: the waiter has a lock on a file no other test can open, the next
+// test locks a new one, and two tests have their images at once.
+func TestATakerWhoseFileIsRemovedAsItWaitsHasTheTurnOnTheOneNowThere(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "turn")
+	first, err := take(path, func() { t.Error("the first taker waits, and nobody has the turn") })
+	if err != nil {
+		t.Fatal(err)
+	}
+	type taken struct {
+		giveBack func() error
+		err      error
+	}
+	removed, second := make(chan error, 1), make(chan taken, 1)
+	go func() {
+		giveBack, err := take(path, func() { removed <- os.Remove(path) })
+		second <- taken{giveBack, err}
+	}()
 	select {
-	case got := <-second:
-		if got.err != nil {
-			t.Fatalf("the turn, once its holder was killed: %v", got.err)
-		}
-		if got.early {
-			t.Error("a second taker had the turn before its holder was killed")
-		}
-		if err := got.giveBack(); err != nil {
+	case err := <-removed:
+		if err != nil {
 			t.Error(err)
 		}
-	case <-time.After(time.Minute):
-		t.Fatal("the turn is still taken a minute after its holder was killed")
+	case got := <-second:
+		t.Fatalf("a second taker did not wait for the first's turn: %v", got.err)
+	}
+	if err := first(); err != nil {
+		t.Error(err)
+	}
+	got := <-second
+	if got.err != nil {
+		t.Fatal(got.err)
+	}
+	if !turnHeld(t, path) {
+		t.Error("the second taker has the turn, and the file now at its name is not locked")
+	}
+	if err := got.giveBack(); err != nil {
+		t.Error(err)
 	}
 }
 
