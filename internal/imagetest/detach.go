@@ -178,7 +178,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		}
 		if why == nil {
 			holds.put(img, disk, held)
-			t.Logf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, held by %s alone (pid %d), whose line is in the job log, and every way to take it off failed:\n%s",
+			t.Logf(cleanupOf+"%s is still attached as %s %s after it was first tried, held by %s alone (pid %d), whose line is in the job log, and every way to take it off failed:\n%s",
 				img, disk, h.now().Sub(first).Round(time.Millisecond), storageKit, held.PID, strings.Join(failed, "\n"))
 			break
 		}

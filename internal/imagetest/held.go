@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +20,10 @@ type Holder struct {
 	PID     int
 	UID     int
 }
+
+// cleanupOf starts the log of a hold detach excused, before the image's path, as it does each line
+// detach logs or fails with.
+const cleanupOf = "the image's cleanup, not the rule: "
 
 // storageKit is the command storagekitd, the system's StorageKit daemon, runs as.
 const storageKit = "storagekitd"
@@ -177,4 +182,25 @@ func Excused(t testing.TB, img, disk string) bool {
 	}
 	t.Logf("%s is still attached as %s, as its cleanup found it, held by %s alone (pid %d), and its line is in the job log", img, disk, storageKit, got.holder.PID)
 	return true
+}
+
+// HeldIn is the disk a cleanup's detach excused the image at img on, as storagekitd's hold alone,
+// read from said, what that detach logged, and "" where said has no such log: the image came off, or
+// was left attached by any other hold, or by none seen, which is a red. It is for a test that judges
+// a cleanup by its log, or one whose cleanup ran in another process, which Excused knows nothing of.
+// The hold is kept as this test binary's own, so a later cleanup of the image on that disk writes no
+// second line for it, and is said to t.
+func HeldIn(t testing.TB, said, img string) string {
+	t.Helper()
+	m := regexp.MustCompile(regexp.QuoteMeta(cleanupOf+img+" is still attached as ") + `(/dev/disk\d+) \S+ after it was first tried, held by ` + storageKit + ` alone \(pid (\d+)\), whose line is in the job log, `).FindStringSubmatch(said)
+	if m == nil {
+		return ""
+	}
+	pid, err := strconv.Atoi(m[2])
+	if err != nil {
+		return ""
+	}
+	holds.put(img, m[1], Holder{Command: storageKit, PID: pid})
+	t.Logf("%s was left attached as %s by its cleanup, held by %s alone (pid %d), and its line is in the job log", img, m[1], storageKit, pid)
+	return m[1]
 }
