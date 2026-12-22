@@ -3,6 +3,7 @@
 package trust
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the test runs each step of a fix as its argv, icacls, as a person runs them; the module has no runner
@@ -11,6 +12,14 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+// start runs argv, with no shell, and fails the test when it fails.
+func start(ctx context.Context, t *testing.T, argv ...string) {
+	t.Helper()
+	if out, err := exec.CommandContext(ctx, argv[0], argv[1:]...).CombinedOutput(); err != nil { //nolint:gosec // the argv is Commands' own, or diskpart with the test's own script, and running it is the test
+		t.Fatalf("%q: %v: %s", argv, err, out)
+	}
+}
 
 // runFix starts each step of fix's commands as its argv, with no shell, and says whether it ran
 // them: a step that needs an elevated prompt runs only from one.
@@ -27,9 +36,7 @@ func runFix(t *testing.T, fix Fix) bool {
 		}
 	}
 	for _, s := range steps {
-		if out, err := exec.CommandContext(t.Context(), s.Argv[0], s.Argv[1:]...).CombinedOutput(); err != nil { //nolint:gosec // the argv is Commands' own, and running it is the test
-			t.Fatalf("%q: %v: %s", s.Argv, err, out)
-		}
+		start(t.Context(), t, s.Argv...)
 	}
 	return true
 }
@@ -206,10 +213,71 @@ func TestTheStepThatGivesANameToThisAccountRunsOnWindows(t *testing.T) {
 		t.Fatalf("%s, %v, and want one step that needs an elevated prompt", shown(steps), ok)
 	}
 	s := steps[0].Argv
-	if out, err := exec.CommandContext(t.Context(), s[0], s[1:]...).CombinedOutput(); err != nil { //nolint:gosec // the argv is Commands' own, and running it is the test
-		t.Fatalf("%q: %v: %s", s, err, out)
-	}
+	start(t.Context(), t, s...)
 	if n, err := look(p); err != nil || n.owner != me(t) {
 		t.Errorf("after %q: owned by %q, %v, and want %s", s, n.owner, err, me(t))
+	}
+}
+
+// freeLetter is a drive letter nothing uses, from Z down, as Q:.
+func freeLetter(t *testing.T) string {
+	t.Helper()
+	used, err := windows.GetLogicalDrives()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 25; i > 3; i-- {
+		if used&(1<<i) == 0 {
+			return string(rune('A'+i)) + ":"
+		}
+	}
+	t.Fatal("no drive letter is free, so no volume of the test's own can be judged")
+	return ""
+}
+
+// newVolume is the top of a new NTFS volume on a virtual disk of 64 MB, which the test makes,
+// attaches and takes away again.
+func newVolume(t *testing.T) string {
+	t.Helper()
+	file, letter, scripts := filepath.Join(nativeDir(t), "volume.vhd"), freeLetter(t), t.TempDir()
+	attach, detach := filepath.Join(scripts, "attach.txt"), filepath.Join(scripts, "detach.txt")
+	for p, lines := range map[string]string{
+		attach: "create vdisk file=\"" + file + "\" maximum=64 type=expandable\r\nattach vdisk\r\n" +
+			"create partition primary\r\nformat fs=ntfs quick\r\nassign letter=" + letter[:1] + "\r\n",
+		detach: "select vdisk file=\"" + file + "\"\r\ndetach vdisk\r\n",
+	} {
+		if err := os.WriteFile(p, []byte(lines), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() { start(context.Background(), t, "diskpart", "/s", detach) })
+	start(t.Context(), t, "diskpart", "/s", attach)
+	return letter + `\`
+}
+
+// What it costs when this fails: a folder on a second drive passes while Authenticated Users hold
+// Modify at the drive's top, and any of them may make the top a reparse point; or the refusal gives a
+// fix that rewrites the whole drive. The test sets the list itself, the one Windows 11 gives a new
+// volume, since Windows Server gives another.
+func TestModifyAtARealVolumesTopIsRefusedWithNoFix(t *testing.T) {
+	t.Parallel()
+	if !elevated(t, "only an elevated process may attach a volume") {
+		return
+	}
+	vol := newVolume(t)
+	setOwnList(t, vol, "D:P(A;OICI;FA;;;BA)(A;OICI;FA;;;SY)(A;OICI;0x1301bf;;;AU)(A;OICI;0x1200a9;;;BU)")
+	owned := vol + "owned"
+	if err := os.Mkdir(owned, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	var es []entry
+	for _, sid := range []string{me(t), system, administrators} {
+		es = append(es, entry{mode: windows.GRANT_ACCESS, sid: sid, mask: full})
+	}
+	setList(t, owned, es...)
+	want := refusal{want: ErrOthersWrite, says: vol + " lets " + authed + " change it, with the rights 0x1301bf; it is the top of a volume, so no fix is given"}
+	for _, p := range []string{vol, owned} {
+		_, err := Path(p, Folder, Who{})
+		wantRefused(t, p, err, want)
 	}
 }
