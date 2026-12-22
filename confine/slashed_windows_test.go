@@ -37,6 +37,25 @@ func TestASlashJoinedNameIsRefusedWithTheFormToPass(t *testing.T) {
 			t.Errorf("NoLinks(%q): %v, and want ErrOutside, saying %q: %t", c.name, err, words, c.words)
 		}
 	}
+	target := filepath.Join(dir, "a", "b")
+	for _, c := range []struct {
+		call, op string
+		err      error
+	}{
+		{"Remove", "remove", confine.Remove(root, "a/b/c")},
+		{"RemoveAll", "remove", confine.RemoveAll(root, "a/b/c")},
+		{"RemoveAllOwned", "remove", confine.RemoveAllOwned(root, "a/b/c")},
+		{"RenameNoReplace from", "rename", confine.RenameNoReplace(root, "a/b/c", "d")},
+		{"RenameNoReplace to", "rename", confine.RenameNoReplace(root, "a", "d/e")},
+		{"RenameExchange", "rename", confine.RenameExchange(root, "a/b/c", "a")},
+		{"LinkFolder", "link", confine.LinkFolder(root, target, "a/l")},
+		{"LinkFile", "link", confine.LinkFile(root, filepath.Join(target, "c"), "a/l")},
+	} {
+		pe, ok := errors.AsType[*os.PathError](c.err)
+		if !ok || pe.Op != c.op || !errors.Is(c.err, confine.ErrOutside) || !strings.Contains(c.err.Error(), words) {
+			t.Errorf("%s of a /-joined name: %v, and want ErrOutside of op %s, saying %q", c.call, c.err, c.op, words)
+		}
+	}
 	name, err := confine.Local("a/b/c")
 	if err != nil {
 		t.Fatal(err)

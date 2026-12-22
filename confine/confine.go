@@ -164,16 +164,21 @@ func escapes(root *os.Root, err error) bool {
 
 func clean(name string) error {
 	if !filepath.IsLocal(name) || filepath.Clean(name) != name {
-		why := "it is not a clean name inside the root"
-		if _, err := Local(name); err == nil && strings.Contains(name, "/") { // on Windows alone
-			why = "it is /-joined, and confine.Local gives this system's form to pass"
-		}
-		return &fs.PathError{Op: opWalk, Path: filepath.ToSlash(name), Err: fmt.Errorf("%s: %w", why, ErrOutside)}
+		return &fs.PathError{Op: opWalk, Path: filepath.ToSlash(name), Err: unclean(name, "it is not a clean name inside the root")}
 	}
 	if forked(name, string(filepath.Separator)) {
 		return &fs.PathError{Op: opWalk, Path: filepath.ToSlash(name), Err: fmt.Errorf("it names a file's fork, %s, not a name in a folder: %w", namedFork, ErrOutside)}
 	}
 	return nil
+}
+
+// unclean is the refusal of name, which clean refuses or is the root: why, or, where Local would
+// take it, a /-joined name on Windows alone, that Local gives the form to pass.
+func unclean(name, why string) error {
+	if _, err := Local(name); err == nil && strings.Contains(name, "/") {
+		why = "it is /-joined, and confine.Local gives this system's form to pass"
+	}
+	return fmt.Errorf("%s: %w", why, ErrOutside)
 }
 
 // namedFork is refused on every system, in any case: macOS opens a.txt/..namedfork/rsrc as

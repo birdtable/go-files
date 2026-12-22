@@ -26,7 +26,9 @@ name through the `*os.Root` you already hold, so the file system and not the str
 links.
 
 A call that takes a name in a root takes it in this system's form: on Windows a `/`-joined name,
-`a/b/c`, is refused, and the refusal says that `confine.Local` gives the form to pass.
+`a/b/c`, is refused, and the refusal says that `confine.Local` gives the form to pass. Two calls
+differ: `OpenNoWait` takes such a name there, as `os.Root` does, and `Collide` takes one component
+alone, so it refuses a joined name on every system, in its own words.
 
 ## What it holds
 
