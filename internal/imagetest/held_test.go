@@ -14,6 +14,14 @@ import (
 // go-files' daily run 49787054821 found it on macos-26-intel: pid 260, root.
 func storagekitd() Holder { return Holder{Command: "storagekitd", PID: 260, UID: 0} }
 
+// ownImage is an image path no other pass of a test has: the package remembers each hold it excused
+// for the life of the test binary, so under go test -count a fixed path finds the pass before's hold,
+// whose line is written already, and the daily run counts to 3 (go-files run 49844290523).
+func ownImage(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "ext.dmg")
+}
+
 // On a hosted runner, a disk that nothing mounted from it and storagekitd alone, as root, holds
 // past the deadline is no red: the cleanup tries every way it tries for a red, then logs the fixed
 // line the nightly's job log counts, which names the image's helper and the run for childtest's
@@ -31,7 +39,7 @@ func TestADiskStorageKitdAloneHoldsOnAHostedRunnerIsLoggedByItsFixedLine(t *test
 	b.hosted = true
 	b.pid = 4182
 	b.holding = []Holder{storagekitd()}
-	image := img + "-held"
+	image := ownImage(t)
 	got := &said{TB: t}
 	detach(got, b.host(), image, mnt, Ejects())
 	if len(got.errs) != 0 {
@@ -115,7 +123,7 @@ func TestAHoldHasOneLineNamingTheHelperTheListingNamesAtTheExcuse(t *testing.T) 
 	} {
 		b, h := held(c.helper)
 		got := &said{TB: t}
-		image := img + "-held-" + strings.ReplaceAll(c.name, " ", "-")
+		image := ownImage(t)
 		detach(got, h, image, mnt, Ejects())
 		if len(got.errs) != 0 || !slices.Equal(b.reported, []string{c.line}) {
 			t.Errorf("%s: failed with %q and reported %q, and want no failure and the one line %q", c.name, got.errs, b.reported, c.line)
@@ -123,7 +131,7 @@ func TestAHoldHasOneLineNamingTheHelperTheListingNamesAtTheExcuse(t *testing.T) 
 	}
 	// One line a hold: the image's second cleanup, on the same disk, writes none, and is excused.
 	b, h := held(func(int) (int, error) { return 4182, nil })
-	image := img + "-held-twice"
+	image := ownImage(t)
 	first, second := &said{TB: t}, &said{TB: t}
 	detach(first, h, image, mnt, Ejects())
 	detach(second, h, image, mnt, Ejects())
@@ -135,7 +143,7 @@ func TestAHoldHasOneLineNamingTheHelperTheListingNamesAtTheExcuse(t *testing.T) 
 	}
 	// An image excused on another disk before, held now on this one: another hold, whose line is written.
 	other, oh := held(func(int) (int, error) { return 4182, nil })
-	moved := img + "-held-moved"
+	moved := ownImage(t)
 	holds.put(moved, "/dev/disk8", storagekitd())
 	detach(&said{TB: t}, oh, moved, mnt, Ejects())
 	if !slices.Equal(other.reported, []string{want("4182")}) {
