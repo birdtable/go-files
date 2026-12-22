@@ -1844,9 +1844,13 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 		if !ok {
 			t.Fatalf("task %s runs hatch tests with no -timeout=18m before its packages:\n%s", task, runs[0])
 		}
-		list, err := exec.CommandContext(t.Context(), "go", append([]string{"list"}, strings.Fields(pats)...)...).CombinedOutput() //nolint:gosec // G204: go list, and the patterns the Taskfile spells out; no shell reads them
+		cmd := exec.CommandContext(t.Context(), "go", append([]string{"list"}, strings.Fields(pats)...)...) //nolint:gosec // G204: go list, and the patterns the Taskfile spells out; no shell reads them
+		// Apart from the list: with a module not in the cache, go says there that it downloads it.
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		list, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("go list %s, for task %s: %v\n%s", pats, task, err, list)
+			t.Fatalf("go list %s, for task %s: %v\n%s", pats, task, err, stderr.String())
 		}
 		return strings.Fields(string(list))
 	}
