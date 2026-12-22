@@ -1237,8 +1237,8 @@ func TestTheAPIGateAtATaggedHeadHoldsTheBreaksSinceTheTagBefore(t *testing.T) {
 			cmd := taskCmd(t, "api")
 			cmd.Dir = dir
 			// A folder that holds no apigate, so the gate's api step builds its own from
-			// tools/apigate.mod wherever the run's GO_FILES_TOOLS holds one, as the release
-			// tier's does; apigate builds apidiff from tools/apidiff.mod.
+			// tools/apigate.mod even where the run's own GO_FILES_TOOLS holds one; apigate
+			// builds apidiff from tools/apidiff.mod.
 			cmd.Env = append(cmd.Environ(), "GO_FILES_TOOLS="+t.TempDir())
 			isolate(cmd)
 			out, err := cmd.CombinedOutput()
@@ -1352,10 +1352,11 @@ func TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool(t *testing.T) {
 // tools/apigate.mod to build from, with GO_FILES_TOOLS naming that folder: each must say it took
 // its tool from there, run the stand-in, and be red at its exit.
 //
-// What it costs when this fails: CI's workflows build both tools once before the tier, and lint and
-// the API gate build them again regardless, cold and inside their timeouts, at the same time as
-// every other member of the release tier: on macOS's three cores that took lint past its 10-minute
-// timeout, and the release tier was red with no line of the tree wrong (run 46765442913).
+// What it costs when this fails: CI builds a tool once before the step that runs it (ci-checks.sh
+// both, release-prepare.sh apigate), and lint and the API gate build them again regardless, cold and
+// inside their timeouts. Beside every other member of the release tier, on macOS's three cores, that
+// took lint past its 10-minute timeout, and the tier was red with no line of the tree wrong (run
+// 46765442913).
 func TestLintAndTheAPIGateTakeTheToolsGOFILESTOOLSHolds(t *testing.T) {
 	t.Parallel()
 	src := t.TempDir()
