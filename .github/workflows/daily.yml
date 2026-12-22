@@ -34,7 +34,7 @@ jobs:
       no-test-packages: '["github.com/birdtable/go-files/internal/loghold", "github.com/birdtable/go-files/internal/procfs"]'
       count: '3'
       fuzztime: 3m
-  verdict:
+  nightly-verdict:
     if: always()
     needs: nightly
     runs-on: ubuntu-latest
