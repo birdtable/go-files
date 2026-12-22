@@ -3,6 +3,30 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.32.3 (2026-12-22)
+
+v0.32.3 fixes what `trust` tells a person to do when it refuses the top of a Windows volume, `C:\` or `D:\`. It gave a fix whose steps would have changed the access list of the whole drive. It gives none there now, and says what to use instead. What `trust` passes and refuses does not change. Two of go-files' own tests now pass when they run more than once in one process. No exported name changes.
+
+### Changed
+
+- For people working on go-files: two tests of the macOS disk-image cleanup, on a disk that storagekitd alone holds, pass under `go test -count`, as the daily run counts to 3. Each named its image by a fixed path, and the tests' package remembers each hold it excused for as long as the process runs, so from the second pass on they found the hold of the pass before and failed. Each image now has a path of its own. The cleanup itself does not change.
+
+### Fixed
+
+- `trust`: on Windows, a refusal by the owner or the access list at the top of a volume, `C:\` or a share, carries the zero `Fix`, since a step there would change the whole volume, and its words say what to use in its place: a folder under the profile. `Fix.Commands` gives no steps and `ok` false for a Windows fix whose path is spelled as the top of a volume, `D:\` and `D:\::$INDEX_ALLOCATION` among them.
+
+### API
+
+No exported name is added, removed, moved or changed since v0.32.2. There is no `api/breaks/v0.32.2.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` is unchanged.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 24,670 to 24,711, the new ceiling, up 41, all in `trust`: the refusal at a volume's top without a fix, and the check of a path that names one. treesum stays 934 and journal 1,268, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the two Linux runners alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says.
+
 ## v0.32.2 (2026-12-16)
 
 v0.32.2 is the library of v0.32.1, released again with changes to go-files' own tests and CI alone. One of keep's tests is made lighter, so that the daily run on a hosted Intel macOS runner can finish it, and made able to fail. The macOS disk-image cleanup the tests share logs, not fails, a hold that only the system's StorageKit daemon keeps on a hosted runner, and the run's check then leaves that image's disk-image helper running, while it still serves that image's disk, and no other process. Not every such hold passes: two of trust's tests check that their image came off, and still fail on one. Once an image is off, the cleanup waits for its own helper and for each helper the test run started that no attached image names. No exported name, promise or Go line of the library changes.
