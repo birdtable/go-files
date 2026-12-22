@@ -25,6 +25,11 @@ To ask whether a path is inside a root, use `filepath.Rel` and `filepath.IsLocal
 name through the `*os.Root` you already hold, so the file system and not the string decides about
 links.
 
+A call that takes a name in a root takes it in this system's form: on Windows a `/`-joined name,
+`a/b/c`, is refused, and the refusal says that `confine.Local` gives the form to pass. Two calls
+differ: `OpenNoWait` takes such a name there, as `os.Root` does, and `Collide` takes one component
+alone, so it refuses a joined name on every system, in its own words.
+
 ## What it holds
 
 | call | what it does |

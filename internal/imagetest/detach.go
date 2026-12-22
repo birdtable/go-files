@@ -89,9 +89,10 @@ type host struct {
 // lastTries says, which waits the gap. Each way after the first runs on the disk the listing names
 // for the image right before it, not on one read before the wait: an image can come off during the
 // wait, as an eject that failed lands later, and macOS hands its freed disk number to the next image
-// attached, which a way on the old number would take off (go-files daily run 49693680610,
-// macos-latest: confine's nested test found its APFS image already off). One the listing
-// names no more came off while waited for; one it names with no disk is an error, as after a way.
+// attached, which a way on the old number would take off. One the listing names no more came off
+// while waited for, or by the way just run, only where nothing is mounted on or beneath mnt any more,
+// as listed says; one still not named, or named with no disk, when listed's looks end is an error,
+// and no way runs after it.
 // Tries that failed before the image came off are logged, not
 // failed: the rule was judged before the cleanup, and a cleanup that got there is not the rule's
 // result. When the image is still attached once the deadline has passed and the last way has had
@@ -104,7 +105,7 @@ type host struct {
 // that cannot be reported is red. A wait that fails (the mount table cannot
 // be read or watched) is not a cleanup that got
 // there: the ways left are each tried once with no wait, so hdiutil's detach still runs, and the
-// test fails with the wait's error, the image off or not. An image the listing does not name is
+// test fails with the wait's error, the image off or not. An image the first look does not name is
 // looked for again, as listed says, and one not attached, with nothing mounted on or beneath mnt,
 // is left as it is. Where p has a Helper wait, the image's helper is read from the listing once
 // the image is found attached, before any way runs, as the listing no longer names it once the
@@ -114,8 +115,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	t.Helper()
 	first := h.now()
 	s := schedule{p: p, until: first.Add(p.Within), last: lastTries(p)}
-	disk, err := h.disk()
-	disk, err = listed(h, mnt, disk, err, s.until, p.Gap)
+	disk, err := look(h, mnt, nil, s.until, p.Gap)
 	pid := helperOf(t, h, img, disk, err, p)
 	wasOn := err == nil && disk != ""
 	var failed []string
@@ -128,7 +128,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 			waitErr = settle(h, s.by(i, h.now()), p.Gap)
 		}
 		if i > 0 {
-			if disk, err = h.disk(); err == nil && disk == "" {
+			if disk, err = look(h, mnt, waitErr, s.until, p.Gap); err == nil && disk == "" {
 				t.Logf("the image's cleanup, not the rule: %s came off while it was waited for, after %d tries failed:\n%s", img, len(failed), strings.Join(failed, "\n"))
 			}
 			if err != nil || disk == "" {
@@ -140,7 +140,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		out, runErr := h.run(way, disk)
 		took := h.now().Sub(began)
 		was := disk
-		if disk, err, waitErr = looked(h, runErr == nil, waitErr, p.Gap); err == nil && disk == "" {
+		if disk, err, waitErr = looked(h, mnt, runErr == nil, waitErr, s.until, p.Gap); err == nil && disk == "" {
 			if len(failed) > 0 {
 				t.Logf("the image's cleanup, not the rule: %s came off by %s after %d tries failed:\n%s", img, strings.Join(way, " "), len(failed), strings.Join(failed, "\n"))
 			}
@@ -178,7 +178,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		}
 		if why == nil {
 			holds.put(img, disk, held)
-			t.Logf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, held by %s alone (pid %d), whose line is in the job log, and every way to take it off failed:\n%s",
+			t.Logf(cleanupOf+"%s is still attached as %s %s after it was first tried, held by %s alone (pid %d), whose line is in the job log, and every way to take it off failed:\n%s",
 				img, disk, h.now().Sub(first).Round(time.Millisecond), storageKit, held.PID, strings.Join(failed, "\n"))
 			break
 		}
@@ -192,7 +192,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 // cleared takes the image at img off by p, as detach does, and answers once the listing names no
 // disk from img, so a make run next never runs over it. detach takes an image the listing does not
 // name, with nothing mounted on or beneath mnt, as not attached (listed), and an image the listing
-// stops naming after a way as off (looked); hdiutil's listing can miss an image a moment after the
+// stops naming after a way, with nothing mounted there, as off (looked); hdiutil's listing can miss an image a moment after the
 // attach that put it on has returned, and hdiutil create's own attach mounts nothing, so its
 // half-made image can be taken as off while it is still attached (go-files run 47579315121,
 // macos-latest: the next make found it attached). So it looks again after detach, and while the
@@ -206,7 +206,7 @@ func cleared(t testing.TB, h host, img, mnt string, p Plan) error {
 	until := first.Add(p.Within)
 	detach(t, h, img, mnt, p)
 	for {
-		disk, err := h.disk()
+		disk, err := look(h, mnt, nil, until, p.Gap)
 		switch {
 		case err == nil && disk == "":
 			return nil
@@ -292,13 +292,28 @@ func helperGone(t testing.TB, h host, img string, pid int, bound time.Duration) 
 // an attach is still putting the image on.
 var errNoDisk = errors.New("it is listed with no disk yet")
 
-// listed is the image's disk after detach's first look, disk and err, named none, as hdiutil's
-// listing can miss an image for a while after the attach that put it on has returned, as it can
-// name one for a while after its detach (looked). While a volume is mounted on or beneath mnt, or
+// look is the image's disk as the listing names it now, or "" when the image is off. One look that
+// names no disk is not taken for the truth, as listed says, whichever look it is: the first, the one
+// after a way or the one before. hdiutil's listing can miss an image that has been attached for
+// seconds, and name it again in its next (go-files run 50963638497, macos-latest). Where a wait has
+// failed, waitErr, it does not wait: a volume still mounted there is the error at once.
+func look(h host, mnt string, waitErr error, until time.Time, gap time.Duration) (string, error) {
+	if waitErr != nil {
+		until, gap = h.now(), 0
+	}
+	disk, err := h.disk()
+	return listed(h, mnt, disk, err, until, gap)
+}
+
+// listed is the image's disk after a look, disk and err, named none, as hdiutil's listing can miss
+// an image that is attached, as it can name one for a while after its detach (looked). While a
+// volume is mounted on or beneath mnt, or
 // the listing names the image with no disk, it looks again after each wait on the mount table, of
 // the gap at most, until the listing names the image's disk, or the later of the deadline, until,
 // and a gap from its start has passed. Nothing mounted there, and the image not listed, is an
-// image not attached: "". A volume still mounted there, and the image still not listed, is an
+// image not attached: "". The listing alone tells that image from one attached with nothing mounted
+// that it missed, so such a miss is still taken for off, but for cleared's look again before the next
+// make. A volume still mounted there, and the image still not listed, is an
 // error that names the volume, so a cleanup never passes while a volume stays on the test's
 // folder. A look or a wait that fails is its error.
 func listed(h host, mnt, disk string, err error, until time.Time, gap time.Duration) (string, error) {
@@ -367,10 +382,11 @@ func lastTries(p Plan) int {
 // looked is the image's disk after a way, or "" when it is off. When the way passed, no wait has
 // failed (waitErr nil), and the image is still listed, it looks again after each wait on the mount
 // table until the image is off or gap has passed, however near the deadline: hdiutil's listing can
-// name an image for a while after its own detach printed it ejected and exited 0. It answers the
-// disk last looked at, and waitErr, or the error of a wait of its own that failed.
-func looked(h host, passed bool, waitErr error, gap time.Duration) (disk string, err, _ error) {
-	if disk, err = h.disk(); err != nil || disk == "" || !passed || waitErr != nil {
+// name an image for a while after its own detach printed it ejected and exited 0. Each of its looks
+// is look's. It answers the disk last looked at, and waitErr, or the error of a wait of its own that
+// failed.
+func looked(h host, mnt string, passed bool, waitErr error, until time.Time, gap time.Duration) (disk string, err, _ error) {
+	if disk, err = look(h, mnt, waitErr, until, gap); err != nil || disk == "" || !passed || waitErr != nil {
 		return disk, err, waitErr
 	}
 	end := h.now().Add(gap)
@@ -378,7 +394,7 @@ func looked(h host, passed bool, waitErr error, gap time.Duration) (disk string,
 		if _, waitErr = h.wait(end); waitErr != nil {
 			return disk, nil, waitErr
 		}
-		if disk, err = h.disk(); err != nil || disk == "" {
+		if disk, err = look(h, mnt, nil, until, gap); err != nil || disk == "" {
 			return disk, err, nil
 		}
 	}

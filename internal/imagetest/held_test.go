@@ -266,3 +266,58 @@ func TestAHoldsLineIsAppendedToTheFileTheVariableNamesAndNoFileIsAnError(t *test
 		t.Errorf("appendHeld with no file named = %v, and want an error that GO_FILES_HELD names no file", err)
 	}
 }
+
+// The log of a cleanup that excused an image is read for the disk it was excused on, as a child's
+// output carries it; a cleanup's red, whoever holds the disk, the log of an image that came off, and
+// another image's log are not. A cleanup here of the image so read writes no second line for the hold.
+//
+// What it costs when this fails: trust's two image tests are red on every night storagekitd holds a
+// new image's raw disk (go-files' daily run 49787054821); or an image another process holds, or
+// nobody does, passes them, and stays attached.
+func TestAnExcusedHoldIsReadFromItsCleanupsLogAndNoOtherIs(t *testing.T) {
+	t.Parallel()
+	heldBy := func() *busy {
+		b := newBusy(t, time.Hour)
+		b.unmount, b.hosted, b.holding = time.Second, true, []Holder{storagekitd()}
+		return b
+	}
+	cleanup := func(image string, b *busy) string {
+		got := &said{TB: t}
+		detach(got, b.host(), image, mnt, Ejects())
+		return "=== RUN   TestX\n    detach.go:1: " + strings.Join(append(got.logs, got.errs...), "\n    detach.go:1: ") + "\n--- FAIL: TestX\n"
+	}
+	image := ownImage(t)
+	out := cleanup(image, heldBy())
+	holds.mu.Lock()
+	delete(holds.by, image) // as in the process that reads a child's output
+	holds.mu.Unlock()
+	if got := HeldIn(t, out, ownImage(t)); got != "" {
+		t.Errorf("another image is held on %q by this one's log, and want none", got)
+	}
+	if got := HeldIn(t, out, image); got != disk || !Excused(t, image, disk) {
+		t.Errorf("held on %q, and want %s, excused here too, by the log:\n%s", got, disk, out)
+	}
+	again := heldBy()
+	cleanup(image, again)
+	if len(again.reported) != 0 {
+		t.Errorf("a cleanup after the log was read reported %q, and want no second line for one hold", again.reported)
+	}
+	mds := Holder{Command: "mds", PID: 99}
+	for _, c := range []struct {
+		name string
+		set  func(b *busy)
+	}{
+		{"another process", func(b *busy) { b.holding = []Holder{mds} }},
+		{"storagekitd and another", func(b *busy) { b.holding = append(b.holding, mds) }},
+		{"no process", func(b *busy) { b.holding = nil }},
+		{"a developer's Mac", func(b *busy) { b.hosted = false }},
+		{"its volume mounted", func(b *busy) { b.unmount = 0 }},
+		{"it came off", func(b *busy) { b.freeOn = 2 }},
+	} {
+		own, b := ownImage(t), heldBy()
+		c.set(b)
+		if out := cleanup(own, b); HeldIn(t, out, own) != "" || !strings.Contains(out, own) {
+			t.Errorf("%s: read as storagekitd's hold alone, or no log of the image, and want its log, not so read:\n%s", c.name, out)
+		}
+	}
+}

@@ -72,7 +72,9 @@ func mounted(t testing.TB, mnt string) bool {
 // the test's: imagetest.Ejects with each way but its last one that fails, and no time, so only
 // hdiutil's forced detach is left, at once. An image that no way takes off by the deadline fails the
 // test, after waits on its volume, and the failure names its disk, the volume still mounted on its
-// folder and lsof of it. How the waits run is imagetest's own tests'.
+// folder and lsof of it. How the waits run is imagetest's own tests'. A disk storagekitd alone holds
+// past hdiutil's detach on a hosted runner is logged, not red, as every cleanup's is; any other hold,
+// or none seen, is red.
 //
 // What it costs when this fails: the owners-off test fails now and then on a busy Mac for its
 // cleanup, not for the rule it checks, and a push waits on a retry that says nothing; or an
@@ -105,10 +107,11 @@ func TestAnImageAWayFailsToEjectComesOffByTheNextAndOnlyTheLogSaysSo(t *testing.
 	if len(got.errs) != 0 {
 		t.Errorf("a way that failed failed the test: %q, and want it logged", got.errs)
 	}
-	if len(got.logs) != 1 || !strings.Contains(got.logs[0], "came off by /usr/bin/hdiutil detach -force after 3 tries failed") {
+	held := imagetest.HeldIn(t, strings.Join(got.logs, "\n"), img)
+	if held == "" && (len(got.logs) != 1 || !strings.Contains(got.logs[0], "came off by /usr/bin/hdiutil detach -force after 3 tries failed")) {
 		t.Errorf("the log is %q, and want one line that it came off by hdiutil after 3 tries failed", got.logs)
 	}
-	if disk, err := imagetest.Disk(img); disk != "" || err != nil {
+	if disk, err := imagetest.Disk(img); disk != "" && disk != held || err != nil {
 		t.Errorf("%s is still attached as %q (%v), and want the image off by hdiutil", img, disk, err)
 	}
 }
@@ -120,7 +123,9 @@ const attachHelper = "attach-helper"
 
 // An image a test attached is detached when the test then fails, panics, or passes with the
 // volume unmounted and the image still attached: the test binary is started again as such a
-// test, in this test's folder, and once it has ended hdiutil names no image from there.
+// test, in this test's folder, and once it has ended hdiutil names no image from there, or names it
+// on the disk that test's own cleanup logged as storagekitd's hold alone, on a hosted runner. Any
+// other image left there, held by another or by nobody seen, is red.
 //
 // What it costs when this fails: a test that ends any other way than a pass leaves its disk
 // image attached for days, its folder held, and every later run of the tests on that Mac with
@@ -151,7 +156,8 @@ func TestAnImageIsDetachedHoweverItsTestEnds(t *testing.T) {
 			if (err == nil) != c.passes || !bytes.Contains(out, []byte("attached on "+filepath.Join(d, "ext")+"\n")) {
 				t.Fatalf("the helper that %s after the attach ended %v, and want it to attach and then pass: %t:\n%s", c.how, err, c.passes, out)
 			}
-			if disk, err := imagetest.Disk(img); disk != "" || err != nil {
+			held := imagetest.HeldIn(t, string(out), img)
+			if disk, err := imagetest.Disk(img); disk != "" && disk != held || err != nil {
 				t.Errorf("after a test that %s after the attach, %s is still attached as %q (%v), and want no image attached; the helper said:\n%s", c.how, img, disk, err, out)
 			}
 		})

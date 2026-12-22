@@ -54,7 +54,7 @@ func renameIn(root *os.Root, from, to string, exchange bool) error {
 // space.
 func refusedName(op, name string) error {
 	if err := clean(name); err != nil || name == "." {
-		return &fs.PathError{Op: op, Path: filepath.ToSlash(name), Err: fmt.Errorf("it is not a clean name below the root: %w", ErrOutside)}
+		return &fs.PathError{Op: op, Path: filepath.ToSlash(name), Err: unclean(name, "it is not a clean name below the root")}
 	}
 	if stripsTrail && trailed(name, string(filepath.Separator)) {
 		return &fs.PathError{Op: op, Path: filepath.ToSlash(name), Err: fmt.Errorf("a component of it ends in a dot or a space, which the Win32 name rules strip, so it would name one file to os.Root and another to the call: %w", ErrOutside)}
