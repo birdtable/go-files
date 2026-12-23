@@ -19,14 +19,14 @@ Built on the XDG Base Directory layout, macOS's `Library` and Windows' `LOCALAPP
 `github.com/adrg/xdg` reads them. `os.UserConfigDir` agrees on the XDG layout alone. On Windows it
 is the roaming `%AppData%`, which `appdirs` never uses. It adds the system, the home folder and
 the environment handed in, so a test on one system checks another's, a `Run` and a `Data` folder,
-the folders programs are installed in, `Temp`, `TempRoots`, `Free` and `Volume`. The program configures its name, the system, the home folder, the environment
+the folders programs are installed in, `Temp`, `ShortTemp`, `TempRoots`, `Free` and `Volume`. The program configures its name, the system, the home folder, the environment
 reader, the `Layout` on macOS, and what `Temp`'s `trust.Who` values carry: its apart folders and mounts.
 
 `For` is a pure function of what it is handed: the system, the program's name, the home folder
 and a reader of the environment. It reads no environment and no disk, so a program run on Linux
 tests its Windows folders, and a program that reads its environment once hands the same reader to
 everything. It makes no folder: the program makes the one it writes to, with the mode it wants.
-`Temp` alone makes one, and reads the disk to. `TempRoots` reads it, and makes nothing.
+`Temp` and `ShortTemp` alone make one, and read the disk to. `TempRoots` reads it, and makes nothing.
 
 
 ## What it holds
@@ -45,6 +45,7 @@ everything. It makes no folder: the program makes the one it writes to, with the
 | `Folders` | `Config`, `State`, `Cache`, `Run` and `Data`, each an absolute path for the system `For` was given, but `Run` where `For` gives `ErrRun`, which is `""`. |
 | `Layout`: `XDG`, `Native` | The layout `For` gives on macOS, which every call names, as there is no default: `XDG`, as on Linux, or `Native`, the system's own folders under `~/Library`. It changes nothing on another system. |
 | `Temp(app, who...)` | The running account's own temp folder for the program `app`, made `0700` when it is not there (on Windows with an access list only this account and SYSTEM reach, none of the temp folder's inherited), judged by `trust` as this account's with no link on its way, and kept apart from each folder of `who`'s `Apart`, below. |
+| `ShortTemp(app, room, who...)` | `Temp`'s folder where a path of `room` bytes more, below it and past one separator, still fits a Unix socket's address, and else the same folder under `/tmp`. Length alone moves it; where neither has the room the error matches `syscall.ENAMETOOLONG` and nothing is made. On Windows it is `Temp`, whatever `room` is. |
 | `TempRoots()` | The temp folders of this system and of this account, as this process is told them, as a `Roots`: `os.TempDir()`, `/tmp` and `/var/tmp` on Unix, `/var/folders` on macOS and the system's `Temp` on Windows, each as written and with its links resolved, and on Windows in its long and its 8.3 form. It reads the disk once, at the call, and gives no error. |
 | `Roots.Holds(path)` | Whether an absolute path is below one of the folders, by its text alone. It decides nothing about safety: that is `trust`'s and `confine`'s. |
 | `TempOverflow(app, who...)` | `Temp` for a test in a Linux user namespace that maps this account and not root: both walks set `trust.Who.Overflow`, below. For tests alone. |
@@ -380,6 +381,45 @@ check and the make is refused by the second walk, the walk the link-swap case pr
 The two Unix tests that need root's sticky folder (`TestOnUnixATempFolderThroughALinkTrustRefusesIsRefusedAndNothingIsMade`
 and `TestOnUnixATempFolderRightInRootsStickyFolderIsThisAccountsOwn`) fail, and do not skip, where `/tmp` is not root's sticky folder, as in a user
 namespace where `/` reads as another account's: a runner that cannot prove those guards shows red.
+
+## A temp folder for a socket
+
+A Unix socket's address holds a path of 103 bytes on macOS and the BSDs, and of 107 on Linux, and
+macOS's own temp folder or a long `TMPDIR` takes most of it. `ShortTemp(app, room, who...)` is `Temp`'s
+folder while `room` bytes more fit below it, past one separator, and the same folder under `/tmp` when
+they do not:
+
+```go
+dir, err := appdirs.ShortTemp("app", len("run-0123456789/s.sock"))
+```
+
+1. `Temp`'s folder under `os.TempDir()`, where the room fits. The length is the answer's own, its
+   links resolved, against the address the system declares.
+2. The same folder under `/tmp`, only where the first is too long. A temp folder `trust` refuses, or
+   one that is not there, is the error `Temp` gives, and `/tmp` is not tried.
+3. Where neither has the room, an error matching `syscall.ENAMETOOLONG` that names both folders, their
+   lengths and the limit. Nothing is made.
+
+On Windows it is `Temp`'s folder whatever `room` is: there is no `/tmp`, and a program that binds a
+socket there measures the answer itself. Either folder is made, judged and answered as `Temp`'s is.
+
+- It is one folder for the account and app, and is not removed: make each run's own folder in it, and
+  remove that.
+- The answer follows `TMPDIR` and `room`, so two programs that are to meet in it ask with the same two.
+- `XDG_RUNTIME_DIR` is not read. `Folders.Run` stays a program's first choice for its own sockets.
+- A program a test starts with a long `TMPDIR` falls to `/tmp`, and meets there this account's other
+  programs of that `app`, so a test gives it a short `TMPDIR`.
+
+### Each of `ShortTemp`'s guards and its test
+
+| guard | test |
+|---|---|
+| `/tmp` from the first byte that does not fit, by the resolved length, and a socket as long as the room binds | `TestOnUnixShortTempFallsToTmpFromTheFirstByteThatDoesNotFit` |
+| a room neither folder has refused by lengths and limit, nothing made | `TestOnUnixShortTempRefusesARoomNeitherFolderHasAndMakesNothing` |
+| a temp folder `trust` refuses, or one not there, is the error, and `/tmp` is not tried | `TestOnUnixShortTempRefusesATempFolderTrustRefusesAndNeverTriesTmp` |
+| either folder made and judged as `Temp`'s | `TestOnUnixShortTempJudgesEitherFolderAsTempDoes` |
+| the program's name is one plain folder name | `TestShortTempRefusesANameThatIsNoPlainFolderName` |
+| on Windows, `Temp`'s folder whatever the room | `TestOnWindowsShortTempIsTempWhateverTheRoom` |
 
 ## Whether a path is in a temp folder
 

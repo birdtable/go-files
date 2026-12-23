@@ -1,0 +1,3 @@
+kind: Added
+body: '`appdirs.ShortTemp(app, room, who...)` is `Temp`''s folder where a path of `room` bytes more, below it and past one separator, still fits a Unix socket''s address, and else the same folder under `/tmp`, made and judged as `Temp`''s is. Length alone moves it: a temp folder `trust` refuses is still an error. Where neither folder has the room the error matches `syscall.ENAMETOOLONG`, names both lengths and the limit, and nothing is made. On Windows it is `Temp`''s folder, whatever `room` is.'
+time: 2026-12-23T12:45:00.000000+00:00

@@ -4,12 +4,14 @@ package appdirs
 
 import (
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 
 	"golang.org/x/sys/windows"
 
 	"github.com/birdtable/go-files/internal/winapi"
+	"github.com/birdtable/go-files/trust"
 )
 
 // tempName is the folder of app under the account's own temp folder.
@@ -151,3 +153,9 @@ func lastNames(path, name string) (long, short string) {
 // also takes for one a few letters Windows keeps apart, as k and the Kelvin sign, which Holds, that
 // decides nothing about safety, may do.
 func sameText(a, b string) bool { return strings.EqualFold(a, b) }
+
+// shortDir is Temp's folder name, whatever room is: Windows has no /tmp to fall to. A caller that
+// binds a Unix socket there measures the answer itself.
+func shortDir(name string, _ int, w trust.Who) (string, error) {
+	return tempDir(os.TempDir(), name, w)
+}
