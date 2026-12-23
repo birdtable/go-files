@@ -28,6 +28,18 @@ import (
 // that judges a name and gives its Fix. The top of a Windows volume has no Fix, as one would change
 // the whole volume. The mend of a folder that is meant to be shared, as /tmp, closes it to others.
 //
+//	f, err := os.Open(dir)
+//	// ...
+//	found, err := trust.OthersWrite(f)
+//	if err != nil {
+//		return err // not known, which is not no
+//	}
+//	for _, u := range found {
+//		u.Fix.Path = dir
+//		steps, ok := u.Fix.Commands()
+//		// say u.Observed, and the steps where ok
+//	}
+//
 // It leaves out: the folders above f, where who can write one can put another folder at f's name
 // (Path judges those); who owns f, who can always write it or change its mode (OwnerOf gives the
 // owner, Held and Path judge it); whether f's group is this account's alone, as a group that can
