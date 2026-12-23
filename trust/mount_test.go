@@ -299,7 +299,10 @@ func TestANameOnAFUSEMountWhoseModesTheKernelDoesNotCheckIsRefused(t *testing.T)
 	}
 	for _, c := range cases {
 		on := func(n node) node {
-			uid, _ := strings.CutPrefix(c.by, "uid:")
+			uid, numbered := strings.CutPrefix(c.by, "uid:")
+			if !numbered {
+				uid = "0" // the kernel writes a number, whoever reads it
+			}
 			info := "41 22 0:52 / " + d + " rw - fuse.x src rw,user_id=" + uid + ",group_id=0" + c.opts + "\n"
 			n, err := mounterOf(n, f, "0:52", []byte(info), nil)
 			if err != nil {
