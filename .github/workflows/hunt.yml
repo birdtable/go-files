@@ -1,8 +1,9 @@
-# A run by hand that names tests: those, on every system, as many times as repeat says, under the
-# race detector where Go has one (go-flake-hunt has none on windows-11-arm). run is go test's -run,
-# repeat is go test's -count, a whole number from 1 to 1000. A long run starts on a dispatch alone,
-# never on a pull request. Each input reaches a step as an environment variable alone. What each job
-# does and every setting: birdtable/ci docs/go-flake-hunt.md
+# A run by hand that names tests: those, on os alone, as many times as repeat says, under the race
+# detector where Go has one (go-flake-hunt has none on windows-11-arm). run is go test's -run, repeat
+# is go test's -count, a whole number from 1 to 1000, and os is one runner: macos-latest only for what
+# macOS alone has. A long run starts on a dispatch alone, never on a pull request. Each input reaches
+# a step as an environment variable alone. What each job does and every setting: birdtable/ci
+# docs/go-flake-hunt.md
 name: hunt
 
 on:
@@ -16,6 +17,11 @@ on:
         description: go test -count, how many times to run each test, from 1 to 1000
         type: string
         default: '1'
+      os:
+        description: the runner of the run
+        type: choice
+        options: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
+        default: ubuntu-latest
 
 concurrency:
   group: >-
@@ -37,7 +43,7 @@ jobs:
     with:
       test: ${{ inputs.run }}
       count: ${{ inputs.repeat }}
-      systems: '["ubuntu-latest", "windows-latest", "ubuntu-24.04-arm", "windows-11-arm", "macos-latest"]'
+      systems: ${{ format('["{0}"]', inputs.os) }}
       race: true
       prepare: .github/ci/prepare.sh
       cleanup: .github/ci/cleanup.sh
