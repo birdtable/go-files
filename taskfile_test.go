@@ -1447,9 +1447,10 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 	}
 }
 
-// shimSum is the SHA-256 of the pre-push shim of the hatch that tools/hatch.mod pins (v0.19.3), as
-// `hatch hook shim` prints it and hatch's release notes give it. A pin moved to a hatch whose shim
-// differs moves this sum and hooks/pre-push in the same commit.
+// shimSum is the SHA-256 of the pre-push shim of hatch v0.19.3, as that release's `hatch hook shim`
+// prints it and its release notes give it. The shim is kept on purpose while tools/hatch.mod pins a
+// later hatch: it runs whatever release is pinned. hooks/pre-push and this sum move together, in a
+// change of the hook's own.
 const shimSum = "a8ce21b0bc10b03e761dc07300efbdcf3705c892cf6a90e576c08858178dd4ea"
 
 // TestThePushTierIsTheLeakTierAlone reads Taskfile.yml and hooks/pre-push: pre-push runs hatch
