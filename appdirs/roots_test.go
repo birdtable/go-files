@@ -55,7 +55,7 @@ func TestRootsHoldAFileInEachSpellingAndNoSiblingOfTheSameStart(t *testing.T) {
 //
 // What it costs when this fails: a path in the temp folder the program itself uses reads as one that
 // is kept.
-func TestTempRootsHoldsTheTempFolderAndTheSystemsOwn(t *testing.T) {
+func TestTempRootsHoldsTheTempFolderAndTheSystemsOwn(t *testing.T) { //nolint:paralleltest // serial: sets TMPDIR and TMP, the process environment
 	b := testDir(t)
 	real := folder(t, filepath.Join(b, "real"))
 	at := filepath.Join(b, "at")

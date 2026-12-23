@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; the test binds a socket at the longest path, and names ENAMETOOLONG
 	"testing"
 
 	"github.com/birdtable/go-files/trust"
@@ -105,7 +105,7 @@ func binds(t *testing.T, path string) {
 //
 // What it costs when this fails: a program is handed a folder whose socket cannot be bound, and
 // hears of it as a bind error that names no length.
-func TestOnUnixShortTempRefusesARoomNeitherFolderHasAndMakesNothing(t *testing.T) {
+func TestOnUnixShortTempRefusesARoomNeitherFolderHasAndMakesNothing(t *testing.T) { //nolint:paralleltest // serial: shortCase sets TMPDIR, the process environment
 	app, under, tmp := shortCase(t)
 	for _, room := range []int{roomBelow(tmp) + 1, math.MaxInt} {
 		got, err := ShortTemp(app, room)
@@ -163,7 +163,7 @@ func TestOnUnixShortTempRefusesATempFolderTrustRefusesAndNeverTriesTmp(t *testin
 //
 // What it costs when this fails: a program whose temp folder is too long keeps its sockets in a
 // folder of /tmp that another account chose or can read.
-func TestOnUnixShortTempJudgesEitherFolderAsTempDoes(t *testing.T) {
+func TestOnUnixShortTempJudgesEitherFolderAsTempDoes(t *testing.T) { //nolint:paralleltest // serial: shortCase sets TMPDIR, the process environment
 	app, under, tmp := shortCase(t)
 	to := folder(t, filepath.Join(filepath.Dir(under), "to"))
 	removed(t, to)

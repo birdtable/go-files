@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; the test asks GetShortPathName for the 8.3 form
 )
 
 // shortPath is path with each name in its 8.3 form, as GetShortPathName gives it. It fails t where
