@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"syscall"
+	"syscall" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; ShortTemp reads the length a socket's path may have, and names ENAMETOOLONG, so a caller need not
 
 	"github.com/birdtable/go-files/trust"
 )
