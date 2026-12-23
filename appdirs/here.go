@@ -96,6 +96,8 @@ func sources(k kind, layout Layout) (Folders, error) {
 // one, as appdirs never reads it, nor PROGRAMDATA, XDG_DATA_DIRS and the Program Files variables,
 // which System and Applications read for the machine's folders. nil on a system For names no
 // folders for.
+//
+// Where Windows has GetTempPath2, a SYSTEM process gets C:\Windows\SystemTemp or %SystemTemp%, not TMP's.
 func Vars() []string { return vars(thisKind) }
 
 // vars is Vars on a system of kind k.
