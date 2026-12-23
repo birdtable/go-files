@@ -65,6 +65,9 @@ linters:
     # go-files, outside a slot (the preset has none for a linter of a project's own): the
     # register's no-linkname row, whose settings are under godox below.
     - godox # register: no //go:linkname in any file
+    # go-files, outside a slot, as godox above: the preset holds this linter's settings, below, and
+    # leaves it off its own list.
+    - gomodguard_v2 # supply.intake.6
   # per-project: sqlclosecheck and rowserrcheck where database/sql is imported (go.style.4).
 
   settings:

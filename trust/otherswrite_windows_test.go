@@ -41,10 +41,12 @@ func TestOthersWriteOnWindowsTellsTheTopOfAVolumeByItsHandle(t *testing.T) {
 }
 
 // What it costs when this fails: on Windows a folder a group owns is told as one account's, or this
-// account's own as a group's, or an owner no account has is taken for one the system knows.
+// account's own as a group's, or an owner no account has is taken for one the system knows. The
+// system calls one service's own SID, as TrustedInstaller's, a group, which is why groupOwns never
+// asks it of one.
 func TestOthersWriteOnWindowsAsksTheSystemWhetherAnOwnerIsAGroup(t *testing.T) {
 	t.Parallel()
-	for sid, want := range map[string]bool{everyone: true, administrators: true, me(t): false} {
+	for sid, want := range map[string]bool{everyone: true, administrators: true, trustedInstaller: true, me(t): false} {
 		if got, err := groupSID(sid); got != want || err != nil {
 			t.Errorf("%s: a group %t, %v, and want %t", sid, got, err, want)
 		}

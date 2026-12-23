@@ -119,7 +119,11 @@ func judgeRead(n node, path, owner string, private bool, limit int, h host) erro
 	if why := plainRefused(n, h.mounts, h); why != "" {
 		return refuse(path, path+" is on a file system "+why, Fix{}, ErrMount)
 	}
-	if n.mounter != "" && n.mounter != owner && !slices.Contains(h.root, n.mounter) {
+	known := n.mounter == "" || n.mounter == owner || slices.Contains(h.root, n.mounter)
+	if err := openRefused(n, path, known, h.mounts, h); err != nil {
+		return err
+	}
+	if !known {
 		return mountedBy(n, path)
 	}
 	if n.owner != owner {

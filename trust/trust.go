@@ -112,6 +112,14 @@ type Who struct {
 	FileSystems []uint32
 	// Mounts, on Linux, is absolute folders where a name on a disk mounted nosuid, as a hardened
 	// /home, or noexec without nosuid, as usbmount mounts a stick, passes when on the same device.
+	// It covers a FUSE mount with allow_other and no default_permissions too, where the kernel checks
+	// no mode and the server lets in whom it likes; but not one made by an account the call does not
+	// trust, refused though named. One below a folder this account may change, as its own home, can
+	// be no entry, and is mended by its options: whoever mounts it adds default_permissions, or drops
+	// allow_other. ceph-fuse adds it for fuse_default_permissions = true in ceph.conf, which costs the
+	// mount its POSIX access lists; glusterfs adds it unless mounted with acl. A name on the mount
+	// passes then by the mode the kernel checks.
+	//
 	// Path, Held and ReadOwned judge each entry at every call, before
 	// the path, and refuse the call with ErrMountEntry, the entry as Unsafe.Path, unless it is
 	// absolute and clean, every name above it is one only root may change (as a walk with RootOnly
@@ -160,9 +168,10 @@ var (
 	// rights, so no owner can be told. It matches ErrNotOwners too.
 	ErrOwnersIgnored = fmt.Errorf("is on a volume that ignores ownership: %w", ErrNotOwners)
 	// ErrMount is a name on a Linux mount whose owners trust does not judge, as CIFS or 9p, or a
-	// disk mounted nosuid, or noexec without nosuid, as an account's stick is. It matches
-	// ErrNotOwners too. OthersWrite matches it too on a FUSE mount whose modes the kernel does not
-	// check, a macOS volume of a type not judged and a Windows one that keeps no access lists.
+	// disk mounted nosuid, or noexec without nosuid, as an account's stick is, or a FUSE mount with
+	// allow_other and no default_permissions, whose modes the kernel does not check, whoever made it.
+	// It matches ErrNotOwners too. OthersWrite matches it too on a macOS volume of a type not judged
+	// and a Windows one that keeps no access lists.
 	// Who.Mounts stands behind "on no mount named as trusted", and Who.FileSystems behind "no file
 	// system type named as trusted".
 	ErrMount = fmt.Errorf("is on a mount whose owners are not judged: %w", ErrNotOwners)
@@ -354,7 +363,7 @@ type node struct {
 	// it is mounted on. Both are "" where nothing is told.
 	mounter, mountedOn string
 	// served is why the name's owner and mode may be made up, on a FUSE mount of Linux that has the kernel
-	// check no mode or a macOS volume of a type not judged, and "" elsewhere. OthersWrite alone reads it.
+	// check no mode or a macOS volume of a type not judged, and "" elsewhere.
 	served string
 	// fsType is the statfs type of the name's Linux file system, 0 elsewhere; nosuid and noexec, its
 	// mount's, by fstatfs; typed, whether fstatfs read it; kind, the
@@ -829,10 +838,14 @@ func owned(n node, at place, who Who, h host) error {
 	if why := plainRefused(n, who, h); why != "" {
 		return refuse(at.path, at.path+" is on a file system "+why, Fix{}, ErrMount)
 	}
+	known := n.mounter == "" || trusted(n.mounter, who, h)
+	if err := openRefused(n, at.path, known, who, h); err != nil {
+		return err
+	}
 	switch {
 	case n.ownersIgnored != "":
 		return ignoresOwners(n, at.path)
-	case n.mounter != "" && !trusted(n.mounter, who, h):
+	case !known:
 		return mountedBy(n, at.path)
 	case at.in && n.typ != fs.ModeDir:
 		return refuse(at.path, at.path+" is right in "+filepath.Dir(at.path)+", where any account can add a hard link to a file or link of root's or of this account's",

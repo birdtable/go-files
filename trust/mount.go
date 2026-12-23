@@ -177,10 +177,6 @@ func mountKind(mountinfo, id string) string {
 // and the reason to pass a mount with setuid is gone. A ZFS name with TrueNAS
 // SCALE's list is refused.
 func plainRefused(n node, who Who, h host) string {
-	mounted := func(m string) bool {
-		id, err := h.ident(m)
-		return filepath.IsAbs(m) && err == nil && id.vol == n.id.vol
-	}
 	t, nine := n.fsType, n.typed && n.kind == "9p"
 	if nine && slices.Contains(who.FileSystems, ninePMagic) {
 		t = ninePMagic
@@ -199,21 +195,28 @@ func plainRefused(n node, who Who, h host) string {
 	case n.typed && !agrees(t, n.kind):
 		return fmt.Sprintf("of type %#x by fstatfs, which a 9p server answers as it likes, where mountinfo gives its mount the type %q", n.fsType, n.kind)
 	case t == fuseMagic && slices.Contains(h.root, n.mounter):
-		return flagRefused(n, true, who, mounted)
+		return flagRefused(n, true, who, h)
 	case t == 0 || kernelTyped(t):
 		return ""
 	case !byDevice(t) && diskKinds(t) == nil && !slices.Contains(who.FileSystems, t):
 		return fmt.Sprintf("of type %#x, whose owners trust does not judge", n.fsType)
 	}
-	return flagRefused(n, false, who, mounted)
+	return flagRefused(n, false, who, h)
+}
+
+// named is whether n is on the device of a folder of who.Mounts, as h reads it.
+func named(n node, who Who, h host) bool {
+	return slices.ContainsFunc(who.Mounts, func(m string) bool {
+		id, err := h.ident(m)
+		return filepath.IsAbs(m) && err == nil && id.vol == n.id.vol
+	})
 }
 
 // flagRefused is why n, on a disk, or where fuse on a FUSE mount root's helper made, is refused for
-// its mount's flags, or "": nosuid, or noexec without nosuid, on no folder of who.Mounts, which
-// mounted reads.
-func flagRefused(n node, fuse bool, who Who, mounted func(string) bool) string {
+// its mount's flags, or "": nosuid, or noexec without nosuid, on no folder of who.Mounts.
+func flagRefused(n node, fuse bool, who Who, h host) string {
 	switch {
-	case !n.nosuid && !n.noexec || slices.ContainsFunc(who.Mounts, mounted):
+	case !n.nosuid && !n.noexec || named(n, who, h):
 		return ""
 	case fuse && n.nosuid:
 		return "FUSE's, mounted nosuid by root, as udisks mounts an account's stick with ntfs-3g or exfat-fuse, and on no mount named as trusted"
@@ -223,4 +226,20 @@ func flagRefused(n node, fuse bool, who Who, mounted func(string) bool) string {
 		return "a disk backs, mounted nosuid as an account's stick or image is, and on no mount named as trusted"
 	}
 	return "a disk backs, mounted noexec without nosuid as usbmount mounts an account's stick, and on no mount named as trusted"
+}
+
+// openRefused is the refusal of path, a name on a Linux FUSE mount whose options have the kernel check
+// no mode, or nil: whoever made it, its server lets any account write there whatever mode it shows.
+// One made by an account the call trusts, known, passes on a folder of who.Mounts, and its words name
+// the options that mend it; one another account made passes on none, and no option makes it.
+func openRefused(n node, path string, known bool, who Who, h host) error {
+	if n.served != openServer || known && named(n, who, h) {
+		return nil
+	}
+	why := ", mounted on " + n.mountedOn + " by " + n.mounter + ", which is not trusted here"
+	if known {
+		why = ", and on no mount named as trusted: whoever mounts " + n.mountedOn + " adds default_permissions or drops allow_other" +
+			" (ceph-fuse: fuse_default_permissions = true in ceph.conf; glusterfs: no acl option)"
+	}
+	return refuse(path, path+" is on a file system "+openServer+why, Fix{}, ErrMount)
 }
