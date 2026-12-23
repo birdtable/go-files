@@ -92,7 +92,7 @@ func makeInherited(open Open, path string, how How, refuse *Listless, took func(
 func KeepsLists(f *os.File) (bool, error) {
 	var flags uint32
 	err := windows.GetVolumeInformationByHandle(windows.Handle(f.Fd()), nil, 0, nil, nil, &flags, nil, 0)
-	return flags&windows.FILE_PERSISTENT_ACLS != 0, err
+	return flags&windows.FILE_PERSISTENT_ACLS != 0, err //nolint:wrapcheck // go.errors.2: each caller answers the system's error inside its own, which names the volume's question
 }
 
 // keepsLists is nil when the volume of the folder d keeps access lists. A volume that keeps none, or
