@@ -122,18 +122,25 @@ func madeUp(n node, path string, f *os.File, h host) error {
 }
 
 // groupOwns is whether n's owner, a Windows list's, is a group, everyone in which holds an owner's
-// right to change the list. Not asked of the system: this account, root's owners, and LOCAL SERVICE and
-// NETWORK SERVICE, accounts it calls groups, are no group here; Everyone, Authenticated Users and the
-// built-in groups are. An error is an owner the system cannot tell.
+// right to change the list. Not asked of the system: this account, root's owners, and LOCAL SERVICE,
+// NETWORK SERVICE and one service's own SID, accounts it calls groups, are no group here; Everyone,
+// Authenticated Users and the built-in groups are. An error is an owner the system cannot tell.
 func groupOwns(n node, h host) (bool, error) {
 	switch o := n.owner; {
-	case n.dacl == nil, o == h.opener, slices.Contains(h.root, o), o == "S-1-5-19", o == "S-1-5-20":
+	case n.dacl == nil, o == h.opener, slices.Contains(h.root, o), o == "S-1-5-19", o == "S-1-5-20", oneService(o):
 		return false, nil
 	case o == "S-1-1-0", o == "S-1-5-11", strings.HasPrefix(o, "S-1-5-32-"):
 		return true, nil
 	default:
 		return h.group(o)
 	}
+}
+
+// oneService is whether sid is one service's own, NT SERVICE\<name>: S-1-5-80 and the five numbers of
+// its name's hash. S-1-5-80-0 is ALL SERVICES, a group.
+func oneService(sid string) bool {
+	hash, ok := strings.CutPrefix(sid, "S-1-5-80-")
+	return ok && strings.Count(hash, "-") == 4
 }
 
 // othersListed is a group that owns n, and each account and group n's lists let write it, by

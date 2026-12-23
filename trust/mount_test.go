@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strings"
 	"testing"
 )
 
@@ -183,7 +184,7 @@ func TestAMountinfoLineIsSplitOnTheKernelsSpaceAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantRefused(t, "ReadOwned, of uid 1000's file on uid 1001's mount, its source spelling user_id=1000", judgeRead(n, "/home/someone/f", "uid:1000", true, 10, h),
-		refusal{ErrNotOwners, Fix{}, " by uid:1001, which is not trusted"})
+		refusal{ErrMount, Fix{}, " by uid:1001, which is not trusted"})
 	if got := mountKind(line("/mnt/x\ry\r-\rbtrfs\rs\rrw", "fuse x"), "41"); got != "fuse" {
 		t.Errorf("a mount point spelling a btrfs tail: of type %q, and want %q", got, "fuse")
 	}
@@ -219,10 +220,10 @@ func TestAFUSEMounterIsReadOnlyInTheInitialUserNamespace(t *testing.T) {
 
 // What it costs when this fails: an owner of this mount namespace who sees the host's processes
 // mounts over /proc and serves a mountinfo whose line for its FUSE mount is virtiofs, which has no
-// mounter, or names root as user_id=, and the name passes.
+// mounter, or names root as user_id= with default_permissions, and the name passes.
 func TestAMountinfoNotOnProcfsNamesNoMounter(t *testing.T) {
 	t.Parallel()
-	const info = "41 22 0:52 / /home/x rw - fuse.sshfs a@b:/ rw,user_id=0,group_id=0,allow_other\n"
+	const info = "41 22 0:52 / /home/x rw - fuse.sshfs a@b:/ rw,user_id=0,group_id=0,default_permissions,allow_other\n"
 	const f = "/home/x/f"
 	other := errors.New("a read that failed")
 	cases := []struct {
@@ -246,6 +247,86 @@ func TestAMountinfoNotOnProcfsNamesNoMounter(t *testing.T) {
 		}
 		if err == nil {
 			wantRefused(t, c.name, owned(n, place{path: f, last: true}, Who{}, h), c.refusal)
+		}
+	}
+}
+
+// What it costs when this fails: on Linux a key, program or folder on a FUSE mount with allow_other
+// and no default_permissions passes on a mode the kernel never checks, where the mount's server lets
+// any account write it; or a mount whose modes the kernel checks, or one its mounter alone reaches,
+// or one the program names as trusted, is refused; or one another account made passes by its name.
+func TestANameOnAFUSEMountWhoseModesTheKernelDoesNotCheckIsRefused(t *testing.T) {
+	t.Parallel()
+	const open, checked, own = ",allow_other", ",default_permissions,allow_other", ""
+	d, f := at("d"), at("d", "f")
+	served := " is on a file system " + openServer
+	mend := served + ", and on no mount named as trusted: whoever mounts " + d + " adds default_permissions or drops allow_other, which allow_root sets too" +
+		" (ceph-fuse: fuse_default_permissions = true in ceph.conf; glusterfs: no acl option)"
+	not := func(who string) string { return ", mounted on " + d + " by " + who + ", which is not trusted here" }
+	const flagged = " is on a file system FUSE's, mounted "
+	named := []string{d}
+	cases := []struct {
+		name, by, opts string
+		nosuid, noexec bool
+		w              Who
+		want           error // nil for a pass
+		says           string
+	}{
+		{"this account's", meID, open, false, false, Who{}, ErrMount, mend},
+		{"this account's, nosuid as fusermount mounts it", meID, open, true, false, Who{}, ErrMount, mend},
+		{"this account's, named", meID, open, false, false, Who{Mounts: named}, nil, ""},
+		{"this account's, another device named", meID, open, false, false, Who{Mounts: []string{top()}}, ErrMount, mend},
+		{"this account's, for root alone", meID, open, false, false, Who{RootOnly: true}, ErrMount, served + not(meID)},
+		{"this account's, for root alone, named", meID, open, false, false, Who{RootOnly: true, Mounts: named}, ErrMount, served + not(meID)},
+		{"root's", rootID, open, false, false, Who{}, ErrMount, mend},
+		{"root's, for root alone", rootID, open, false, false, Who{RootOnly: true}, ErrMount, mend},
+		{"root's, named", rootID, open, false, false, Who{Mounts: named}, nil, ""},
+		{"root's, for root alone, named", rootID, open, false, false, Who{RootOnly: true, Mounts: named}, nil, ""},
+		{"root's, nosuid", rootID, open, true, false, Who{}, ErrMount, flagged + "nosuid by root"},
+		{"root's, nosuid, named", rootID, open, true, false, Who{Mounts: named}, nil, ""},
+		{"root's, noexec", rootID, open, false, true, Who{}, ErrMount, flagged + "noexec without nosuid by root"},
+		{"root's, noexec, named", rootID, open, false, true, Who{Mounts: named}, nil, ""},
+		{"another's", otherID, open, false, false, Who{}, ErrMount, served + not(otherID)},
+		{"another's, named", otherID, open, false, false, Who{Mounts: named}, ErrMount, served + not(otherID)},
+		{"one whose mounter is not named, as in a container, named", unnamed, open, false, false, Who{Mounts: named}, ErrMount, served + not(unnamed)},
+		{"this account's, its modes checked", meID, checked, false, false, Who{}, nil, ""},
+		{"root's, its modes checked", rootID, checked, false, false, Who{}, nil, ""},
+		{"root's, its modes checked, nosuid", rootID, checked, true, false, Who{}, ErrMount, flagged + "nosuid by root"},
+		{"another's, its modes checked", otherID, checked, false, false, Who{}, ErrNotOwners, " by " + otherID + ", which is not trusted"},
+		{"this account's, which it alone reaches", meID, own, false, false, Who{}, nil, ""},
+		{"root's, which it alone reaches", rootID, own, false, false, Who{}, nil, ""},
+		{"another's, which it alone reaches", otherID, own, false, false, Who{}, ErrNotOwners, " by " + otherID + ", which is not trusted"},
+	}
+	for _, c := range cases {
+		on := func(n node) node {
+			uid, numbered := strings.CutPrefix(c.by, "uid:")
+			if !numbered {
+				uid = "0" // the kernel writes a number, whoever reads it
+			}
+			info := "41 22 0:52 / " + d + " rw - fuse.x src rw,user_id=" + uid + ",group_id=0" + c.opts + "\n"
+			n, err := mounterOf(n, f, "0:52", []byte(info), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n.mounter = c.by // unnamed, as ofInitialNS answers it
+			n.id.vol, n.fsType, n.typed, n.kind, n.nosuid, n.noexec = 7, fuseMagic, true, "fuse.x", c.nosuid, c.noexec
+			return n
+		}
+		dk := disk(map[string]node{d: on(dir(rootID, 0o755)), f: on(file(rootID, 0o644))})
+		h := dk.host(meID)
+		h.ident = func(p string) (fileID, error) { return dk.nodes[p].id, nil }
+		judged := func(call string, err error) {
+			t.Helper()
+			wantRefused(t, call+", a mount "+c.name, err, refusal{want: c.want, says: c.says})
+			if errors.Is(c.want, ErrMount) != errors.Is(err, ErrMount) || c.want != nil && !errors.Is(err, ErrNotOwners) {
+				t.Errorf("%s, a mount %s: %v, and want it to match %v and ErrNotOwners alone", call, c.name, err, c.want)
+			}
+		}
+		_, err := walk(f, File, c.w, h)
+		judged("Path", err)
+		if !c.w.RootOnly { // which ReadOwned does not read
+			h.mounts = c.w
+			judged("ReadOwned", judgeRead(on(file(meID, 0o600)), f, meID, true, 10, h))
 		}
 	}
 }

@@ -242,7 +242,8 @@ func TestOthersWriteOfAMountWhoseModesOrListsAreMadeUpIsUnread(t *testing.T) {
 func TestOthersWriteTellsAGroupThatOwnsAWindowsFileFromOneAccount(t *testing.T) {
 	t.Parallel()
 	f := anyFile(t)
-	const everyone, users, localService = "S-1-1-0", "S-1-5-32-545", "S-1-5-19"
+	const everyone, users, localService, networkService = "S-1-1-0", "S-1-5-32-545", "S-1-5-19", "S-1-5-20"
+	const service, allServices = "S-1-5-80-1-2-3-4-5", "S-1-5-80-0"
 	unknown := errors.New("no such account")
 	asked := func(yes bool, err error) func(string) (bool, error) {
 		return func(string) (bool, error) { return yes, err }
@@ -267,6 +268,9 @@ func TestOthersWriteTellsAGroupThatOwnsAWindowsFileFromOneAccount(t *testing.T) 
 		{"one account's the system tells", winDir(evilSID, allow(evilSID, full, 0)), asked(false, nil), nil, nil},
 		{"SYSTEM's", winDir("S-1-5-18", allow("S-1-5-18", full, 0)), never, nil, nil},
 		{"LOCAL SERVICE's", winDir(localService, allow(localService, full, 0)), never, nil, nil},
+		{"NETWORK SERVICE's", winDir(networkService, allow(networkService, full, 0)), never, nil, nil},
+		{"one service's own", winDir(service, allow(service, full, 0)), never, nil, nil},
+		{"ALL SERVICES', a group", winDir(allServices, allow(allServices, full, 0)), asked(true, nil), []letIn{owns(allServices), revoke(allServices)}, nil},
 		{"this process's own account's", winDir(userSID, allow(userSID, full, 0)), never, nil, nil},
 		{"an owner not told, no other let in", winDir(evilSID, allow(evilSID, full, 0)), asked(false, unknown), nil, unknown},
 		{"an owner not told, beside another's entry", winDir(evilSID, allow(authed, full, 0)), asked(false, unknown), []letIn{revoke(authed)}, nil},
