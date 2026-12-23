@@ -19,14 +19,14 @@ Built on the XDG Base Directory layout, macOS's `Library` and Windows' `LOCALAPP
 `github.com/adrg/xdg` reads them. `os.UserConfigDir` agrees on the XDG layout alone. On Windows it
 is the roaming `%AppData%`, which `appdirs` never uses. It adds the system, the home folder and
 the environment handed in, so a test on one system checks another's, a `Run` and a `Data` folder,
-the folders programs are installed in, `Temp`, `Free` and `Volume`. The program configures its name, the system, the home folder, the environment
+the folders programs are installed in, `Temp`, `TempRoots`, `Free` and `Volume`. The program configures its name, the system, the home folder, the environment
 reader, the `Layout` on macOS, and what `Temp`'s `trust.Who` values carry: its apart folders and mounts.
 
 `For` is a pure function of what it is handed: the system, the program's name, the home folder
 and a reader of the environment. It reads no environment and no disk, so a program run on Linux
 tests its Windows folders, and a program that reads its environment once hands the same reader to
 everything. It makes no folder: the program makes the one it writes to, with the mode it wants.
-`Temp` alone makes one, and reads the disk to.
+`Temp` alone makes one, and reads the disk to. `TempRoots` reads it, and makes nothing.
 
 
 ## What it holds
@@ -45,6 +45,8 @@ everything. It makes no folder: the program makes the one it writes to, with the
 | `Folders` | `Config`, `State`, `Cache`, `Run` and `Data`, each an absolute path for the system `For` was given, but `Run` where `For` gives `ErrRun`, which is `""`. |
 | `Layout`: `XDG`, `Native` | The layout `For` gives on macOS, which every call names, as there is no default: `XDG`, as on Linux, or `Native`, the system's own folders under `~/Library`. It changes nothing on another system. |
 | `Temp(app, who...)` | The running account's own temp folder for the program `app`, made `0700` when it is not there (on Windows with an access list only this account and SYSTEM reach, none of the temp folder's inherited), judged by `trust` as this account's with no link on its way, and kept apart from each folder of `who`'s `Apart`, below. |
+| `TempRoots()` | The temp folders of this system and of this account, as this process is told them, as a `Roots`: `os.TempDir()`, `/tmp` and `/var/tmp` on Unix, `/var/folders` on macOS and the system's `Temp` on Windows, each as written and with its links resolved, and on Windows in its long and its 8.3 form. It reads the disk once, at the call, and gives no error. |
+| `Roots.Holds(path)` | Whether an absolute path is below one of the folders, by its text alone. It decides nothing about safety: that is `trust`'s and `confine`'s. |
 | `TempOverflow(app, who...)` | `Temp` for a test in a Linux user namespace that maps this account and not root: both walks set `trust.Who.Overflow`, below. For tests alone. |
 | `Free(path)` | The bytes free to this account on the file system that holds `path`: what a write by this process may fill. |
 | `Volume(path)` | What kind of volume holds `path`, links followed, as a `VolumeInfo`, so a program that keeps a database or a lock file there can refuse one whose locks and fsync it may not trust: below. Experimental. |
@@ -378,6 +380,55 @@ check and the make is refused by the second walk, the walk the link-swap case pr
 The two Unix tests that need root's sticky folder (`TestOnUnixATempFolderThroughALinkTrustRefusesIsRefusedAndNothingIsMade`
 and `TestOnUnixATempFolderRightInRootsStickyFolderIsThisAccountsOwn`) fail, and do not skip, where `/tmp` is not root's sticky folder, as in a user
 namespace where `/` reads as another account's: a runner that cannot prove those guards shows red.
+
+## Whether a path is in a temp folder
+
+`TempRoots()` answers the temp folders as a `Roots`, and `Holds` says whether a path is below one:
+
+```go
+roots := appdirs.TempRoots()
+roots.Holds("/tmp/x")            // true on Unix
+roots.Holds("/private/tmp/x")    // true on macOS, where /tmp is a link to /private/tmp
+roots.Holds("/tmpfoo/x")         // false
+roots.Holds("/tmp/../etc/hosts") // false
+```
+
+| system | the folders |
+|---|---|
+| every system | `os.TempDir()`, left out where it is not absolute |
+| Unix | `/tmp`, `/var/tmp` |
+| macOS | `/var/folders`, `/private/var/folders` |
+| Windows | the system's own `Temp`, as `C:\Windows\Temp` |
+
+Each is there as written and with its links resolved. On Windows each of those is there in its long
+and its 8.3 form too, as `C:\Users\runneradmin\...` and `C:\Users\RUNNER~1\...`. Both names are asked
+of a handle opened for attributes alone, by an open that lets no pipe's server act as the program.
+A folder that is not there, or does not resolve, is there as written, and is no error.
+
+`Holds` reads no disk, so it answers the same once the folder is gone. The folder itself, a
+relative path and an empty one are not below it. `.` and `..` are worked out in the text first. On
+Windows upper and lower case are one, and `/` is `\`. A path as a Unix shell on Windows spells it,
+`/c/Users/...` or `/tmp/x`, is not absolute there, and is not held: turn it into Windows' own form
+first.
+
+**It decides nothing about safety.** A link below a temp folder may lead anywhere, and any account
+may write in `/tmp`. What a path leads to and who can change it is `trust`'s to judge, and `confine`
+holds a program to a folder.
+
+### Each of `Roots`' guards and its test
+
+| guard | test |
+|---|---|
+| a folder is held as written and with its links resolved, one not there as written; the folder itself and a sibling of the same start are not | `TestRootsHoldAFileInEachSpellingAndNoSiblingOfTheSameStart` |
+| `os.TempDir()` and the system's own temp folders are there | `TestTempRootsHoldsTheTempFolderAndTheSystemsOwn` |
+| a relative path, an empty one and the zero `Roots` hold nothing | `TestRootsHoldNoRelativePathAndTheZeroRootsNothing` |
+| no disk read by `Holds` | `TestHoldsAnswersTheSameOnceTheFolderIsGone` |
+| on Unix, `.` and `..` worked out first, and case told apart | `TestOnUnixTempRootsHoldsTmpByItsTextAlone` |
+| on macOS, each folder with and without `/private` | `TestOnMacOSTempRootsHoldsEachTempFolderWithAndWithoutPrivate` |
+| on Windows, the long and the 8.3 form, any case and either slash | `TestOnWindowsRootsHoldEachFormCaseAndSlash` |
+| on Windows, a temp folder that names a pipe is opened by nothing | `TestOnWindowsRootsOpenNoPipe` |
+| on Windows, a file below a bare share is held, and the share itself is not | `TestOnWindowsRootsHoldAFileBelowABareShare` |
+| on Windows, a volume's root is its own long and 8.3 form | `TestOnWindowsAVolumesRootIsItsOwnForms` |
 
 ## Free, per system
 
