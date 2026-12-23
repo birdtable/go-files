@@ -281,7 +281,9 @@ a CIS `/tmp`, `/var/tmp` or `/home` partition is too, as is every disk in a syst
 `ProtectSystem=strict` or `DynamicUser=`, and every podman volume and bwrap or Flatpak bind.
 A program whose temp folder is on one names that disk's folder in `Who.Mounts`, as
 `Temp("app", trust.Who{Mounts: []string{"/var/tmp"}})`, and a type `trust` does not judge in
-`Who.FileSystems`; both walks take them. A tmpfs `/tmp` needs neither.
+`Who.FileSystems`; both walks take them. A tmpfs `/tmp` needs neither. A temp folder on a FUSE mount with
+`allow_other` and no `default_permissions` is refused with `trust.ErrMount` too, whoever made the mount, and is
+mended by the mount's options, or named in `Who.Mounts` where root or this account made it.
 
 **The answer is a path judged once, and not kept.** `Temp` holds no folder open. Right in a
 sticky folder the judgement lasts only while the folder is there: a cleaner that ages `/tmp`
