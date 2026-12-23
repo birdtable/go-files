@@ -390,7 +390,14 @@ folder while `room` bytes more fit below it, past one separator, and the same fo
 they do not:
 
 ```go
-dir, err := appdirs.ShortTemp("app", len("run-0123456789/s.sock"))
+func ExampleShortTemp() {
+	dir, err := appdirs.ShortTemp("go-files-example", len("run-0123456789/s.sock"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(filepath.IsAbs(dir))
+	// Output: true
+}
 ```
 
 1. `Temp`'s folder under `os.TempDir()`, where the room fits. The length is the answer's own, its
@@ -426,12 +433,25 @@ socket there measures the answer itself. Either folder is made, judged and answe
 `TempRoots()` answers the temp folders as a `Roots`, and `Holds` says whether a path is below one:
 
 ```go
-roots := appdirs.TempRoots()
-roots.Holds("/tmp/x")            // true on Unix
-roots.Holds("/private/tmp/x")    // true on macOS, where /tmp is a link to /private/tmp
-roots.Holds("/tmpfoo/x")         // false
-roots.Holds("/tmp/../etc/hosts") // false
+func ExampleTempRoots() {
+	roots := appdirs.TempRoots()
+	fmt.Println(roots.Holds(filepath.Join(os.TempDir(), "x")))
+	fmt.Println(roots.Holds("x")) // a relative path is below no folder
+	// Output:
+	// true
+	// false
+}
 ```
+
+Below the system's own folders, by the text alone:
+
+| path | held |
+|---|---|
+| `/tmp/x` | on Unix |
+| `/private/tmp/x` | on macOS, where `/tmp` is a link to `/private/tmp` |
+| `/tmpfoo/x`, `/tmp/../etc/hosts` | no, unless `os.TempDir()` holds it |
+
+The folders are:
 
 | system | the folders |
 |---|---|
