@@ -226,7 +226,8 @@ func kindOf(fd int, read func() ([]byte, error)) (string, error) {
 // nfs4Of is n with the NFSv4 list of the name fd holds, read by xattrOf so it is that name's.
 // None kept is no list, and a mount that cannot show one, as NFSv3,
 // is nfsUnshown; a link's own is not read, as Linux follows a link whatever it
-// holds; any other error, as a name this account may not read, leaves the name unjudged.
+// holds; any other error, as a name this account may not read, leaves the name unjudged, and comes
+// with n, whose mode OthersWrite reads.
 func nfs4Of(n node, path string, fd int) (node, error) {
 	if n.typ == fs.ModeSymlink {
 		return n, nil
@@ -239,19 +240,19 @@ func nfs4Of(n node, path string, fd int) (node, error) {
 	if err == nil || n.nfsUnshown || errors.Is(err, unix.ENODATA) {
 		return n, nil
 	}
-	return node{}, &fs.PathError{Op: "getxattr", Path: path, Err: err}
+	return n, &fs.PathError{Op: "getxattr", Path: path, Err: err}
 }
 
 // zfsOf is n, a ZFS name, by err, xattrOf's answer for its system.nfs4_acl_xdr, the NFSv4 list
 // TrueNAS SCALE enforces: one kept is zfsList, ENODATA or EOPNOTSUPP is none, since only the held
-// file gives those, and any other error leaves the name unjudged. A link's
-// own is not read, as for NFS.
+// file gives those, and any other error leaves the name unjudged, and comes with n, as nfs4Of's. A
+// link's own is not read, as for NFS.
 func zfsOf(n node, path string, err error) (node, error) {
 	n.zfsList = err == nil
 	if err == nil || errors.Is(err, unix.ENODATA) || errors.Is(err, unix.EOPNOTSUPP) {
 		return n, nil
 	}
-	return node{}, &fs.PathError{Op: "getxattr", Path: path, Err: err}
+	return n, &fs.PathError{Op: "getxattr", Path: path, Err: err}
 }
 
 // errNotReopened is a name held with O_PATH that is not a file or a folder, so it is not opened to

@@ -66,15 +66,16 @@ func held(f *os.File, last Kind, who Who, h host) error {
 }
 
 // statWhole is h.stat of f, read again while f's name names another file than f, and refused
-// with ErrReplaced when it does at every try.
+// with ErrReplaced when it does at every try. An error comes with the facts h.stat gave beside it.
 func statWhole(f *os.File, h host) (node, error) {
+	var n node
 	for range tries {
-		n, err := h.stat(f)
-		if !errors.Is(err, errMoved) {
+		var err error
+		if n, err = h.stat(f); !errors.Is(err, errMoved) {
 			return n, err
 		}
 	}
-	return node{}, replaced(f.Name())
+	return n, replaced(f.Name())
 }
 
 // noFix is err, a refusal of the file held, with no Fix: Held judges a file and not a name, and a

@@ -161,8 +161,10 @@ var (
 	ErrOwnersIgnored = fmt.Errorf("is on a volume that ignores ownership: %w", ErrNotOwners)
 	// ErrMount is a name on a Linux mount whose owners trust does not judge, as CIFS or 9p, or a
 	// disk mounted nosuid, or noexec without nosuid, as an account's stick is. It matches
-	// ErrNotOwners too. Who.Mounts stands behind "on no
-	// mount named as trusted", and Who.FileSystems behind "no file system type named as trusted".
+	// ErrNotOwners too. OthersWrite matches it too on a FUSE mount whose modes the kernel does not
+	// check, a macOS volume of a type not judged and a Windows one that keeps no access lists.
+	// Who.Mounts stands behind "on no mount named as trusted", and Who.FileSystems behind "no file
+	// system type named as trusted".
 	ErrMount = fmt.Errorf("is on a mount whose owners are not judged: %w", ErrNotOwners)
 	// ErrMountEntry is a folder of Who.Mounts that is not a mount's root at a name only root can
 	// move: not absolute and clean, below a name an account but root may change, a link, no mount's
@@ -316,6 +318,13 @@ type host struct {
 	// opener is the user SID of the process token, whose own allow entry on a file ReadOwned
 	// reads is no other account's; Windows alone sets it, and "" trusts no entry.
 	opener string
+	// top is whether the file held is the top of its volume, for OthersWrite's fix of a Windows
+	// list; nil off Windows.
+	top func(f *os.File) (bool, error)
+	// lists is whether the volume of the file held keeps access lists, and group whether a SID is a
+	// group's and not one account's, both for OthersWrite; nil off Windows, whose list alone asks them.
+	lists func(f *os.File) (bool, error)
+	group func(sid string) (bool, error)
 }
 
 // node is what the walk reads of one name, without following it. typ is its type bits, 0 for a
@@ -344,6 +353,9 @@ type node struct {
 	// system tells it: every volume on macOS, a FUSE file system on Linux; mountedOn is the folder
 	// it is mounted on. Both are "" where nothing is told.
 	mounter, mountedOn string
+	// served is why the name's owner and mode may be made up, on a FUSE mount of Linux that has the kernel
+	// check no mode or a macOS volume of a type not judged, and "" elsewhere. OthersWrite alone reads it.
+	served string
 	// fsType is the statfs type of the name's Linux file system, 0 elsewhere; nosuid and noexec, its
 	// mount's, by fstatfs; typed, whether fstatfs read it; kind, the
 	// type mountinfo gives its mount, read for every type not passed by its device, and "" where it
@@ -952,11 +964,16 @@ func noRootFix(n node, path string, err error) error {
 		return err
 	}
 	if errors.Is(err, ErrNotOwners) || errors.Is(err, ErrOthersWrite) || errors.Is(err, ErrOthersRead) {
-		u.Fix = Fix{}
-		u.Observed += "; it is the top of a volume, so no fix is given, as one would change the whole volume:" +
-			" use a folder under the profile"
+		noTopFix(u)
 	}
 	return err
+}
+
+// noTopFix takes the Fix from u, a refusal of the top of a volume, and says why.
+func noTopFix(u *Unsafe) {
+	u.Fix = Fix{}
+	u.Observed += "; it is the top of a volume, so no fix is given, as one would change the whole volume:" +
+		" use a folder under the profile"
 }
 
 func hex(m uint32) string { return "0x" + strconv.FormatUint(uint64(m), 16) }

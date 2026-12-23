@@ -110,19 +110,23 @@ func TestTheMounterOfAFUSEFileSystemIsReadFromMountinfo(t *testing.T) {
 44 22 0:55 / /mnt/plain rw,relatime - fuse plain rw,group_id=0
 46 22 0:57 / /mnt/ntfs rw,relatime - fuseblk.ntfs /dev/sdc1 rw,user_id=1000,group_id=1000
 45 22 0:56 / /mnt/cut rw,relatime fuse
+47 22 0:58 / /mnt/open rw,relatime - fuse.rclone r: rw,user_id=0,group_id=0,allow_other
+48 22 0:59 / /mnt/held rw,relatime - fuse.rclone r: rw,user_id=1000,group_id=1000,default_permissions,allow_other
 `
-	cases := []struct{ dev, who, on string }{
-		{"0:52", "uid:1000", "/home/x"},
-		{"0:53", "uid:0", "/mnt/disk"},
-		{"0:54", "", "/mnt/share"},
-		{"0:55", unnamed, "/mnt/plain"},
-		{"0:56", unnamed, "/mnt/cut"},
-		{"0:57", "uid:1000", "/mnt/ntfs"},
-		{"0:99", unnamed, ""},
+	cases := []struct{ dev, who, on, served string }{
+		{"0:52", "uid:1000", "/home/x", openServer},
+		{"0:53", "uid:0", "/mnt/disk", ""},
+		{"0:54", "", "/mnt/share", ""},
+		{"0:55", unnamed, "/mnt/plain", ""},
+		{"0:56", unnamed, "/mnt/cut", optionsUnread},
+		{"0:58", rootID, "/mnt/open", openServer},
+		{"0:59", "uid:1000", "/mnt/held", ""},
+		{"0:57", "uid:1000", "/mnt/ntfs", ""},
+		{"0:99", unnamed, "", optionsUnread},
 	}
 	for _, c := range cases {
-		if who, on := fuseMounter(info, c.dev); who != c.who || on != c.on {
-			t.Errorf("the mount of %s: answered %q on %q, and want %q on %q", c.dev, who, on, c.who, c.on)
+		if who, on, served := fuseMounter(info, c.dev); who != c.who || on != c.on || served != c.served {
+			t.Errorf("the mount of %s: answered %q on %q, served %q, and want %q on %q, served %q", c.dev, who, on, served, c.who, c.on, c.served)
 		}
 	}
 }
@@ -169,7 +173,7 @@ func TestAMountinfoLineIsSplitOnTheKernelsSpaceAlone(t *testing.T) {
 		{"a U+0085 in the source", line("/home/someone", "fuse x\u0085rw,user_id=1000"), "/home/someone"},
 	}
 	for _, c := range cases {
-		if who, on := fuseMounter(c.info, "0:52"); who != "uid:1001" || on != c.on {
+		if who, on, _ := fuseMounter(c.info, "0:52"); who != "uid:1001" || on != c.on {
 			t.Errorf("%s: answered %q on %q, and want %q on %q", c.name, who, on, "uid:1001", c.on)
 		}
 	}

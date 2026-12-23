@@ -9,11 +9,13 @@ import (
 )
 
 // heldHost is a host whose descriptor reads answer n, and whose access-list mask is mask, with
-// me as this account and the fake host's root.
+// me as this account and the fake host's root, on a volume that keeps lists, each owner one account.
 func heldHost(n node, mask func(*os.File) (bool, error)) host {
 	h := disk(nil).host(meID)
 	h.stat = func(*os.File) (node, error) { return n, nil }
 	h.mask = mask
+	h.lists = func(*os.File) (bool, error) { return true, nil }
+	h.group = func(string) (bool, error) { return false, nil }
 	return h
 }
 

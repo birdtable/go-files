@@ -50,12 +50,13 @@ func mountOfFile(n node, f *os.File) (node, error) {
 
 // ignored is n with what st, the statfs of its volume, tells: whether it ignores ownership, and
 // the account that mounted it, f_owner, as a disk image or FUSE volume another account attached
-// reports any owner and mode it likes.
+// reports any owner and mode it likes; and by its type, whether its modes are kept, as macServed tells.
 func ignored(n node, st *unix.Statfs_t) node {
 	on := unix.ByteSliceToString(st.Mntonname[:])
 	if st.Flags&unix.MNT_IGNORE_OWNERSHIP != 0 {
 		n.ownersIgnored = on
 	}
 	n.mounter, n.mountedOn = "uid:"+strconv.FormatUint(uint64(st.Owner), 10), on
+	n.served = macServed(unix.ByteSliceToString(st.Fstypename[:]))
 	return n
 }

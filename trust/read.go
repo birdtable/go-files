@@ -132,9 +132,7 @@ func judgeRead(n node, path, owner string, private bool, limit int, h host) erro
 	} else if err := othersMode(n, path, private); err != nil {
 		return err
 	}
-	if err := judgeMac(n, path, readsIf(private), false, func(e macACE) bool {
-		return e.who == owner || trusted(e.who, Who{RootOnly: true}, h)
-	}); err != nil {
+	if err := othersMac(n, path, owner, private, h); err != nil {
 		return err
 	}
 	if n.size > int64(limit) {
@@ -166,6 +164,13 @@ func othersMode(n node, path string, private bool) error {
 func othersACL(n node, path, owner string, private bool, h host) error {
 	return judgeEntries(n.dacl, path, private, false, func(e ace) bool {
 		return e.sandbox || e.sid == owner || h.opener != "" && e.sid == h.opener || trusted(e.sid, Who{RootOnly: true}, h)
+	})
+}
+
+// othersMac is othersACL for a macOS or an NFSv4 list, by judgeMac.
+func othersMac(n node, path, owner string, private bool, h host) error {
+	return judgeMac(n, path, readsIf(private), false, func(e macACE) bool {
+		return e.who == owner || trusted(e.who, Who{RootOnly: true}, h)
 	})
 }
 

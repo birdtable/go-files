@@ -49,3 +49,35 @@ func TestHeldOnWindowsJudgesTheListOfTheFolderAndFileItHolds(t *testing.T) {
 		}
 	}
 }
+
+// What it costs when this fails: on Windows a folder of this account's alone is told as one another
+// can write, by the mode Go makes up for it; or one account of a list is told and the other is not;
+// or what is told does not go once its fix is run.
+func TestOthersWriteOnWindowsReadsTheListOfTheFolderItHolds(t *testing.T) {
+	t.Parallel()
+	d := nativeDir(t)
+	f, err := os.Open(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	got, err := OthersWrite(f)
+	wantOthers(t, "a folder of this account's, SYSTEM's and Administrators'", d, got, err)
+
+	const users = "S-1-5-32-545"
+	mine := entry{mode: windows.GRANT_ACCESS, sid: me(t), mask: full, inherit: windows.SUB_CONTAINERS_AND_OBJECTS_INHERIT}
+	setList(t, d, mine, grant(everyone, windows.FILE_GENERIC_WRITE), grant(users, windows.FILE_GENERIC_WRITE))
+	got, err = OthersWrite(f)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("a list that lets two write: %v, %v, and want two", got, err)
+	}
+	for _, u := range got { // in the list's order, which the system chooses
+		if who := u.Fix.Revoke; who != everyone && who != users || u.Fix != (Fix{Revoke: who}) {
+			t.Errorf("a list that lets two write: the fix %+v, and want a Revoke of Everyone or of Users alone", u.Fix)
+		}
+		u.Fix.Path = d
+		runFix(t, u.Fix)
+	}
+	got, err = OthersWrite(f)
+	wantOthers(t, "the same, each fix run", d, got, err)
+}
