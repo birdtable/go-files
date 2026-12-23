@@ -38,6 +38,7 @@ everything. It makes no folder: the program makes the one it writes to, with the
 | `HereWith(app, layout, env)` | `Here` with the caller's environment: `For` on the system it is built for, as `Here` takes it, with the home and every other variable read from `env`. The home is `USERPROFILE` on Windows and `HOME` on every Unix system, as `os.UserHomeDir` reads it; a nil `env` reads every variable as unset, and an empty home, or one `For` refuses, is `ErrHome`. It never reads the process's own home or environment, and answers exactly as `For` does, so a program that may not name the system can give each of a parallel test's programs a home and XDG variables of its own. |
 | `HomeVar` | The variable `HereWith` reads the home from on the system it is built for: `USERPROFILE` on Windows, `HOME` on every Unix system, and `""` where `HereWith` answers `ErrSystem`. A test builds its program's environment from `map[string]string{appdirs.HomeVar: dir}`, so it names no system. |
 | `Sources(layout)` | For each of the five folders, the variable `For` reads it from on the system it is built for, in `layout`, or `""` where the home alone moves it: the five `XDG_*` variables in the XDG layout, `LOCALAPPDATA` for all five on Windows, and none on macOS in `Native`. The home's variable is `HomeVar`, and no field repeats it. A layout neither `XDG` nor `Native` is `ErrLayout`, and a system `For` names no folders for `ErrSystem`. |
+| `Vars()` | The name of each variable that moves a folder of this account that `For`, `Here`, `HereWith` or `Temp` gives on the system it is built for, in either layout, so a test that starts a program with an environment of its own sets or clears each and names no system: `USERPROFILE`, `LOCALAPPDATA`, `TMP` and `TEMP` on Windows; `HOME`, the five `XDG_*` variables and `TMPDIR` on every Unix system, macOS among them. Each is there once, `HomeVar` first, in a new slice at each call, and no environment is read. `APPDATA`, which `appdirs` never reads, and `PROGRAMDATA`, `XDG_DATA_DIRS` and the Program Files variables, which name the machine's folders, are not in it. `nil` on a system `For` names no folders for. |
 | `System(goos, app, env)` | The machine-wide folder of the program `app`, the settings every account shares, which an administrator writes: below. Pure, as `For` is. |
 | `Applications(goos, home, env)` | The folders the system `goos` installs programs in, the account's before the machine's, in the order a program looking for an installed one searches them: below. Pure, as `For` is. |
 | `HereApplications()` | `Applications` on the system it runs on, for the account that runs it; on Windows each folder is the system's known folder, and a variable stands in only where the call fails: below. |
@@ -224,6 +225,14 @@ The layout is checked first, then the name, then the home, so a call with all th
 | a bad name is `ErrApp` | `TestABadAppIsRefusedWithErrApp` |
 | an unknown system is `ErrSystem` | `TestAnUnknownSystemIsRefusedWithErrSystem` |
 | a variable not absolute is read as unset | `TestEveryFolderIsAbsoluteHoldsTheNameAndCacheIsApart` |
+
+### Each of `Vars`' guards and its test
+
+| guard | test |
+|---|---|
+| `HereWith` asks its reader for no name outside `Vars`, in either layout | `TestHereWithReadsNoVariableOutsideVars` |
+| each name moves a folder of `HereWith`'s, in one layout, or `os.TempDir`; each name that moves `os.TempDir` is there, and the first of two is the one the system takes, `TMP` before `TEMP` on Windows | `TestEachOfVarsMovesAFolderOrTheTempFolder` |
+| a new slice at each call, and `nil` where `For` names no folders | `TestVarsIsANewSliceEachTime` |
 
 
 ## Temp

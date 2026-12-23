@@ -86,6 +86,30 @@ func sources(k kind, layout Layout) (Folders, error) {
 	return Folders{Config: "XDG_CONFIG_HOME", State: "XDG_STATE_HOME", Cache: "XDG_CACHE_HOME", Run: "XDG_RUNTIME_DIR", Data: "XDG_DATA_HOME"}, nil
 }
 
+// Vars is the name of each environment variable that moves a folder of this account that For,
+// Here, HereWith or Temp gives on the system appdirs is built for, in either layout: the home's,
+// the folders' and the temp folder's. A test that starts a program with an environment of its own
+// sets or clears each of them, and names no system. On Windows they are USERPROFILE, LOCALAPPDATA,
+// TMP and TEMP; on every Unix system HOME, the five XDG variables Sources names and TMPDIR, macOS
+// among them, whose layout the program chooses. Each name is there once, HomeVar first, in the same
+// order at each call, in a slice of the caller's own, and no environment is read. APPDATA is not
+// one, as appdirs never reads it, nor PROGRAMDATA, XDG_DATA_DIRS and the Program Files variables,
+// which System and Applications read for the machine's folders. nil on a system For names no
+// folders for.
+func Vars() []string { return vars(thisKind) }
+
+// vars is Vars on a system of kind k.
+func vars(k kind) []string {
+	switch k {
+	case windowsKind:
+		return []string{"USERPROFILE", "LOCALAPPDATA", "TMP", "TEMP"}
+	case darwinKind, xdgKind:
+		return []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "TMPDIR"}
+	case noKind:
+	}
+	return nil
+}
+
 // hereWith is HereWith on a system of kind k, whose home is the variable key.
 func hereWith(k kind, key, app string, layout Layout, env func(string) string) (Folders, error) {
 	if err := named(app, layout); err != nil {
