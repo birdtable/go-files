@@ -185,12 +185,14 @@ whoever mounts it adds `default_permissions`, or drops `allow_other`. sshfs and 
 `default_permissions` out unless asked, and set `allow_other` only when asked. ceph-fuse sets
 `allow_other` and leaves `default_permissions` out by default, checking access itself:
 `fuse_default_permissions = true` in `ceph.conf` adds it, read when the mount is made, and costs the
-mount its POSIX access lists. glusterfs leaves it out only when mounted with `acl`. Where the options
-must stay, a program names the mount in `Who.Mounts`, which vouches for its server: a mount root
-made, or, without `RootOnly`, this account. One another account made is refused though named, and so
-is every such mount where the mounter cannot be read, as in a user namespace. A mount below a folder
-an account may change, as one in its own home, can be no entry of `Who.Mounts`, and is mended by its
-options alone.
+mount its POSIX access lists. glusterfs leaves it out only when mounted with `acl`. snapd, where it
+runs in a container and mounts snaps by squashfuse or snapfuse, sets `allow_other` and not
+`default_permissions`, so a program that judges a name in a snap there names each snap's mount in
+`Who.Mounts`. Where the options must stay, a program names the mount in `Who.Mounts`, which vouches
+for its server: a mount root made, or, without `RootOnly`, this account. One another account made
+is refused though named, and so is every such mount where the mounter cannot be read, as in a user
+namespace. A mount below a folder an account may change, as one in its own home, can be no entry of
+`Who.Mounts`, and is mended by its options alone.
 
 On Linux the owners of a mount are judged only where the kernel keeps them, by the type `fstatfs`
 reads on the name held: ext2, ext3 and ext4, xfs, btrfs, f2fs and ZFS, which a disk backs; tmpfs,
