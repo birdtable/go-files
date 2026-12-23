@@ -33,8 +33,8 @@ func shortPath(t *testing.T, path string) string {
 // given, through a junction by the junction's two forms and the target's two, in any case and with
 // either slash.
 //
-// What it costs when this fails: TEMP is C:\Users\RUNNER~1\..., a program prints the same file as
-// C:\Users\runneradmin\..., and the path is not known for the temp folder's.
+// What it costs when this fails: TEMP is D:\BUILDF~1\..., a program prints the same file as
+// D:\build folder\..., and the path is not known for the temp folder's.
 func TestOnWindowsRootsHoldEachFormCaseAndSlash(t *testing.T) {
 	t.Parallel()
 	b := testDir(t)

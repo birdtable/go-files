@@ -441,7 +441,7 @@ roots.Holds("/tmp/../etc/hosts") // false
 | Windows | the system's own `Temp`, as `C:\Windows\Temp` |
 
 Each is there as written and with its links resolved. On Windows each of those is there in its long
-and its 8.3 form too, as `C:\Users\runneradmin\...` and `C:\Users\RUNNER~1\...`. Both names are asked
+and its 8.3 form too, as `C:\Program Files\...` and `C:\PROGRA~1\...`. Both names are asked
 of a handle opened for attributes alone, by an open that lets no pipe's server act as the program.
 A folder that is not there, or does not resolve, is there as written, and is no error.
 
