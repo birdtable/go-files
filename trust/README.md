@@ -816,9 +816,10 @@ false.
 
 `OthersWrite(f)` answers what lets an account besides the owner and root write the file or folder
 `f` holds open, or change its mode or list, by the rule `ReadOwned` has for it. It has three
-answers. One `*Unsafe` or more is yes: each is the mode's group and others bits, or one account or
-group of an access list. None and no error is no. An error, with none, is unread: who can write `f`
-is not known, and a caller never takes it for no.
+answers. One `*Unsafe` or more is yes: each is the mode's group and others bits, one account or group
+of an access list, or a group that owns `f` on Windows, everyone in which may change its list and
+which has no fix. None and no error is no. An error, with none, is unread: who can write `f` is not
+known, and a caller never takes it for no.
 
 Each `*Unsafe` matches `ErrOthersWrite`, says in `Observed` what was seen, and has the `Fix` that
 closes it with no path, since a fix acts by a name and `f` is judged by its handle. The caller sets
@@ -833,9 +834,18 @@ closes it to every other account, so whether to run it is the caller's to say.
 | Windows | the access list alone |
 | another Unix | the mode alone, so it answers yes or unread, never no |
 
-Unread are a nil or closed file, a link's mode, a list that cannot be read, and a mount that makes
-its owners and modes up: CIFS, 9p, a macOS volume that ignores ownership, a FUSE mount of another
-account's. An NFS mount that cannot show the server's list, ZFS with TrueNAS SCALE's list, and an
+Unread are a nil or closed file, a link's mode, a list that cannot be read, a Windows owner the system
+cannot tell from a group, and a mount that may make its owners, modes or lists up, matching
+`ErrMount`, or `ErrNotOwners` alone for another account's mount and `ErrOwnersIgnored`:
+
+- on Linux, CIFS, 9p and each type not known; a FUSE mount with `allow_other` and no
+  `default_permissions`, whoever made it, as the kernel checks no mode there; one whose options are
+  not read; and a FUSE mount of another account's;
+- on macOS, a volume of any type but `apfs` and `hfs`, a share, a FUSE mount and an exFAT disk among
+  them; one that ignores ownership; and one another account mounted;
+- on Windows, a volume that keeps no access lists, as FAT, or that will not say whether it does.
+
+An NFS mount on Linux that cannot show the server's list, ZFS with TrueNAS SCALE's list, and an
 entry of a type trust does not read are unread too, matching `errors.ErrUnsupported`, unless the
 mode, or an entry that is read, already says yes.
 
@@ -843,8 +853,8 @@ It leaves out:
 
 - the folders above `f`, where an account that can write one can put another folder at `f`'s name:
   `Path` judges those, and it is the call that judges a name and gives a name's fix;
-- who owns `f`, who can always write it or change its mode: `OwnerOf` gives the owner, and `Held`
-  and `Path` judge it;
+- who owns `f`, a group on Windows aside, who can always write it or change its mode: `OwnerOf` gives
+  the owner, and `Held` and `Path` judge it;
 - whether `f`'s group is this account's alone. A folder its group can write is yes whoever is in the
   group, so each folder made under Debian's umask 0002 is yes: `GroupOf` and `OwnGroup` tell;
 - on Linux, whether a group write bit is an access list's mask, so yes may stand for one account the
@@ -868,6 +878,8 @@ It leaves out:
 | `OthersWrite`: each thing that lets another account write the file held, the mode's bits, each account of a macOS, an NFSv4 or a Windows list, a null list, on its own and with a fix that has no path; a yes the mode gives where the list is unread | `TestOthersWriteAnswersEachThingThatLetsAnotherAccountWrite`; on a real disk, `TestOthersWriteOnThisDiskReadsTheModeOfTheFolderItHolds`, `TestOthersWriteOnMacOSReadsTheListBesideACleanMode`, `TestOthersWriteOnWindowsReadsTheListOfTheFolderItHolds`; the fix run, trusttest's `TestOthersWriteAnswersNoneOnceTheFixOfALoosenedFolderIsRun` |
 | `OthersWrite`: a file or a list not read, an entry of a type not read, a mount that makes its owners and modes up, and a file whose name leads elsewhere on macOS, as an error with none found, never as none alone, and never matching `ErrOthersWrite` | `TestWhatOthersWriteCannotReadIsAnErrorNeverNone`, `TestOthersWriteOfAFileMovedAwayOnMacOSAnswersByItsModeOrNotAtAll` |
 | `OthersWrite`: the top of a Windows volume, told by the handle and not by the name, gives no fix, nor does a file that cannot be told from it | `TestOthersWriteGivesNoFixAtTheTopOfAWindowsVolume`, `TestOthersWriteOnWindowsTellsTheTopOfAVolumeByItsHandle` |
+| `OthersWrite`: a mount whose owners, modes or lists may be made up is unread, matching `ErrMount`: FUSE with `allow_other` and no `default_permissions`, or its options not read, whoever mounted it and whatever the mode; a macOS volume of a type other than `apfs` and `hfs`; a Windows volume that keeps no access lists, or will not say | `TestOthersWriteOfAMountWhoseModesOrListsAreMadeUpIsUnread`, `TestTheMounterOfAFUSEFileSystemIsReadFromMountinfo`; on a real volume, `TestOthersWriteOnMacOSJudgesAVolumeByItsType` |
+| `OthersWrite`: a group that owns a Windows file, root's owners aside, is a yes of its own with no fix, and its entries are told as any other's; an owner the system cannot tell from a group is unread | `TestOthersWriteTellsAGroupThatOwnsAWindowsFileFromOneAccount`, `TestOthersWriteOnWindowsAsksTheSystemWhetherAnOwnerIsAGroup` |
 | on Windows, a path that names a device or a pipe (`\\.\`, or `\\?\` naming neither a drive nor a `Volume{GUID}`), as the path walked, a folder of `Who.Apart`, `ReadOwned`'s file and `MkdirPrivate`'s folder, matching `ErrNotPlain`, before anything is opened; a junction to `\??\pipe\` read, never followed, and its target refused | `TestAPathToAPipeOrADeviceIsRefusedBeforeAnyOpen` |
 | on Windows, each open trust makes of a name before it has judged the folders on the way asks for identification alone (`SECURITY_SQOS_PRESENT` with `SECURITY_IDENTIFICATION`), so a pipe a junction leads to learns who the caller is and may act as it in nothing: `MkdirPrivate`'s look for the part of its folder that is there among them, and a junction to the pipes' folder in that folder refused; a raw `CreateFile`, `NtCreateFile` or by-name `os` open is red in the lint | `TestAJunctionToAPipeInTheFolderMkdirPrivateMakesIsRefused`; the level in internal/winapi's `TestAPipeServerMayActAsTheClientOfNoOpenOfGoFiles`, read natively, and trust's and trusttest's own copies of its pair and its quality of service pinned to it by `TestTrustsOpensAskForTheSameIdentificationAloneAsWinapisDo` and `TestTrusttestsOpensAskForTheSameIdentificationAloneAsWinapisDo`; the lint's pipe-client and pipe-by-path rows |
 | on Windows, `/proc/self/uid_map` never read: the read opens nothing and answers `errors.ErrUnsupported`, where `os.ReadFile` of it would follow a junction planted in a `\proc` folder on the current drive | `TestOnWindowsReadProcOpensNothingAndAnswersErrUnsupported`; the lint's pipe-by-path row |

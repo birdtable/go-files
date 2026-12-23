@@ -167,3 +167,117 @@ func TestOthersWriteGivesNoFixAtTheTopOfAWindowsVolume(t *testing.T) {
 		wantOthers(t, c.name, f.Name(), got, err, letIn{Fix{}, c.says}, letIn{Fix{}, c.says})
 	}
 }
+
+// What it costs when this fails: a program takes a folder on rclone's or sshfs's allow_other mount,
+// a macOS share or a Windows disk of FAT for one no other account can write, by an owner, a mode or
+// a list the server or the system made up, where every account writes it; or refuses each FUSE
+// mount and disk whose modes and lists are kept.
+func TestOthersWriteOfAMountWhoseModesOrListsAreMadeUpIsUnread(t *testing.T) {
+	t.Parallel()
+	f := anyFile(t)
+	const mounts = `41 22 0:52 / /home/x rw,nosuid,nodev,relatime shared:30 master:2 - fuse.sshfs a@b:/ rw,user_id=1000,group_id=1000,allow_other
+42 22 0:53 / /mnt/r rw,relatime - fuse.rclone r: rw,user_id=0,group_id=0,allow_other
+43 22 0:54 / /mnt/held rw,relatime - fuse.sshfs a@b:/ rw,user_id=1000,group_id=1000,default_permissions,allow_other
+44 22 0:55 / /mnt/own rw,relatime - fuse.sshfs a@b:/ rw,user_id=1000,group_id=1000
+45 22 0:56 / /mnt/cut rw,relatime fuse
+`
+	const owner = "uid:1000"
+	fuse := func(dev string, perm fs.FileMode) node {
+		n, err := mounterOf(dir(owner, perm), f.Name(), dev, []byte(mounts), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.fsType = fuseMagic
+		return n
+	}
+	mac := func(kind string, perm fs.FileMode) node {
+		n := dir(meID, perm)
+		n.mounter, n.mountedOn, n.served = meID, "/Volumes/x", macServed(kind)
+		return n
+	}
+	keeps := func(yes bool, err error) func(*os.File) (bool, error) {
+		return func(*os.File) (bool, error) { return yes, err }
+	}
+	windows := winDir(userSID, allow(userSID, full, 0))
+	for _, c := range []struct {
+		name  string
+		n     node
+		lists func(*os.File) (bool, error)
+		says  string // what the refusal holds, or "" for judged, and none found
+	}{
+		{"sshfs's allow_other, the owner's own mount", fuse("0:52", 0o755), nil, openServer},
+		{"the same, a mode that lets all write", fuse("0:52", 0o777), nil, openServer},
+		{"rclone's allow_other, root's mount", fuse("0:53", 0o755), nil, openServer},
+		{"a mount whose options are not read", fuse("0:56", 0o755), nil, optionsUnread},
+		{"allow_other with default_permissions", fuse("0:54", 0o755), nil, ""},
+		{"a mount its mounter alone reaches", fuse("0:55", 0o755), nil, ""},
+		{"macOS, smbfs", mac("smbfs", 0o755), nil, `of type "smbfs"`},
+		{"macOS, smbfs, a mode that lets all write", mac("smbfs", 0o777), nil, `of type "smbfs"`},
+		{"macOS, a type not told", mac("", 0o755), nil, `of type ""`},
+		{"macOS, apfs", mac("apfs", 0o755), nil, ""},
+		{"macOS, hfs", mac("hfs", 0o755), nil, ""},
+		{"Windows, a volume that keeps no lists", windows, keeps(false, nil), "keeps no access lists"},
+		{"Windows, a volume that will not say", windows, keeps(false, errors.New("not told")), "will not say whether it keeps access lists: not told"},
+		{"Windows, a volume that keeps lists", windows, keeps(true, nil), ""},
+	} {
+		h := heldHost(c.n, nil)
+		if c.lists != nil {
+			h.lists = c.lists
+		}
+		got, err := othersWrite(f, h)
+		if c.says == "" {
+			wantOthers(t, c.name, f.Name(), got, err)
+			continue
+		}
+		if got != nil || !errors.Is(err, ErrMount) || errors.Is(err, ErrOthersWrite) || !strings.Contains(err.Error(), c.says) {
+			t.Errorf("%s: %v, %v, and want none and an error matching ErrMount, not ErrOthersWrite, that says %q", c.name, got, err, c.says)
+		}
+	}
+}
+
+// What it costs when this fails: on Windows a program takes a file that Everyone, Users or another
+// group owns for one no other account can write, where each account of the group can; or refuses
+// what SYSTEM, a service's account or this process's own account owns; or takes an owner the system
+// does not know for one account.
+func TestOthersWriteTellsAGroupThatOwnsAWindowsFileFromOneAccount(t *testing.T) {
+	t.Parallel()
+	f := anyFile(t)
+	const everyone, users, localService = "S-1-1-0", "S-1-5-32-545", "S-1-5-19"
+	unknown := errors.New("no such account")
+	asked := func(yes bool, err error) func(string) (bool, error) {
+		return func(string) (bool, error) { return yes, err }
+	}
+	never := func(sid string) (bool, error) {
+		t.Errorf("the system is asked what %s is, which is known", sid)
+		return false, nil
+	}
+	owns := func(who string) letIn { return letIn{Fix{}, "is owned by " + who + ", a group"} }
+	revoke := func(who string) letIn { return letIn{Fix{Revoke: who}, who} }
+	for _, c := range []struct {
+		name  string
+		n     node
+		group func(string) (bool, error)
+		want  []letIn
+		fails error
+	}{
+		{"Everyone's, with Everyone's entry", winDir(everyone, allow(everyone, full, 0)), never, []letIn{owns(everyone), revoke(everyone)}, nil},
+		{"Users', with Users' entry", winFile(users, allow(users, full, 0)), never, []letIn{owns(users), revoke(users)}, nil},
+		{"Authenticated Users', with no entry of theirs", winDir(authed, allow(userSID, 0x1, 0)), never, []letIn{owns(authed)}, nil},
+		{"a group's the system tells, beside another's entry", winDir(evilSID, allow(evilSID, full, 0), allow(authed, full, 0)), asked(true, nil), []letIn{owns(evilSID), revoke(evilSID), revoke(authed)}, nil},
+		{"one account's the system tells", winDir(evilSID, allow(evilSID, full, 0)), asked(false, nil), nil, nil},
+		{"SYSTEM's", winDir("S-1-5-18", allow("S-1-5-18", full, 0)), never, nil, nil},
+		{"LOCAL SERVICE's", winDir(localService, allow(localService, full, 0)), never, nil, nil},
+		{"this process's own account's", winDir(userSID, allow(userSID, full, 0)), never, nil, nil},
+		{"an owner not told, no other let in", winDir(evilSID, allow(evilSID, full, 0)), asked(false, unknown), nil, unknown},
+		{"an owner not told, beside another's entry", winDir(evilSID, allow(authed, full, 0)), asked(false, unknown), []letIn{revoke(authed)}, nil},
+	} {
+		h := heldHost(c.n, nil)
+		h.opener, h.group = userSID, c.group
+		got, err := othersWrite(f, h)
+		if c.fails == nil {
+			wantOthers(t, c.name, f.Name(), got, err, c.want...)
+		} else if got != nil || !errors.Is(err, c.fails) || errors.Is(err, ErrOthersWrite) {
+			t.Errorf("%s: %v, %v, and want none and an error matching %v, not ErrOthersWrite", c.name, got, err, c.fails)
+		}
+	}
+}

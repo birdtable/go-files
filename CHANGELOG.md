@@ -9,7 +9,7 @@ v0.34.0 is a minor release, for its new API: `trust.OthersWrite`, what lets anot
 
 ### Added
 
-- `trust.OthersWrite(f)` is what lets an account besides the owner and root write the open file or folder `f`, or change its mode or list, as `[]*Unsafe` and an error. One or more is yes, each the mode's group and others bits or one account or group of an access list; none and a nil error is no; an error, with none, is unread, and is never to be taken for no. Each matches `ErrOthersWrite` and has its `Fix` with no `Path`, as `f` is judged by its handle: the caller sets `Fix.Path` to the name it opened, and until then `Fix.Commands` gives no steps. The top of a Windows volume, told by its handle, gets no fix. It judges `f` alone: not the folders above it, who owns it, or who is in its group, so a folder its group can write is yes whoever that is.
+- `trust.OthersWrite(f)` is what lets an account besides the owner and root write the open file or folder `f`, or change its mode or list, as `[]*Unsafe` and an error. One or more is yes, each the mode's group and others bits, one account or group of an access list, or a group that owns `f` on Windows, everyone in which may change its list; none and a nil error is no; an error, with none, is unread, and is never to be taken for no. Each matches `ErrOthersWrite` and has its `Fix` with no `Path`, as `f` is judged by its handle: the caller sets `Fix.Path` to the name it opened, and until then `Fix.Commands` gives no steps. The top of a Windows volume, told by its handle, gets no fix, and nor does a group that owns `f`. A mount that may make its owners, modes or lists up is unread, matching `ErrMount`: on Linux CIFS, 9p, and a FUSE mount with `allow_other` and no `default_permissions`, whoever made it; on macOS a volume of any type but `apfs` and `hfs`; on Windows a volume that keeps no access lists. It judges `f` alone: not the folders above it, who owns it, or who is in its group, so a folder its group can write is yes whoever that is.
 - `appdirs.Roots.Dirs()` is every folder `Holds` answers by, in every spelling `TempRoots` kept, in the order found and each spelling once, in a new slice at each call. It is for showing: one folder may be there in two spellings, and whether a path is below one is `Holds`' to answer. It reads no disk.
 
 ### Changed
@@ -19,11 +19,11 @@ v0.34.0 is a minor release, for its new API: `trust.OthersWrite`, what lets anot
 
 ### API
 
-Since v0.33.0, added: `OthersWrite` in `trust`, and the method `Dirs` of `Roots` in `appdirs`. No exported name is removed, moved or changed. There is no `api/breaks/v0.33.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 14 promise rows, 8 for `trust` and 6 for `appdirs`, and loses none: 5 on every system, 1 on macOS and Linux, 3 on macOS and 5 on Windows. Three of the Windows rows are for tests of `Roots` that v0.33.0 had and did not list.
+Since v0.33.0, added: `OthersWrite` in `trust`, and the method `Dirs` of `Roots` in `appdirs`. No exported name is removed, moved or changed. There is no `api/breaks/v0.33.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 18 promise rows, 12 for `trust` and 6 for `appdirs`, and loses none: 7 on every system, 1 on macOS and Linux, 4 on macOS and 6 on Windows. Three of the Windows rows are for tests of `Roots` that v0.33.0 had and did not list.
 
 ### Size
 
-Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 25,039 to 25,276, the new ceiling, up 237 (0.95%): `trust` 223 and `appdirs` 14. treesum stays 935 and journal 1,268, their ceilings.
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 25,039 to 25,381, the new ceiling, up 342 (1.37%): `trust` 321, `appdirs` 14 and `internal/winapi` 7. treesum stays 935 and journal 1,268, their ceilings.
 
 go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
 

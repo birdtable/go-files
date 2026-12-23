@@ -87,21 +87,28 @@ func makeInherited(open Open, path string, how How, refuse *Listless, took func(
 	return took(h)
 }
 
+// KeepsLists is whether the volume f is on keeps access lists (FILE_PERSISTENT_ACLS), read by f's
+// handle; an error is a volume that will not say. It is the one reader of that flag.
+func KeepsLists(f *os.File) (bool, error) {
+	var flags uint32
+	err := windows.GetVolumeInformationByHandle(windows.Handle(f.Fd()), nil, 0, nil, nil, &flags, nil, 0)
+	return flags&windows.FILE_PERSISTENT_ACLS != 0, err
+}
+
 // keepsLists is nil when the volume of the folder d keeps access lists. A volume that keeps none, or
 // will not say whether it does, is refuse.Err, or, when path's last name is there already, an error
 // matching fs.ErrExist (there), so a caller that opens what is there does as it did. Under
 // testing.Testing(), refuse's Test takes every volume as one that keeps none, and its fault
 // volumeUnsaid as one that will not say.
 func keepsLists(d *os.File, path string, refuse Listless) error {
-	var flags uint32
-	err := windows.GetVolumeInformationByHandle(windows.Handle(d.Fd()), nil, 0, nil, nil, &flags, nil, 0)
+	keeps, err := KeepsLists(d)
 	if refuse.fault == volumeUnsaid && testing.Testing() {
 		err = windows.ERROR_INVALID_FUNCTION
 	}
 	if err != nil {
 		return there(d, path, fmt.Errorf("%w: the volume would not say whether it keeps access lists: %w", refuse.Err, err))
 	}
-	if flags&windows.FILE_PERSISTENT_ACLS == 0 || refuse.Test && testing.Testing() {
+	if !keeps || refuse.Test && testing.Testing() {
 		return there(d, path, refuse.Err)
 	}
 	return nil

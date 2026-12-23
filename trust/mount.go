@@ -23,13 +23,21 @@ func fields(line string) []string {
 	return strings.Split(strings.TrimSuffix(line, "\n"), " ")
 }
 
+// openServer and optionsUnread are why a FUSE mount's modes say nothing of who can write there: the
+// kernel checks none under allow_other without default_permissions, and what is not read may be so.
+const (
+	openServer    = "FUSE's, mounted allow_other without default_permissions, where the kernel checks no mode and its server lets in whom it likes"
+	optionsUnread = "FUSE's, whose options, which say whether the kernel checks its modes, are not read"
+)
+
 // fuseMounter is who mounted the FUSE file system of the device dev, "<major>:<minor>", read from
 // mountinfo, the text of Linux's /proc/self/mountinfo, and the folder it is mounted on. It is
 // judged on every system, so its tests run on every system. A FUSE mount names its mounter
 // by user_id=, among its file system's options, and the account is answered as an owner is written.
 // virtiofs, on the same kernel driver, only root mounts, and has no mounter. Any other type with no
-// user_id=, or a mount mountinfo does not hold, is unnamed's, and so is refused.
-func fuseMounter(mountinfo, dev string) (who, on string) {
+// user_id=, or a mount mountinfo does not hold, is unnamed's, and so is refused. served is openServer
+// or optionsUnread where the options say it or are not read, and "" otherwise.
+func fuseMounter(mountinfo, dev string) (who, on, served string) {
 	for line := range strings.Lines(mountinfo) {
 		f := fields(line)
 		if len(f) < 7 || f[2] != dev {
@@ -37,19 +45,23 @@ func fuseMounter(mountinfo, dev string) (who, on string) {
 		}
 		sep := slices.Index(f[6:], "-") + 6
 		if sep < 6 || len(f) < sep+4 {
-			return unnamed, f[4]
+			return unnamed, f[4], optionsUnread
 		}
 		if f[sep+1] == "virtiofs" {
-			return "", f[4]
+			return "", f[4], ""
 		}
-		for o := range strings.SplitSeq(f[sep+3], ",") {
+		opts := strings.Split(f[sep+3], ",")
+		if slices.Contains(opts, "allow_other") && !slices.Contains(opts, "default_permissions") {
+			served = openServer
+		}
+		for _, o := range opts {
 			if id, ok := strings.CutPrefix(o, "user_id="); ok {
-				return "uid:" + id, f[4]
+				return "uid:" + id, f[4], served
 			}
 		}
-		return unnamed, f[4]
+		return unnamed, f[4], served
 	}
-	return unnamed, ""
+	return unnamed, "", optionsUnread
 }
 
 // initUserNS is the inode of Linux's initial user namespace, PROC_USER_INIT_INO.
@@ -80,16 +92,26 @@ var errNotProc = procfs.ErrNotProc
 func mounterOf(n node, path, dev string, b []byte, err error) (node, error) {
 	switch {
 	case errors.Is(err, errNotProc):
-		n.mounter = unnamed
+		n.mounter, n.served = unnamed, optionsUnread
 	case err != nil:
 		return node{}, err
 	default:
-		n.mounter, n.mountedOn = fuseMounter(string(b), dev)
+		n.mounter, n.mountedOn, n.served = fuseMounter(string(b), dev)
 	}
 	if n.mountedOn == "" {
 		n.mountedOn = path
 	}
 	return n, nil
+}
+
+// macServed is why the owners and modes of a macOS volume of the type kind, its f_fstypename, say
+// nothing of who can write there, or "": apfs and hfs keep them, and any other, a share, a FUSE
+// mount or a disk of msdos among them, may make them up. It is judged on every system.
+func macServed(kind string) string {
+	if kind == "apfs" || kind == "hfs" {
+		return ""
+	}
+	return fmt.Sprintf("of type %q, whose owners and modes trust does not judge", kind)
 }
 
 // zfsMagic is ZFS's statfs type, which OpenZFS sets and no Linux header names.

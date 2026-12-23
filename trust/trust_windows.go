@@ -11,6 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/birdtable/go-files/internal/fileid"
+	"github.com/birdtable/go-files/internal/winapi"
 	"golang.org/x/sys/windows"
 )
 
@@ -44,7 +45,26 @@ func createFile(name *uint16, access, share, disposition, flags uint32, template
 func local() host {
 	me, err := self()
 	return host{look: look, ident: ident, readlink: os.Readlink, open: openRead, stat: statFile, //nolint:forbidigo // the walk reads a link in a folder it has judged, by an open of the link itself, never through it
-		root: rootOwners(), me: me, broken: err, proc: readProc, opener: me, top: topOf}
+		root: rootOwners(), me: me, broken: err, proc: readProc, opener: me, top: topOf, lists: winapi.KeepsLists, group: groupSID}
+}
+
+// groupSID is whether sid is a group's, an alias's or a well-known one's, and not one account's, as the
+// system looks it up. An error is a SID it does not know, or gives another kind.
+func groupSID(sid string) (bool, error) {
+	s, err := windows.StringToSid(sid)
+	if err != nil {
+		return false, fmt.Errorf("the SID %s: %w", sid, err)
+	}
+	_, _, kind, err := s.LookupAccount("")
+	switch {
+	case err != nil:
+		return false, fmt.Errorf("look up %s: %w", sid, err)
+	case kind == windows.SidTypeUser || kind == windows.SidTypeComputer:
+		return false, nil
+	case kind == windows.SidTypeGroup || kind == windows.SidTypeAlias || kind == windows.SidTypeWellKnownGroup:
+		return true, nil
+	}
+	return false, fmt.Errorf("%s is of the kind %d, neither an account nor a group", sid, kind)
 }
 
 // topOf is whether f is the top of its volume, by the final path the system gives its handle: below

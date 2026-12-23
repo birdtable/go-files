@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -56,4 +57,18 @@ func TestOthersWriteOfAFileMovedAwayOnMacOSAnswersByItsModeOrNotAtAll(t *testing
 	}
 	got, err := OthersWrite(f)
 	wantOthers(t, "a file of mode 0666 moved away", p, got, err, letIn{Fix{Clear: 0o022}, "its group and others"})
+}
+
+// What it costs when this fails: on macOS the type of a volume is not read, so a share or a FUSE
+// mount is judged by the modes it makes up; or each folder on the system's own disk is unread.
+func TestOthersWriteOnMacOSJudgesAVolumeByItsType(t *testing.T) {
+	t.Parallel()
+	f, err := os.Open("/dev/null") // on devfs
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if got, err := OthersWrite(f); got != nil || !errors.Is(err, ErrMount) || !strings.Contains(err.Error(), `of type "devfs"`) {
+		t.Errorf("a name on devfs: %v, %v, and want none and ErrMount for its type", got, err)
+	}
 }

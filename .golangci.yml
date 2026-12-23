@@ -282,8 +282,9 @@ linters:
         # import for each row in a scratch module, and is red when the row does not refuse it.
         # trust takes confine, whose MkdirPrivate makes the folders trust.MkdirPrivate judges;
         # confine takes no trust, so the two make no cycle.
-        # trust and trusttest take internal/winapi for its descriptor reads alone, which read a
-        # descriptor at its own length, until go.mod pins an x/sys whose copy does.
+        # trust and trusttest take internal/winapi for its descriptor reads, which read a descriptor at
+        # its own length, until go.mod pins an x/sys whose copy does; and trust for its one reader of
+        # whether a volume keeps access lists.
         layer-trust:
           files: ["**/trust/*.go", "!$test"]
           list-mode: strict
