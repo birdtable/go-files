@@ -3,6 +3,33 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.33.0 (2026-12-23)
+
+v0.33.0 is a minor release, for its new API, all of it in `appdirs`: `Vars`, the environment variables that move this account's folders; `TempRoots` and `Roots.Holds`, whether a path is below a temp folder; and `ShortTemp`, a temp folder with room for a socket's path below it. One answer changes, on Windows: `confine.Remove` of a name another process removed and still holds open is `fs.ErrNotExist` at once, where it was `fs.ErrPermission` after about 635 ms. A caller that takes `fs.ErrPermission` there for "try again" now meets `fs.ErrNotExist`. No exported name is removed, moved or changed.
+
+### Added
+
+- `appdirs.Vars()` is the name of each environment variable that moves a folder of this account that `For`, `Here`, `HereWith` or `Temp` gives on the system it is built for, in either layout, so a test that starts a program with an environment of its own sets or clears each and names no system: `USERPROFILE`, `LOCALAPPDATA`, `TMP` and `TEMP` on Windows, and `HOME`, the five `XDG_*` variables and `TMPDIR` on every Unix system. It answers a new slice at each call and reads no environment.
+- `appdirs.TempRoots()` is the temp folders of this system and of this account as a `Roots`, and `Roots.Holds(path)` is whether an absolute path is below one of them, by its text alone: `os.TempDir()`, `/tmp` and `/var/tmp` on Unix, `/var/folders` on macOS and the system's `Temp` on Windows, each as written and with its links resolved, and on Windows in its long and its 8.3 form, in any case and with either slash. `Holds` reads no disk and decides nothing about safety, which is `trust`'s and `confine`'s.
+- `appdirs.ShortTemp(app, room, who...)` is `Temp`'s folder where a path of `room` bytes more, below it and past one separator, still fits a Unix socket's address, and else the same folder under `/tmp`, made and judged as `Temp`'s is. Length alone moves it: a temp folder `trust` refuses is still an error. Where neither folder has the room the error matches `syscall.ENAMETOOLONG`, names both lengths and the limit, and nothing is made. On Windows it is `Temp`'s folder, whatever `room` is.
+
+### Changed
+
+- On Windows, `confine.Remove` of a name another process removed and still holds open, which is delete-pending, answers at once with an error matching `fs.ErrNotExist`. It answered after about 635 ms of tries, with one matching `fs.ErrPermission`, which it no longer matches. The answer is never nil, as the call removed nothing, and the name is not free until that process lets go: making a file or folder at it can still be refused. A file that is there keeps its window and its `fs.ErrPermission`, whether another process holds it open or this account may not remove it. `RemoveAll` and `RemoveAllOwned` answer as before, and no longer wait on such a name.
+- For people working on go-files: on a Mac, one test at a time has its disk images attached, over every package's test binary, and the tools the tests run are built before any test starts. `task release` runs `tidy`, then `verify`, each alone, before its other members. A test process looked at before it is past its exec is looked at again, and is not taken for one that carries no mark. No library code changes with these.
+
+### API
+
+Since v0.32.5, added, all in `appdirs`: `Vars`, `TempRoots`, `Roots` with its method `Holds`, and `ShortTemp`. No exported name is removed, moved or changed. There is no `api/breaks/v0.32.5.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 16 promise rows, all for `appdirs`, and loses none: 8 on every system, 5 on macOS and Linux, 1 on macOS and 2 on Windows.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 24,720 to 25,039, the new ceiling, up 319 (1.29%): `appdirs` 269, `internal/winapi` 28 (a file's 8.3 name, asked of a handle, for `TempRoots`) and `confine` 22 (`Remove`'s answer on a delete-pending name). treesum stays 935 and journal 1,268, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the arm64 Linux runner alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, and FreeBSD and NetBSD are linted alone, as the README's Platforms section says. On an Intel Mac, the daily run of main before this change had one disk-image test red, by the runner's own hold on the disk, and the rest green.
+
 ## v0.32.5 (2026-12-22)
 
 v0.32.4 is tagged and has no release: its release checks failed on macos-latest, in one of go-files' own tests, `TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted`. v0.32.5 is that version with its tests put right, and carries its one change for callers, the words of a refusal on Windows. A name joined by `/`, such as `a/b/c`, is refused there by every call of `confine` that takes a name in a root but `OpenNoWait`, which takes it as `os.Root` does, and by `treesum.Sum`; the refusal now says to pass the form `confine.Local` gives. `Collide`, which takes one component alone and refuses a joined name on every system, keeps its own words. What is taken and what is refused does not change. No Go line of the library changes since v0.32.4, and no exported name since v0.32.3.

@@ -1,3 +1,0 @@
-kind: Changed
-body: 'On Windows, `confine.Remove` of a name another process removed and still holds open, which is delete-pending, answers at once with an error matching `fs.ErrNotExist`. It answered after about 635 ms of tries, with one matching `fs.ErrPermission`, which it no longer matches. The answer is never nil, as the call removed nothing, and the name is not free until that process lets go: making a file or folder at it can still be refused. A file that is there keeps its window and its `fs.ErrPermission`, whether another process holds it open or this account may not remove it. `RemoveAll` and `RemoveAllOwned` answer as before, and no longer wait on such a name.'
-time: 2026-12-22T05:35:00.000000+00:00

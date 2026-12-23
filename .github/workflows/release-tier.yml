@@ -41,11 +41,12 @@ jobs:
       # The whole history and its tags: the release task's API and secrets gates read them.
       extra-checks-history: 'true'
       prepare: .github/ci/release-prepare.sh
-      # Every job within birdtable/ci's 10 minutes. ubuntu-24.04-arm runs the release tier whole, in the
-      # tests job below. The other four, where it ran from 9 and a half minutes (ubuntu-latest) to 16,
-      # run its members in three jobs: release-static and release-module here (the Taskfile says which
-      # members each holds), and test in the tests job. lint is in none of the three: it lints every
-      # system it names, which answers the same on any host, so it runs once, in release whole.
+      # Every job within 10 minutes, but test-part-1 in the tests job below, which has 15.
+      # ubuntu-24.04-arm runs the release tier whole, in the tests job too. The other four, where it
+      # ran from 9 and a half minutes (ubuntu-latest) to 16, run its members in three jobs:
+      # release-static and release-module here (the Taskfile says which members each holds), and test
+      # in the tests job. lint is in none of the three: it lints every system it names, which answers
+      # the same on any host, so it runs once, in release whole.
       extra-checks: '[{"task":"release-static", "systems":["ubuntu-latest", "windows-latest", "windows-11-arm", "macos-latest"], "timeout":10}, {"task":"release-module", "systems":["ubuntu-latest", "windows-latest", "windows-11-arm", "macos-latest"], "timeout":10}]'
       proof-sources: 'batch,push,nightly,merge_group,label'
   # Every job that runs the tests, with prepare.sh alone: release whole on ubuntu-24.04-arm, and test
@@ -54,6 +55,8 @@ jobs:
   # builds none of the tools the tests run. release's own lint and api build theirs. On Windows,
   # where the whole run with -race and no cache still came within a minute of 10 (run 49688021915),
   # test runs in two parts, test-part-1 and test-part-2 (the Taskfile says which packages each holds).
+  # test-part-1 has 15 minutes: its slowest Windows job took 543 seconds of the 600 it had, and the
+  # tools prepare.sh installs have since added about 30.
   tests:
     uses: birdtable/ci/.github/workflows/go-release-proof.yml@main
     with:
@@ -67,5 +70,5 @@ jobs:
       extra-checks-history: 'true'
       prepare: .github/ci/prepare.sh
       cleanup: .github/ci/cleanup.sh
-      extra-checks: '[{"task":"release", "systems":["ubuntu-24.04-arm"], "timeout":10}, {"task":"test", "systems":["ubuntu-latest", "macos-latest"], "timeout":10}, {"task":"test-part-1", "systems":["windows-latest", "windows-11-arm"], "timeout":10}, {"task":"test-part-2", "systems":["windows-latest", "windows-11-arm"], "timeout":10}]'
+      extra-checks: '[{"task":"release", "systems":["ubuntu-24.04-arm"], "timeout":10}, {"task":"test", "systems":["ubuntu-latest", "macos-latest"], "timeout":10}, {"task":"test-part-1", "systems":["windows-latest", "windows-11-arm"], "timeout":15}, {"task":"test-part-2", "systems":["windows-latest", "windows-11-arm"], "timeout":10}]'
       proof-sources: 'batch,push,nightly,merge_group,label'

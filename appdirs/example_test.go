@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 
 	"github.com/birdtable/go-files/appdirs"
 	"github.com/birdtable/go-files/confine"
@@ -41,4 +42,30 @@ func ExampleTemp_sub() {
 	b, err := cache.ReadFile("index")
 	fmt.Println(string(b), err)
 	// Output: v1 <nil>
+}
+
+// A program binds its sockets in run folders below one short folder. appdirs/README.md shows this
+// function as it is.
+//
+//nolint:forbidigo // cli.errors.3: an Example's output is its stdout, which go test compares with the Output line
+func ExampleShortTemp() {
+	dir, err := appdirs.ShortTemp("go-files-example", len("run-0123456789/s.sock"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(filepath.IsAbs(dir))
+	// Output: true
+}
+
+// A path is asked by its text alone, so the file need not be there. appdirs/README.md shows this
+// function as it is.
+//
+//nolint:forbidigo // cli.errors.3: an Example's output is its stdout, which go test compares with the Output line
+func ExampleTempRoots() {
+	roots := appdirs.TempRoots()
+	fmt.Println(roots.Holds(filepath.Join(os.TempDir(), "x")))
+	fmt.Println(roots.Holds("x")) // a relative path is below no folder
+	// Output:
+	// true
+	// false
 }

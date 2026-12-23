@@ -19,14 +19,14 @@ Built on the XDG Base Directory layout, macOS's `Library` and Windows' `LOCALAPP
 `github.com/adrg/xdg` reads them. `os.UserConfigDir` agrees on the XDG layout alone. On Windows it
 is the roaming `%AppData%`, which `appdirs` never uses. It adds the system, the home folder and
 the environment handed in, so a test on one system checks another's, a `Run` and a `Data` folder,
-the folders programs are installed in, `Temp`, `Free` and `Volume`. The program configures its name, the system, the home folder, the environment
+the folders programs are installed in, `Temp`, `ShortTemp`, `TempRoots`, `Free` and `Volume`. The program configures its name, the system, the home folder, the environment
 reader, the `Layout` on macOS, and what `Temp`'s `trust.Who` values carry: its apart folders and mounts.
 
 `For` is a pure function of what it is handed: the system, the program's name, the home folder
 and a reader of the environment. It reads no environment and no disk, so a program run on Linux
 tests its Windows folders, and a program that reads its environment once hands the same reader to
 everything. It makes no folder: the program makes the one it writes to, with the mode it wants.
-`Temp` alone makes one, and reads the disk to.
+`Temp` and `ShortTemp` alone make one, and read the disk to. `TempRoots` reads it, and makes nothing.
 
 
 ## What it holds
@@ -38,12 +38,16 @@ everything. It makes no folder: the program makes the one it writes to, with the
 | `HereWith(app, layout, env)` | `Here` with the caller's environment: `For` on the system it is built for, as `Here` takes it, with the home and every other variable read from `env`. The home is `USERPROFILE` on Windows and `HOME` on every Unix system, as `os.UserHomeDir` reads it; a nil `env` reads every variable as unset, and an empty home, or one `For` refuses, is `ErrHome`. It never reads the process's own home or environment, and answers exactly as `For` does, so a program that may not name the system can give each of a parallel test's programs a home and XDG variables of its own. |
 | `HomeVar` | The variable `HereWith` reads the home from on the system it is built for: `USERPROFILE` on Windows, `HOME` on every Unix system, and `""` where `HereWith` answers `ErrSystem`. A test builds its program's environment from `map[string]string{appdirs.HomeVar: dir}`, so it names no system. |
 | `Sources(layout)` | For each of the five folders, the variable `For` reads it from on the system it is built for, in `layout`, or `""` where the home alone moves it: the five `XDG_*` variables in the XDG layout, `LOCALAPPDATA` for all five on Windows, and none on macOS in `Native`. The home's variable is `HomeVar`, and no field repeats it. A layout neither `XDG` nor `Native` is `ErrLayout`, and a system `For` names no folders for `ErrSystem`. |
+| `Vars()` | The name of each variable that moves a folder of this account that `For`, `Here`, `HereWith` or `Temp` gives on the system it is built for, in either layout, so a test that starts a program with an environment of its own sets or clears each and names no system: `USERPROFILE`, `LOCALAPPDATA`, `TMP` and `TEMP` on Windows; `HOME`, the five `XDG_*` variables and `TMPDIR` on every Unix system, macOS among them. Each is there once, `HomeVar` first, in a new slice at each call, and no environment is read. `APPDATA`, which `appdirs` never reads, and `PROGRAMDATA`, `XDG_DATA_DIRS` and the Program Files variables, which name the machine's folders, are not in it. `nil` on a system `For` names no folders for. |
 | `System(goos, app, env)` | The machine-wide folder of the program `app`, the settings every account shares, which an administrator writes: below. Pure, as `For` is. |
 | `Applications(goos, home, env)` | The folders the system `goos` installs programs in, the account's before the machine's, in the order a program looking for an installed one searches them: below. Pure, as `For` is. |
 | `HereApplications()` | `Applications` on the system it runs on, for the account that runs it; on Windows each folder is the system's known folder, and a variable stands in only where the call fails: below. |
 | `Folders` | `Config`, `State`, `Cache`, `Run` and `Data`, each an absolute path for the system `For` was given, but `Run` where `For` gives `ErrRun`, which is `""`. |
 | `Layout`: `XDG`, `Native` | The layout `For` gives on macOS, which every call names, as there is no default: `XDG`, as on Linux, or `Native`, the system's own folders under `~/Library`. It changes nothing on another system. |
 | `Temp(app, who...)` | The running account's own temp folder for the program `app`, made `0700` when it is not there (on Windows with an access list only this account and SYSTEM reach, none of the temp folder's inherited), judged by `trust` as this account's with no link on its way, and kept apart from each folder of `who`'s `Apart`, below. |
+| `ShortTemp(app, room, who...)` | `Temp`'s folder where a path of `room` bytes more, below it and past one separator, still fits a Unix socket's address, and else the same folder under `/tmp`. Length alone moves it; where neither has the room the error matches `syscall.ENAMETOOLONG` and nothing is made. On Windows it is `Temp`, whatever `room` is. |
+| `TempRoots()` | The temp folders of this system and of this account, as this process is told them, as a `Roots`: `os.TempDir()`, `/tmp` and `/var/tmp` on Unix, `/var/folders` on macOS and the system's `Temp` on Windows, each as written and with its links resolved, and on Windows in its long and its 8.3 form. It reads the disk once, at the call, and gives no error. |
+| `Roots.Holds(path)` | Whether an absolute path is below one of the folders, by its text alone. It decides nothing about safety: that is `trust`'s and `confine`'s. |
 | `TempOverflow(app, who...)` | `Temp` for a test in a Linux user namespace that maps this account and not root: both walks set `trust.Who.Overflow`, below. For tests alone. |
 | `Free(path)` | The bytes free to this account on the file system that holds `path`: what a write by this process may fill. |
 | `Volume(path)` | What kind of volume holds `path`, links followed, as a `VolumeInfo`, so a program that keeps a database or a lock file there can refuse one whose locks and fsync it may not trust: below. Experimental. |
@@ -225,6 +229,14 @@ The layout is checked first, then the name, then the home, so a call with all th
 | an unknown system is `ErrSystem` | `TestAnUnknownSystemIsRefusedWithErrSystem` |
 | a variable not absolute is read as unset | `TestEveryFolderIsAbsoluteHoldsTheNameAndCacheIsApart` |
 
+### Each of `Vars`' guards and its test
+
+| guard | test |
+|---|---|
+| `HereWith` asks its reader for no name outside `Vars`, in either layout | `TestHereWithReadsNoVariableOutsideVars` |
+| each name moves a folder of `HereWith`'s, in one layout, or `os.TempDir`; each name that moves `os.TempDir` is there, and the first of two is the one the system takes, `TMP` before `TEMP` on Windows | `TestEachOfVarsMovesAFolderOrTheTempFolder` |
+| a new slice at each call, and `nil` where `For` names no folders | `TestVarsIsANewSliceEachTime` |
+
 
 ## Temp
 
@@ -369,6 +381,114 @@ check and the make is refused by the second walk, the walk the link-swap case pr
 The two Unix tests that need root's sticky folder (`TestOnUnixATempFolderThroughALinkTrustRefusesIsRefusedAndNothingIsMade`
 and `TestOnUnixATempFolderRightInRootsStickyFolderIsThisAccountsOwn`) fail, and do not skip, where `/tmp` is not root's sticky folder, as in a user
 namespace where `/` reads as another account's: a runner that cannot prove those guards shows red.
+
+## A temp folder for a socket
+
+A Unix socket's address holds a path of 103 bytes on macOS and the BSDs, and of 107 on Linux, and
+macOS's own temp folder or a long `TMPDIR` takes most of it. `ShortTemp(app, room, who...)` is `Temp`'s
+folder while `room` bytes more fit below it, past one separator, and the same folder under `/tmp` when
+they do not:
+
+```go
+func ExampleShortTemp() {
+	dir, err := appdirs.ShortTemp("go-files-example", len("run-0123456789/s.sock"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(filepath.IsAbs(dir))
+	// Output: true
+}
+```
+
+1. `Temp`'s folder under `os.TempDir()`, where the room fits. The length is the answer's own, its
+   links resolved, against the address the system declares.
+2. The same folder under `/tmp`, only where the first is too long. A temp folder `trust` refuses, or
+   one that is not there, is the error `Temp` gives, and `/tmp` is not tried.
+3. Where neither has the room, an error matching `syscall.ENAMETOOLONG` that names both folders, their
+   lengths and the limit. Nothing is made.
+
+On Windows it is `Temp`'s folder whatever `room` is: there is no `/tmp`, and a program that binds a
+socket there measures the answer itself. Either folder is made, judged and answered as `Temp`'s is.
+
+- It is one folder for the account and app, and is not removed: make each run's own folder in it, and
+  remove that.
+- The answer follows `TMPDIR` and `room`, so two programs that are to meet in it ask with the same two.
+- `XDG_RUNTIME_DIR` is not read. `Folders.Run` stays a program's first choice for its own sockets.
+- A program a test starts with a long `TMPDIR` falls to `/tmp`, and meets there this account's other
+  programs of that `app`, so a test gives it a short `TMPDIR`.
+
+### Each of `ShortTemp`'s guards and its test
+
+| guard | test |
+|---|---|
+| `/tmp` from the first byte that does not fit, by the resolved length, and a socket as long as the room binds | `TestOnUnixShortTempFallsToTmpFromTheFirstByteThatDoesNotFit` |
+| a room neither folder has refused by lengths and limit, nothing made | `TestOnUnixShortTempRefusesARoomNeitherFolderHasAndMakesNothing` |
+| a temp folder `trust` refuses, or one not there, is the error, and `/tmp` is not tried | `TestOnUnixShortTempRefusesATempFolderTrustRefusesAndNeverTriesTmp` |
+| either folder made and judged as `Temp`'s | `TestOnUnixShortTempJudgesEitherFolderAsTempDoes` |
+| the program's name is one plain folder name | `TestShortTempRefusesANameThatIsNoPlainFolderName` |
+| on Windows, `Temp`'s folder whatever the room | `TestOnWindowsShortTempIsTempWhateverTheRoom` |
+
+## Whether a path is in a temp folder
+
+`TempRoots()` answers the temp folders as a `Roots`, and `Holds` says whether a path is below one:
+
+```go
+func ExampleTempRoots() {
+	roots := appdirs.TempRoots()
+	fmt.Println(roots.Holds(filepath.Join(os.TempDir(), "x")))
+	fmt.Println(roots.Holds("x")) // a relative path is below no folder
+	// Output:
+	// true
+	// false
+}
+```
+
+Below the system's own folders, by the text alone:
+
+| path | held |
+|---|---|
+| `/tmp/x` | on Unix |
+| `/private/tmp/x` | on macOS, where `/tmp` is a link to `/private/tmp` |
+| `/tmpfoo/x`, `/tmp/../etc/hosts` | no, unless `os.TempDir()` holds it |
+
+The folders are:
+
+| system | the folders |
+|---|---|
+| every system | `os.TempDir()`, left out where it is not absolute |
+| Unix | `/tmp`, `/var/tmp` |
+| macOS | `/var/folders`, `/private/var/folders` |
+| Windows | the system's own `Temp`, as `C:\Windows\Temp` |
+
+Each is there as written and with its links resolved. On Windows each of those is there in its long
+and its 8.3 form too, as `C:\Program Files\...` and `C:\PROGRA~1\...`. Both names are asked
+of a handle opened for attributes alone, by an open that lets no pipe's server act as the program.
+A folder that is not there, or does not resolve, is there as written, and is no error.
+
+`Holds` reads no disk, so it answers the same once the folder is gone. The folder itself, a
+relative path and an empty one are not below it. `.` and `..` are worked out in the text first. On
+Windows upper and lower case are one, and `/` is `\`. A path as a Unix shell on Windows spells it,
+`/c/Users/...` or `/tmp/x`, is not absolute there, and is not held: turn it into Windows' own form
+first.
+
+**It decides nothing about safety.** A link below a temp folder may lead anywhere, and any account
+may write in `/tmp`. What a path leads to and who can change it is `trust`'s to judge, and `confine`
+holds a program to a folder.
+
+### Each of `Roots`' guards and its test
+
+| guard | test |
+|---|---|
+| a folder is held as written and with its links resolved, one not there as written; the folder itself and a sibling of the same start are not | `TestRootsHoldAFileInEachSpellingAndNoSiblingOfTheSameStart` |
+| `os.TempDir()` and the system's own temp folders are there | `TestTempRootsHoldsTheTempFolderAndTheSystemsOwn` |
+| a relative path, an empty one and the zero `Roots` hold nothing | `TestRootsHoldNoRelativePathAndTheZeroRootsNothing` |
+| no disk read by `Holds` | `TestHoldsAnswersTheSameOnceTheFolderIsGone` |
+| on Unix, `.` and `..` worked out first, and case told apart | `TestOnUnixTempRootsHoldsTmpByItsTextAlone` |
+| on macOS, each folder with and without `/private` | `TestOnMacOSTempRootsHoldsEachTempFolderWithAndWithoutPrivate` |
+| on Windows, the long and the 8.3 form, any case and either slash | `TestOnWindowsRootsHoldEachFormCaseAndSlash` |
+| on Windows, a temp folder that names a pipe is opened by nothing | `TestOnWindowsRootsOpenNoPipe` |
+| on Windows, a file below a bare share is held, and the share itself is not | `TestOnWindowsRootsHoldAFileBelowABareShare` |
+| on Windows, a volume's root is its own long and 8.3 form | `TestOnWindowsAVolumesRootIsItsOwnForms` |
 
 ## Free, per system
 

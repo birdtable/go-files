@@ -28,6 +28,8 @@ func shown() map[string][][2]string {
 		},
 		"appdirs/README.md": {
 			{"appdirs/example_test.go", "cacheIn"},
+			{"appdirs/example_test.go", "ExampleShortTemp"},
+			{"appdirs/example_test.go", "ExampleTempRoots"},
 		},
 	}
 }
