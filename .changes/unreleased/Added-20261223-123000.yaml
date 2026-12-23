@@ -1,0 +1,3 @@
+kind: Added
+body: '`appdirs.TempRoots()` is the temp folders of this system and of this account as a `Roots`, and `Roots.Holds(path)` is whether an absolute path is below one of them, by its text alone: `os.TempDir()`, `/tmp` and `/var/tmp` on Unix, `/var/folders` on macOS and the system''s `Temp` on Windows, each as written and with its links resolved, and on Windows in its long and its 8.3 form, in any case and with either slash. `Holds` reads no disk and decides nothing about safety, which is `trust`''s and `confine`''s.'
+time: 2026-12-23T12:30:00.000000+00:00
