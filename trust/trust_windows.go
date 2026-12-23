@@ -44,7 +44,33 @@ func createFile(name *uint16, access, share, disposition, flags uint32, template
 func local() host {
 	me, err := self()
 	return host{look: look, ident: ident, readlink: os.Readlink, open: openRead, stat: statFile, //nolint:forbidigo // the walk reads a link in a folder it has judged, by an open of the link itself, never through it
-		root: rootOwners(), me: me, broken: err, proc: readProc, opener: me}
+		root: rootOwners(), me: me, broken: err, proc: readProc, opener: me, top: topOf}
+}
+
+// topOf is whether f is the top of its volume, by the final path the system gives its handle: below
+// the volume's GUID, or below the share for a volume that has none here.
+func topOf(f *os.File) (bool, error) {
+	const byDrive, byGUID = 0x0, 0x1 // VOLUME_NAME_DOS and VOLUME_NAME_GUID, from fileapi.h, which x/sys does not name
+	p, err := finalPath(f, byGUID)
+	if err != nil {
+		p, err = finalPath(f, byDrive)
+	}
+	return err == nil && volumeRoot(p), err
+}
+
+// finalPath is GetFinalPathNameByHandle's name for f, asked with flags, in a buffer grown to fit it.
+func finalPath(f *os.File, flags uint32) (string, error) {
+	for size := uint32(windows.MAX_PATH); ; {
+		buf := make([]uint16, size)
+		n, err := windows.GetFinalPathNameByHandle(windows.Handle(f.Fd()), &buf[0], size, flags)
+		if err != nil {
+			return "", &fs.PathError{Op: "GetFinalPathNameByHandle", Path: f.Name(), Err: err}
+		}
+		if n < size {
+			return windows.UTF16ToString(buf[:n]), nil
+		}
+		size = n
+	}
 }
 
 // rootOwners is the owners the walk trusts as root on Windows, whatever Who says: Administrators,

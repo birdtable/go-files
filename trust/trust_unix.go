@@ -87,6 +87,8 @@ func openRead(path string) (*os.File, error) {
 	return f, err
 }
 
+// statFile is the facts of the file f is open on, by its descriptor. Where its access list alone
+// cannot be read, the error comes with the others: its type, owner, mode and mount.
 func statFile(f *os.File) (node, error) {
 	info, err := f.Stat()
 	if err != nil {
@@ -99,14 +101,17 @@ func statFile(f *os.File) (node, error) {
 	// On macOS the list is read by f.Name(): a name that now names nothing, as one moved away or
 	// removed, or one relative to a folder left by a chdir, is not f gone, but a name that no
 	// longer leads to it, read again as one that names another file.
-	n, err = listOf(n, f.Name(), info)
-	if errors.Is(err, fs.ErrNotExist) {
-		return node{}, errMoved
+	listed, lerr := listOf(n, f.Name(), info)
+	if lerr == nil {
+		return mountOfFile(listed, f)
 	}
-	if err != nil {
-		return node{}, err
+	if errors.Is(lerr, fs.ErrNotExist) {
+		lerr = errMoved
 	}
-	return mountOfFile(n, f)
+	if n, err = mountOfFile(n, f); err != nil {
+		return node{}, lerr
+	}
+	return n, lerr
 }
 
 // ownerOf is f's owner, from the stat of its descriptor.

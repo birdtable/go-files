@@ -316,6 +316,9 @@ type host struct {
 	// opener is the user SID of the process token, whose own allow entry on a file ReadOwned
 	// reads is no other account's; Windows alone sets it, and "" trusts no entry.
 	opener string
+	// top is whether the file held is the top of its volume, for OthersWrite's fix of a Windows
+	// list; nil off Windows.
+	top func(f *os.File) (bool, error)
 }
 
 // node is what the walk reads of one name, without following it. typ is its type bits, 0 for a
@@ -952,11 +955,16 @@ func noRootFix(n node, path string, err error) error {
 		return err
 	}
 	if errors.Is(err, ErrNotOwners) || errors.Is(err, ErrOthersWrite) || errors.Is(err, ErrOthersRead) {
-		u.Fix = Fix{}
-		u.Observed += "; it is the top of a volume, so no fix is given, as one would change the whole volume:" +
-			" use a folder under the profile"
+		noTopFix(u)
 	}
 	return err
+}
+
+// noTopFix takes the Fix from u, a refusal of the top of a volume, and says why.
+func noTopFix(u *Unsafe) {
+	u.Fix = Fix{}
+	u.Observed += "; it is the top of a volume, so no fix is given, as one would change the whole volume:" +
+		" use a folder under the profile"
 }
 
 func hex(m uint32) string { return "0x" + strconv.FormatUint(uint64(m), 16) }
