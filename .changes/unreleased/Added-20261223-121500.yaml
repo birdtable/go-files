@@ -1,3 +1,0 @@
-kind: Added
-body: '`appdirs.Vars()` is the name of each environment variable that moves a folder of this account that `For`, `Here`, `HereWith` or `Temp` gives on the system it is built for, in either layout, so a test that starts a program with an environment of its own sets or clears each and names no system: `USERPROFILE`, `LOCALAPPDATA`, `TMP` and `TEMP` on Windows, and `HOME`, the five `XDG_*` variables and `TMPDIR` on every Unix system. It answers a new slice at each call and reads no environment.'
-time: 2026-12-23T12:15:00.000000+00:00
