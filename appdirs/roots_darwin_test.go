@@ -1,6 +1,9 @@
 package appdirs
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 // On macOS a file below /tmp, /var/tmp or any account's folder of /var/folders is held in each
 // spelling, with and without /private, whatever TMPDIR says.
@@ -20,6 +23,20 @@ func TestOnMacOSTempRootsHoldsEachTempFolderWithAndWithoutPrivate(t *testing.T) 
 	for _, p := range []string{"/private/x", "/private/tmpfoo/x", "/var/x", "/private/var/db/x"} {
 		if r.Holds(p) {
 			t.Errorf("Holds(%s) = true, with %q", p, r.dirs)
+		}
+	}
+}
+
+// On macOS Dirs lists /tmp in both its spellings, with and without /private.
+//
+// What it costs when this fails: a report of what counts as temporary shows one spelling of /tmp,
+// and a path in the other reads as one the report leaves out.
+func TestOnMacOSDirsListsTmpWithAndWithoutPrivate(t *testing.T) {
+	t.Parallel()
+	got := TempRoots().Dirs()
+	for _, want := range []string{"/tmp", "/private/tmp"} {
+		if !slices.Contains(got, want) {
+			t.Errorf("Dirs = %q, and want %s in it", got, want)
 		}
 	}
 }

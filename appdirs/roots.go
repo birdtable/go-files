@@ -58,3 +58,15 @@ func (r Roots) Holds(p string) bool {
 	}
 	return false
 }
+
+// Dirs is every folder Holds answers by, in every spelling TempRoots kept, in the order it found
+// them and each spelling once, in a slice of the caller's own at each call. The zero Roots gives
+// none. It reads no disk.
+//
+// It is for showing, as in a report or an error that says which folders count as temporary. One
+// folder may be there more than once, as /tmp and /private/tmp on macOS or in its long and its 8.3
+// form on Windows, so the count is not a count of folders, and one that is not there is listed as
+// written. Whether a path is below one is Holds' to answer, which knows the system's upper and lower
+// case, and not a comparison of the caller's. No folder here is this account's alone, so none is one
+// to empty or to trust.
+func (r Roots) Dirs() []string { return slices.Clone(r.dirs) }

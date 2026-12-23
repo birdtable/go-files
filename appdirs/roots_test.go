@@ -130,3 +130,62 @@ func TestHoldsAnswersTheSameOnceTheFolderIsGone(t *testing.T) {
 	heldBelow(t, r, at)
 	heldBelow(t, r, real)
 }
+
+// Dirs lists each folder Holds answers by, in the order given, as written and as its links resolve,
+// each spelling once, and one not there as written; a file below each entry is held. The zero Roots
+// lists none.
+//
+// What it costs when this fails: a report of what counts as temporary leaves out a folder Holds
+// answers by, or names one it does not.
+func TestDirsListsEachFolderHoldsAnswersBy(t *testing.T) {
+	t.Parallel()
+	b := testDir(t)
+	real := folder(t, filepath.Join(b, "real"))
+	at := filepath.Join(b, "at")
+	link(t, at, real)
+	gone := filepath.Join(b, "not", "there")
+	r := rootsOf(gone, at, real, gone)
+	got := r.Dirs()
+	last := -1
+	for _, want := range []string{gone, at, real} {
+		i := slices.IndexFunc(got, func(d string) bool { return sameText(d, want) })
+		if i <= last {
+			t.Errorf("Dirs = %q, and want %s in it, in the order found", got, want)
+		}
+		last = i
+	}
+	for i, dir := range got {
+		if slices.Contains(got[:i], dir) {
+			t.Errorf("Dirs = %q, with %s twice", got, dir)
+		}
+		if p := filepath.Join(dir, "x"); !r.Holds(p) {
+			t.Errorf("Holds(%s) = false, with %s in Dirs", p, dir)
+		}
+	}
+	if got := (Roots{}).Dirs(); len(got) != 0 {
+		t.Errorf("the zero Roots' Dirs = %q, and want none", got)
+	}
+}
+
+// What a caller writes into the slice Dirs gave changes neither Holds nor the next Dirs.
+//
+// What it costs when this fails: a program that sorts or shortens the list for its report changes
+// which paths the same Roots holds afterwards.
+func TestDirsIsTheCallersOwnSlice(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "not-there")
+	r := rootsOf(dir)
+	want := r.Dirs()
+	if len(want) == 0 {
+		t.Fatalf("Dirs of %s is empty, so the test says nothing", dir)
+	}
+	got := r.Dirs()
+	clear(got)
+	_ = append(got[:0], "changed")
+	if again := r.Dirs(); !slices.Equal(again, want) {
+		t.Errorf("Dirs = %q once the first slice was changed, and want %q", again, want)
+	}
+	if p := filepath.Join(dir, "x"); !r.Holds(p) {
+		t.Errorf("Holds(%s) = false once the slice of Dirs was changed", p)
+	}
+}
