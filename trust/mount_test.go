@@ -260,7 +260,7 @@ func TestANameOnAFUSEMountWhoseModesTheKernelDoesNotCheckIsRefused(t *testing.T)
 	const open, checked, own = ",allow_other", ",default_permissions,allow_other", ""
 	d, f := at("d"), at("d", "f")
 	served := " is on a file system " + openServer
-	mend := served + ", and on no mount named as trusted: whoever mounts " + d + " adds default_permissions or drops allow_other" +
+	mend := served + ", and on no mount named as trusted: whoever mounts " + d + " adds default_permissions or drops allow_other, which allow_root sets too" +
 		" (ceph-fuse: fuse_default_permissions = true in ceph.conf; glusterfs: no acl option)"
 	not := func(who string) string { return ", mounted on " + d + " by " + who + ", which is not trusted here" }
 	const flagged = " is on a file system FUSE's, mounted "

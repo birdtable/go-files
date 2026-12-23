@@ -238,7 +238,7 @@ func openRefused(n node, path string, known bool, who Who, h host) error {
 	}
 	why := ", mounted on " + n.mountedOn + " by " + n.mounter + ", which is not trusted here"
 	if known {
-		why = ", and on no mount named as trusted: whoever mounts " + n.mountedOn + " adds default_permissions or drops allow_other" +
+		why = ", and on no mount named as trusted: whoever mounts " + n.mountedOn + " adds default_permissions or drops allow_other, which allow_root sets too" +
 			" (ceph-fuse: fuse_default_permissions = true in ceph.conf; glusterfs: no acl option)"
 	}
 	return refuse(path, path+" is on a file system "+openServer+why, Fix{}, ErrMount)
