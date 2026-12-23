@@ -3,9 +3,13 @@
 package appdirs
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
+
+	"github.com/birdtable/go-files/trust"
 )
 
 // tempName is the folder of app under the system's temp folder, named for this account.
@@ -37,3 +41,27 @@ func spellings(dir string) []string {
 
 // sameText is whether two clean paths are one, by their text.
 func sameText(a, b string) bool { return a == b }
+
+// socketPath is the most bytes of a path a Unix socket's address holds on this system, its NUL left
+// out: a fact of the system, read from the address itself.
+const socketPath = len(syscall.RawSockaddrUnix{}.Path) - 1
+
+// shortDir is ShortTemp's folder name, not yet made: the one under os.TempDir where room bytes more
+// fit below it, else the one under /tmp where they fit there. Its length alone passes the first
+// over.
+func shortDir(name string, room int, w trust.Who) (string, error) {
+	first, err := tempDir(os.TempDir(), name, w)
+	if err != nil || fits(first, room) {
+		return first, err
+	}
+	second, err := tempDir("/tmp", name, w)
+	if err != nil || fits(second, room) {
+		return second, err
+	}
+	return "", fmt.Errorf("%s is %d bytes and %s is %d, and a Unix socket's path below either, a separator and %d bytes more, is held to %d: %w",
+		first, len(first), second, len(second), room, socketPath, syscall.ENAMETOOLONG)
+}
+
+// fits is whether a path of room bytes more, below dir and past one separator, fits a Unix socket's
+// address. The room is compared alone, so no sum of it runs over.
+func fits(dir string, room int) bool { return room <= socketPath-len(dir)-1 }

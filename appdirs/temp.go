@@ -41,10 +41,51 @@ func Temp(app string, who ...trust.Who) (string, error) { return tempOf(app, who
 // TempOverflow reads only Apart, FileSystems and Mounts of who, as Temp does.
 func TempOverflow(app string, who ...trust.Who) (string, error) { return tempOf(app, who, true) }
 
+// ShortTemp is Temp's folder where a path of room bytes more, below it and past one separator,
+// still fits a Unix socket's address, and else the same folder under /tmp. A program that binds a
+// socket in the folder needs it, as macOS's own temp folder and a long TMPDIR leave little of the
+// 103 bytes an address holds there and on the BSDs, and of the 107 on Linux. The length is the
+// answer's own, its links resolved. Only length moves it to /tmp: a temp folder trust refuses is
+// the error Temp gives, and /tmp is not tried. Where neither has the room the error matches
+// syscall.ENAMETOOLONG and names both folders, their lengths and the limit, and nothing is made. A
+// room below zero is none. On Windows it is Temp, whatever room is.
+//
+// The folder is made, judged and answered as Temp's is, with what Temp reads of who. It is one
+// folder for the account and app, and is not removed: make each run's own folder in it, and remove
+// that. The answer follows TMPDIR and room, so two programs that are to meet in it ask with the
+// same two. XDG_RUNTIME_DIR is not read, and stays a program's first choice for its own sockets
+// (Folders.Run). A program a test starts with a long TMPDIR falls to /tmp, and meets there this
+// account's other programs of that app, so a test gives it a short TMPDIR.
+func ShortTemp(app string, room int, who ...trust.Who) (string, error) {
+	name, w, err := tempWho(app, who, false)
+	if err != nil {
+		return "", err
+	}
+	dir, err := shortDir(name, max(room, 0), w)
+	if err != nil {
+		return "", err
+	}
+	return tempAs(dir, w, nil, false)
+}
+
 // tempOf is Temp, who joined, with trust.Who.Overflow set in both walks where overflow is.
 func tempOf(app string, who []trust.Who, overflow bool) (string, error) {
+	name, w, err := tempWho(app, who, overflow)
+	if err != nil {
+		return "", err
+	}
+	dir, err := tempDir(os.TempDir(), name, w)
+	if err != nil {
+		return "", err
+	}
+	return tempAs(dir, w, nil, false)
+}
+
+// tempWho is the name of app's temp folder, and what its walk judges by: Apart, FileSystems and
+// Mounts of who, joined, with no link, and with Overflow where overflow is.
+func tempWho(app string, who []trust.Who, overflow bool) (string, trust.Who, error) {
 	if !plain(app) {
-		return "", fmt.Errorf("%q: %w", app, ErrApp)
+		return "", trust.Who{}, fmt.Errorf("%q: %w", app, ErrApp)
 	}
 	w := trust.Who{NoLinks: true, Overflow: overflow}
 	for _, o := range who {
@@ -52,12 +93,17 @@ func tempOf(app string, who []trust.Who, overflow bool) (string, error) {
 		w.FileSystems = append(w.FileSystems, o.FileSystems...)
 		w.Mounts = append(w.Mounts, o.Mounts...)
 	}
-	name := tempName(app)
-	base, err := tempBase(os.TempDir(), name, trust.Who{FileSystems: w.FileSystems, Mounts: w.Mounts, Overflow: overflow})
+	return tempName(app), w, nil
+}
+
+// tempDir is the folder name of the temp folder t, t read through its links once tempBase has
+// judged them. It makes nothing.
+func tempDir(t, name string, w trust.Who) (string, error) {
+	base, err := tempBase(t, name, trust.Who{FileSystems: w.FileSystems, Mounts: w.Mounts, Overflow: w.Overflow})
 	if err != nil {
 		return "", err
 	}
-	return tempAs(filepath.Join(base, name), w, nil, false)
+	return filepath.Join(base, name), nil
 }
 
 // tempBase is t, the system's temp folder, as what it names, each link of its way judged before it
