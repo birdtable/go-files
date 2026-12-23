@@ -48,6 +48,7 @@ everything. It makes no folder: the program makes the one it writes to, with the
 | `ShortTemp(app, room, who...)` | `Temp`'s folder where a path of `room` bytes more, below it and past one separator, still fits a Unix socket's address, and else the same folder under `/tmp`. Length alone moves it; where neither has the room the error matches `syscall.ENAMETOOLONG` and nothing is made. On Windows it is `Temp`, whatever `room` is. |
 | `TempRoots()` | The temp folders of this system and of this account, as this process is told them, as a `Roots`: `os.TempDir()`, `/tmp` and `/var/tmp` on Unix, `/var/folders` on macOS and the system's `Temp` on Windows, each as written and with its links resolved, and on Windows in its long and its 8.3 form. It reads the disk once, at the call, and gives no error. |
 | `Roots.Holds(path)` | Whether an absolute path is below one of the folders, by its text alone. It decides nothing about safety: that is `trust`'s and `confine`'s. |
+| `Roots.Dirs()` | Every folder `Holds` answers by, in every spelling `TempRoots` kept, each spelling once, in a new slice at each call: for showing, and not for comparing a path with, below. |
 | `TempOverflow(app, who...)` | `Temp` for a test in a Linux user namespace that maps this account and not root: both walks set `trust.Who.Overflow`, below. For tests alone. |
 | `Free(path)` | The bytes free to this account on the file system that holds `path`: what a write by this process may fill. |
 | `Volume(path)` | What kind of volume holds `path`, links followed, as a `VolumeInfo`, so a program that keeps a database or a lock file there can refuse one whose locks and fsync it may not trust: below. Experimental. |
@@ -416,6 +417,9 @@ socket there measures the answer itself. Either folder is made, judged and answe
 - `XDG_RUNTIME_DIR` is not read. `Folders.Run` stays a program's first choice for its own sockets.
 - A program a test starts with a long `TMPDIR` falls to `/tmp`, and meets there this account's other
   programs of that `app`, so a test gives it a short `TMPDIR`.
+- The name under `/tmp` can be guessed, so another local account can make it first. `ShortTemp` then
+  answers `trust`'s refusal until that name is gone, and never uses the folder: it fails closed, and
+  such an account can keep a program from its socket, not read or take it.
 
 ### Each of `ShortTemp`'s guards and its test
 
@@ -471,6 +475,13 @@ Windows upper and lower case are one, and `/` is `\`. A path as a Unix shell on 
 `/c/Users/...` or `/tmp/x`, is not absolute there, and is not held: turn it into Windows' own form
 first.
 
+`Dirs` lists those folders in the order they were found, each spelling once, to show in a report or an
+error. One folder may be there more than once, as `/tmp` and `/private/tmp` on macOS or in its long and
+its 8.3 form on Windows, so the count is not a count of folders, and one that is not there is listed as
+written. Ask `Holds` whether a path is below one, as it knows the system's upper and lower case; don't
+compare the text yourself. None of them is this account's alone, so none is a folder to empty or to
+trust.
+
 **It decides nothing about safety.** A link below a temp folder may lead anywhere, and any account
 may write in `/tmp`. What a path leads to and who can change it is `trust`'s to judge, and `confine`
 holds a program to a folder.
@@ -483,8 +494,11 @@ holds a program to a folder.
 | `os.TempDir()` and the system's own temp folders are there | `TestTempRootsHoldsTheTempFolderAndTheSystemsOwn` |
 | a relative path, an empty one and the zero `Roots` hold nothing | `TestRootsHoldNoRelativePathAndTheZeroRootsNothing` |
 | no disk read by `Holds` | `TestHoldsAnswersTheSameOnceTheFolderIsGone` |
+| `Dirs` lists each folder `Holds` answers by, in the order found, each spelling once; the zero `Roots` lists none | `TestDirsListsEachFolderHoldsAnswersBy` |
+| `Dirs` is the caller's own slice | `TestDirsIsTheCallersOwnSlice` |
 | on Unix, `.` and `..` worked out first, and case told apart | `TestOnUnixTempRootsHoldsTmpByItsTextAlone` |
 | on macOS, each folder with and without `/private` | `TestOnMacOSTempRootsHoldsEachTempFolderWithAndWithoutPrivate` |
+| on macOS, `Dirs` lists `/tmp` in both spellings | `TestOnMacOSDirsListsTmpWithAndWithoutPrivate` |
 | on Windows, the long and the 8.3 form, any case and either slash | `TestOnWindowsRootsHoldEachFormCaseAndSlash` |
 | on Windows, a temp folder that names a pipe is opened by nothing | `TestOnWindowsRootsOpenNoPipe` |
 | on Windows, a file below a bare share is held, and the share itself is not | `TestOnWindowsRootsHoldAFileBelowABareShare` |
