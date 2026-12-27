@@ -1,10 +1,12 @@
 package trusttest_test
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"unicode/utf16"
@@ -52,6 +54,62 @@ func TestEachChangeOnWindowsPutsBackTheAccessListItFound(t *testing.T) {
 				t.Errorf("%s, a folder %v: the list is %s after, and was %s: %q", name, folder, after, before, r.said)
 			}
 		}
+	}
+}
+
+// reuse collects the memory nothing holds, then fills blocks of 16 bytes, the size Go keeps the
+// SID of Users and that of Everyone in, with b, at most 16 bytes, enough of them to take each block
+// freed; it is the blocks, for the caller to hold. A collection alone does not show a SID freed too
+// soon, whose bytes stay as they were until its block is used again.
+func reuse(b []byte) [][]byte {
+	runtime.GC()
+	blocks := make([][]byte, 1<<16)
+	for i := range blocks {
+		blocks[i] = append(make([]byte, 0, 16), b...)
+	}
+	return blocks
+}
+
+// What it costs when this fails: on Windows a test that loosens a file fails by chance with "The
+// parameter is incorrect", the collector having freed the SID of the group to let in before the
+// list was made; or, where another SID took its place, the file lets in a group the test did not
+// ask for, and nothing says so.
+func TestLoosenOnWindowsLetsInTheGroupAskedForThoughFreedMemoryIsUsedAgain(t *testing.T) {
+	t.Parallel()
+	noSID := bytes.Repeat([]byte{0xff}, 16) // no SID starts so: its first byte is its revision, 1
+	for _, row := range []struct {
+		name string
+		who  trusttest.Who
+		over []byte
+		want string
+	}{
+		{"Users, no SID in its place", trusttest.GroupReads, noSID, "(A;;FR;;;BU)"},
+		{"Everyone, no SID in its place", trusttest.OthersRead, noSID, "(A;;FR;;;WD)"},
+		{"Users, Guests in its place", trusttest.GroupReads, []byte{1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 0x22, 2, 0, 0}, "(A;;FR;;;BU)"},
+		{"Everyone, Authenticated Users in its place", trusttest.OthersRead, []byte{1, 1, 0, 0, 0, 0, 0, 5, 11, 0, 0, 0}, "(A;;FR;;;WD)"},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			t.Parallel()
+			p := filepath.Join(t.TempDir(), "file")
+			write(t, p)
+			setList(t, p, "D:P(A;;FA;;;"+me(t)+")")
+			before := sddl(t, p)
+			var blocks [][]byte
+			put, err := trusttest.LoosenAfter(p, row.who, func() { blocks = reuse(row.over) })
+			runtime.KeepAlive(blocks)
+			if err != nil {
+				t.Fatalf("Loosen, with freed memory used again before the list was made: %v", err)
+			}
+			if during := sddl(t, p); !strings.Contains(during, row.want) {
+				t.Errorf("the list is %s, and want %s in it", during, row.want)
+			}
+			if err := put(); err != nil {
+				t.Fatal(err)
+			}
+			if after := sddl(t, p); after != before {
+				t.Errorf("the list is %s after, and was %s", after, before)
+			}
+		})
 	}
 }
 

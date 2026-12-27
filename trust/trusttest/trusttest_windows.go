@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unsafe"
 
@@ -45,8 +46,9 @@ func identifyOnly() *windows.SECURITY_QUALITY_OF_SERVICE {
 }
 
 // entry is the allow entry that lets who in: Users or Everyone, with the rights to read or to
-// write a file, on the name alone.
-func entry(who Who) (windows.EXPLICIT_ACCESS, error) {
+// write a file, on the name alone. It holds the group's SID by its address alone, which the garbage
+// collector does not follow, so entry pins the SID with pin: the entry is good until pin is unpinned.
+func entry(who Who, pin *runtime.Pinner) (windows.EXPLICIT_ACCESS, error) {
 	sid, rights := everyone, uint32(windows.FILE_GENERIC_WRITE)
 	if who == GroupReads || who == GroupWrites {
 		sid = users
@@ -58,6 +60,7 @@ func entry(who Who) (windows.EXPLICIT_ACCESS, error) {
 	if err != nil {
 		return windows.EXPLICIT_ACCESS{}, err
 	}
+	pin.Pin(s)
 	return windows.EXPLICIT_ACCESS{
 		AccessPermissions: windows.ACCESS_MASK(rights),
 		AccessMode:        windows.GRANT_ACCESS,
@@ -73,7 +76,15 @@ func entry(who Who) (windows.EXPLICIT_ACCESS, error) {
 // loosen adds who's allow entry to path's access list, and is the put that sets the list it had.
 // A null list lets everyone do anything already, and is left as it is.
 func loosen(path string, who Who) (func() error, error) {
-	e, err := entry(who)
+	return loosenWith(path, who, windows.ACLFromEntries)
+}
+
+// loosenWith is loosen, making the new list by list: windows.ACLFromEntries, or in trusttest's own
+// tests one that first has the memory nothing holds collected and used again.
+func loosenWith(path string, who Who, list func([]windows.EXPLICIT_ACCESS, *windows.ACL) (*windows.ACL, error)) (func() error, error) {
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	e, err := entry(who, &pin)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +95,7 @@ func loosen(path string, who Who) (func() error, error) {
 	if old.dacl == nil {
 		return func() error { return nil }, nil
 	}
-	acl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{e}, old.dacl)
+	acl, err := list([]windows.EXPLICIT_ACCESS{e}, old.dacl)
 	if err != nil {
 		return nil, fmt.Errorf("SetEntriesInAcl: %w", err)
 	}

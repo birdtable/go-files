@@ -130,12 +130,15 @@ func setList(t *testing.T, p string, es ...entry) {
 // setEntries sets the access list of p to es, with the flags flags beside DACL_SECURITY_INFORMATION.
 func setEntries(t *testing.T, p string, flags windows.SECURITY_INFORMATION, es []entry) {
 	t.Helper()
+	var pin runtime.Pinner // each trustee holds its SID by address alone, which keeps no memory
+	defer pin.Unpin()
 	ea := make([]windows.EXPLICIT_ACCESS, 0, len(es))
 	for _, e := range es {
 		sid, err := windows.StringToSid(e.sid)
 		if err != nil {
 			t.Fatal(err)
 		}
+		pin.Pin(sid)
 		ea = append(ea, windows.EXPLICIT_ACCESS{AccessPermissions: e.mask, AccessMode: e.mode, Inheritance: e.inherit,
 			Trustee: windows.TRUSTEE{TrusteeForm: windows.TRUSTEE_IS_SID, TrusteeType: windows.TRUSTEE_IS_UNKNOWN, TrusteeValue: windows.TrusteeValueFromSID(sid)}})
 	}

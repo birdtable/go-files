@@ -3,6 +3,30 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.35.1 (2026-12-27)
+
+v0.35.1 is a patch release, for one mend in `trust/trusttest`, the package a program's tests use: `trusttest.Loosen` on Windows. Nothing changes on Linux or macOS, and nothing in what a program itself runs. No exported name is added, removed, moved or changed.
+
+### Fixed
+
+- On Windows, `trusttest.Loosen` no longer fails by chance with `SetEntriesInAcl: The parameter is incorrect.` The group it lets in was named by a security identifier (SID) that Go's garbage collector could free before Windows read it. Where the freed memory by then held another SID, `Loosen` could let in that account or group, not the one the test asked for, and report no error. The SID is now held until the access list is made.
+
+### Changed
+
+- For people working on go-files: the commit hooks run on hatch v0.28.1. No library code changes with it.
+
+### API
+
+Since v0.35.0, no exported name is added, removed, moved or changed. There is no `api/breaks/v0.35.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` is unchanged.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 25,424 to 25,435, the new ceiling, up 11 (0.04%), all in `trust/trusttest`. treesum stays 935 and journal 1,268, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the arm64 Linux runner alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, as the README's Platforms section says. FreeBSD and NetBSD, which that section does not name, are linted alone: neither built nor tested.
+
 ## v0.35.0 (2026-12-23)
 
 v0.35.0 is a minor release, for one change of what `trust` refuses on Linux: a name on a FUSE mount open to other accounts whose modes the kernel does not check. Nothing changes on macOS. On Windows `trust.OthersWrite` alone changes, for a file one service owns. No exported name is added, removed, moved or changed.
