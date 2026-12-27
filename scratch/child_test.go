@@ -37,7 +37,7 @@ func child(mode string, args []string) int {
 func childMakes(dir, stop string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("open the root: %w", err)
 	}
 	reached := func(step, name string) {
 		if step == stop {
@@ -50,7 +50,7 @@ func childMakes(dir, stop string) error {
 		return err
 	}
 	if err := root.WriteFile(f.Name()+"/out", []byte("x"), 0o600); err != nil {
-		return err
+		return fmt.Errorf("fill the folder: %w", err)
 	}
 	reached("filled", f.Name())
 	return errors.New("never stopped at " + stop)
@@ -59,7 +59,7 @@ func childMakes(dir, stop string) error {
 func childSweeps(dir string) error {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("open the root: %w", err)
 	}
 	all, err := Sweep(root, "run-", Options{})
 	for _, f := range all {

@@ -9,7 +9,7 @@ v0.36.0 is a minor release. It adds the package `scratch`, a folder of its own f
 
 ### Added
 
-- The package `scratch`. `scratch.Make(root, prefix)` makes a new, empty folder that only this account reaches, in an `*os.Root` of the program's, and holds it by a lock file beside it. The lock is taken before the folder is made, and the kernel lets it go when the process ends, however it ends. `Folder.Name` is the folder's name in the root, and `Folder.Remove` removes the folder and then its lock file.
+- The package `scratch`. `scratch.Make(root, prefix)` makes a new, empty folder that only this account reaches, in an `*os.Root` of the program's, and holds it by a lock file beside it. The lock is taken before the folder is made, and the kernel lets it go when the process ends, however it ends. Anything already at the name `Make` picks, a link too, stays as it is, and `Make` goes on under another name. `Folder.Name` is the folder's name in the root, and `Folder.Remove` removes the folder and then its lock file.
   - `scratch.Sweep(root, prefix, options)` removes each folder of that prefix whose lock nobody holds, a killed run's among them, and answers a `Found` for each folder. One a run still holds stays, whatever its age, and is answered as `Held`. A folder that cannot be removed is said in `Err`, keeps its lock file for a later sweep, and stops no other's removal. No link is followed, and a folder with no lock file is never touched.
   - With `Options.Dry` a sweep only looks. `Options.Folder` says which folder a lock file is for, for folders a program made by names of its own before it used `scratch`.
   - `Make` sweeps nothing: a program calls `Sweep` when it wants to. The root is to be a folder other accounts cannot write in, as `trust` or `appdirs` answers one. A process the run started that outlives it holds no lock.
@@ -28,11 +28,11 @@ v0.36.0 is a minor release. It adds the package `scratch`, a folder of its own f
 
 ### API
 
-Since v0.35.1, added: the package `scratch`, with `Make`, `Sweep`, `Folder` and its methods `Name` and `Remove`, `Found` and `Options`; and `MemberError` in `jsonl`, with its methods `Error` and `Unwrap`. No exported name is removed, moved or changed. There is no `api/breaks/v0.35.1.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 21 promise rows, 14 for `scratch`, 4 for `jsonl` and 3 for `journal`, and loses none: 20 on every system, and 1 on macOS and Linux.
+Since v0.35.1, added: the package `scratch`, with `Make`, `Sweep`, `Folder` and its methods `Name` and `Remove`, `Found` and `Options`; and `MemberError` in `jsonl`, with its methods `Error` and `Unwrap`. No exported name is removed, moved or changed. There is no `api/breaks/v0.35.1.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 24 promise rows, 17 for `scratch`, 4 for `jsonl` and 3 for `journal`, and loses none: 22 on every system, and 2 on macOS and Linux.
 
 ### Size
 
-Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 25,435 to 25,869, the new ceiling, up 434 (1.7%): 301 in `scratch` and 133 in `jsonl`. journal goes from 1,268 to 1,307, its new ceiling, up 39. treesum stays 935, its ceiling.
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 25,435 to 25,918, the new ceiling, up 483 (1.9%): 350 in `scratch` and 133 in `jsonl`. journal goes from 1,268 to 1,307, its new ceiling, up 39. treesum stays 935, its ceiling.
 
 go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
 

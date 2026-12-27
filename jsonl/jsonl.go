@@ -114,7 +114,7 @@ func Marshal(v any, opts ...json.Options) ([]byte, error) {
 		return nil, &MemberError{Member: twice(v, opts), Err: fmt.Errorf("%w: %w", ErrDuplicateName, err)}
 	}
 	if err != nil {
-		return nil, err
+		return nil, err //nolint:wrapcheck // go.errors.2: json.Marshal's error is answered as it is, its text with it, as it names the value it stopped at
 	}
 	exact, err := canonical(b, jsontext.CanonicalizeRawInts(false))
 	if err != nil {

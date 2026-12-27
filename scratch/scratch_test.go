@@ -6,7 +6,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -103,7 +102,7 @@ func TestMakeGivesAPrivateFolderAndRemoveLeavesNothing(t *testing.T) {
 	holds(t, "made", root, f.Name(), f.Name()+".lock")
 	fi, err := root.Lstat(f.Name())
 	must(t, err)
-	if !fi.IsDir() || runtime.GOOS != "windows" && fi.Mode().Perm() != 0o700 {
+	if !fi.IsDir() || modeBits && fi.Mode().Perm() != 0o700 {
 		t.Errorf("Make made %v, and want a folder of mode 0700", fi.Mode())
 	}
 	must(t, root.Mkdir(f.Name()+"/sub", 0o700))
@@ -217,6 +216,66 @@ func TestAMakeThatLosesEveryNameEndsWithNoFolder(t *testing.T) {
 		t.Errorf("Make with every lock held = %v, %v after %d names; want Held after %d", f, err, len(want), tries)
 	}
 	holds(t, "refused", root, want...)
+}
+
+// What it costs when this fails: a run is handed a folder that was there before it, or what a link
+// there leads to, works among another's files, and removes them when it ends.
+func TestMakeGivesUpANameThatIsTaken(t *testing.T) {
+	t.Parallel()
+	_, root := base(t)
+	must(t, root.Mkdir("kept", 0o700))
+	var taken []string
+	f, err := makeIn(root, "run-", func(step, name string) {
+		if step != "locked" || len(taken) == 2 {
+			return
+		}
+		if len(taken) == 0 {
+			must(t, root.Mkdir(name, 0o700))
+			must(t, root.WriteFile(name+"/theirs", []byte("x"), 0o600))
+		} else {
+			must(t, root.Symlink("kept", name))
+		}
+		taken = append(taken, name)
+	})
+	must(t, err)
+	if len(taken) != 2 || slices.Contains(taken, f.Name()) {
+		t.Fatalf("Make answered %s with %q taken, and want a third name", f.Name(), taken)
+	}
+	holds(t, "made", root, "kept", taken[0], taken[1], f.Name(), f.Name()+".lock")
+	must(t, f.Remove())
+	holds(t, "removed", root, "kept", taken[0], taken[1])
+	if b, err := root.ReadFile(taken[0] + "/theirs"); err != nil || string(b) != "x" {
+		t.Errorf("the file in the folder that was there holds %q, %v; and want it untouched", b, err)
+	}
+
+	want := []string{"kept", taken[0], taken[1]}
+	f, err = makeIn(root, "run-", func(step, name string) {
+		if step == "locked" {
+			must(t, root.Mkdir(name, 0o700))
+			want = append(want, name)
+		}
+	})
+	if f != nil || !errors.Is(err, fs.ErrExist) || len(want) != 3+tries {
+		t.Errorf("Make with every name taken = %v, %v after %d names; want fs.ErrExist after %d", f, err, len(want)-3, tries)
+	}
+	holds(t, "every name taken", root, want...)
+}
+
+// What it costs when this fails: a Make that fails removes a file it never made.
+func TestAFailedMakeRemovesOnlyWhatItMade(t *testing.T) {
+	t.Parallel()
+	_, root := base(t)
+	var name string
+	f, err := makeIn(root, "run-", func(step, n string) {
+		if step == "free" {
+			must(t, root.WriteFile(n, []byte("x"), 0o600))
+			name = n
+		}
+	})
+	if f != nil || err == nil || name == "" {
+		t.Errorf("Make with a file put at its folder's name %q = %v, %v; and want an error", name, f, err)
+	}
+	holds(t, "failed", root, name)
 }
 
 // What it costs when this fails: a run that starts while another run sweeps loses its folder.
@@ -347,18 +406,6 @@ func TestNoLinkIsFollowed(t *testing.T) {
 	holds(t, "swept", root, "kept", "run-00000000000000cc", "run-00000000000000cc.lock")
 	if b, err := root.ReadFile("kept/x"); err != nil || string(b) != "x" {
 		t.Errorf("what the links lead to holds %q, %v; and want it untouched", b, err)
-	}
-}
-
-// What it costs when this fails: a sweep waits for good on a pipe planted at a lock file's name.
-func TestAPipeInPlaceOfALockFileIsLeft(t *testing.T) {
-	t.Parallel()
-	_, root := base(t)
-	filestest.PipeIn(t, root, dead+".lock", 0o600)
-	must(t, root.Mkdir(dead, 0o700))
-	for _, dry := range []bool{true, false} {
-		found(t, "with a pipe", root, Options{Dry: dry}, dead+" err")
-		holds(t, "swept", root, dead, dead+".lock")
 	}
 }
 

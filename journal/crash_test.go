@@ -84,7 +84,7 @@ func crash(dirPath, rootPath, how, nth string) error {
 func stopAt(j *Journal, nth string, counting *bool, k *int) error {
 	n, err := strconv.Atoi(nth)
 	if err != nil {
-		return err
+		return fmt.Errorf("the boundary to stop at: %w", err)
 	}
 	j.boundary = func(name string) {
 		if !*counting {

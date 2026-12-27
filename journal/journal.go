@@ -140,7 +140,7 @@ func (j *Journal) Forget(id string) error {
 		}
 		j.at("before list")
 		if err := write.FileIn(j.dir, "journal", rest); err != nil {
-			return err
+			return fmt.Errorf("journal: write the journal without run %q: %w", id, err)
 		}
 		j.at("after list")
 		delete(b.byKey, runKey(id))
@@ -161,7 +161,7 @@ func (j *Journal) sweep(gone func(key string) bool) error {
 		return nil
 	}
 	if err != nil {
-		return err
+		return fmt.Errorf("list the folders of copies: %w", err)
 	}
 	removed := false
 	for _, e := range entries {

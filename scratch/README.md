@@ -78,7 +78,8 @@ name and `.lock`.
 
 1. `Make` makes the lock file and takes its lock, and only then makes the folder, for this account
    alone. A sweep that comes in between has the lock or has removed the file, and `Make` goes on
-   under a new name, 16 at most.
+   under a new name, 16 at most. It does the same where anything is at the folder's name already,
+   a link too: that stays as it is, and the lock file goes.
 2. The run works in the folder. A sweep, in this process or another, finds the lock held and
    leaves it.
 3. `Remove` removes the folder, then the lock file, and lets the lock go. A run that is killed

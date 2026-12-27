@@ -51,8 +51,9 @@ type Folder struct {
 // prefix and 16 random hex digits, and its lock file is beside it, the same name and ".lock".
 //
 // The lock is taken before the folder is made, so no Sweep ever finds the folder with its lock
-// free. A Sweep that comes between the make of the lock file and its lock costs a new name, 16 at
-// most, and no error. Make sweeps nothing: a program that wants the folders of ended runs gone
+// free. A Sweep that comes between the make of the lock file and its lock costs a new name, and so
+// does anything that is at the folder's name already, which stays as it is: 16 names at most, and
+// no error before that. Make sweeps nothing: a program that wants the folders of ended runs gone
 // calls Sweep. root may be closed once Make returns. It is to be a folder other accounts cannot
 // write in, as trust or appdirs answers one.
 //
@@ -75,33 +76,60 @@ func makeIn(root *os.Root, prefix string, reached func(step, name string)) (*Fol
 	)
 	for range tries {
 		name = prefix + tail()
-		reached("before lock", name)
-		if held, err = lock.TakeIn(root, name+lockSuffix, ""); err == nil {
+		if held, err = claim(root, name, reached); err == nil {
 			break
 		}
 	}
 	if err != nil {
-		return nil, fmt.Errorf("scratch: no lock taken for a folder, under %d names: %w", tries, err)
+		return nil, fmt.Errorf("scratch: no folder made, under %d names: %w", tries, err)
 	}
-	reached("locked", name)
 	own, err := folderIn(root, name)
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("scratch: make the folder %s: %w", name, err), drop(root, name+lockSuffix, name, held))
+		err = fmt.Errorf("scratch: make the folder %s: %w", name, err)
+		if errors.Is(err, confine.ErrOutside) { // what is there came after claim's look, and is not Make's to remove
+			return nil, errors.Join(err, dropLock(root, name+lockSuffix, held, root.Remove))
+		}
+		return nil, errors.Join(err, drop(root, name+lockSuffix, name, held))
 	}
 	reached("made", name)
 	return &Folder{root: own, name: name, held: held}, nil
+}
+
+// claim takes the lock for a folder name in root, and answers it where nothing is at name. Where
+// anything is, a link too, that is left as it is, and the lock file goes: MkdirPrivate would take a
+// folder that is there as its own, and Remove would remove it.
+func claim(root *os.Root, name string, reached func(step, name string)) (*lock.Lock, error) {
+	reached("before lock", name)
+	held, err := lock.TakeIn(root, name+lockSuffix, "")
+	if err != nil {
+		return nil, fmt.Errorf("take the lock %s: %w", name+lockSuffix, err)
+	}
+	reached("locked", name)
+	there, err := present(root, name)
+	if there {
+		err = fmt.Errorf("the name %s is taken: %w", name, fs.ErrExist)
+	}
+	if err != nil {
+		return nil, errors.Join(err, dropLock(root, name+lockSuffix, held, root.Remove))
+	}
+	reached("free", name)
+	return held, nil
 }
 
 // folderIn makes the folder name in root, and answers a second root at root's folder.
 func folderIn(root *os.Root, name string) (*os.Root, error) {
 	made, err := confine.MkdirPrivate(root, name)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("make it: %w", err)
 	}
 	if err := made.Close(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("close it: %w", err)
 	}
-	return root.OpenRoot(".")
+	own, err := root.OpenRoot(".")
+	if err != nil {
+		return nil, fmt.Errorf("open the folder it is in: %w", err)
+	}
+	return own, nil
 }
 
 // Name is the folder's name in the root Make was given.
@@ -131,7 +159,8 @@ type Options struct {
 	// Folder answers the folder a lock file is for, or false for a name that is no lock file of
 	// this program's. It is asked of every name in the root, and is for folders a program made by
 	// names of its own, before it used Make. Each lock file is to have a folder of its own: one
-	// that two lock files name is removed when either lock is free. nil is Make's names.
+	// that two lock files name is removed when either lock is free. Nor is it to answer another
+	// folder's lock file, which would be removed as if it were a folder. nil is Make's names.
 	Folder func(lockFile string) (folder string, ok bool)
 }
 
@@ -210,7 +239,7 @@ func sweepOne(root *os.Root, lockFile, folder string, dry bool) (Found, bool) {
 			held bool
 		)
 		if dry {
-			_, held, err = lock.ProbeIn(root, lockFile, "")
+			_, held, err = lock.ProbeIn(root, lockFile, "") //nolint:errcheck // the first is who holds it, from a note, and Make writes none
 		} else {
 			l, err = lock.TakeIn(root, lockFile, "")
 			held = lock.IsHeld(err)
@@ -236,25 +265,34 @@ func present(root *os.Root, name string) (bool, error) {
 	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, fmt.Errorf("look for the folder %s: %w", name, err)
+	}
+	return true, nil
 }
 
 // drop removes folder, then its lock file, and lets the lock held go. A folder that cannot be
 // removed keeps its lock file, for a later sweep to find it by.
-//
-// The lock file goes while the lock is held, so nobody wins the lock of a file that is about to
-// go. A system that removes no file a process has open refuses that, and there it goes once the
-// lock is let go. Another sweep may have it open by then, or have removed it, so one that stays is
-// no error: its folder is gone, and a later sweep takes it.
 func drop(root *os.Root, lockFile, folder string, held *lock.Lock) error {
 	if err := confine.RemoveAllOwned(root, folder); err != nil {
 		return errors.Join(fmt.Errorf("remove the folder %s: %w", folder, err), held.Release())
 	}
-	removed := root.Remove(lockFile)
+	return dropLock(root, lockFile, held, root.Remove)
+}
+
+// dropLock removes the lock file by remove, root's own but in a test, and lets the lock held go.
+//
+// Linux and macOS remove a file that is open, so there the lock file goes while the lock is held,
+// or it stays: once the lock is let go another may hold it, and the file is not to go from under
+// them. Windows refuses that removal, as the holder has the file open, so there it goes once the
+// lock is let go, and is refused again where another has it open by then. A lock file that stays is
+// no error: its folder is gone, and a later sweep takes it.
+func dropLock(root *os.Root, lockFile string, held *lock.Lock, remove func(name string) error) error {
+	removed := remove(lockFile)
 	if err := held.Release(); err != nil {
 		return fmt.Errorf("let go of the lock %s: %w", lockFile, err)
 	}
-	if removed != nil {
+	if removed != nil && !removesOpen {
 		_ = confine.Remove(root, lockFile) //nolint:errcheck // a lock file that stays has no folder, and a later sweep takes it
 	}
 	return nil

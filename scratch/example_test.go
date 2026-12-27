@@ -9,6 +9,8 @@ import (
 )
 
 // The README shows this function as it is, and a test holds the two the same.
+//
+//nolint:forbidigo // cli.errors.3: an Example's output is its stdout, which go test compares with the Output line
 func ExampleMake() {
 	dir, err := os.MkdirTemp("", "myprogram")
 	if err != nil {
