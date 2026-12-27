@@ -60,7 +60,6 @@ func entry(who Who, pin *runtime.Pinner) (windows.EXPLICIT_ACCESS, error) {
 	if err != nil {
 		return windows.EXPLICIT_ACCESS{}, err
 	}
-	pin.Pin(s)
 	return windows.EXPLICIT_ACCESS{
 		AccessPermissions: windows.ACCESS_MASK(rights),
 		AccessMode:        windows.GRANT_ACCESS,
