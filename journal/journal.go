@@ -138,6 +138,7 @@ func (j *Journal) Forget(id string) error {
 				rest = append(rest, line...)
 			}
 		}
+		_ = confine.RemoveAll(j.dir, filepath.Join("copies", id, "1"))
 		j.at("before list")
 		if err := write.FileIn(j.dir, "journal", rest); err != nil {
 			return err
@@ -145,7 +146,7 @@ func (j *Journal) Forget(id string) error {
 		j.at("after list")
 		delete(b.byKey, runKey(id))
 		if err := j.sweep(b.unlisted); err != nil {
-			return fmt.Errorf("journal: run %q is forgotten, but its copies, or an earlier run's, are not all gone; the next Forget removes them: %w", id, err)
+			return err
 		}
 		return nil
 	})

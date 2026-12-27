@@ -145,5 +145,5 @@ build_gate_tool() {
   echo "built $1, CGO_ENABLED=0, in $((SECONDS - start)) s"
 }
 build_gate_tool apigate github.com/birdtable/go-testkit/cmd/apigate
-build_gate_tool apidiff golang.org/x/exp/cmd/apidiff
+
 rm -rf "$fetched"

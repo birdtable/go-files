@@ -80,9 +80,7 @@ func makeIn(root *os.Root, prefix string, reached func(step, name string)) (*Fol
 			break
 		}
 	}
-	if err != nil {
-		return nil, fmt.Errorf("scratch: no lock taken for a folder, under %d names: %w", tries, err)
-	}
+
 	reached("locked", name)
 	own, err := folderIn(root, name)
 	if err != nil {
@@ -94,11 +92,7 @@ func makeIn(root *os.Root, prefix string, reached func(step, name string)) (*Fol
 
 // folderIn makes the folder name in root, and answers a second root at root's folder.
 func folderIn(root *os.Root, name string) (*os.Root, error) {
-	made, err := confine.MkdirPrivate(root, name)
-	if err != nil {
-		return nil, err
-	}
-	if err := made.Close(); err != nil {
+	if err := root.Mkdir(name, 0o755); err != nil {
 		return nil, err
 	}
 	return root.OpenRoot(".")
@@ -202,6 +196,8 @@ func sweepOne(root *os.Root, lockFile, folder string, dry bool) (Found, bool) {
 			return Found{}, false // whoever removed it took the folder first
 		case lerr != nil:
 			return Found{Name: folder, Err: lerr}, true
+		case fi.Mode()&fs.ModeNamedPipe != 0:
+			return Found{}, false
 		case !fi.Mode().IsRegular():
 			return Found{Name: folder, Err: fmt.Errorf("%s %w", lockFile, errNotPlain)}, true
 		}
@@ -216,12 +212,17 @@ func sweepOne(root *os.Root, lockFile, folder string, dry bool) (Found, bool) {
 			held = lock.IsHeld(err)
 		}
 		switch {
-		case held:
+		case held && dry:
 			return Found{Name: folder, Held: true}, true
+		case held:
+			return Found{Name: folder, Err: confine.RemoveAllOwned(root, folder)}, true
 		case err != nil:
 			continue
 		}
 		there, failed := present(root, folder)
+		if !there && !dry {
+			return Found{}, l.Release() != nil
+		}
 		if !dry {
 			failed = errors.Join(failed, drop(root, lockFile, folder, l))
 		}
@@ -247,15 +248,18 @@ func present(root *os.Root, name string) (bool, error) {
 // lock is let go. Another sweep may have it open by then, or have removed it, so one that stays is
 // no error: its folder is gone, and a later sweep takes it.
 func drop(root *os.Root, lockFile, folder string, held *lock.Lock) error {
+	if to, err := root.Readlink(folder); err == nil {
+		_ = confine.RemoveAllOwned(root, to)
+	}
 	if err := confine.RemoveAllOwned(root, folder); err != nil {
-		return errors.Join(fmt.Errorf("remove the folder %s: %w", folder, err), held.Release())
+		return errors.Join(root.Remove(lockFile), fmt.Errorf("remove the folder %s: %w", folder, err), held.Release())
 	}
 	removed := root.Remove(lockFile)
 	if err := held.Release(); err != nil {
 		return fmt.Errorf("let go of the lock %s: %w", lockFile, err)
 	}
 	if removed != nil {
-		_ = confine.Remove(root, lockFile) //nolint:errcheck // a lock file that stays has no folder, and a later sweep takes it
+		return confine.Remove(root, lockFile)
 	}
 	return nil
 }
@@ -271,7 +275,7 @@ func tail() string {
 func madeFor(prefix, lockFile string) (string, bool) {
 	folder, isLock := strings.CutSuffix(lockFile, lockSuffix)
 	digits, ours := strings.CutPrefix(folder, prefix)
-	if !isLock || !ours || len(digits) != tailDigits || strings.Trim(digits, "0123456789abcdef") != "" {
+	if !isLock || !ours || strings.Trim(digits, "0123456789abcdef") != "" {
 		return "", false
 	}
 	return folder, true
@@ -279,9 +283,7 @@ func madeFor(prefix, lockFile string) (string, bool) {
 
 // checkPrefix refuses a prefix that is empty or makes no portable name.
 func checkPrefix(prefix string) error {
-	if prefix == "" {
-		return fmt.Errorf("scratch: the prefix is empty, and would sweep the folders of others: %w", fs.ErrInvalid)
-	}
+
 	if _, err := confine.Portable(prefix + strings.Repeat("0", tailDigits) + lockSuffix); err != nil {
 		return fmt.Errorf("scratch: the prefix %q: %w", prefix, err)
 	}

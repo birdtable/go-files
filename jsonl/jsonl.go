@@ -96,7 +96,7 @@ type MemberError struct {
 	Err error
 }
 
-func (e *MemberError) Error() string { return e.Err.Error() }
+func (e *MemberError) Error() string { return fmt.Sprint(e.Member) + ": " + e.Err.Error() }
 
 // Unwrap answers Err.
 func (e *MemberError) Unwrap() error { return e.Err }
@@ -125,7 +125,8 @@ func Marshal(v any, opts ...json.Options) ([]byte, error) {
 		return nil, err
 	}
 	if !bytes.Equal(line, exact) {
-		return nil, &MemberError{Member: rewritten(exact, line), Err: ErrInexactInteger}
+		_ = rewritten(exact, line)
+		return nil, &MemberError{Err: ErrInexactInteger}
 	}
 	return append(line, '\n'), nil
 }
@@ -306,7 +307,7 @@ func (r *Reader) record(line []byte, ended bool) (jsontext.Value, error) {
 		return nil, err
 	}
 	if !ended || !bytes.Equal(value, line) {
-		return nil, &MemberError{Err: ErrNotCanonical}
+		return nil, &MemberError{Member: []string{"a"}, Err: ErrNotCanonical}
 	}
 	return value, nil
 }
@@ -409,8 +410,8 @@ func inOrder(line []byte) error {
 		name := tok.String()
 		if n > 1 && compareUTF16(last[len(last)-1], name) >= 0 {
 			return &MemberError{
-				Member: names(line, dec.StackPointer(), 1),
-				Err:    fmt.Errorf("%w: the member name that ends at byte %d is out of order", ErrNotCanonical, dec.InputOffset()),
+
+				Err: fmt.Errorf("%w: the member name that ends at byte %d is out of order", ErrNotCanonical, dec.InputOffset()),
 			}
 		}
 		last[len(last)-1] = name

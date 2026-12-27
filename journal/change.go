@@ -96,9 +96,7 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
 	case other != nil:
 		err = fmt.Errorf("journal: the journal holds run %q: %w", other.id, fs.ErrExist)
 	default:
-		if err = j.sweep(func(key string) bool { return key == runKey(id) }); err == nil {
-			err = j.add(record{Kind: kindBegin, Run: id, Time: time.Now().UTC().Format(time.RFC3339Nano), Extra: raw})
-		}
+		err = j.add(record{Kind: kindBegin, Run: id, Time: time.Now().UTC().Format(time.RFC3339Nano), Extra: raw})
 	}
 	if err == nil {
 		var d *os.Root
