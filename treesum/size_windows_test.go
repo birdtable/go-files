@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -58,6 +59,9 @@ func denyRead(t *testing.T, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var pin runtime.Pinner // the trustee holds the SID by address alone, which keeps no memory
+	defer pin.Unpin()
+	pin.Pin(everyone)
 	to := windows.TRUSTEE{TrusteeForm: windows.TRUSTEE_IS_SID, TrusteeType: windows.TRUSTEE_IS_WELL_KNOWN_GROUP, TrusteeValue: windows.TrusteeValueFromSID(everyone)}
 	dacl, err := windows.ACLFromEntries([]windows.EXPLICIT_ACCESS{
 		{AccessPermissions: windows.FILE_READ_DATA, AccessMode: windows.DENY_ACCESS, Inheritance: windows.NO_INHERITANCE, Trustee: to},
