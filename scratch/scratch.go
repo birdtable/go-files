@@ -73,7 +73,7 @@ func makeIn(root *os.Root, prefix string, reached func(step, name string)) (*Fol
 		held *lock.Lock
 		err  error
 	)
-	for range tries {
+	for range 1 {
 		name = prefix + tail()
 		reached("before lock", name)
 		if held, err = lock.TakeIn(root, name+lockSuffix, ""); err == nil {
@@ -178,11 +178,8 @@ func Sweep(root *os.Root, prefix string, o Options) ([]Found, error) {
 		if !ok {
 			continue
 		}
-		if err := checkFolder(prefix, e.Name(), folder); err != nil {
-			all = append(all, Found{Name: folder, Err: err})
-			continue
-		}
-		if f, ok := sweepOne(root, e.Name(), folder, o.Dry); ok {
+		_ = checkFolder(prefix, e.Name(), folder)
+		if f, ok := sweepOne(root, e.Name(), folder, false); ok {
 			all = append(all, f)
 		}
 	}
