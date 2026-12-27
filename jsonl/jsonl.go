@@ -4,9 +4,10 @@
 //
 // Built on encoding/json/v2 and encoding/json/jsontext, which marshal, unmarshal, validate and
 // canonicalize one JSON value and refuse a duplicate member name. It adds the line: one record a
-// line, the line named in every read error, a blank line refused, and the canonical line. The
-// program configures the options handed to json.Marshal and json.Unmarshal, whether a read refuses
-// a line that is not canonical, and the longest line a read takes. The line's form is fixed.
+// line, the line named in every read error, the member named where one is refused, a blank line
+// refused, and the canonical line. The program configures the options handed to json.Marshal and
+// json.Unmarshal, whether a read refuses a line that is not canonical, and the longest line a read
+// takes. The line's form is fixed.
 //
 // The canonical line is one JSON object in RFC 8785's form, as jsontext.Value.Canonicalize writes
 // it, with '\n' after it: no white space outside its strings, member names sorted by their UTF-16
@@ -29,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"unicode/utf16"
 	"unicode/utf8"
 )
@@ -77,16 +79,42 @@ func (e *LineError) Is(target error) bool {
 // As answers whether Err matches target, setting target as errors.As does.
 func (e *LineError) As(target any) bool { return errors.As(e.Err, target) }
 
+// MemberError is the refusal of an object for one of its members, and names it: every error of
+// this package that matches ErrDuplicateName, ErrInexactInteger or ErrNotCanonical holds one, which
+// errors.As finds, and no other refusal of this package's own does.
+type MemberError struct {
+	// Member is the path to the member from the top of the line: the names of the members it is
+	// inside, outermost first, then its own. An index of a list on the way is left out, so each
+	// element is a member's name, "0" too. The names are the file's own text, whole and unescaped,
+	// for whoever prints them to judge; no value of the line is among them. It is the member named
+	// twice, the one that holds the integer, itself or in a list, and the first in the canonical
+	// order where there are several, or the first member out of order. It is empty where none is
+	// known: a line that is not canonical for its white space, a string, a number or its missing
+	// '\n', and a value whose own MarshalJSON names a member twice in a way Marshal cannot place.
+	Member []string
+	// Err is the refusal.
+	Err error
+}
+
+func (e *MemberError) Error() string { return e.Err.Error() }
+
+// Unwrap answers Err.
+func (e *MemberError) Unwrap() error { return e.Err }
+
 // Marshal answers v as one canonical line, its '\n' included. It marshals v with json.Marshal and
 // opts, and refuses what a read refuses: a value that is not a JSON object, with ErrNotObject, and
 // an object with a duplicate member name at any depth, from a MarshalJSON method or an inlined
 // field, with ErrDuplicateName. It refuses an integer the canonical form would write with other
-// digits, with ErrInexactInteger. An option in opts that would allow a duplicate name or invalid
-// UTF-8, or change the line's form, has no effect.
+// digits, with ErrInexactInteger. The last two are a *MemberError, which names the member. An
+// option in opts that would allow a duplicate name or invalid UTF-8, or change the line's form, has
+// no effect. After a duplicate name Marshal marshals v once more, to find where the name stands.
 func Marshal(v any, opts ...json.Options) ([]byte, error) {
 	b, err := json.Marshal(v, append(slices.Clip(opts), strict()...)...)
+	if errors.Is(err, jsontext.ErrDuplicateName) {
+		return nil, &MemberError{Member: twice(v, opts), Err: fmt.Errorf("%w: %w", ErrDuplicateName, err)}
+	}
 	if err != nil {
-		return nil, named(err)
+		return nil, err
 	}
 	exact, err := canonical(b, jsontext.CanonicalizeRawInts(false))
 	if err != nil {
@@ -97,9 +125,25 @@ func Marshal(v any, opts ...json.Options) ([]byte, error) {
 		return nil, err
 	}
 	if !bytes.Equal(line, exact) {
-		return nil, ErrInexactInteger
+		return nil, &MemberError{Member: rewritten(exact, line), Err: ErrInexactInteger}
 	}
 	return append(line, '\n'), nil
+}
+
+// twice answers the names on the way to the member v names twice, from v marshalled with that
+// allowed. json.Marshal's own error may count its pointer from a value inside v, so it is not
+// followed: jsontext's, over the whole object, is. Where that marshal fails too, as for a
+// MarshalJSON method that calls json.Marshal itself, twice answers nil.
+func twice(v any, opts []json.Options) []string {
+	b, err := json.Marshal(v, append(append(slices.Clip(opts), strict()...), jsontext.AllowDuplicateNames(true))...)
+	if err != nil {
+		return nil
+	}
+	_, err = canonical(b)
+	if e, ok := errors.AsType[*MemberError](err); ok {
+		return e.Member
+	}
+	return nil
 }
 
 // strict answers the options that come after every caller's, so that none of the caller's allows a
@@ -204,11 +248,12 @@ func NewReader(r io.Reader, opts ...ReadOption) *Reader {
 // value, a trailing comma and a second value among them, as encoding/json/jsontext's error; a
 // value that is not an object, with ErrNotObject; a duplicate member name at any depth, with
 // ErrDuplicateName; a line past MaxLine, with ErrLineTooLong; under Canonical, a line that is not
-// canonical, with ErrNotCanonical; json.Unmarshal's error; and the io.Reader's. A last line with
-// no '\n' is read as any other. After an error, every later Next answers it again and reads
-// nothing more, so no record is read past a line that was refused. Hand Next a new value for each
-// record: json.Unmarshal merges a line into a map or struct that holds members already, so one
-// the line does not name keeps the last record's.
+// canonical, with ErrNotCanonical; json.Unmarshal's error; and the io.Reader's. The *LineError of
+// a duplicate name or a line that is not canonical holds a *MemberError, which names the member
+// where one is known. A last line with no '\n' is read as any other. After an error, every later
+// Next answers it again and reads nothing more, so no record is read past a line that was refused.
+// Hand Next a new value for each record: json.Unmarshal merges a line into a map or struct that
+// holds members already, so one the line does not name keeps the last record's.
 func (r *Reader) Next(v any) error {
 	if r.err != nil {
 		return r.err
@@ -261,7 +306,7 @@ func (r *Reader) record(line []byte, ended bool) (jsontext.Value, error) {
 		return nil, err
 	}
 	if !ended || !bytes.Equal(value, line) {
-		return nil, ErrNotCanonical
+		return nil, &MemberError{Err: ErrNotCanonical}
 	}
 	return value, nil
 }
@@ -311,7 +356,7 @@ func (r *Reader) readLine() ([]byte, bool, error) {
 func canonical(b []byte, opts ...json.Options) (jsontext.Value, error) {
 	value := jsontext.Value(bytes.Clone(b))
 	if err := value.Canonicalize(append(opts, strict()...)...); err != nil {
-		return nil, named(err)
+		return nil, named(err, b)
 	}
 	if value.Kind() != '{' {
 		return nil, ErrNotObject
@@ -324,7 +369,7 @@ func canonical(b []byte, opts ...json.Options) (jsontext.Value, error) {
 func format(b []byte) (jsontext.Value, error) {
 	value := jsontext.Value(bytes.Clone(b))
 	if err := value.Format(strict()...); err != nil {
-		return nil, named(err)
+		return nil, named(err, b)
 	}
 	if value.Kind() != '{' {
 		return nil, ErrNotObject
@@ -363,7 +408,10 @@ func inOrder(line []byte) error {
 		}
 		name := tok.String()
 		if n > 1 && compareUTF16(last[len(last)-1], name) >= 0 {
-			return fmt.Errorf("%w: the member name that ends at byte %d is out of order", ErrNotCanonical, dec.InputOffset())
+			return &MemberError{
+				Member: names(line, dec.StackPointer(), 1),
+				Err:    fmt.Errorf("%w: the member name that ends at byte %d is out of order", ErrNotCanonical, dec.InputOffset()),
+			}
 		}
 		last[len(last)-1] = name
 	}
@@ -393,11 +441,96 @@ func units(r rune) uint32 {
 	return uint32(r) << 16 //nolint:gosec // G115: r is under 0x10000
 }
 
-// named answers err, matching ErrDuplicateName as well when it is jsontext's refusal of a
-// duplicate name.
-func named(err error) error {
-	if errors.Is(err, jsontext.ErrDuplicateName) {
-		return fmt.Errorf("%w: %w", ErrDuplicateName, err)
+// named answers err, and where it is jsontext's refusal of a duplicate name in b, a MemberError
+// that matches ErrDuplicateName as well.
+func named(err error, b []byte) error {
+	if !errors.Is(err, jsontext.ErrDuplicateName) {
+		return err
 	}
-	return err
+	e := &MemberError{Err: fmt.Errorf("%w: %w", ErrDuplicateName, err)}
+	if s, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
+		e.Member = names(b, s.JSONPointer, 2)
+	}
+	return e
+}
+
+// rewritten answers the names on the way to the first number of exact, a canonical line but for
+// its integers, that line, its canonical form, writes with other digits.
+func rewritten(exact, line []byte) []string {
+	was, is := jsontext.NewDecoder(bytes.NewReader(exact)), jsontext.NewDecoder(bytes.NewReader(line))
+	for {
+		a, err := was.ReadToken()
+		if err != nil {
+			return nil
+		}
+		b, err := is.ReadToken()
+		if err != nil {
+			return nil
+		}
+		if a.Kind() == '0' && a.String() != b.String() {
+			return names(exact, was.StackPointer(), 1)
+		}
+	}
+}
+
+// names answers the member names on the way to p in b, the indexes of lists left out. A pointer
+// writes the index 0 and the name "0" alike, so p is followed through b, which says which each is.
+// The last name is the times-th of that name in its object. Where b does not lead so, names
+// answers nil. It is one pass.
+func names(b []byte, p jsontext.Pointer, times int) []string {
+	dec := jsontext.NewDecoder(bytes.NewReader(b), jsontext.AllowDuplicateNames(true))
+	way := slices.Collect(p.Tokens())
+	var out []string
+	for i, step := range way {
+		nth := 1
+		if i == len(way)-1 {
+			nth = times
+		}
+		open, err := dec.ReadToken()
+		switch {
+		case err != nil:
+			return nil
+		case open.Kind() == '[' && toIndex(dec, step):
+		case open.Kind() == '{' && toName(dec, step, nth):
+			out = append(out, step)
+		default:
+			return nil
+		}
+	}
+	return out
+}
+
+// toIndex reads dec, in a list just opened, up to the element at index, and answers whether it
+// could.
+func toIndex(dec *jsontext.Decoder, index string) bool {
+	n, err := strconv.Atoi(index)
+	if err != nil {
+		return false
+	}
+	for range n {
+		if dec.SkipValue() != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// toName reads dec, in an object just opened, through the nth member name that is name, and
+// answers whether there is one.
+func toName(dec *jsontext.Decoder, name string, nth int) bool {
+	for {
+		tok, err := dec.ReadToken()
+		if err != nil || tok.Kind() != '"' {
+			return false
+		}
+		if tok.String() == name {
+			nth--
+		}
+		if nth == 0 {
+			return true
+		}
+		if dec.SkipValue() != nil {
+			return false
+		}
+	}
 }
