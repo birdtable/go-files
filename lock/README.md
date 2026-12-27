@@ -90,11 +90,12 @@ func ExampleTake_sweep() {
 - **A sweep that is declined says so**, with an error `lock.IsHeld` reports: the runs' folders are in use, and it tries later.
 - **A program that takes a lock for the whole program as well** takes that one first and the scratch lock second, in every run and in the sweep, so two of them never wait on each other.
 
-A program that would rather lock each folder by itself has three more traps, which is why `lock` has no sweep of its own:
+A program that would rather lock each folder by itself, so that a sweep can go on while other runs work, uses [`scratch`](../scratch/README.md), which makes such a folder, removes it and sweeps the ones left. `lock` has no sweep of its own: a sweep removes folders, which is `confine`'s work, and `lock` does not import it. `scratch` is built over the two, and holds what goes wrong when it is done by hand:
 
 - **A lock file inside the folder it guards** is held open, so the folder cannot be removed on Windows while the lock is held; it goes beside the folder, `run-x.lock` by `run-x`.
 - **A run that makes its folder before it takes its lock** can have the folder removed from under it by a sweep that comes in between and takes the new, free lock itself; the run takes the lock first.
-- **A lock file that is missing, a link or not a plain file:** `Take` makes a missing one, which is right for a run that stopped; a link or a pipe is refused, and the sweep reports it, never counting it as held or free. The lock files then build up, since removing one after `Release` races a `Take` of the same name, as `Take` says.
+- **A lock file that is a link, a pipe or a folder** is reported and left, never counted as held or free, and a folder with no lock file is left too: nothing says whether a run uses it.
+- **Removing a lock file races a `Take` of the same name,** as `Take` says. The names are random, and the file goes while its lock is held, or on Windows just after, so the only one that can lose is a run that is starting, and it goes on under a new name.
 
 ## A lock over a child's run
 
