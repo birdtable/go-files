@@ -3,6 +3,41 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.36.0 (2026-12-27)
+
+v0.36.0 is a minor release. It adds the package `scratch`, a folder of its own for each run, held by a lock, and a sweep of the folders that stopped runs left; and `jsonl.MemberError`, which names the member a line or a value is refused for. It mends `journal`'s `Forget`, which could lose the copies of a run still in the journal when it was stopped partway. No exported name is removed, moved or changed.
+
+### Added
+
+- The package `scratch`. `scratch.Make(root, prefix)` makes a new, empty folder that only this account reaches, in an `*os.Root` of the program's, and holds it by a lock file beside it. The lock is taken before the folder is made, and the kernel lets it go when the process ends, however it ends. Anything already at the name `Make` picks, a link too, stays as it is, and `Make` goes on under another name. `Folder.Name` is the folder's name in the root, and `Folder.Remove` removes the folder and then its lock file.
+  - `scratch.Sweep(root, prefix, options)` removes each folder of that prefix whose lock nobody holds, a killed run's among them, and answers a `Found` for each folder. One a run still holds stays, whatever its age, and is answered as `Held`. A folder that cannot be removed is said in `Err`, keeps its lock file for a later sweep, and stops no other's removal. No link is followed, and a folder with no lock file is never touched.
+  - With `Options.Dry` a sweep only looks. `Options.Folder` says which folder a lock file is for, for folders a program made by names of its own before it used `scratch`.
+  - `Make` sweeps nothing: a program calls `Sweep` when it wants to. The root is to be a folder other accounts cannot write in, as `trust` or `appdirs` answers one. A process the run started that outlives it holds no lock.
+- `jsonl.MemberError` names the member. `errors.As` finds a `*jsonl.MemberError` in every refusal that matches `ErrDuplicateName`, `ErrInexactInteger` or `ErrNotCanonical`, from `Next` and from `Marshal`. Its `Member` is the path of member names from the top of the line, each whole and unescaped, with the indexes of lists left out. It is empty where no one member is known, as for a line that is not canonical for its white space. It holds no value of the line, but the names are the file's own text, for the program to judge before it prints them.
+
+### Fixed
+
+- A crash inside `journal`'s `Forget` no longer leaves a run in the journal without the copies `Undo` needs. `Forget` removed the copies first and the records second; it now writes the journal without the run's records first, and removes the copies only then. A stop in between leaves copies that no run names, and the next `Forget`, of any run, removes them.
+
+### Changed
+
+- `journal`'s `Forget` also removes every other folder beneath `copies/` that is named as a run and that no run in the journal names. A `Forget` of a run that is not there does so too, and still matches `fs.ErrNotExist`. Where the copies cannot be removed, the error says that the run is forgotten, and the next `Forget` tries them again.
+- `journal`'s `Begin` first removes the copies a stopped `Forget` left under the same id, so the id can begin again. The journal's format does not change.
+- After a duplicate name, `jsonl.Marshal` marshals the value once more, to find where the name stands, so a `MarshalJSON` method of the value may run twice. The texts of `jsonl`'s errors, and what `errors.Is` matches, do not change.
+- For people working on go-files: CI builds the API gate's two tools before the tests start, so a module proxy that fails for a moment is red in that step and not in a test.
+
+### API
+
+Since v0.35.1, added: the package `scratch`, with `Make`, `Sweep`, `Folder` and its methods `Name` and `Remove`, `Found` and `Options`; and `MemberError` in `jsonl`, with its methods `Error` and `Unwrap`. No exported name is removed, moved or changed. There is no `api/breaks/v0.35.1.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 24 promise rows, 17 for `scratch`, 4 for `jsonl` and 3 for `journal`, and loses none: 22 on every system, and 2 on macOS and Linux.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 25,435 to 25,918, the new ceiling, up 483 (1.9%): 350 in `scratch` and 133 in `jsonl`. journal goes from 1,268 to 1,307, its new ceiling, up 39. treesum stays 935, its ceiling.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the arm64 Linux runner alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, as the README's Platforms section says. FreeBSD and NetBSD, which that section does not name, are linted alone: neither built nor tested.
+
 ## v0.35.1 (2026-12-27)
 
 v0.35.1 is a patch release, for one mend in `trust/trusttest`, the package a program's tests use: `trusttest.Loosen` on Windows. Nothing changes on Linux or macOS, and nothing in what a program itself runs. No exported name is added, removed, moved or changed.

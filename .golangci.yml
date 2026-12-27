@@ -339,6 +339,17 @@ linters:
           files: ["**/journal/*_test.go"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-files/internal/childtest$, github.com/birdtable/go-testkit$]
+        # scratch imports the standard library, confine and lock, and its tests, inside the package for
+        # the steps of its Make, those and filestest, trusttest, testtoken, childtest and testkit besides.
+        # Neither confine nor lock imports the other or it.
+        layer-scratch:
+          files: ["**/scratch/*.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/lock$]
+        layer-scratch-tests:
+          files: ["**/scratch/*_test.go"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/scratch$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-files/internal/childtest$, github.com/birdtable/go-testkit$]
         # nowait imports the standard library alone, its Windows files internal/winapi besides, whose
         # open, asking for identification alone, Read takes there, and its tests nowait,
         # internal/testtoken, testkit and internal/sockettest besides, and x/sys, to open a pty.
@@ -561,7 +572,7 @@ linters:
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-testkit$]
         layer-no-row:
-          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/fileprint/*.go", "!**/keep/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
+          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/scratch/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/fileprint/*.go", "!**/keep/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict
           allow: [$gostd]
         # No file of go-files, a test among them, imports go-proc or go-run, whatever a strict row

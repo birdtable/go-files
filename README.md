@@ -21,6 +21,7 @@ Write, lock and open files safely when another account on the machine may be wor
 - `journal` changes several files as one. After a crash, `Recover` leaves them all as they were or all as you made them.
 - `write` replaces a file whole, on Windows too: a reader sees the old file or the new one, and a power cut leaves one of the two.
 - `lock` keeps two runs of your program apart, and tells the second run who holds the lock.
+- `scratch` gives each run a folder of its own and clears the ones killed runs left, never one still in use.
 - `treesum` pins a folder tree by one digest, links included, so you can check it before you run from it.
 
 ## Install
@@ -131,6 +132,7 @@ func ExampleOpen() {
 | [`trust/trusttest`](https://pkg.go.dev/github.com/birdtable/go-files/trust/trusttest) | For tests: changes who may read or write a path, and puts it back when the test ends. |
 | [`treesum`](https://pkg.go.dev/github.com/birdtable/go-files/treesum) | Pins a folder tree by one SHA-256 digest, each link taken as its text, and checks a tree against it. |
 | [`journal`](https://pkg.go.dev/github.com/birdtable/go-files/journal) | Changes several files as one: all done, or all rolled back, by you or by `Recover` after a crash. It's a transaction, not a log. |
+| [`scratch`](https://pkg.go.dev/github.com/birdtable/go-files/scratch) | Gives a run a folder of its own, held by a lock while the run lives, and sweeps away the folders of runs that ended without removing them. It never touches a folder that has no lock file. |
 | [`fileid`](https://pkg.go.dev/github.com/birdtable/go-files/fileid) | Gives an open file's identity (device and inode, or volume and file index) as a value you can keep and compare. |
 | [`nowait`](https://pkg.go.dev/github.com/birdtable/go-files/nowait) | Opens a file as `os.OpenFile` does, but never hangs on a pipe with nobody at the other end. Nothing here is asynchronous. |
 | [`splice`](https://pkg.go.dev/github.com/birdtable/go-files/splice) | Replaces the text between two marker lines, or fills a base's named slots with a project's overrides, as a pure function over bytes. It has nothing to do with Linux's `splice(2)`. |

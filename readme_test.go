@@ -26,6 +26,9 @@ func shown() map[string][][2]string {
 			{"lock/example_test.go", "ExampleTake_sweep"},
 			{"lock/example_test.go", "runLocked"},
 		},
+		"scratch/README.md": {
+			{"scratch/example_test.go", "ExampleMake"},
+		},
 		"appdirs/README.md": {
 			{"appdirs/example_test.go", "cacheIn"},
 			{"appdirs/example_test.go", "ExampleShortTemp"},

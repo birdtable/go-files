@@ -89,8 +89,9 @@ esac
 
 # The tools the root package's tests run, built before any test starts: on a runner whose cache holds
 # none, the first test to want one waited for the build beside every other test's load, 29 minutes
-# on an Intel Mac. Each call is one of pushToolBuilds in taskfile_test.go, in its order, and
-# TestThePrepareScriptBuildsWhatTheTestsWarm holds the two alike.
+# on an Intel Mac. Each call is one of pushToolBuilds in taskfile_test.go, in its order, then one of
+# gateToolBuilds in prepare_other_test.go, and TestThePrepareScriptBuildsWhatTheTestsWarm holds the
+# two alike.
 #
 # The jobs named here build none, each by its id in birdtable/ci's workflows, as none of them runs a
 # test that wants a tool:
@@ -129,3 +130,20 @@ CGO_ENABLED=0 build_tool hatch
 CGO_ENABLED=0 build_tool gitleaks
 CGO_ENABLED=0 build_tool task
 build_tool task
+# The API gate's test builds apigate and apidiff for itself, by go build -o, whatever GO_FILES_TOOLS
+# holds, so it is given neither here: built into a folder that is removed again, they leave their
+# modules and packages in the caches. A module proxy that fails is then red here, before any test,
+# and not in the test (go-files' run 51443223151). It is not asked again: a rerun of the job does that.
+fetched="$RUNNER_TEMP/go-files-fetched"
+mkdir -p "$fetched"
+build_gate_tool() {
+  local start=$SECONDS
+  if ! CGO_ENABLED=0 go build -modfile="tools/$1.mod" -o "$fetched/" "$2"; then
+    echo "prepare.sh: the tool $1 did not build, from tools/$1.mod with CGO_ENABLED=0" >&2
+    exit 1
+  fi
+  echo "built $1, CGO_ENABLED=0, in $((SECONDS - start)) s"
+}
+build_gate_tool apigate github.com/birdtable/go-testkit/cmd/apigate
+build_gate_tool apidiff golang.org/x/exp/cmd/apidiff
+rm -rf "$fetched"

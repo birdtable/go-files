@@ -27,18 +27,33 @@ for last; do :; done
 // wholeGit is a git that says its repository is not a shallow one, so the script fetches nothing.
 const wholeGit = "#!/bin/sh\necho false\n"
 
+// gateToolBuilds is each build the API gate's test makes for itself
+// (TestTheAPIGateAtATaggedHeadHoldsTheBreaksSinceTheTagBefore), as prepare.sh makes it after
+// pushToolBuilds, so that no test fetches a module of theirs: the tool's name, its package, and the
+// call. No tier's warm-up asks for these, so they are no part of pushToolBuilds.
+func gateToolBuilds() [][3]string {
+	const call = "CGO_ENABLED=0 GOFLAGS=-mod=mod GOPROXY=https://proxy.golang.org go build -modfile=tools/%s.mod -o $RUNNER_TEMP/go-files-fetched/ %s"
+	builds := [][3]string{{"apigate", "github.com/birdtable/go-testkit/cmd/apigate"}, {"apidiff", "golang.org/x/exp/cmd/apidiff"}}
+	for i, b := range builds {
+		builds[i][2] = fmt.Sprintf(call, b[0], b[1])
+	}
+	return builds
+}
+
 // TestThePrepareScriptBuildsWhatTheTestsWarm runs .github/ci/prepare.sh under bash, with a go and a
 // git of the test's own first on PATH and a RUNNER_OS it sets nothing up for. In a job that runs
-// tests, one it does not know among them, its calls of go are pushToolBuilds, one for one and in
-// order, each with the GOFLAGS and GOPROXY it hands the later steps. In a job that runs no test wanting a
+// tests, one it does not know among them, its calls of go are pushToolBuilds and then
+// gateToolBuilds, one for one and in order, each with the GOFLAGS and GOPROXY it hands the later
+// steps, and it leaves no program of gateToolBuilds behind. In a job that runs no test wanting a
 // tool it calls go never, nor in any job where GO_FILES_NO_TEST_TOOLS is set, as release-prepare.sh,
 // which runs before no test, sets it. A build that fails ends it red, with the tool's name and no
 // later build.
 //
 // What it costs when this fails: a tool warmPushTools gained is built inside a test again, beside
 // every other test, where a runner with no cache waited 29 minutes for one (go-files' run
-// 51063267958); or the job every other job waits for, or a release job that runs no test, builds
-// tools it never runs.
+// 51063267958); or the API gate's test fetches a module while it runs, and is red where the module
+// proxy fails for a moment (run 51443223151); or the job every other job waits for, or a release job
+// that runs no test, builds tools it never runs.
 func TestThePrepareScriptBuildsWhatTheTestsWarm(t *testing.T) {
 	t.Parallel()
 	var builds []string
@@ -48,6 +63,10 @@ func TestThePrepareScriptBuildsWhatTheTestsWarm(t *testing.T) {
 			cgo = "0"
 		}
 		builds = append(builds, fmt.Sprintf("CGO_ENABLED=%s GOFLAGS=-mod=mod GOPROXY=https://proxy.golang.org %s", cgo, strings.Join(b.ask(t.Context()).Args, " ")))
+	}
+	gate := gateToolBuilds()
+	for _, b := range gate {
+		builds = append(builds, b[2])
 	}
 	type row struct {
 		name, job, fails string
@@ -61,6 +80,8 @@ func TestThePrepareScriptBuildsWhatTheTestsWarm(t *testing.T) {
 		{"hatch fails", "unit", "hatch", builds[:1], "prepare.sh: the tool hatch did not build", ""},
 		{"gitleaks fails", "unit", "gitleaks", builds[:2], "prepare.sh: the tool gitleaks did not build", ""},
 		{"task fails", "unit", "task", builds[:3], "prepare.sh: the tool task did not build", ""},
+		{"apigate fails", "unit", gate[0][1], builds[:len(builds)-1], "prepare.sh: the tool apigate did not build", ""},
+		{"apidiff fails", "unit", gate[1][1], builds, "prepare.sh: the tool apidiff did not build", ""},
 		{"no tests: GO_FILES_NO_TEST_TOOLS set in extra-check", "extra-check", "", nil, "GO_FILES_NO_TEST_TOOLS is set", "1"},
 	}
 	for _, job := range []string{"unit", "os-leg", "os-leg-macos", "os-report", "race", "race-macos", "hunt", "hunt-macos", "extra-check", "extra-check-macos"} {
@@ -93,7 +114,7 @@ func TestThePrepareScriptBuildsWhatTheTestsWarm(t *testing.T) {
 				}
 			}
 			cmd.Env = append(cmd.Env, "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"), "RUNNER_OS=none",
-				"GITHUB_ENV="+filepath.Join(dir, "env"), "GITHUB_JOB="+c.job, "GO_CALLS="+calls, "GO_FAILS="+c.fails)
+				"RUNNER_TEMP="+dir, "GITHUB_ENV="+filepath.Join(dir, "env"), "GITHUB_JOB="+c.job, "GO_CALLS="+calls, "GO_FAILS="+c.fails)
 			if c.noTools != "" {
 				cmd.Env = append(cmd.Env, "GO_FILES_NO_TEST_TOOLS="+c.noTools)
 			}
@@ -112,8 +133,11 @@ func TestThePrepareScriptBuildsWhatTheTestsWarm(t *testing.T) {
 			if len(c.calls) != 0 {
 				want += "\n"
 			}
-			if string(got) != want {
-				t.Errorf("prepare.sh's calls of go are\n%s\nand want pushToolBuilds in taskfile_test.go,\n%s", got, want)
+			if got := strings.ReplaceAll(string(got), dir, "$RUNNER_TEMP"); got != want {
+				t.Errorf("prepare.sh's calls of go are\n%s\nand want pushToolBuilds in taskfile_test.go and then gateToolBuilds here,\n%s", got, want)
+			}
+			if _, err := os.Lstat(filepath.Join(dir, "go-files-fetched")); c.fails == "" && !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("prepare.sh leaves its folder go-files-fetched: %v", err)
 			}
 		})
 	}

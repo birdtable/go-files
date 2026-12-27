@@ -40,7 +40,7 @@ old bytes, beneath `copies/<run>/`.
 | `j.Recover(root)` | Rolls back the run left open in the journal, if there is one. The library starts no recovery of its own: a program calls `Recover` at its start, or when `Begin` answers `ErrOpen`. |
 | `j.Runs()` | Every run in the journal, newest first, as `Run{ID, Outcome, Began, Extra, Kept}`, each kept file as `Kept{Name, Copy, Existed, Before, After}`. It takes no lock. |
 | `j.Undo(id, root)` | Rolls back run `id`, ended done, as `RollBack` rolls back an open one. |
-| `j.Forget(id)` | Removes a closed run's records and copies from the journal's folder. |
+| `j.Forget(id)` | Removes a closed run's records and then its copies from the journal's folder, with every other folder beneath `copies/` that is named as a run and that no run in the journal names. |
 | `Mode`, `Shared`, `KeepMode`, `KeepOwner` | `Replace`'s options, each `write`'s of that name. |
 | `IfHolds(sum)` | `Replace` goes on only if the file, when it is read to be kept, holds what has this SHA-256. |
 | `ErrOpen`, `ErrChanged`, `ErrJournal`, `ErrVersion`, `ErrDone` | What a refusal of an open run, of a file another hand changed, of a journal or copy not as this package writes it, and of a newer format match; and what a failed roll back of a run that stands done matches too. |
@@ -51,7 +51,8 @@ refused.
 
 ### A run, step by step
 
-1. `Begin` takes the lock, writes the run's `begin` record and makes `copies/<run>/`.
+1. `Begin` takes the lock, removes a `copies/<run>/` that a stopped `Forget` left, writes the run's
+   `begin` record and makes `copies/<run>/`.
 2. The first time the run touches a file, its bytes are read, written to its copy with
    `write.NoReplace` and flushed, and then its `kept` record is journalled: the name, whether it
    existed, the SHA-256 of its bytes, its mode, and the copy's name.
@@ -67,6 +68,11 @@ refused.
 Every record is appended and flushed before the effect it announces, and the folder is flushed
 when the journal file is made. A crash at any point leaves a run either ended or open; `Recover`
 finishes an open one, and a `Recover` killed in turn is finished by the next.
+
+`Forget` writes the journal again without the run's records first, and removes the run's copies
+only then. A crash in between leaves copies that no run names, never a run without its copies: the
+next `Forget`, of that run again or of any other, removes them. Beneath `copies/` a name that is
+not of a run's form, or is not a folder, stays as it is.
 
 ### What is refused
 
@@ -92,7 +98,8 @@ finishes an open one, and a `Recover` killed in turn is finished by the next.
 | A record of a newer format than this package reads | `ErrVersion` | nothing touched |
 | `Undo` of a run rolled back already, or of one not there | `fs.ErrInvalid`, `fs.ErrNotExist` | nothing touched |
 | `Undo` while a run is open, or `Forget` of the open run | `ErrOpen` | nothing touched |
-| `Forget` of a run not there | `fs.ErrNotExist` | nothing touched |
+| `Forget` of a run not there | `fs.ErrNotExist` | no run touched; the copies that no run in the journal names removed |
+| `Forget` that cannot remove the copies, once the records are gone | the system's error, or `confine.ErrOutside` | the run forgotten, as the error says; the copies left, for the next `Forget` |
 
 ## The format
 
@@ -124,6 +131,9 @@ or `Recover` cuts it off. `Undo` appends to a run ended done: its `put-back` ste
 - Each file is put back with the permission bits it had on Unix, and on Windows with `write`'s
   private list, or as `Shared` where the run's last operation on it was `Shared`.
 - `Runs`, `Undo` and `Forget` work from a closed run's record alone, in another process.
+- Every run in the journal has all its copies, wherever a `Forget` stops, and after the next
+  `Forget` no folder of copies is left that no run names. This too is tested by killing a child
+  process at each point.
 
 ## What is not promised
 
