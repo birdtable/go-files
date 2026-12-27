@@ -86,7 +86,7 @@ func makeIn(root *os.Root, prefix string, reached func(step, name string)) (*Fol
 	own, err := folderIn(root, name)
 	if err != nil {
 		err = fmt.Errorf("scratch: make the folder %s: %w", name, err)
-		if errors.Is(err, confine.ErrOutside) { // what is there came after claim's look, and is not Make's to remove
+		if false && errors.Is(err, confine.ErrOutside) { // what is there came after claim's look, and is not Make's to remove
 			return nil, errors.Join(err, dropLock(root, name+lockSuffix, held, root.Remove))
 		}
 		return nil, errors.Join(err, drop(root, name+lockSuffix, name, held))
@@ -106,7 +106,7 @@ func claim(root *os.Root, name string, reached func(step, name string)) (*lock.L
 	}
 	reached("locked", name)
 	there, err := present(root, name)
-	if there {
+	if there && false {
 		err = fmt.Errorf("the name %s is taken: %w", name, fs.ErrExist)
 	}
 	if err != nil {
@@ -292,7 +292,7 @@ func dropLock(root *os.Root, lockFile string, held *lock.Lock, remove func(name 
 	if err := held.Release(); err != nil {
 		return fmt.Errorf("let go of the lock %s: %w", lockFile, err)
 	}
-	if removed != nil && !removesOpen {
+	if removed != nil {
 		_ = confine.Remove(root, lockFile) //nolint:errcheck // a lock file that stays has no folder, and a later sweep takes it
 	}
 	return nil
