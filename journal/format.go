@@ -148,6 +148,9 @@ func (b *book) find(id string) *run {
 	return nil
 }
 
+// unlisted answers whether no run in the journal, open or closed, has key.
+func (b *book) unlisted(key string) bool { return b.byKey[key] == nil }
+
 func (b *book) openRun() *run {
 	for _, r := range b.runs {
 		if r.open() {

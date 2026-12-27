@@ -72,7 +72,8 @@ func IfHolds(s [sha256.Size]byte) Option { return func(o *options) { o.holds = &
 // with lock's error, which names it. With a run open in the journal it refuses with ErrOpen and
 // changes nothing: the caller runs Recover first. The library starts no recovery of its own. A
 // Begin that fails after its record is written leaves the run open, with nothing changed for
-// Recover to put back.
+// Recover to put back. Copies that a stopped Forget left under id, in any case, are removed before
+// the record is written.
 func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error) {
 	if err := validRun(id); err != nil {
 		return nil, err
@@ -95,7 +96,9 @@ func (j *Journal) Begin(id string, root *os.Root, extra []byte) (*Change, error)
 	case other != nil:
 		err = fmt.Errorf("journal: the journal holds run %q: %w", other.id, fs.ErrExist)
 	default:
-		err = j.add(record{Kind: kindBegin, Run: id, Time: time.Now().UTC().Format(time.RFC3339Nano), Extra: raw})
+		if err = j.sweep(func(key string) bool { return key == runKey(id) }); err == nil {
+			err = j.add(record{Kind: kindBegin, Run: id, Time: time.Now().UTC().Format(time.RFC3339Nano), Extra: raw})
+		}
 	}
 	if err == nil {
 		var d *os.Root

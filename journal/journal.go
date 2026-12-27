@@ -116,24 +116,21 @@ func (j *Journal) Runs() ([]Run, error) {
 	return out, nil
 }
 
-// Forget removes a closed run's copies and then its lines, by writing the journal again whole. It
-// refuses an open run with ErrOpen, and a run the journal does not hold matching fs.ErrNotExist.
-// A crash between the two leaves a closed run with no copies, which Undo refuses as ErrJournal and
-// Forget again finishes.
+// Forget removes a closed run's lines, by writing the journal again whole, and then its copies,
+// with every other folder of copies no run in the journal names: what an earlier Forget that was
+// stopped, or failed, left. So a run in the journal has all its copies, wherever a Forget stops. It
+// refuses an open run with ErrOpen, touching nothing. A run the journal does not hold is refused
+// matching fs.ErrNotExist, once the folders no run names are removed: Forget again finishes one
+// that was stopped. An error after the lines are gone says the run is forgotten and copies are
+// left, which the next Forget, of any run, removes.
 func (j *Journal) Forget(id string) error {
 	return j.locked(func(b *book) error {
 		r := b.find(id)
 		switch {
 		case r == nil:
-			return fmt.Errorf("journal: no run %q: %w", id, fs.ErrNotExist)
+			return fmt.Errorf("journal: no run %q: %w", id, errors.Join(fs.ErrNotExist, j.sweep(b.unlisted)))
 		case r.open():
 			return ErrOpen
-		}
-		if err := confine.RemoveAll(j.dir, filepath.Join("copies", id)); err != nil {
-			return err
-		}
-		if err := write.SyncFolder(j.dir, "copies"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
 		}
 		var rest []byte
 		for n, line := range b.lines {
@@ -141,8 +138,44 @@ func (j *Journal) Forget(id string) error {
 				rest = append(rest, line...)
 			}
 		}
-		return write.FileIn(j.dir, "journal", rest)
+		j.at("before list")
+		if err := write.FileIn(j.dir, "journal", rest); err != nil {
+			return err
+		}
+		j.at("after list")
+		delete(b.byKey, runKey(id))
+		if err := j.sweep(b.unlisted); err != nil {
+			return fmt.Errorf("journal: run %q is forgotten, but its copies, or an earlier run's, are not all gone; the next Forget removes them: %w", id, err)
+		}
+		return nil
 	})
+}
+
+// sweep removes each folder in copies whose name is of a run's form and whose key gone answers
+// true for, and flushes copies where it removed one. Under the journal's lock a folder no run
+// names is nobody's: Begin writes a run's line before it makes its folder, and a Change holds the
+// lock until its end. Any other name stays. One folder's failure stops no other's removal.
+func (j *Journal) sweep(gone func(key string) bool) error {
+	entries, err := fs.ReadDir(j.dir.FS(), "copies")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	removed := false
+	for _, e := range entries {
+		if !e.IsDir() || validRun(e.Name()) != nil || !gone(runKey(e.Name())) {
+			continue
+		}
+		err = errors.Join(err, confine.RemoveAll(j.dir, filepath.Join("copies", e.Name())))
+		removed = true
+		j.at("after copies")
+	}
+	if removed {
+		err = errors.Join(err, write.SyncFolder(j.dir, "copies"))
+	}
+	return err
 }
 
 // locked takes the journal's lock, not waiting, reads the journal, cuts off a line a crash left

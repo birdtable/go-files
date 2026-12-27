@@ -25,6 +25,8 @@ const childArg = "journal-child"
 //     r1, then Done or RollBack. At the nth boundary it passes, counting only those of the roll
 //     back in rollback, it says the boundary's name on its stdout and waits for its stdin to end,
 //     to be killed; past the last it says "end" and how many it passed.
+//   - forget <journal> <root> <n>: forgets run r1. At the nth boundary it passes it says so and
+//     waits, as crash does, and past the last it says "end" and how many it passed.
 //   - locked <journal> <root>: tries Begin, Recover, Undo and Forget while the test holds the
 //     lock, and exits 0 only when lock refused each, naming the holder.
 //   - fsize <journal> <root>: on Unix, appends past its own file-size limit and rolls back
@@ -34,6 +36,8 @@ func child(mode string, args []string) int {
 	switch {
 	case mode == "crash" && len(args) == 4:
 		err = crash(args[0], args[1], args[2], args[3])
+	case mode == "forget" && len(args) == 3:
+		err = forget(args[0], args[1], args[2])
 	case mode == "locked" && len(args) == 2:
 		err = locked(args[0], args[1])
 	case mode == "fsize" && len(args) == 2:
@@ -47,23 +51,13 @@ func child(mode string, args []string) int {
 }
 
 func crash(dirPath, rootPath, how, nth string) error {
-	n, err := strconv.Atoi(nth)
-	if err != nil {
-		return err
-	}
 	j, root, err := openBoth(dirPath, rootPath)
 	if err != nil {
 		return err
 	}
 	counting, k := how == "done", 0
-	j.boundary = func(name string) {
-		if !counting {
-			return
-		}
-		if k++; k == n {
-			fmt.Fprintln(os.Stdout, name)        //nolint:forbidigo // the child tells the test where it is on its stdout, the pipe the test reads
-			_, _ = io.Copy(io.Discard, os.Stdin) // the test kills it here
-		}
+	if err := stopAt(j, nth, &counting, &k); err != nil {
+		return err
 	}
 	c, err := j.Begin("r1", root, []byte(`{"for":"a crash"}`))
 	if err != nil {
@@ -82,6 +76,25 @@ func crash(dirPath, rootPath, how, nth string) error {
 		return err
 	}
 	fmt.Fprintln(os.Stdout, "end", k) //nolint:forbidigo // the child tells the test how many boundaries it passed
+	return nil
+}
+
+// stopAt has j count in k the boundaries it passes while counting, and say the nth one's name on
+// stdout and wait there for its stdin to end, to be killed.
+func stopAt(j *Journal, nth string, counting *bool, k *int) error {
+	n, err := strconv.Atoi(nth)
+	if err != nil {
+		return err
+	}
+	j.boundary = func(name string) {
+		if !*counting {
+			return
+		}
+		if *k++; *k == n {
+			fmt.Fprintln(os.Stdout, name)        //nolint:forbidigo // the child tells the test where it is on its stdout, the pipe the test reads
+			_, _ = io.Copy(io.Discard, os.Stdin) // the test kills it here
+		}
+	}
 	return nil
 }
 
@@ -126,6 +139,28 @@ func childCmd(t *testing.T, mode string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// killed runs cmd, a child that stops at one boundary, kills it there and answers the boundary's
+// name.
+func killed(t *testing.T, cmd *exec.Cmd) string {
+	t.Helper()
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	stdin, err := cmd.StdinPipe()
+	must(t, err)
+	stdout, err := cmd.StdoutPipe()
+	must(t, err)
+	must(t, cmd.Start())
+	at, err := bufio.NewReader(stdout).ReadString('\n')
+	if err != nil || strings.HasPrefix(at, "end") {
+		_ = cmd.Wait()
+		t.Fatalf("the child never reached its boundary: %q, %v: %s", at, err, stderr.String())
+	}
+	must(t, cmd.Process.Kill())
+	_ = cmd.Wait()
+	_ = stdin.Close()
+	return strings.TrimSuffix(at, "\n")
+}
+
 // What it costs when this fails: a crash at some point of a change, or of its roll back, leaves
 // the files neither all as they were nor all as the change made them, or leaves a run Recover
 // cannot finish, and a program that journals its changes is left with a half-made one.
@@ -150,23 +185,7 @@ func TestACrashAtEveryBoundaryRecoversAllOldOrAllNew(t *testing.T) {
 				t.Parallel()
 				f := newFixture(t)
 				f.plant(oldFiles())
-				cmd := childCmd(t, "crash", f.dirPath, f.rootPath, how, strconv.Itoa(n))
-				var stderr strings.Builder
-				cmd.Stderr = &stderr
-				stdin, err := cmd.StdinPipe()
-				must(t, err)
-				stdout, err := cmd.StdoutPipe()
-				must(t, err)
-				must(t, cmd.Start())
-				at, err := bufio.NewReader(stdout).ReadString('\n')
-				if err != nil || strings.HasPrefix(at, "end") {
-					_ = cmd.Wait()
-					t.Fatalf("the child never reached boundary %d of %d: %q, %v: %s", n, last, at, err, stderr.String())
-				}
-				at = strings.TrimSuffix(at, "\n")
-				must(t, cmd.Process.Kill())
-				_ = cmd.Wait()
-				_ = stdin.Close()
+				at := killed(t, childCmd(t, "crash", f.dirPath, f.rootPath, how, strconv.Itoa(n)))
 				must(t, f.j.Recover(f.root))
 				runs, err := f.j.Runs()
 				must(t, err)
