@@ -3,7 +3,13 @@
 // else, on every system alike, and testkit's Taskfile lint (tools/taskfile) finds no pipe, loop,
 // redirection, utility or /tmp path to refuse. A task runs it as
 //
-//	go run ./internal/cmd/gate <step> [flags] [<systems>] [-- <program and its arguments>]
+//	go run ./internal/cmd/gate [-C ordered] <step> [flags] [<systems>] [-- <program and its arguments>]
+//
+// With -C ordered, a step that reads one module (api, changelog, lint, run, systems, test and tidy)
+// reads the module of its own in the folder ordered and not the root's, as a pattern such as ./...
+// at the root names no package of it. The step still starts at the tree's root, where tools/ is: a
+// tool is built or found there, and then runs in the module's folder. Every other step reads the
+// whole tree, and refuses -C.
 //
 // The steps, each named for the task or the part of one it holds:
 //
@@ -18,9 +24,12 @@
 //   - plants: the layer rows and the pipe-by-path row of .golangci.yml, each held by plants in a
 //     scratch module that the linter must report (lint).
 //   - tidy: go.mod and each tool's modfile are tidy, tools/hatch.mod and tools/gragas.mod each
-//     tidied alone, and the module graph requires go-testkit and reaches no go-proc.
+//     tidied alone, and the module graph requires go-testkit and reaches no go-proc. With -C ordered,
+//     that module's go.mod alone. Neither module's graph holds the other.
 //   - history: the tree has a history of its own for gitleaks to scan (secrets).
-//   - changelog -- <changie>: CHANGELOG.md is what changie merge writes, and VERSION has its notes.
+//   - changelog -- <changie>: CHANGELOG.md is what changie merge writes, and VERSION has its notes,
+//     or, where VERSION is the other module's, changie reads each unreleased change file.
+//   - run -- <program>: the program, run in the module's folder (ordered-vuln, ordered-licenses).
 //   - test -- <hatch tests>: the tests with cgo on, go test's stream kept in build/ and printed
 //     and removed on a green, kept and read by internal/cmd/testred on a red (test).
 //   - api: go-testkit's apigate, built by go build -o from tools/apigate.mod into the run's own

@@ -89,6 +89,7 @@ unset CGO_ENABLED
 export GO_FILES_TOOLS="$tools"
 
 result lint member lint
+result ordered-lint member ordered-lint
 result api member api
 result gragas member gragas
 result vuln vuln

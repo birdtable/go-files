@@ -34,6 +34,9 @@ func shown() map[string][][2]string {
 			{"appdirs/example_test.go", "ExampleShortTemp"},
 			{"appdirs/example_test.go", "ExampleTempRoots"},
 		},
+		"ordered/README.md": {
+			{"ordered/example_test.go", "ExampleParseStrict"},
+		},
 	}
 }
 

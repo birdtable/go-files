@@ -9,7 +9,7 @@ on:
         required: true
         type: string
       version:
-        description: 'the tag the release is for, as v0.21.0'
+        description: 'the tag the release is for, as v0.21.0, or ordered/v0.1.0 for the module in ordered/'
         required: true
         type: string
 # birdtable/ci's standard concurrency block, skein's: a newer run of a drain's ready pull request, or of
@@ -36,7 +36,7 @@ jobs:
       tag: ${{ inputs.version }}
       workflow-paths: '[".github/workflows/test.yml"]'
       os-proof: 'off'
-      modules: '["."]'
+      modules: '[".", "ordered"]'
       api: 'false'
       # The whole history and its tags: the release task's API and secrets gates read them.
       extra-checks-history: 'true'
@@ -57,6 +57,8 @@ jobs:
   # test runs in two parts, test-part-1 and test-part-2 (the Taskfile says which packages each holds).
   # test-part-1 has 15 minutes: its slowest Windows job took 543 seconds of the 600 it had, and the
   # tools prepare.sh installs have since added about 30.
+  # ordered, the checks of the module in ordered/, runs on all five beside them, its tests among them,
+  # and its lint, ordered-lint, once.
   tests:
     uses: birdtable/ci/.github/workflows/go-release-proof.yml@main
     with:
@@ -70,5 +72,5 @@ jobs:
       extra-checks-history: 'true'
       prepare: .github/ci/prepare.sh
       cleanup: .github/ci/cleanup.sh
-      extra-checks: '[{"task":"release", "systems":["ubuntu-24.04-arm"], "timeout":10}, {"task":"test", "systems":["ubuntu-latest", "macos-latest"], "timeout":10}, {"task":"test-part-1", "systems":["windows-latest", "windows-11-arm"], "timeout":15}, {"task":"test-part-2", "systems":["windows-latest", "windows-11-arm"], "timeout":10}]'
+      extra-checks: '[{"task":"release", "systems":["ubuntu-24.04-arm"], "timeout":10}, {"task":"test", "systems":["ubuntu-latest", "macos-latest"], "timeout":10}, {"task":"test-part-1", "systems":["windows-latest", "windows-11-arm"], "timeout":15}, {"task":"test-part-2", "systems":["windows-latest", "windows-11-arm"], "timeout":10}, {"task":"ordered", "systems":["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest", "windows-11-arm", "macos-latest"], "timeout":10}, {"task":"ordered-lint", "systems":["ubuntu-latest"], "timeout":10}]'
       proof-sources: 'batch,push,nightly,merge_group,label'

@@ -51,6 +51,8 @@ func layerPlants() []layerPlant {
 		{"jsonl/p_test.go", "jsonl", lib, "layer-jsonl-tests"},
 		{"canon/p.go", "canon", testkit, "layer-canon"},
 		{"canon/p_test.go", "canon", lib, "layer-canon-tests"},
+		{"ordered/p.go", "ordered", testkit, "layer-ordered"},
+		{"ordered/p_test.go", "ordered", lib, "layer-ordered-tests"},
 		{"clone/p.go", "clone", testkit, "layer-clone"},
 		{"clone/p_test.go", "clone", lib, "layer-clone-tests"},
 		{"fileprint/p.go", "fileprint", testkit, "layer-fileprint"},

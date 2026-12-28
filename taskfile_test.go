@@ -1298,7 +1298,8 @@ func TestTheAPITaskRunsTheGatesAPIStepAndNoGoTool(t *testing.T) {
 // builds it by go build -o into a folder that step made, as the gate's api step builds apigate
 // (TestTheAPITaskRunsTheGatesAPIStepAndNoGoTool says why), or takes the one GO_FILES_TOOLS
 // holds where it holds one: lint-here's one line, the gate's lint step for this system, and lint's
-// two, the lint step for the five systems and the plants step. No task but warm, which builds each
+// two, the lint step for the five systems and the plants step, and ordered-lint's one, the lint step
+// for the same five in ordered/. No task but warm, which builds each
 // tool one after another and runs none, names golangci-lint through go tool or go run, or names it
 // at all: the gate's lint and plants steps are the one way a task runs it.
 // internal/cmd/gate's TestTheToolsAreBuiltByGoBuildOAndNeverByGoTool holds the step to the build.
@@ -1319,9 +1320,10 @@ func TestTheLintStepsBuildTheirOwnGolangciLintAndRunNoGoTool(t *testing.T) {
 			"- cmd: go run ./internal/cmd/gate lint linux darwin windows freebsd netbsd",
 			"- cmd: go run ./internal/cmd/gate plants",
 		},
+		"ordered-lint": {"- cmd: go run ./internal/cmd/gate -C ordered lint linux darwin windows freebsd netbsd"},
 	}
 	runs := regexp.MustCompile(`\bgo (?:tool|run)\b.*golangci-lint`)
-	steps := regexp.MustCompile(`^- cmd: go run \./internal/cmd/gate (?:lint|plants)\b`)
+	steps := regexp.MustCompile(`^- cmd: go run \./internal/cmd/gate (?:-C ordered )?(?:lint|plants)\b`)
 	for _, m := range regexp.MustCompile(`\n  ([a-z-]+):\n`).FindAllStringSubmatch(file, -1) {
 		if m[1] == "warm" {
 			continue
@@ -1762,11 +1764,13 @@ func TestAReleaseCommandThatBuildsOrFetchesHasATimeoutThatGuardsAHang(t *testing
 // TestTheReleaseSplitIsReleasesMembers holds the split release-tier.yml runs on ubuntu-latest,
 // Windows and macOS to the tier it stands for: test, release-static's members and release-module's
 // members are exactly release-members' but lint, each once; test-part-1's packages and test-part-2's
-// are release's, each once; ubuntu-24.04-arm runs release whole and nothing else, and no other system
+// are release's, each once; ubuntu-24.04-arm runs release whole and no part of it, and no other system
 // runs release; and each of the other four runs test (or both its parts), release-static and
 // release-module, each once. lint lints every system it names, which answers the same on any host,
 // so it runs once, in release whole, and in no part. A job that runs test, a part of it or release
 // has prepare.sh, never release-prepare.sh, which tells prepare.sh to build none of the tests' tools.
+// Beside them each system runs ordered, once, and ubuntu-latest ordered-lint: the checks of the module
+// in ordered/, which none of release's members enters.
 //
 // What it costs when this fails: a member added to release runs on ubuntu-24.04-arm alone, or a
 // system loses a part of the tier, or a package added to the module is not tested on Windows, and a
@@ -1845,14 +1849,18 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 	for _, s := range systems {
 		tasks := slices.Sorted(slices.Values(runs[s]))
 		if s == "ubuntu-24.04-arm" {
-			if !slices.Equal(tasks, []string{"release"}) {
-				t.Errorf("release-tier.yml runs %q on %s, and want release whole alone, the one task that runs lint", tasks, s)
+			if !slices.Equal(tasks, []string{"ordered", "release"}) {
+				t.Errorf("release-tier.yml runs %q on %s, and want ordered and release whole, the one task of the root's that runs lint", tasks, s)
 			}
 			continue
 		}
-		if !slices.Equal(tasks, []string{"release-module", "release-static", "test"}) &&
-			!slices.Equal(tasks, []string{"release-module", "release-static", "test-part-1", "test-part-2"}) {
-			t.Errorf("release-tier.yml runs %q on %s, and want test (or test-part-1 and test-part-2), release-static and release-module, each once", tasks, s)
+		ordered := []string{"ordered"}
+		if s == "ubuntu-latest" {
+			ordered = append(ordered, "ordered-lint")
+		}
+		if !slices.Equal(tasks, append(slices.Clone(ordered), "release-module", "release-static", "test")) &&
+			!slices.Equal(tasks, append(slices.Clone(ordered), "release-module", "release-static", "test-part-1", "test-part-2")) {
+			t.Errorf("release-tier.yml runs %q on %s, and want test (or test-part-1 and test-part-2), release-static, release-module and %q, each once", tasks, s, ordered)
 		}
 	}
 
@@ -1882,6 +1890,85 @@ func TestTheReleaseSplitIsReleasesMembers(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, want) {
 		t.Errorf("test-part-1 and test-part-2 test %q, and want release's packages %q, each once", got, want)
+	}
+}
+
+// TestTheOrderedModuleHasEachCheckAndCIRunsThem reads Taskfile.yml's tasks for the module in ordered/,
+// their # lines left out, and holds each to its one command, the gate's step with -C ordered, vet, build
+// and lint for the systems the root's name; ordered to tidy, then every member; none to sources:, so none
+// skips; and test.yml to ordered and to both modules, ci-checks.sh to ordered-lint, and daily.yml to
+// the module. TestTheReleaseSplitIsReleasesMembers holds the release tier's runs.
+//
+// What it costs when this fails: ./... at the root enters no module below it, so a check of ordered
+// that is dropped, or that reads the root instead, leaves its packages held by nothing, and green.
+func TestTheOrderedModuleHasEachCheckAndCIRunsThem(t *testing.T) {
+	t.Parallel()
+	read := func(p ...string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(p...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.ReplaceAll(string(b), "\r\n", "\n")
+	}
+	file := read("Taskfile.yml")
+	const step = "- cmd: go run ./internal/cmd/gate -C ordered "
+	want := map[string][]string{
+		"ordered":           {step + "tidy", "- task: ordered-members"},
+		"ordered-members":   nil,
+		"ordered-vet":       {step + "systems " + strings.Join(gateSystems(t, file, "vet", "systems"), " ") + " -- go vet ./..."},
+		"ordered-build":     {step + "systems " + strings.Join(gateSystems(t, file, "build", "systems"), " ") + " -- go build ./..."},
+		"ordered-test":      {step + "test -- go tool -modfile=tools/hatch.mod hatch tests --timeout 8m30s --red-when failed,none-ran,any-skipped --green-word green --red-word red {{.RACE}} -shuffle=on -count=1 -timeout=8m ./..."},
+		"ordered-api":       {step + "api"},
+		"ordered-vuln":      {step + "run -- go tool -modfile=tools/govulncheck.mod govulncheck ./..."},
+		"ordered-licenses":  {step + "run -- go tool -modfile=tools/go-licenses.mod go-licenses check ./... --allowed_licenses=Apache-2.0,BSD-2-Clause,BSD-3-Clause,MIT"},
+		"ordered-changelog": {step + "changelog -- go tool -modfile=tools/changie.mod changie"},
+		"ordered-lint":      {step + "lint " + strings.Join(gateSystems(t, file, "lint", "lint"), " ")},
+	}
+	var members []string
+	for name, lines := range want {
+		if name != "ordered" && name != "ordered-members" && name != "ordered-lint" {
+			members = append(members, name)
+		}
+		var got []string
+		for line := range strings.Lines(taskBlock(t, file, name)) {
+			switch l := strings.TrimSpace(line); {
+			case strings.HasPrefix(l, "- "):
+				got = append(got, l)
+			case strings.HasPrefix(l, "sources:"), strings.HasPrefix(l, "status:"), strings.HasPrefix(l, "if:"), strings.HasPrefix(l, "ignore_error:"):
+				t.Errorf("task %s holds %q, by which it can skip or pass a red", name, l)
+			}
+		}
+		if !slices.Equal(got, lines) {
+			t.Errorf("task %s runs %q, and want %q", name, got, lines)
+		}
+	}
+	for _, m := range regexp.MustCompile(`\n  (ordered[a-z-]*):\n`).FindAllStringSubmatch(file, -1) {
+		if _, ok := want[m[1]]; !ok {
+			t.Errorf("Taskfile.yml has the task %s, which this test does not hold", m[1])
+		}
+	}
+	deps := regexp.MustCompile(`(?m)^    deps: \[(.*)\]$`).FindStringSubmatch(taskBlock(t, file, "ordered-members"))
+	if deps == nil {
+		t.Fatal("ordered-members has no deps line of the shape the test reads")
+	}
+	got := strings.Split(deps[1], ", ")
+	slices.Sort(got)
+	slices.Sort(members)
+	if !slices.Equal(got, members) {
+		t.Errorf("ordered-members runs %q, and want each of %q", got, members)
+	}
+
+	for _, c := range []struct{ file, line string }{
+		{"workflows/test.yml", "\n      modules: '[\".\", \"ordered\"]'\n"},
+		{"workflows/test.yml", "{\"task\":\"ordered\",\"timeout\":10,\"paths\":[\"**\"]}"},
+		{"workflows/release-tier.yml", "\n      modules: '[\".\", \"ordered\"]'\n"},
+		{"workflows/daily.yml", "\n      modules: '[\".\", \"ordered\", \"tools/taskfile\"]'\n"},
+		{"ci/ci-checks.sh", "\nresult ordered-lint member ordered-lint\n"},
+	} {
+		if !strings.Contains(read(".github", filepath.FromSlash(c.file)), c.line) {
+			t.Errorf(".github/%s does not hold %q, so a run there leaves out the module in ordered/", c.file, strings.TrimSpace(c.line))
+		}
 	}
 }
 

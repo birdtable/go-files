@@ -50,6 +50,10 @@ only in a clone where `task hooks` has not run.
   line in [api/contract.txt](api/contract.txt).
 - A change a program can see gets a changelog entry:
   `go tool -modfile=tools/changie.mod changie new`.
+- [ordered](ordered/README.md) is a module of its own, which `./...` at the root does not enter. Its
+  checks are `task ordered` and `task ordered-lint`, its changelog entries are made in `ordered/` and
+  its promises are in [ordered/api/contract.txt](ordered/api/contract.txt). It is tagged
+  `ordered/v0.1.0`, apart from the root's `v0.1.0`, and neither module requires the other.
 - Every value a package uses comes from its caller, unless it is a fact of the system or of a
   format. Ask of each new constant, default or message: would a program with another job than yours
   ever want it different? If so, the caller sets it, and the default is a safe one that refuses.

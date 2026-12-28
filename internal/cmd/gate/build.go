@@ -48,7 +48,7 @@ func (g gate) systems(args []string) int {
 			g.stderr.printf("gate systems: %q is not a system as GOOS/GOARCH\n", target)
 			return 2
 		}
-		cmds = append(cmds, g.command([]string{"GOOS=" + goos, "GOARCH=" + goarch}, argv...))
+		cmds = append(cmds, g.within([]string{"GOOS=" + goos, "GOARCH=" + goarch}, argv...))
 	}
 	return together(cmds)
 }
@@ -171,7 +171,8 @@ const lintFrom = "86c01a35cf9ae9d43f451c2eaac990686326114b"
 // lint builds golangci-lint into a folder of its own and runs it with .golangci.yml for each GOOS
 // args names, all at once, each linting the files that system builds: --allow-parallel-runners
 // lets the runs, and another clone's, share the linter's cache instead of refusing. With no GOOS
-// it runs once, for this system (lint-here). It is red where any run fails.
+// it runs once, for this system (lint-here). It is red where any run fails. With -C it lints that
+// module, under the same .golangci.yml, which golangci-lint finds in the folder above.
 func (g gate) lint(args []string) (code int) {
 	set := g.flags("lint")
 	if set.Parse(args) != nil {
@@ -187,11 +188,11 @@ func (g gate) lint(args []string) (code int) {
 		return 1
 	}
 	if set.NArg() == 0 {
-		return g.code("lint", g.command(nil, bin, "run", "--new-from-rev="+lintFrom, "./...").Run())
+		return g.code("lint", g.within(nil, bin, "run", "--new-from-rev="+lintFrom, "./...").Run())
 	}
 	cmds := make([]*exec.Cmd, 0, set.NArg())
 	for _, goos := range set.Args() {
-		cmds = append(cmds, g.command([]string{"GOOS=" + goos}, bin, "run", "--allow-parallel-runners", "--new-from-rev="+lintFrom, "./..."))
+		cmds = append(cmds, g.within([]string{"GOOS=" + goos}, bin, "run", "--allow-parallel-runners", "--new-from-rev="+lintFrom, "./..."))
 	}
 	return together(cmds)
 }

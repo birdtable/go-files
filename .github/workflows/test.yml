@@ -32,6 +32,8 @@ jobs:
       race: legs
       prepare: .github/ci/prepare.sh
       cleanup: .github/ci/cleanup.sh
+      # ordered is a module of its own, which ./... at the root does not enter.
+      modules: '[".", "ordered"]'
       no-test-packages: '["github.com/birdtable/go-files/internal/loghold", "github.com/birdtable/go-files/internal/procfs"]'
       api: false
       # golangci-lint reports only findings newer than the gate's own lint baseline, lintFrom in
@@ -41,7 +43,7 @@ jobs:
       gragas: 'off'
       draft: full
       fetch-depth: 0
-      extra-checks: '[{"task":"ci-checks","timeout":10,"paths":["**"]}]'
+      extra-checks: '[{"task":"ci-checks","timeout":10,"paths":["**"]}, {"task":"ordered","timeout":10,"paths":["**"]}]'
       build-targets: '["darwin/amd64", "darwin/arm64", "linux/386", "linux/amd64", "linux/arm", "linux/arm64", "windows/amd64", "windows/arm64"]'
       proof-from-label: true
   verdict:

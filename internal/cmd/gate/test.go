@@ -22,6 +22,8 @@ import (
 // cgo is set on the program and not on the task: the race detector needs cgo on Linux and
 // Windows, and go-task lets a value the run inherits win over a task's env:, as a tier's members
 // inherit the global env's CGO_ENABLED=0.
+//
+// With -C the program runs in that module's folder, and the file stays in the root's build/.
 func (g gate) test(args []string) int {
 	set := g.flags("test")
 	if set.Parse(args) != nil {
@@ -32,6 +34,9 @@ func (g gate) test(args []string) int {
 		return 2
 	}
 	g.without("test", prog)
+	if prog, ok = g.placed("test", prog); !ok {
+		return 1
+	}
 	run, err := testFile()
 	if err != nil {
 		g.stderr.printf("test: %v\n", err)
@@ -97,7 +102,7 @@ func (g gate) toFile(run string, argv []string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	cmd := g.command([]string{"CGO_ENABLED=1"}, argv...)
+	cmd := g.within([]string{"CGO_ENABLED=1"}, argv...)
 	cmd.Stdout = f
 	code := g.code("test", cmd.Run())
 	if err := f.Close(); err != nil {

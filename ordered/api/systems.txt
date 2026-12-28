@@ -1,0 +1,4 @@
+# The exported surface's differences between the systems that task ordered-api holds: apidiff's full
+# report from darwin to linux and from darwin to windows, each line led by the system and a tab, as the
+# task prints it on a red. ordered has the same surface on every system, so the file has no line. Lines
+# starting with # are not compared.

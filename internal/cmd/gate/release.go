@@ -5,6 +5,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,6 +42,12 @@ func (g gate) history(_ []string) int {
 // have its notes, .changes/<version>.md; where it has none and the checkout is on no tag, what
 // changie batch would make of the unreleased entries is printed, and red where it holds no entry.
 // VERSION reaches the gate as a variable, never as text pasted into a script, so no value is shell.
+//
+// The root's tags are v0.1.0 and on, and those of the module in the folder ordered, which -C names,
+// are ordered/v0.1.0 and on. A release is of one of the two, so where VERSION is the other module's
+// tag this one has no version: its CHANGELOG.md is held the same, and changie must read each of its
+// unreleased change files. ordered is held so too where there is no version at all, as on a pull
+// request.
 func (g gate) changelog(args []string) int {
 	set := g.flags("changelog")
 	if set.Parse(args) != nil {
@@ -49,12 +57,22 @@ func (g gate) changelog(args []string) int {
 	if !ok {
 		return 2
 	}
+	if changie, ok = g.placed("changelog", changie); !ok {
+		return 1
+	}
 	if code := g.merged(changie); code != 0 {
 		return code
 	}
+	if v := g.getenv("VERSION"); g.others(v) {
+		g.stdout.printf("%s is the other module's version, so %s is read for no notes of it\n", v, g.file(".changes"))
+		return g.entries(changie)
+	}
 	tag, v, ok := g.version()
-	if !ok {
+	switch {
+	case !ok:
 		return 1
+	case v == "":
+		return g.entries(changie)
 	}
 	return g.notes(changie, tag, v)
 }
@@ -62,17 +80,17 @@ func (g gate) changelog(args []string) int {
 // merged is red where CHANGELOG.md is not what changie merge writes, saying the first line where
 // they differ.
 func (g gate) merged(changie []string) int {
-	merged, err := g.output(append(changie, "merge", "--dry-run")...)
+	merged, err := g.outputWithin(append(changie, "merge", "--dry-run")...)
 	if err != nil {
 		return g.code("changelog", err)
 	}
-	have, err := os.ReadFile("CHANGELOG.md")
+	have, err := os.ReadFile(g.file("CHANGELOG.md"))
 	if err != nil {
 		g.stderr.printf("changelog: %v\n", err)
 		return 1
 	}
 	if merged != string(have) {
-		g.stdout.printf("%sCHANGELOG.md is not what changie merge writes\n", firstDifference(merged, string(have)))
+		g.stdout.printf("%s%s is not what changie merge writes\n", firstDifference(merged, string(have)), g.file("CHANGELOG.md"))
 		return 1
 	}
 	return 0
@@ -80,11 +98,13 @@ func (g gate) merged(changie []string) int {
 
 // version is the tag the checkout is on, or empty, and the version: VERSION, or that tag where
 // VERSION is empty. It is false, saying why, where there is none, it is no tag such as v0.1.0, or
-// it is not the checkout's tag.
+// it is not the checkout's tag. A tag and a version are read whole, as ordered/v0.1.0 with -C, and
+// of this module alone. With -C and no version at all it is true and both are empty: a pull request
+// releases nothing.
 func (g gate) version() (tag, v string, ok bool) {
 	// git describe fails, saying so, where the checkout is on no tag: that says only that there is none.
 	var out strings.Builder
-	describe := g.command(nil, "git", "describe", "--tags", "--exact-match")
+	describe := g.command(nil, "git", "describe", "--tags", "--exact-match", "--match", g.tagged("v*"))
 	describe.Stdout, describe.Stderr = &out, io.Discard
 	if describe.Run() == nil {
 		tag = strings.TrimSpace(out.String())
@@ -94,10 +114,12 @@ func (g gate) version() (tag, v string, ok bool) {
 		v = tag
 	}
 	switch {
+	case v == "" && g.dir != "":
+		return "", "", true
 	case v == "":
 		g.stdout.printf("the release wants VERSION, as VERSION=v0.1.0, where the checkout is on no tag\n")
-	case !isVersion(v):
-		g.stdout.printf("the version is %s, and wants a tag such as v0.1.0\n", v)
+	case !isVersion(strings.TrimPrefix(v, g.tagged(""))) || !strings.HasPrefix(v, g.tagged("")):
+		g.stdout.printf("the version is %s, and wants a tag such as %s\n", v, g.tagged("v0.1.0"))
 	case tag != "" && tag != v:
 		g.stdout.printf("the checkout is tagged %s, and VERSION is %s\n", tag, v)
 	default:
@@ -106,10 +128,61 @@ func (g gate) version() (tag, v string, ok bool) {
 	return "", "", false
 }
 
+// tagged is name as a tag of the module the step reads: name at the root, and ordered/<name> with -C,
+// as Go wants the tags of a module in a folder.
+func (g gate) tagged(name string) string {
+	if g.dir == "" {
+		return name
+	}
+	return g.dir + "/" + name
+}
+
+// others is whether v is a version of the module the step does not read: ordered/v0.1.0 at the
+// root, v0.1.0 with -C.
+func (g gate) others(v string) bool {
+	if g.dir != "" {
+		return isVersion(v)
+	}
+	num, ok := strings.CutPrefix(v, ordered+"/")
+	return ok && isVersion(num)
+}
+
+// file is name, slash-separated, in the folder of the module the step reads, from the tree's root.
+func (g gate) file(name string) string { return path.Join(g.dir, name) }
+
+// outputWithin is output, of a program started in the module's folder.
+func (g gate) outputWithin(argv ...string) (string, error) {
+	var out strings.Builder
+	cmd := g.within(nil, argv...)
+	cmd.Stdout = &out
+	err := cmd.Run()
+	return out.String(), err
+}
+
+// entries is red where changie cannot read the unreleased change files, through a batch of them as
+// a version no release takes, which --dry-run writes nowhere.
+func (g gate) entries(changie []string) int {
+	files, err := filepath.Glob(filepath.Join(filepath.FromSlash(g.file(".changes")), "unreleased", "*.yaml"))
+	if err != nil {
+		return g.code("changelog", err)
+	}
+	if len(files) == 0 {
+		g.stdout.printf("changelog: %s has no unreleased change file\n", g.file(".changes"))
+		return 0
+	}
+	if _, err := g.outputWithin(append(changie, "batch", "v0.0.0", "--dry-run")...); err != nil {
+		g.stderr.printf("changelog: changie cannot read the change files of %s, as it says above\n", g.file(".changes"))
+		return g.code("changelog", err)
+	}
+	g.stdout.printf("changelog: changie reads the %d unreleased change files of %s\n", len(files), g.file(".changes"))
+	return 0
+}
+
 // notes is green where v has its notes, .changes/<v>.md, or where the checkout is on no tag and
 // changie batch would make notes of an entry, which it prints.
 func (g gate) notes(changie []string, tag, v string) int {
-	notes := ".changes/" + v + ".md"
+	num := strings.TrimPrefix(v, g.tagged(""))
+	notes := g.file(".changes/" + num + ".md")
 	_, err := os.Stat(notes)
 	switch {
 	case err == nil:
@@ -122,7 +195,7 @@ func (g gate) notes(changie []string, tag, v string) int {
 		g.stdout.printf("the tag %s has no entry, %s\n", tag, notes)
 		return 1
 	}
-	batch, err := g.output(append(changie, "batch", v, "--dry-run")...)
+	batch, err := g.outputWithin(append(changie, "batch", num, "--dry-run")...)
 	if err != nil {
 		return g.code("changelog", err)
 	}
