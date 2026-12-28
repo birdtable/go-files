@@ -11,12 +11,14 @@
 //
 // The canonical line is one JSON object in RFC 8785's form, as jsontext.Value.Canonicalize writes
 // it, with '\n' after it: no white space outside its strings, member names sorted by their UTF-16
-// code units at every depth, so the bytes do not depend on the order of a struct's fields, and
-// each number in the form RFC 8785 gives an IEEE 754 double. Writing an integer that this form
-// would write with other digits, as it writes most integers past ±2^53, is refused, so no number
-// changes without a word. Strings take the shortest escaping: '"', '\\' and the control characters
-// below U+0020 are escaped, and nothing else, so '<', '>', '&', U+2028 and U+2029 are written as
-// themselves. This form is the line's contract, which a later version does not change.
+// code units at every depth, so the bytes do not depend on the order of a struct's fields, and each
+// number in the form RFC 8785 gives an IEEE 754 double: the fewest digits that give the float64
+// nearest to it, so digits past a float64's own are not kept, and 0.10000000000000000001 is written
+// as 0.1. Writing an integer, with no point and no exponent, that this form would write with other
+// digits, as it writes most past ±2^53, is refused, and so is a number ErrNumber names. Strings take
+// the shortest escaping: '"', '\\' and the control characters below U+0020 are escaped, and nothing
+// else, so '<', '>', '&', U+2028 and U+2029 are written as themselves. This form is the line's
+// contract, which a later version does not change.
 // It imports the standard library.
 package jsonl
 
@@ -52,6 +54,13 @@ var (
 	// with other digits, since that form holds every number as an IEEE 754 double: an int64 of
 	// 2^63-1 among them, and most integers past ±2^53.
 	ErrInexactInteger = errors.New("integer RFC 8785 would write with other digits")
+	// ErrNumber refuses a number written with a point or an exponent, whatever its value, that has
+	// more than 800 digits before its point, or before its exponent where it has no point; and one
+	// other than zero whose exponent has more than five digits, leading zeros aside. Marshal and
+	// Next refuse both. Marshal also refuses with it a number past the largest float64, and one
+	// other than zero whose nearest float64 is 0; Next leaves those two to json.Unmarshal. A whole
+	// number written with no point and no exponent never matches it.
+	ErrNumber = errors.New("number too long, too large or too small")
 	// errCarriageReturn refuses a line with a carriage return outside its strings, as each line
 	// of a file written with CRLF line ends has. A JSON string can hold no raw carriage return,
 	// so every one in a line is outside a string.
@@ -80,17 +89,18 @@ func (e *LineError) Is(target error) bool {
 func (e *LineError) As(target any) bool { return errors.As(e.Err, target) }
 
 // MemberError is the refusal of an object for one of its members, and names it: every error of
-// this package that matches ErrDuplicateName, ErrInexactInteger or ErrNotCanonical holds one, which
-// errors.As finds, and no other refusal of this package's own does.
+// this package that matches ErrDuplicateName, ErrInexactInteger, ErrNumber or ErrNotCanonical holds
+// one, which errors.As finds, and no other refusal of this package's own does.
 type MemberError struct {
 	// Member is the path to the member from the top of the line: the names of the members it is
 	// inside, outermost first, then its own. An index of a list on the way is left out, so each
 	// element is a member's name, "0" too. The names are the file's own text, whole and unescaped,
 	// for whoever prints them to judge; no value of the line is among them. It is the member named
-	// twice, the one that holds the integer, itself or in a list, and the first in the canonical
-	// order where there are several, or the first member out of order. It is empty where none is
-	// known: a line that is not canonical for its white space, a string, a number or its missing
-	// '\n', and a value whose own MarshalJSON names a member twice in a way Marshal cannot place.
+	// twice, the one that holds the number, itself or in a list, or the first member out of order.
+	// Where several hold such a number it is the first in the canonical order from Marshal, and the
+	// first in the line from Next. It is empty where none is known: a line that is not canonical for
+	// its white space, a string, a number or its missing '\n', and a value whose own MarshalJSON
+	// names a member twice in a way Marshal cannot place.
 	Member []string
 	// Err is the refusal.
 	Err error
@@ -105,16 +115,26 @@ func (e *MemberError) Unwrap() error { return e.Err }
 // opts, and refuses what a read refuses: a value that is not a JSON object, with ErrNotObject, and
 // an object with a duplicate member name at any depth, from a MarshalJSON method or an inlined
 // field, with ErrDuplicateName. It refuses an integer the canonical form would write with other
-// digits, with ErrInexactInteger. The last two are a *MemberError, which names the member. An
-// option in opts that would allow a duplicate name or invalid UTF-8, or change the line's form, has
+// digits, with ErrInexactInteger, and with ErrNumber a number written with a point or an exponent
+// that has more than 800 digits before them, that is not zero and has an exponent of more than five
+// digits, that is past the largest float64, or that is not zero and has 0 for its nearest float64.
+// The last three are a *MemberError, which names the member. An option in opts that would allow a
+// duplicate name or invalid UTF-8, or change the line's form or a number handed in as raw JSON, has
 // no effect. After a duplicate name Marshal marshals v once more, to find where the name stands.
 func Marshal(v any, opts ...json.Options) ([]byte, error) {
-	b, err := json.Marshal(v, append(slices.Clip(opts), strict()...)...)
+	b, err := json.Marshal(v, append(append(slices.Clip(opts), strict()...), asWritten()...)...)
 	if errors.Is(err, jsontext.ErrDuplicateName) {
 		return nil, &MemberError{Member: twice(v, opts), Err: fmt.Errorf("%w: %w", ErrDuplicateName, err)}
 	}
 	if err != nil {
 		return nil, err //nolint:wrapcheck // go.errors.2: json.Marshal's error is answered as it is, its text with it, as it names the value it stopped at
+	}
+	if holds(b, notHeld) {
+		sorted, err := canonical(b, asWritten()...)
+		if err != nil {
+			return nil, err
+		}
+		return nil, &MemberError{Member: holder(sorted, notHeld), Err: ErrNumber}
 	}
 	exact, err := canonical(b, jsontext.CanonicalizeRawInts(false))
 	if err != nil {
@@ -151,6 +171,12 @@ func twice(v any, opts []json.Options) []string {
 // the rest of their defaults: the shortest strings among them.
 func strict() []json.Options {
 	return []json.Options{jsontext.AllowDuplicateNames(false), jsontext.AllowInvalidUTF8(false)}
+}
+
+// asWritten answers the options that keep each number handed in as raw JSON as it is written, for
+// Marshal's checks of it.
+func asWritten() []json.Options {
+	return []json.Options{jsontext.CanonicalizeRawInts(false), jsontext.CanonicalizeRawFloats(false)}
 }
 
 // Writer writes one canonical line for each record.
@@ -248,12 +274,15 @@ func NewReader(r io.Reader, opts ...ReadOption) *Reader {
 // value, a trailing comma and a second value among them, as encoding/json/jsontext's error; a
 // value that is not an object, with ErrNotObject; a duplicate member name at any depth, with
 // ErrDuplicateName; a line past MaxLine, with ErrLineTooLong; under Canonical, a line that is not
-// canonical, with ErrNotCanonical; json.Unmarshal's error; and the io.Reader's. The *LineError of
-// a duplicate name or a line that is not canonical holds a *MemberError, which names the member
-// where one is known. A last line with no '\n' is read as any other. After an error, every later
-// Next answers it again and reads nothing more, so no record is read past a line that was refused.
-// Hand Next a new value for each record: json.Unmarshal merges a line into a map or struct that
-// holds members already, so one the line does not name keeps the last record's.
+// canonical, with ErrNotCanonical; without it, a number written with a point or an exponent that
+// has more than 800 digits before them, or that is not zero and has an exponent of more than five
+// digits, with ErrNumber, whatever v is; json.Unmarshal's error; and the io.Reader's. The
+// *LineError of a duplicate name, such a number or a line that is not canonical holds a
+// *MemberError, which names the member where one is known. A last line with no '\n' is read as any
+// other. After an error, every later Next answers it again and reads nothing more, so no record is
+// read past a line that was refused. Hand Next a new value for each record: json.Unmarshal merges a
+// line into a map or struct that holds members already, so one the line does not name keeps the last
+// record's.
 func (r *Reader) Next(v any) error {
 	if r.err != nil {
 		return r.err
@@ -296,7 +325,14 @@ func (r *Reader) record(line []byte, ended bool) (jsontext.Value, error) {
 		return nil, errCarriageReturn
 	}
 	if !r.cfg.canonical {
-		return format(line)
+		value, err := format(line)
+		if err != nil {
+			return nil, err
+		}
+		if holds(value, tooLong) {
+			return nil, &MemberError{Member: holder(value, tooLong), Err: ErrNumber}
+		}
+		return value, nil
 	}
 	if err := inOrder(line); err != nil {
 		return nil, err

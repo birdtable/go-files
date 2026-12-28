@@ -1,0 +1,3 @@
+kind: Added
+body: '`jsonl.ErrNumber`. The refusal, by `Marshal` and by `Next`, of a number written with a point or an exponent that has more than 800 digits before its point, or before its exponent where it has no point, and of one other than zero whose exponent has more than five digits. `Marshal` also refuses with it a number past the largest float64, and one other than zero whose nearest float64 is 0. It comes in a `*MemberError`, which names the member.'
+time: 2026-12-28T16:05:00.000000+01:00
