@@ -71,7 +71,8 @@ func parseChecked(data []byte, aliases bool, c *converter) (any, error) {
 // plain refuses, below n, each node that names or reuses another (unless
 // aliases allows the anchor and the alias) and each key written twice in one
 // mapping. An alias is not followed: the node it stands for is checked where
-// it is written.
+// it is written. An alias that is a key is the key it stands for, so it is
+// written twice beside that key, or beside another alias of it.
 func plain(n *yaml.Node, depth int, aliases bool) error {
 	if depth > maxDepth {
 		return syntaxAt(n.Line, "nesting deeper than %d", maxDepth)
@@ -94,13 +95,17 @@ func plain(n *yaml.Node, depth int, aliases bool) error {
 		if err := plain(c, depth+1, aliases); err != nil {
 			return err
 		}
-		if n.Kind != yaml.MappingNode || i%2 != 0 || c.Kind != yaml.ScalarNode {
+		key := c
+		if c.Kind == yaml.AliasNode {
+			key = c.Alias
+		}
+		if n.Kind != yaml.MappingNode || i%2 != 0 || key.Kind != yaml.ScalarNode {
 			continue
 		}
-		if first, again := seen[c.Value]; again {
-			return syntaxAt(c.Line, "the key %s is written again, first at line %d", docWord(c.Value), first)
+		if first, again := seen[key.Value]; again {
+			return syntaxAt(c.Line, "the key %s is written again, first at line %d", docWord(key.Value), first)
 		}
-		seen[c.Value] = c.Line
+		seen[key.Value] = c.Line
 	}
 	return nil
 }

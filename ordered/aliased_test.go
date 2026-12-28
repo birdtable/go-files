@@ -36,10 +36,12 @@ func TestParseAliasedReadsAnAnchorAndItsAliasWhereTheyStand(t *testing.T) {
 }
 
 // TestParseAliasedStillRefusesWhatParseStrictRefusesBesidesTheAlias: a merge key, a tag and a key
-// written twice stay refused, each with its line.
+// written twice stay refused, each with its line, by both readers that allow an alias. A key an
+// alias writes is the key it stands for, whichever of the two is the alias; an alias of another key
+// is read.
 //
 // What it costs when this fails: the allowance for anchors lets a second reading of one key, or a
-// tag, through.
+// tag, through, and the value kept is not the one a person sees written.
 func TestParseAliasedStillRefusesWhatParseStrictRefusesBesidesTheAlias(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct{ src, want string }{
@@ -47,11 +49,36 @@ func TestParseAliasedStillRefusesWhatParseStrictRefusesBesidesTheAlias(t *testin
 		"tag":                             {"a: !custom v\n", "the tag"},
 		"key twice":                       {"a: 1\na: 2\n", "the key a is written again, first at line 1"},
 		"key twice, in an anchored block": {"a: &a\n  k: 1\n  k: 2\nb: *a\n", "the key k is written again, first at line 2"},
+		"key twice, the second an alias":  {"k: &x a\nm:\n  a: 1\n  *x : 2\n", "line 4: the key a is written again, first at line 3"},
+		"key twice, the first an alias":   {"k: &x a\nm:\n  *x : 1\n  a: 2\n", "line 4: the key a is written again, first at line 3"},
+		"key twice, both aliases":         {"k: &x a\nm:\n  *x : 1\n  *x : 2\n", "line 4: the key a is written again, first at line 3"},
+		"key twice, by two anchors":       {"k: [&x a, &y a]\nm:\n  *x : 1\n  *y : 2\n", "line 4: the key a is written again, first at line 3"},
+		"key twice, an alias of a quoted": {"k: &x \"a\"\nm:\n  a: 1\n  *x : 2\n", "line 4: the key a is written again, first at line 3"},
+		"key twice, an alias of the key":  {"&x a: 1\n*x : 2\n", "line 2: the key a is written again, first at line 1"},
 	} {
-		_, err := ordered.ParseAliased([]byte(c.src))
-		if err == nil || !strings.Contains(err.Error(), c.want) {
-			t.Errorf("%s: err = %v, want it to say %q", name, err, c.want)
+		for reader, read := range aliasedReaders() {
+			if _, err := read([]byte(c.src)); !errors.Is(err, ordered.ErrSyntax) || !strings.Contains(err.Error(), c.want) {
+				t.Errorf("%s, %s: err = %v, want it to say %q", reader, name, err, c.want)
+			}
 		}
+	}
+	for reader, read := range aliasedReaders() {
+		v, err := read([]byte("k: &x b\nm:\n  a: 1\n  *x : 2\n"))
+		if err != nil {
+			t.Errorf("%s: an alias of another key: %v, want it read", reader, err)
+			continue
+		}
+		if got, want := ordered.JSON(v, -1), `{"k": "b", "m": {"a": 1, "b": 2}}`; got != want {
+			t.Errorf("%s: an alias of another key: %s, want %s", reader, got, want)
+		}
+	}
+}
+
+// aliasedReaders is each reader that allows an alias and refuses a key written twice.
+func aliasedReaders() map[string]func([]byte) (any, error) {
+	return map[string]func([]byte) (any, error){
+		"ParseAliased":         ordered.ParseAliased,
+		"ParseAliasedTextKeys": ordered.ParseAliasedTextKeys,
 	}
 }
 
