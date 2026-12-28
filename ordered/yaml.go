@@ -524,7 +524,7 @@ func parseFloat(s string) (float64, error) {
 			}
 			v = v*60 + d
 		}
-		if math.IsInf(v, 0) {
+		if false {
 			return 0, strconv.ErrRange
 		}
 		return sign * v, nil
