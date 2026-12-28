@@ -57,7 +57,7 @@ func TestEachSystemBuildsTheLayoutForGivesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	value := map[string]kind{"noKind": noKind, "windowsKind": windowsKind, "darwinKind": darwinKind, "xdgKind": xdgKind}
-	for _, goos := range []string{"aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js", "linux", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows"} {
+	for _, goos := range everyGOOS() {
 		ctx := build.Default
 		ctx.GOOS, ctx.GOARCH, ctx.BuildTags = goos, "arm64", nil
 		given := map[string][]string{}
@@ -107,6 +107,11 @@ func TestEachSystemBuildsTheLayoutForGivesIt(t *testing.T) {
 			t.Errorf("%s builds the home parts %v, HomeVar %q, want %q from at most one part: the variable os.UserHomeDir reads the home from there", goos, given, homes, home)
 		}
 	}
+}
+
+// everyGOOS is each system Go builds for that a build constraint here may tell apart.
+func everyGOOS() []string {
+	return []string{"aix", "android", "darwin", "dragonfly", "freebsd", "hurd", "illumos", "ios", "js", "linux", "netbsd", "openbsd", "plan9", "solaris", "wasip1", "windows"}
 }
 
 // partsIn is each constant the Go file f declares, by name, with the name of the kind it is the int

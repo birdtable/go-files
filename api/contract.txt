@@ -8,6 +8,7 @@ appdirs	TestDarwinVolumeRule	all	Volume's rule on macOS, held on every system: A
 appdirs	TestDirsIsTheCallersOwnSlice	all	What a caller writes into the slice Dirs gave changes neither Holds nor the next Dirs.
 appdirs	TestDirsListsEachFolderHoldsAnswersBy	all	Dirs lists each folder Holds answers by, as written and as its links resolve, in the order found and each spelling once, and the zero Roots lists none.
 appdirs	TestEachOfVarsMovesAFolderOrTheTempFolder	all	Each name of Vars, set alone beside a home that is set, moves a folder HereWith gives in one layout, or os.TempDir; each of TMPDIR, TMP and TEMP that moves os.TempDir on the system is in Vars, and where several do, the first of them in Vars wins.
+appdirs	TestEachSystemBuildsItsOwnNameForPerSystem	all	PerSystem.Here is built for macOS, Linux and Windows by name, and for no system on any other, iOS and Android among them.
 appdirs	TestEachSystemBuildsTheLayoutForGivesIt	all	Here and HomeVar on each system take the layout For gives it and the home variable os.UserHomeDir reads there.
 appdirs	TestForGivesEachSystemsFolders	all	For gives the XDG variables or their defaults on Linux and on macOS in XDG, ~/Library on macOS in Native and the local application data folder on Windows, and reads a value that is not an absolute path as unset.
 appdirs	TestForReadsNoEnvironmentOfItsOwn	all	For given a nil environment reads none of its own and gives the defaults under the home it was handed.
@@ -32,6 +33,8 @@ appdirs	TestOnWindowsRootsHoldEachFormCaseAndSlash	windows	Roots on Windows hold
 appdirs	TestOnWindowsRootsOpenNoPipe	windows	Roots on Windows keeps a temp folder that names a pipe as written, and nothing opens the pipe.
 appdirs	TestOnWindowsShortTempIsTempWhateverTheRoom	windows	ShortTemp on Windows is Temp's folder whatever the room is.
 appdirs	TestOnlyALocalVolumeReadsAsLocal	all	Each VolumeKind has its name, Local answers true for Local alone, and the zero VolumeInfo is Unknown and not local.
+appdirs	TestPerSystemGivesEachSystemItsOwnFieldAlone	all	PerSystem gives macOS, Linux and Windows each its own field as written, and "" and false for a field left out and for any other system.
+appdirs	TestPerSystemHereIsTheSystemItIsBuiltFor	all	PerSystem.Here answers for the system it is built for.
 appdirs	TestRootsHoldAFileInEachSpellingAndNoSiblingOfTheSameStart	all	Roots holds a file below a folder as written and as its links resolve, a folder not there as written, and not the folder itself or a sibling whose name only starts the same.
 appdirs	TestRootsHoldNoRelativePathAndTheZeroRootsNothing	all	Holds is false for a relative path and an empty one, a folder that is not absolute is left out, and the zero Roots holds nothing.
 appdirs	TestShortTempRefusesANameThatIsNoPlainFolderName	all	ShortTemp refuses a program's name that is not one plain folder name with ErrApp.

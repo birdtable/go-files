@@ -69,3 +69,22 @@ func ExampleTempRoots() {
 	// true
 	// false
 }
+
+// A program reads a file that another keeps at a fixed path on each system. appdirs/README.md shows
+// this function as it is.
+//
+//nolint:forbidigo // cli.errors.3: an Example's output is its stdout, which go test compares with the Output line
+func ExamplePerSystem_Here() {
+	settings := appdirs.PerSystem{
+		Darwin:  "/Library/Application Support/Example/settings.json",
+		Linux:   "/etc/example/settings.json",
+		Windows: `C:\Program Files\Example\settings.json`,
+	}
+	path, ok := settings.Here()
+	if !ok {
+		fmt.Println("Example keeps no settings on this system")
+		return
+	}
+	fmt.Println(filepath.Base(path))
+	// Output: settings.json
+}
