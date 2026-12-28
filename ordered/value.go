@@ -2,6 +2,11 @@
 // reads a document as YAML 1.1 or as YAML 1.2's core schema, loosely or strictly, and writes a
 // value as JSON or as YAML with its keys in their order.
 //
+// It is built on go.yaml.in/yaml/v3, which parses the document into nodes, and adds the values, the
+// lines and the refusals. The program chooses the reader. Nothing here limits the bytes the parser is
+// given: a program that reads documents it did not write sets that limit itself, before it calls a
+// reader.
+//
 // A value is one of: nil, bool, int64, float64, string, Timestamp, []any or *Map.
 //
 // # Which reader
