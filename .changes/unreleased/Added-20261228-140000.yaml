@@ -1,3 +1,0 @@
-kind: Added
-body: '`appdirs.PerSystem` and its method `Here`. One path for each system a caller has one for, in the fields `Darwin`, `Linux` and `Windows`, as where another program keeps a file at a fixed path of its own on each. `Here` gives the path for the system it runs on, and `""` and `false` where none was given. iOS, Android and every other system have no field and get `false`. The paths are taken as written, and nothing is read from the disk.'
-time: 2026-12-28T14:00:00.000000+01:00

@@ -1,3 +1,0 @@
-kind: Changed
-body: '`scratch.Sweep` on Windows answers nothing for a lock file or a folder that another process is just removing, a dry sweep too, and tries a lock file that another process has open, and shares for reading but not for its lock to be taken, for about 635 ms before it says it in `Err`. One that is not shared even for reading is said at once. A lock file that this account may not open is said in `Err`.'
-time: 2026-12-28T14:07:00.000000+01:00

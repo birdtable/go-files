@@ -1,3 +1,0 @@
-kind: Changed
-body: '`jsonl.Marshal`, `Writer.Write` and `Reader.Next` refuse with `ErrNumber` a number with more than 800 digits before its point, where it is written with a point or an exponent, and one other than zero whose exponent has more than five digits, `Next` on its line and whatever it reads into. `Marshal` and `Write` refuse `1e400` and `1e-400` too, which a float64 cannot hold, and `jsontext.CanonicalizeRawInts` and `CanonicalizeRawFloats` among their options have no effect. A caller that hands on raw JSON, or reads lines others wrote, gets an error for such a number: it finds the member by `errors.As` on `*MemberError`, and hands the number on as a string to keep its text.'
-time: 2026-12-28T16:05:01.000000+01:00
