@@ -93,6 +93,10 @@ var started = rerun.StartOf(os.Getenv(rerunVar), underCI(os.Getenv("CI"))) //nol
 // runs nothing: the run as root ran the whole test.
 var reran sync.Map //nolint:gochecknoglobals // the tests of one process share it, as they share the process
 
+// away holds each test of this process, a run as root, that has a body which has not come back, or whose
+// mount has not ended. It is the test's, not one Run's: a test may call Run again after a body came back.
+var away sync.Map //nolint:gochecknoglobals // the tests of one process share it, as they share the process
+
 // here is this process on this machine.
 func here() host {
 	return host{
@@ -129,9 +133,13 @@ func (h host) run(t testing.TB, options string, body func(dir string)) {
 	}
 	if h.started.Child {
 		t.Cleanup(func() { h.ended(t) })
+		away.Store(t, true)
 		dir, end := h.mount(h, t, words)
-		defer end() // when body returns, panics or ends its goroutine
-		body(dir)
+		func() {
+			defer end() // when body returns, panics or ends its goroutine
+			body(dir)
+		}()
+		away.Delete(t) // reached only where body returned
 		return
 	}
 	if _, done := reran.Load(t); done {
@@ -146,10 +154,14 @@ func (h host) run(t testing.TB, options string, body func(dir string)) {
 }
 
 // ended says how t ended, in the run as root: for the test it was run for, to the process that started
-// it. Another, as a subtest, records nothing, and fails where it skipped under CI.
+// it. Where a body of t's has not come back and t neither failed nor skipped, as where body panics, it
+// says nothing. Another test, as a subtest, records nothing, and fails where it skipped under CI.
 func (h host) ended(t testing.TB) {
 	t.Helper()
 	if t.Name() == h.started.Name {
+		if _, out := away.Load(t); out && !t.Failed() && !t.Skipped() {
+			return
+		}
 		// The output, not a file: root writes nothing in a folder of the caller's.
 		line := "\n" + resultLine(h.started.Out) + h.started.Result(t, who) + "\n"
 		if _, err := os.Stdout.WriteString(line); err != nil { //nolint:forbidigo // cli.errors.3: a test binary's output is what the process that started it reads

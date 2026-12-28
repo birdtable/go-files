@@ -242,11 +242,20 @@ func TestOnlyARunThatRecordedAPassPasses(t *testing.T) {
 		}, true},
 		{"exit", "recorded no result", func(*testing.T) { os.Exit(0) }, true}, //nolint:revive // deep-exit: the row's run again ends before its test does
 		{"hang", "recorded no result", func(*testing.T) { <-time.After(time.Minute) }, true},
+		{"panic", "recorded no result", func(*testing.T) { panic("the row's") }, true},
+		{"panic in a second body", "recorded no result", func(*testing.T) { panic("the row's") }, true},
+		{"panic after the body", "failed (exit status 2)", func(*testing.T) {}, true},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
 			if started.Child {
+				if r.name == "panic in a second body" {
+					inRunAgain().run(t, "", func(string) {})
+				}
 				inRunAgain().run(t, "", func(string) { r.body(t) })
+				if r.name == "panic after the body" {
+					panic("the row's")
+				}
 				return
 			}
 			h, _, _ := standIn(t, true, false, false)
