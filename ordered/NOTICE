@@ -27,7 +27,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-It requires one module, whose code is not in this one:
+Beside go-testkit, for its tests alone, it requires one module, whose code is not in this one:
 
 - go.yaml.in/yaml/v3 v3.0.6, the YAML parser, Copyright (c) 2011-2019 Canonical Ltd, under the
   Apache License, Version 2.0; its files ported from libyaml, Copyright (c) 2006-2010 and

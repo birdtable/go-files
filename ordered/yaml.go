@@ -398,6 +398,9 @@ func parseInt(s string) (int64, error) {
 			if perr != nil {
 				return 0, fmt.Errorf("sexagesimal part %q: %w", part, perr)
 			}
+			if v > (math.MaxInt64-d)/60 {
+				return 0, fmt.Errorf("sexagesimal part %q: %w", part, strconv.ErrRange)
+			}
 			v = v*60 + d
 		}
 	default:

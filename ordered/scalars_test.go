@@ -28,6 +28,7 @@ func valueOf(t *testing.T, doc string) ordered.Scalar {
 // is said to part.
 func TestScalarsGiveBothReadingsOfAPlainScalar(t *testing.T) {
 	t.Parallel()
+	type refused struct{} // ParseStrict refuses an integer int64 cannot hold: the gate is one.
 	for _, c := range []struct {
 		name, text string
 		r11, r12   any
@@ -54,11 +55,13 @@ func TestScalarsGiveBothReadingsOfAPlainScalar(t *testing.T) {
 		{"a tilde is null in both", "~", nil, nil},
 		{"null is null in both", "null", nil, nil},
 		{"a word is text in both", "text", "text", "text"},
-		{"an integer int64 cannot hold is refused by the gate", "9223372036854775808", nil, nil},
+		{"the last base 60 integer int64 holds", "153722867280912930:07", int64(math.MaxInt64), "153722867280912930:07"},
+		{"an integer int64 cannot hold is refused by the gate", "9223372036854775808", refused{}, nil},
+		{"the first base 60 integer int64 cannot hold is refused too", "153722867280912930:08", refused{}, nil},
+		{"a base 60 integer far past int64 is refused too", "307445734561825861:00", refused{}, nil},
 	} {
 		doc := "k: " + c.text + "\n"
-		if c.text == "9223372036854775808" {
-			// ParseStrict refuses an integer int64 cannot hold: the gate is one.
+		if c.r11 == (refused{}) {
 			if _, _, err := ordered.ParseStrictScalars([]byte(doc)); !errors.Is(err, ordered.ErrSyntax) {
 				t.Errorf("ParseStrictScalars(%q) error = %v, want what ParseStrict says", doc, err)
 			}

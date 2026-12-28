@@ -56,6 +56,9 @@ document, so a short document never makes a long parse.
 | `ParseYAML` | YAML 1.1 | read, within the budget | a core tag is read, any other refused | the last is kept, and `Map.Repeats` lists it |
 | `ParseTextKeys` | YAML 1.1, and a key is its text, as GitHub reads a workflow | read, within the budget | a core tag is read, any other refused | the last is kept, and `Map.Repeats` lists it |
 
+A bare `!` is no explicit tag: each reader reads the scalar as if it had none, and `ParseStrictScalars`
+reports it, as the scalar's `Tag`.
+
 Every reader refuses a merge key (`<<`), a second document, text that is not UTF-8, and a key that is
 not a string. Where that key is a mapping or a list, the refusal names its kind alone, never what it
 holds.
