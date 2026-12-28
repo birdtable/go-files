@@ -97,6 +97,7 @@ name and `.lock`.
 | what went wrong | what the error matches |
 |---|---|
 | No lock could be taken, as on a volume with no file locks | `ErrNoLock` |
+| The lock file could not be made or opened, as with a full disk, a root that is gone or too many open files | `ErrNoLock` |
 | The lock file was refused for want of permission | `ErrNoLock` and `fs.ErrPermission` |
 | The lock of each of the 16 names was held by another | `lock.Held`, by `lock.IsHeld`, and not `ErrNoLock` |
 | Something was at each of the 16 folders' names | `fs.ErrExist`, and not `ErrNoLock` |

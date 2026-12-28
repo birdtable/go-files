@@ -138,7 +138,7 @@ func ExampleOpen() {
 | [`splice`](https://pkg.go.dev/github.com/birdtable/go-files/splice) | Replaces the text between two marker lines, or fills a base's named slots with a project's overrides, as a pure function over bytes. It has nothing to do with Linux's `splice(2)`. |
 | [`jsonmerge`](https://pkg.go.dev/github.com/birdtable/go-files/jsonmerge) | Merges a project's JSON into a preset's, the project winning, the preset's key order kept and named lists merged by a key, refusing a duplicate name or a clash by its JSON pointer. |
 | [`appdirs`](https://pkg.go.dev/github.com/birdtable/go-files/appdirs) | Names your program's config, state, cache, run and data folders on each system, makes a private temp folder, and says how much room a folder has. |
-| [`filestest`](https://pkg.go.dev/github.com/birdtable/go-files/filestest) | For tests: writes a file or a program, copies a fixture tree, holds a log open, makes a named pipe, and checks names against every system's rules. |
+| [`filestest`](https://pkg.go.dev/github.com/birdtable/go-files/filestest) | For tests: writes a file or a program, copies a fixture tree, reads a folder's files into a map, holds a log open, makes a named pipe, and checks names against every system's rules. |
 
 Each package stands alone, and its folder's README says what its calls promise on each system. go-files is built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the system calls and [`golang.org/x/text`](https://pkg.go.dev/golang.org/x/text) for `confine`'s checks of a name. [`go-testkit`](https://github.com/birdtable/go-testkit) is for its own tests only, and no public package imports it.
 
