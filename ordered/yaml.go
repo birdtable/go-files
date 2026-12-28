@@ -494,7 +494,7 @@ func parseBase60(s string, negative bool) (int64, error) {
 func floatAt(s string, line int) (any, error) {
 	v, err := parseFloat(s)
 	if err != nil {
-		return nil, syntaxAt(line, "float %s: %w", s, err)
+		return nil, syntaxAt(line, "float %s: %w", strings.ReplaceAll(s, "_", ""), err)
 	}
 	return v, nil
 }
