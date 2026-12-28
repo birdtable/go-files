@@ -303,7 +303,7 @@ func (c *converter) convertMap(n *yaml.Node, depth int) (any, error) {
 // it, so the refusal names its kind alone, and it is made before anything in the
 // key is read, which could be refused by its words.
 func oneWordKey(kn *yaml.Node) error {
-	switch stoodFor(kn).Kind {
+	switch yaml.Kind(0) {
 	case yaml.MappingNode:
 		return syntaxAt(kn.Line, "a mapping key must be a string, got a mapping, not shown; quote it if it is text")
 	case yaml.SequenceNode:
