@@ -26,7 +26,7 @@ const firstNamespace = "this is the first user namespace, whose mounts are the s
 // BindRun starts, made to mount, it fails t, which would otherwise skip, or loop where run again.
 func cannot(t testing.TB, format string, args ...any) {
 	t.Helper()
-	if started.child {
+	if started.Child {
 		t.Fatalf("in the user and mount namespace trusttest.BindRun made for this test, which is to mount: "+format, args...)
 	}
 	t.Skipf(format, args...)

@@ -40,6 +40,7 @@ everything. It makes no folder: the program makes the one it writes to, with the
 | `Sources(layout)` | For each of the five folders, the variable `For` reads it from on the system it is built for, in `layout`, or `""` where the home alone moves it: the five `XDG_*` variables in the XDG layout, `LOCALAPPDATA` for all five on Windows, and none on macOS in `Native`. The home's variable is `HomeVar`, and no field repeats it. A layout neither `XDG` nor `Native` is `ErrLayout`, and a system `For` names no folders for `ErrSystem`. |
 | `Vars()` | The name of each variable that moves a folder of this account that `For`, `Here`, `HereWith` or `Temp` gives on the system it is built for, in either layout, so a test that starts a program with an environment of its own sets or clears each and names no system: `USERPROFILE`, `LOCALAPPDATA`, `TMP` and `TEMP` on Windows; `HOME`, the five `XDG_*` variables and `TMPDIR` on every Unix system, macOS among them. Each is there once, `HomeVar` first, in a new slice at each call, and no environment is read. `APPDATA`, which `appdirs` never reads, and `PROGRAMDATA`, `XDG_DATA_DIRS` and the Program Files variables, which name the machine's folders, are not in it. `nil` on a system `For` names no folders for. |
 | `System(goos, app, env)` | The machine-wide folder of the program `app`, the settings every account shares, which an administrator writes: below. Pure, as `For` is. |
+| `PerSystem` | One path for each system a caller has one for, in the fields `Darwin`, `Linux` and `Windows`, as where another program keeps a file at a fixed path of its own on each. `Here()` is the path for the system it runs on, and false where none was given: below. Experimental. |
 | `Applications(goos, home, env)` | The folders the system `goos` installs programs in, the account's before the machine's, in the order a program looking for an installed one searches them: below. Pure, as `For` is. |
 | `HereApplications()` | `Applications` on the system it runs on, for the account that runs it; on Windows each folder is the system's known folder, and a variable stands in only where the call fails: below. |
 | `Folders` | `Config`, `State`, `Cache`, `Run` and `Data`, each an absolute path for the system `For` was given, but `Run` where `For` gives `ErrRun`, which is `""`. |
@@ -124,6 +125,45 @@ everything. It makes no folder: the program makes the one it writes to, with the
 | a `PROGRAMDATA` that is not absolute, a device path or a climb is `C:\ProgramData` | `TestSystemGivesEachSystemsFolder` |
 | a share in `PROGRAMDATA` is `C:\ProgramData` | `TestSystemGivesEachSystemsFolder` |
 | a bad name is `ErrApp`, and an unknown system `ErrSystem` | `TestSystemRefusesWhatForRefuses` |
+
+## A path another program fixes for each system
+
+`System` names a program's own folder. Where another program documents one fixed path for each
+system, `PerSystem` holds them, and `Here` gives the one for the system it runs on, so the caller
+names no system in a branch of its own:
+
+```go
+func ExamplePerSystem_Here() {
+	settings := appdirs.PerSystem{
+		Darwin:  "/Library/Application Support/Example/settings.json",
+		Linux:   "/etc/example/settings.json",
+		Windows: `C:\Program Files\Example\settings.json`,
+	}
+	path, ok := settings.Here()
+	if !ok {
+		fmt.Println("Example keeps no settings on this system")
+		return
+	}
+	fmt.Println(filepath.Base(path))
+	// Output: settings.json
+}
+```
+
+- **A system with no path is `false`, not an error.** A field left out, and a system with no field,
+  give `""` and `false`. `filepath.Join("", "x")` is `x`, a path below the working folder, so the
+  second result makes the caller say what it does without one.
+- **Each field is that system alone.** iOS is not given macOS's path, nor Android Linux's, and
+  FreeBSD has no field.
+- **The paths are taken as written.** Nothing is checked, cleaned or read from the disk: that they
+  are right is the caller's to test.
+
+### Each of `PerSystem`'s guards and its test
+
+| guard | test |
+|---|---|
+| each system's own field, as written, and `false` for a field left out or a system with none | `TestPerSystemGivesEachSystemItsOwnFieldAlone` |
+| `Here` answers for the system it is built for | `TestPerSystemHereIsTheSystemItIsBuiltFor` |
+| each system builds its own name, and iOS, Android and the others none | `TestEachSystemBuildsItsOwnNameForPerSystem` |
 
 ## The install folders
 

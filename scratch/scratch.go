@@ -8,7 +8,7 @@
 // names, and the sweep that goes by the lock files. The program configures the folder they are
 // all made in, as an os.Root, and the prefix of the names; whether a sweep only looks; and, for
 // folders made before it used this package, which folder a lock file is for.
-// It imports the standard library, lock and confine.
+// It imports the standard library, lock and confine, and on Windows internal/winapi.
 package scratch
 
 import (
@@ -199,6 +199,10 @@ type Found struct {
 // in Err, matching fs.ErrInvalid. Names of any other prefix, and any name but prefix, 16 lower-case
 // hex digits and ".lock", are passed over, so programs and prefixes share a root and each sweeps its own.
 //
+// On Windows a lock file that another process is just removing counts as gone. Each one that another
+// has open, and shares for reading but not for its lock to be taken, is tried again for about 635 ms,
+// one after another, then said in Err. One that is not shared even for reading is said at once.
+//
 // A folder that cannot be removed is said in its Err and keeps its lock file, and stops no other's
 // removal. The error Sweep itself answers is for a prefix Make refuses, or a root that cannot be
 // listed, and then nothing is removed.
@@ -228,7 +232,7 @@ func Sweep(root *os.Root, prefix string, o Options) ([]Found, error) {
 			all = append(all, Found{Name: folder, Err: err})
 			continue
 		}
-		if f, ok := sweepOne(root, e.Name(), folder, o.Dry); ok {
+		if f, ok := sweepOne(root, e.Name(), folder, o.Dry, pause); ok {
 			all = append(all, f)
 		}
 	}
@@ -238,18 +242,21 @@ func Sweep(root *os.Root, prefix string, o Options) ([]Found, error) {
 // sweepOne takes away folder and its lock file unless the lock is held, or with dry only looks,
 // and answers false where there was no folder to speak of. A lock file another sweep, or its own
 // run, removes between the look and the lock fails the take with nobody holding it, so it is
-// looked at again.
-func sweepOne(root *os.Root, lockFile, folder string, dry bool) (Found, bool) {
+// looked at again after each take that fails, the last one too, once paused, which is pause but in
+// a test, has waited as that failure asks.
+func sweepOne(root *os.Root, lockFile, folder string, dry bool, paused func(err error, try int)) (Found, bool) {
 	var err error
-	for range tries {
+	for try := 0; ; try++ {
 		fi, lerr := root.Lstat(lockFile)
 		switch {
-		case errors.Is(lerr, fs.ErrNotExist):
+		case errors.Is(lerr, fs.ErrNotExist) || deniedGone(root, lockFile, lerr):
 			return Found{}, false // whoever removed it took the folder first
 		case lerr != nil:
 			return Found{Name: folder, Err: lerr}, true
 		case !fi.Mode().IsRegular():
 			return Found{Name: folder, Err: fmt.Errorf("%s %w", lockFile, errNotPlain)}, true
+		case try == tries:
+			return Found{Name: folder, Err: fmt.Errorf("take the lock %s: %w", lockFile, err)}, true
 		}
 		var (
 			l    *lock.Lock
@@ -265,15 +272,18 @@ func sweepOne(root *os.Root, lockFile, folder string, dry bool) (Found, bool) {
 		case held:
 			return Found{Name: folder, Held: true}, true
 		case err != nil:
+			paused(err, try)
 			continue
 		}
 		there, failed := present(root, folder)
+		if deniedGone(root, folder, failed) {
+			failed = nil // another sweep, or its own run, has removed it
+		}
 		if !dry {
 			failed = errors.Join(failed, drop(root, lockFile, folder, l))
 		}
 		return Found{Name: folder, Err: failed}, there || failed != nil
 	}
-	return Found{Name: folder, Err: fmt.Errorf("take the lock %s: %w", lockFile, err)}, true
 }
 
 // present says whether anything is at name in root, a link as itself.

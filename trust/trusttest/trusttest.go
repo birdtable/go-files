@@ -17,7 +17,8 @@
 // system or account cannot make the change. The program configures the path and the intent: whom
 // Loosen lets in, the mode Perm wants, the group GiveGroup gives, and how Bind binds.
 //
-// It imports the standard library, golang.org/x/sys, trust and internal/testtoken.
+// It imports the standard library, golang.org/x/sys, trust, internal/testtoken, internal/rerun and
+// internal/fusetest.
 package trusttest
 
 import (
@@ -271,7 +272,7 @@ func bindRun(t testing.TB, how Bound, body func(entry, dir string), h hook) {
 	if how != Nosuid && how != NoexecWithoutNosuid {
 		t.Fatalf("trusttest.BindRun: %d is no Bound", how)
 	}
-	if rerun(t, h) {
+	if runAgain(t, h) {
 		return
 	}
 	body(bind(t, how, []string{"/mnt", "/srv"}, h))

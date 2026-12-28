@@ -14,8 +14,8 @@ import (
 // naming a line of the input, and is answered again by the next Next. Every record read is
 // written by Marshal as one line, which a canonical read takes and Marshal writes again byte for
 // byte; under Canonical that line is the input's own. Only a record read without Canonical may
-// be refused by Marshal, and only with ErrInexactInteger. It runs in CI's daily tier, never on the
-// Mac; go test runs its seeds.
+// be refused by Marshal, and only with ErrInexactInteger or ErrNumber. It runs in CI's daily tier;
+// go test runs its seeds.
 func FuzzReader(f *testing.F) {
 	for _, seed := range []string{
 		"",
@@ -31,6 +31,9 @@ func FuzzReader(f *testing.F) {
 		`[1]` + "\n",
 		"{\"a\":\"\\u0041\\/\"}\n",
 		`{"id":9223372036854775807,"f":1.0e-2}` + "\n",
+		`{"a":[1e400,"1e400"]}` + "\n",
+		`{"a":{"b":1e-400}}` + "\n",
+		`{"a":0e100000,"b":1e100000}` + "\n",
 		"{\"\U0001F600\":1,\"\":2}\n",
 		"{\"a\":\"\xff\"}\n",
 	} {
@@ -61,7 +64,7 @@ func FuzzReader(f *testing.F) {
 				return
 			}
 			line, err := jsonl.Marshal(v)
-			if !canonical && errors.Is(err, jsonl.ErrInexactInteger) {
+			if !canonical && (errors.Is(err, jsonl.ErrInexactInteger) || errors.Is(err, jsonl.ErrNumber)) {
 				continue
 			}
 			if err != nil {

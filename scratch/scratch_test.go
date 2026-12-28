@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/birdtable/go-files/filestest"
@@ -420,6 +421,22 @@ func TestAFolderThatCannotBeRemovedIsSaidAndTakenByALaterSweep(t *testing.T) {
 	holds(t, "while two cannot be removed", root, left...)
 }
 
+// What it costs when this fails: a lock file this account may not open is taken for one that is
+// just going, and what a sweep never could remove is never said.
+func TestALockFileThatCannotBeOpenedIsSaid(t *testing.T) {
+	t.Parallel()
+	dir, root := base(t)
+	leave(t, root, dead, dead+".lock")
+	trusttest.Deny(t, filepath.Join(dir, dead+".lock")) // skipped, saying so, where this account reads it still
+	for _, dry := range []bool{true, false} {
+		all := found(t, "with a lock file denied", root, Options{Dry: dry}, dead+" err")
+		if len(all) == 1 && !errors.Is(all[0].Err, fs.ErrPermission) {
+			t.Errorf("dry %v: a lock file denied is said as %v, and want fs.ErrPermission", dry, all[0].Err)
+		}
+	}
+	holds(t, "with a lock file denied", root, dead, dead+".lock")
+}
+
 // What it costs when this fails: a run whose work went well ends in an error about a lock file.
 func TestALockFileThatStaysOnceItsFolderIsGoneIsNoError(t *testing.T) {
 	t.Parallel()
@@ -437,6 +454,93 @@ func TestALockFileThatStaysOnceItsFolderIsGoneIsNoError(t *testing.T) {
 		t.Fatalf("the lock was not let go: %v", err)
 	}
 	must(t, l.Release())
+}
+
+// oneRun is a run in root: it makes a folder, writes to it, has a sweep of the root made beside it,
+// and removes it. It answers what went wrong, for a goroutine to say.
+func oneRun(root *os.Root, sweep func() []Found) (err error) {
+	f, err := Make(root, "run-")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, f.Remove()) }()
+	file := f.Name() + "/out"
+	if err := root.WriteFile(file, []byte(f.Name()), 0o600); err != nil {
+		return fmt.Errorf("write in the folder: %w", err)
+	}
+	all := sweep()
+	if !slices.ContainsFunc(all, func(o Found) bool { return o.Name == f.Name() && o.Held && o.Err == nil }) {
+		return fmt.Errorf("a sweep beside the run that holds %s answered %v, and want it held", f.Name(), all)
+	}
+	got, err := root.ReadFile(file)
+	if err != nil {
+		return fmt.Errorf("read in the folder after a sweep beside its run: %w", err)
+	}
+	if string(got) != f.Name() {
+		return fmt.Errorf("%s after a sweep beside its run holds %q, and want %q", file, got, f.Name())
+	}
+	return nil
+}
+
+// Runs make, use and remove their folders side by side while sweeps of the same root go on, each run
+// having at least one made while it holds its folder. One sweeper in three only looks.
+//
+// What it costs when this fails: under load a sweep takes a folder from under the run that uses it,
+// or a run or a sweep where all went well ends in an error.
+func TestRunsBesideSweepsKeepTheirFoldersAndLeaveNothing(t *testing.T) {
+	t.Parallel()
+	const runs, each, sweepers = 8, 25, 3
+	_, root := base(t)
+	asks := make(chan chan<- []Found)
+	var running, sweeping sync.WaitGroup
+	for n := range sweepers {
+		sweeping.Go(func() {
+			for answer := range asks {
+				all, err := Sweep(root, "run-", Options{Dry: n == 0})
+				if err != nil {
+					t.Errorf("a sweep beside runs = %v", err)
+				}
+				for _, f := range all {
+					if f.Err != nil {
+						t.Errorf("a sweep beside runs says of %s: %v", f.Name, f.Err)
+					}
+				}
+				answer <- all
+			}
+		})
+	}
+	for range runs {
+		running.Go(func() {
+			answer := make(chan []Found)
+			for range each {
+				if err := oneRun(root, func() []Found { asks <- answer; return <-answer }); err != nil {
+					t.Errorf("a run beside sweeps: %v", err)
+				}
+			}
+		})
+	}
+	running.Wait()
+	close(asks)
+	sweeping.Wait()
+	found(t, "a sweep after them all", root, Options{}) // no folder is left; a lock file alone may be, and goes now
+	holds(t, "after them all", root)
+}
+
+// What it costs when this fails: a run whose lock did not end as it should says that all went well.
+func TestALockThatCannotBeLetGoIsSaid(t *testing.T) {
+	t.Parallel()
+	_, root := base(t)
+	f, err := Make(root, "run-")
+	must(t, err)
+	must(t, root.MkdirAll("note/x", 0o700)) // Release removes the lock's note, and no removal takes a folder that holds a name
+	must(t, f.held.Release())
+	f.held, err = lock.TakeIn(root, f.Name()+".lock", "note")
+	must(t, err)
+	if err := f.Remove(); err == nil || !strings.Contains(err.Error(), "let go of the lock "+f.Name()+".lock") {
+		t.Errorf("Remove with a lock that cannot be let go = %v, and want its lock file said", err)
+	}
+	found(t, "the next sweep", root, Options{}) // the folder went, so there is none to speak of
+	holds(t, "the next sweep", root, "note")
 }
 
 // What it costs when this fails: a link planted in the root, or in a run's folder, has a sweep

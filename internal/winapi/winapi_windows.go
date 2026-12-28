@@ -6,6 +6,7 @@ package winapi
 import (
 	"errors"
 	"fmt"
+	"os"
 	"time"
 	"unsafe"
 
@@ -141,6 +142,36 @@ func triedAgain(err error, wait time.Duration, again func(error) bool) bool {
 		return wait <= 320*time.Millisecond
 	}
 	return err != nil && again(err) && wait <= AgainLast
+}
+
+// DeniedGone is whether err, a denial at part in dir, is part's going (Going): delete-pending,
+// removed by another process that still holds it open, its name kept until that handle closes, or
+// gone since. A delete-pending name answers the one Win32 denial every other refusal of access
+// does. A dir that cannot be opened again leaves err the refusal it is.
+func DeniedGone(dir *os.Root, part string, err error) bool {
+	if !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+		return false
+	}
+	d, err := dir.Open(".")
+	if err != nil {
+		return false
+	}
+	defer d.Close() //nolint:errcheck // read only; nothing is written through it
+	return Going(d, part)
+}
+
+// Going is whether name in the folder open at d is delete-pending or gone: opened by d's handle,
+// following no reparse point, for its attributes alone and sharing all, only the open's
+// STATUS_DELETE_PENDING or STATUS_OBJECT_NAME_NOT_FOUND is that. An open that passes, or is refused
+// any other way, is not.
+func Going(d *os.File, name string) bool {
+	h, err := OpenAt(windows.Handle(d.Fd()), name, How{Access: windows.FILE_READ_ATTRIBUTES,
+		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN, Attributes: windows.OBJ_CASE_INSENSITIVE})
+	if err == nil {
+		windows.CloseHandle(h) //nolint:errcheck,gosec // opened for its status alone
+		return false
+	}
+	return errors.Is(err, windows.STATUS_DELETE_PENDING) || errors.Is(err, windows.STATUS_OBJECT_NAME_NOT_FOUND)
 }
 
 const fileLinkInformation = 11 // FILE_INFORMATION_CLASS; FileRenameInformation's layout, flags false

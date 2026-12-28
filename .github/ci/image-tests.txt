@@ -1,0 +1,18 @@
+# The tests that mount a disk image on a Mac: the package's folder, then the test, or the subtest
+# where the test has others that mount none, as go test prints its name. prepare.sh leaves these out
+# of the daily's Intel Mac leg and prints each to its log; every other run on a Mac runs them. A test
+# that takes the turn at the disk images (internal/imagetest's Turn) is here, and no other:
+# TestTheImageTestsListIsEveryTestThatTakesTheTurn.
+clone TestTreeRefusesOnHFSAndAcrossVolumesWithErrNoClone
+confine TestOnMacOSCopyTreeOntoACaseSensitiveVolumeMakesALinkByTheNameOnDisk
+confine TestOnMacOSFinalRefusesEveryNameOnAnHFSPlusVolumeAndBeneathIt
+confine TestOnMacOSFinalRefusesEveryNameOnAVolumeOfATypeNotListed/msdos
+confine TestOnMacOSFinalRefusesEveryNameOnAVolumeOfATypeNotListed/exfat
+confine TestOnMacOSAVolumeWhoseMakeFailsWithItsImageAttachedLeavesNoImageAttached
+confine TestOnMacOSAVolumeWhoseMakeFailsBusyIsMadeAgain/busy_once,_half-made
+internal/imagetest TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted
+treesum TestOnMacOSAVolumeMountedInTheTreeIsCountedByItsNameAlone
+trust TestAnImageAWayFailsToEjectComesOffByTheNextAndOnlyTheLogSaysSo
+trust TestAnImageIsDetachedHoweverItsTestEnds
+trust TestAKeyOnADiskImageMountedWithOwnersOffIsRefused
+trust TestTheMounterOfAVolumeIsReadByStatfs
