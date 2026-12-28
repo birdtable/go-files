@@ -7,6 +7,22 @@ set -euo pipefail
 # the public Go module proxy alone, as a program that imports go-files fetches them.
 echo "GOFLAGS=-mod=mod" >> "$GITHUB_ENV"
 echo "GOPROXY=https://proxy.golang.org" >> "$GITHUB_ENV"
+# The daily's Intel Mac leg runs without the tests that mount a disk image: that runner does not
+# always let an image's disk go. The leg is known by its workflow and its job, birdtable/ci's
+# os-report, which holds the Intel Mac legs alone, and never by its processor: anyone's Intel Mac
+# runs them. go test takes -skip from GOFLAGS, and no other go command reads it; this line of
+# GITHUB_ENV replaces the one above. The log names each test left out, as a green job says nothing of
+# a test that did not run.
+if [ "${GITHUB_WORKFLOW:-}/${GITHUB_JOB:-}" = daily/os-report ]; then
+  skip=
+  while read -r package test; do
+    case "$package" in ''|'#'*) continue;; esac
+    echo "left out of this leg, as it mounts a disk image: $package $test"
+    # Each name whole: ^test$, and a subtest as ^test$/^subtest$.
+    skip="$skip${skip:+|}^$(printf '%s' "$test" | sed 's,/,$/^,g')\$"
+  done < .github/ci/image-tests.txt
+  echo "GOFLAGS=-mod=mod -skip=$skip" >> "$GITHUB_ENV"
+fi
 # go-lib's checkout of the tree is one commit: the tests read the history and its tags.
 if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
   git fetch --quiet --unshallow --tags origin
