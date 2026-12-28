@@ -1,3 +1,0 @@
-kind: Added
-body: '`scratch.ErrNoLock`. The error of `scratch.Make` matches it where no lock could be taken in the root, as on a volume with no file locks, and not where others held the lock of each name tried, nor where the folder itself could not be made. A lock file refused for want of permission matches `ErrNoLock` and `fs.ErrPermission` both. The texts of the errors, and what they matched before, do not change.'
-time: 2026-12-28T01:33:16.816676+01:00

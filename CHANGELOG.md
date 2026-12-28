@@ -3,6 +3,26 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.37.0 (2026-12-28)
+
+v0.37.0 is a minor release. It adds one name, `scratch.ErrNoLock`, by which a program tells a lock that could not be taken from a folder that could not be made. No exported name is removed, moved or changed.
+
+### Added
+
+- `scratch.ErrNoLock`. The error of `scratch.Make` matches it where no lock could be taken in the root, as on a volume with no file locks. It does not match where others held the lock of each name tried, nor where the folder itself could not be made. A lock file refused for want of permission matches both `ErrNoLock` and `fs.ErrPermission`. The texts of the errors, and what they matched before, do not change.
+
+### API
+
+Since v0.36.0, added: `ErrNoLock` in `scratch`. No exported name is removed, moved or changed. There is no `api/breaks/v0.36.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains one promise row, for `scratch` on every system, and loses none.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 25,918 to 25,935, the new ceiling, up 17 (0.07%), all in `scratch`. treesum stays 935 and journal 1,307, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the arm64 Linux runner alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, as the README's Platforms section says. FreeBSD and NetBSD, which that section does not name, are linted alone: neither built nor tested.
+
 ## v0.36.0 (2026-12-27)
 
 v0.36.0 is a minor release. It adds the package `scratch`, a folder of its own for each run, held by a lock, and a sweep of the folders that stopped runs left; and `jsonl.MemberError`, which names the member a line or a value is refused for. It mends `journal`'s `Forget`, which could lose the copies of a run still in the journal when it was stopped partway. No exported name is removed, moved or changed.
