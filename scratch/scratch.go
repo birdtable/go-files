@@ -310,7 +310,7 @@ func dropLock(root *os.Root, lockFile string, held *lock.Lock, remove func(name 
 		return fmt.Errorf("let go of the lock %s: %w", lockFile, err)
 	}
 	if removed != nil && !removesOpen {
-		_ = confine.Remove(root, lockFile) //nolint:errcheck // a lock file that stays has no folder, and a later sweep takes it
+		_ = confine.Remove(root, lockFile) //nolint:errcheck // a lock file that stays is no error: a later sweep takes it
 	}
 	return nil
 }
