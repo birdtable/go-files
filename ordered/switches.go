@@ -51,9 +51,9 @@ func looseSwitches(n *yaml.Node, keys []string, depth int, out *[]Switch) {
 // the anchor's name, and no word of the document's data.
 func loosePairs(n *yaml.Node, keys []string, out *[]Switch) {
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		k, at := stoodFor(n.Content[i]), n.Content[i+1].Line
+		k, at := n.Content[i], n.Content[i+1].Line
 		v := stoodFor(n.Content[i+1])
-		if k.Kind != yaml.ScalarNode || v.Kind != yaml.ScalarNode || !slices.Contains(keys, k.Value) {
+		if v.Kind != yaml.ScalarNode || !slices.Contains(keys, k.Value) {
 			continue
 		}
 		if b, isBool := scalarOf(v); isBool && !plainWord(v, b) {
