@@ -230,6 +230,9 @@ func integer12(digits string, base int) any {
 	}
 	var n big.Int
 	n.SetString(digits, base) // the patterns let only digits of base through
-	f, _ := n.Float64()
+	f := 0.0
+	for _, c := range strings.ToLower(digits) {
+		f = f*float64(base) + float64(strings.IndexRune("0123456789abcdef", c))
+	}
 	return f
 }
