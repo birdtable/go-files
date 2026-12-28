@@ -17,14 +17,14 @@ import (
 //   - bytes that are not UTF-8, and an escape naming half a surrogate pair
 //     (BadUTF8);
 //   - an object that names one key twice (DuplicateKey);
-//   - a number whose nearest binary64 is past MaxSafe, one too large for any
-//     binary64 included (TooLarge), and one other than zero whose nearest
-//     binary64 is 0 (Underflow);
 //   - a number other than zero whose exponent has more than five digits,
-//     leading zeros aside, even where the digits before the exponent bring
-//     its value into range (Underflow after a minus, else TooLarge);
+//     leading zeros aside, whatever its value (Underflow after a minus, else
+//     TooLarge);
 //   - any other number written with more than 800 digits before its point,
-//     even where its value is in range (TooLarge);
+//     whatever its value (TooLarge);
+//   - any other number whose nearest binary64 is past MaxSafe, one too large
+//     for any binary64 included (TooLarge), and any other but zero whose
+//     nearest binary64 is 0 (Underflow);
 //   - arrays and objects nested deeper than MaxDepth (TooDeep).
 //
 // A number reads as RFC 8785 reads it, as the binary64 nearest to it. A whole

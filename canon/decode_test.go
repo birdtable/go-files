@@ -115,6 +115,7 @@ func TestDecodeRefusesWhatTwoReadersCouldReadTwoWays(t *testing.T) {
 		{"a number too small for a binary64", "1e-400", canon.Underflow, 0},
 		{"a number too small, negative, in an object", `{"a":-2e-324}`, canon.Underflow, 5},
 		{"a number too small with digits after its point", "0.0001e-400", canon.Underflow, 0},
+		{"a number too small with 800 digits before its point", "1" + zeros(799) + "e-2000", canon.Underflow, 0},
 		// An exponent of more than five digits, leading zeros aside, whatever the
 		// number's value.
 		{"a whole number with an exponent of six digits after a minus", "9" + zeros(9_676) + "e-100000", canon.Underflow, 0},
@@ -135,6 +136,7 @@ func TestDecodeRefusesWhatTwoReadersCouldReadTwoWays(t *testing.T) {
 		{"801 digits before the point after a minus, in an array", "[-" + nearOne + zeros(747) + "e-800]", canon.TooLarge, 1},
 		{"801 digits and then a point", nearOne + zeros(747) + ".0e-800", canon.TooLarge, 0},
 		{"10,000 digits before the point and an exponent of five after a minus", "1" + zeros(9_999) + "e-10000", canon.TooLarge, 0},
+		{"801 digits before the point, too small for a binary64", "1" + zeros(800) + "e-2000", canon.TooLarge, 0},
 		{"arrays one level past MaxDepth", strings.Repeat("[", canon.MaxDepth+1) + strings.Repeat("]", canon.MaxDepth+1), canon.TooDeep, canon.MaxDepth},
 		{"objects one level past MaxDepth", strings.Repeat(`{"a":`, canon.MaxDepth) + "{}" + strings.Repeat("}", canon.MaxDepth), canon.TooDeep, 5 * canon.MaxDepth},
 	}

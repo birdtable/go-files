@@ -21,18 +21,18 @@ const (
 	BadUTF8
 	// DuplicateKey is an object that names one key twice.
 	DuplicateKey
-	// TooLarge is a number whose nearest binary64 is past MaxSafe, one too
-	// large for any binary64 included; one other than zero with an exponent of
-	// more than five digits, leading zeros aside, and no minus before them; or
-	// one written with more than 800 digits before its point, unless its
-	// exponent makes it an Underflow.
+	// TooLarge is a number other than zero with an exponent of more than five
+	// digits, leading zeros aside, and no minus before them; and, of those
+	// whose exponent has no more than five, one written with more than 800
+	// digits before its point, and one whose nearest binary64 is past MaxSafe,
+	// one too large for any binary64 included.
 	TooLarge
 	// NotFinite is a Float that is NaN or an infinity, which JSON cannot
 	// write.
 	NotFinite
-	// Underflow is a number other than zero whose nearest binary64 is 0, or
-	// one with an exponent of more than five digits, leading zeros aside, after
-	// a minus.
+	// Underflow is a number other than zero with an exponent of more than five
+	// digits, leading zeros aside, after a minus; or one other than zero whose
+	// nearest binary64 is 0, unless it is TooLarge for its digits or exponent.
 	Underflow
 	// TooDeep is a value that nests deeper than MaxDepth.
 	TooDeep
