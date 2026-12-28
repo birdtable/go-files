@@ -707,21 +707,8 @@ whose flags `trust` does not judge, as a tmpfs `/tmp`, or, for `NoexecWithoutNos
 `FUSERun(t, options, body)` gives a test on Linux a real FUSE mount for `trust` to judge, as another
 program's file system is: `options` is `allow_other`, `default_permissions`, both with a comma between,
 or `""`. `body` gets `dir`, the mount itself, root's and 0755, which holds one empty file, `f`, root's
-and 0644. With `allow_other` alone `trust` refuses `f` with `ErrMount` until `Who.Mounts` names `dir`:
-
-```go
-func TestAFUSEMountIsRefusedUntilItIsNamed(t *testing.T) {
-	trusttest.FUSERun(t, "allow_other", func(dir string) {
-		f := filepath.Join(dir, "f")
-		if _, err := trust.Path(f, trust.File, trust.Who{}); !errors.Is(err, trust.ErrMount) {
-			t.Errorf("an unnamed FUSE mount: %v, and want ErrMount", err)
-		}
-		if _, err := trust.Path(f, trust.File, trust.Who{Mounts: []string{dir}}); err != nil {
-			t.Errorf("a named FUSE mount: %v", err)
-		}
-	})
-}
-```
+and 0644. With `allow_other` alone `trust.Path(f, trust.File, trust.Who{})` answers `ErrMount`, and with
+`dir` in `Who.Mounts` it passes.
 
 The mount wants real root, since the kernel shows a mount made in a user namespace as one `trust`
 always refuses. So `FUSERun` runs the test binary again as root, the calling test alone, in a mount
