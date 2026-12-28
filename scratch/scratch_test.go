@@ -278,6 +278,59 @@ func TestAFailedMakeRemovesOnlyWhatItMade(t *testing.T) {
 	holds(t, "failed", root, name)
 }
 
+// What it costs when this fails: a program tells a person to move its folder to a volume with file
+// locks where the locks work, or says nothing of them where they are what failed.
+func TestOnlyALockThatCannotBeTakenIsErrNoLock(t *testing.T) {
+	t.Parallel()
+	for _, row := range []struct {
+		what, step string // what plant does, at each name's step
+		plant      func(t *testing.T, dir string, root *os.Root, name string)
+		noLock     bool
+		cause      func(error) bool
+	}{
+		{"a link in place of the lock file", "before lock", func(t *testing.T, _ string, root *os.Root, name string) {
+			t.Helper()
+			must(t, root.Symlink("elsewhere", name+".lock"))
+		}, true, func(err error) bool { return strings.Contains(err.Error(), "is a link") }},
+		{"a root that is closed", "before lock", func(t *testing.T, _ string, root *os.Root, _ string) {
+			t.Helper()
+			must(t, root.Close())
+		}, true, func(err error) bool { return errors.Is(err, fs.ErrClosed) }},
+		{"a lock file this account may not open", "before lock", func(t *testing.T, dir string, root *os.Root, name string) {
+			t.Helper()
+			must(t, root.WriteFile(name+".lock", nil, 0o600))
+			trusttest.Deny(t, filepath.Join(dir, name+".lock")) // skipped, saying so, where this account reads it still
+		}, true, func(err error) bool { return errors.Is(err, fs.ErrPermission) }},
+		{"a lock another holds", "before lock", func(t *testing.T, _ string, root *os.Root, name string) {
+			t.Helper()
+			l, err := lock.TakeIn(root, name+".lock", "")
+			must(t, err)
+			t.Cleanup(func() { must(t, l.Release()) })
+		}, false, lock.IsHeld},
+		{"a folder's name that is taken", "locked", func(t *testing.T, _ string, root *os.Root, name string) {
+			t.Helper()
+			must(t, root.Mkdir(name, 0o700))
+		}, false, func(err error) bool { return errors.Is(err, fs.ErrExist) }},
+		{"a folder that cannot be made", "free", func(t *testing.T, _ string, root *os.Root, name string) {
+			t.Helper()
+			must(t, root.WriteFile(name, nil, 0o600))
+		}, false, func(err error) bool { return strings.Contains(err.Error(), "make the folder run-") }},
+	} {
+		t.Run(row.what, func(t *testing.T) {
+			t.Parallel()
+			dir, root := base(t)
+			f, err := makeIn(root, "run-", func(step, name string) {
+				if step == row.step {
+					row.plant(t, dir, root, name)
+				}
+			})
+			if f != nil || err == nil || errors.Is(err, ErrNoLock) != row.noLock || !row.cause(err) {
+				t.Errorf("Make with %s = %v, %v; want an error that matches ErrNoLock: %v, and its cause", row.what, f, err, row.noLock)
+			}
+		})
+	}
+}
+
 // What it costs when this fails: a run that starts while another run sweeps loses its folder.
 func TestARunThatStartsInTheMiddleOfASweepKeepsItsFolder(t *testing.T) {
 	t.Parallel()
