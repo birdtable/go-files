@@ -10,8 +10,10 @@ import (
 
 // What it costs when this fails: canon's bytes part from the RFC's, and a signature made here fails in
 // every other implementation. For text both read, canon's bytes are Canonicalize's, at the number
-// boundaries, the escapes and the key orders where RFC 8785 and byte order part. Where canon refuses,
-// it is only for a number past 2^53 - 1.
+// boundaries, the escapes and the key orders where RFC 8785 and byte order part. Canonicalize writes
+// some JSON that canon refuses: a number past 2^53 - 1, one a binary64 reads as 0, one with an exponent
+// of more than five digits, leading zeros aside, and nesting past MaxDepth. This test holds the first
+// of them.
 func TestCanonBytesAreJsontextCanonicalizeBytes(t *testing.T) {
 	t.Parallel()
 	same := []string{
@@ -42,8 +44,8 @@ func TestCanonBytesAreJsontextCanonicalizeBytes(t *testing.T) {
 			t.Errorf("%q: canon %q, Canonicalize %q", in, got, want)
 		}
 	}
-	// Numbers Canonicalize writes or rounds and canon refuses (the one kind of
-	// difference): a whole number past 2^53 - 1 is never rounded.
+	// Numbers past 2^53 - 1, which Canonicalize writes or rounds and canon
+	// refuses.
 	for _, in := range []string{`1e16`, `1e21`, `9007199254740992`, `9007199254740993`, `123456789012345678`, `1e400`} {
 		_, err := canon.Decode([]byte(in))
 		var ce *canon.Error

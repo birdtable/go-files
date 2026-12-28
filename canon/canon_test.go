@@ -3,6 +3,7 @@ package canon_test
 import (
 	"errors"
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/birdtable/go-files/canon"
@@ -217,6 +218,7 @@ func TestTheEncoderRefusesWhatHasNoCanonicalForm(t *testing.T) {
 	selfArray[0] = selfArray
 	selfObject := canon.Object{}
 	selfObject["me"] = selfObject
+	one := canon.Int(1)
 	tests := []struct {
 		name string
 		v    canon.Value
@@ -243,6 +245,7 @@ func TestTheEncoderRefusesWhatHasNoCanonicalForm(t *testing.T) {
 		{"an array that holds itself", selfArray, canon.TooDeep, ""},
 		{"an object that holds itself", selfObject, canon.TooDeep, ""},
 		{"a type that embeds a canon type", canon.Array{embedded{secret: "x"}}, canon.Misuse, "/0"},
+		{"a pointer to a canon type", canon.Array{&one}, canon.Misuse, "/0"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -298,6 +301,44 @@ func TestTheErrorSaysItsKindAndWhere(t *testing.T) {
 			t.Errorf("no refusal, want %q", c.want)
 		} else if c.err.Error() != c.want {
 			t.Errorf("Error() = %q, want %q", c.err.Error(), c.want)
+		}
+	}
+}
+
+// TestARefusalQuotesAtMost64Bytes: a Detail quotes at most 64 bytes of a key, an id, a string or a
+// number, cut between two characters, and "..." stands for the rest.
+//
+// What it costs when this fails: a Detail quotes more than that, or a part of a character.
+func TestARefusalQuotesAtMost64Bytes(t *testing.T) {
+	t.Parallel()
+	a := func(n int) string { return strings.Repeat("a", n) }
+	decode := func(s string) error {
+		_, err := canon.Decode([]byte(s))
+		return err
+	}
+	twice := func(k string) error { return decode(`{"` + k + `":1,"` + k + `":2}`) }
+	ids := []string{a(63) + "é", a(63) + "é"}
+	_, encErr := canon.Encode(canon.String(a(70)+"\xff"), canon.Line)
+	_, strayErr := canon.Encode(canon.String(a(59)+"\U0001f600\x80\x80"), canon.Line)
+	for _, c := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"a key of 64 bytes is whole", twice(a(64)), `"` + a(64) + `" twice`},
+		{"a key of 65 bytes is cut", twice(a(65)), `"` + a(64) + `"... twice`},
+		{"a key with a character of four bytes across the cut", twice(a(61) + "\U0001f600"), `"` + a(61) + `"... twice`},
+		{"an id with a character of two bytes across the cut", canon.SortByID(ids, func(s string) string { return s }), `"` + a(63) + `"... twice`},
+		{"a number too large", decode("9" + strings.Repeat("0", 99)), "9" + strings.Repeat("0", 63) + "... is past 2^53 - 1, so a reader would round it"},
+		{"a number with a long exponent", decode("1e" + strings.Repeat("9", 99)), "1e" + strings.Repeat("9", 62) + "... has an exponent of more than 5 digits"},
+		{"a string the encoder refuses", encErr, `a string "` + a(64) + `"...`},
+		{"a string with a whole character and bytes of none at the cut", strayErr, `a string "` + a(59) + `\U0001f600\x80"...`},
+	} {
+		var ce *canon.Error
+		if !errors.As(c.err, &ce) {
+			t.Errorf("%s: err = %v, want a *canon.Error", c.name, c.err)
+		} else if ce.Detail != c.want {
+			t.Errorf("%s: detail = %q, want %q", c.name, ce.Detail, c.want)
 		}
 	}
 }

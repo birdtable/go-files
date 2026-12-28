@@ -20,14 +20,17 @@ const MaxDepth = 512
 
 // MaxSafe is the largest whole number a binary64 holds with every whole
 // number below it, 2^53 - 1. RFC 8785 reads every number as a binary64, so a
-// reader could round a whole number past it. The encoder and Decode refuse a
-// number whose magnitude is past MaxSafe with TooLarge, never rounding it.
+// reader could round a whole number past it. The encoder refuses a number past
+// it, and Decode one whose nearest binary64 is, with TooLarge. So Decode
+// refuses 9007199254740992, and reads 9007199254740991.4 as MaxSafe, the
+// binary64 nearest to it.
 const MaxSafe = 1<<53 - 1
 
 // Value is one JSON value: Null, Bool, Int, Float, String, Array or Object.
-// The set is closed: no type outside this package implements Value. A nil
-// Value is not a value. The encoder refuses it with NilValue, so a field with
-// no value is left out of its Object, and a JSON null is Null{}.
+// The set is closed: a type that embeds one of them and a pointer to one
+// satisfy Value too, and the encoder refuses both with Misuse. A nil Value is
+// not a value. The encoder refuses it with NilValue, so a field with no value
+// is left out of its Object, and a JSON null is Null{}.
 type Value interface{ canonValue() }
 
 // Null is JSON null, written null.

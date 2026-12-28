@@ -17,15 +17,19 @@ import (
 //   - bytes that are not UTF-8, and an escape naming half a surrogate pair
 //     (BadUTF8);
 //   - an object that names one key twice (DuplicateKey);
-//   - a number whose magnitude is past MaxSafe, too large for a binary64
-//     included (TooLarge), and one other than zero too small for a binary64,
-//     which would read as 0 (Underflow);
+//   - a number whose nearest binary64 is past MaxSafe, one too large for any
+//     binary64 included (TooLarge), and one other than zero whose nearest
+//     binary64 is 0 (Underflow);
+//   - a number other than zero whose exponent has more than five digits,
+//     leading zeros aside, even where the digits before the exponent bring
+//     its value into range (Underflow after a minus, else TooLarge);
 //   - arrays and objects nested deeper than MaxDepth (TooDeep).
 //
 // A number reads as RFC 8785 reads it, as the binary64 nearest to it. A whole
 // one is an Int and any other a Float, whatever its spelling: 1, 1.0 and 1e0
 // are all Int(1), and -0 is Int(0). An empty array or object is a non-nil
 // empty Array or Object. The *Error's Offset is where in b Decode stopped.
+// Decode sets no limit on the length of b: that is the caller's to set.
 func Decode(b []byte) (Value, error) {
 	d := decoder{b: b}
 	d.space()
@@ -116,7 +120,7 @@ func (d *decoder) object(depth int) (Value, error) {
 			return nil, err
 		}
 		if _, dup := o[k]; dup {
-			return nil, &Error{Kind: DuplicateKey, Offset: at, Detail: strconv.Quote(k) + " twice"}
+			return nil, &Error{Kind: DuplicateKey, Offset: at, Detail: twice(k)}
 		}
 		d.space()
 		if d.i >= len(d.b) || d.b[d.i] != ':' {
@@ -311,7 +315,7 @@ func (d *decoder) number() (Value, error) {
 			return nil, d.refuse(BadSyntax, "a point with no digits after it")
 		}
 	}
-	mantissa := d.i // the end of the digits before any exponent
+	n := d.i - start // the bytes before any exponent
 	if d.i < len(d.b) && (d.b[d.i] == 'e' || d.b[d.i] == 'E') {
 		d.i++
 		if d.i < len(d.b) && (d.b[d.i] == '+' || d.b[d.i] == '-') {
@@ -321,14 +325,37 @@ func (d *decoder) number() (Value, error) {
 			return nil, d.refuse(BadSyntax, "an exponent with no digits")
 		}
 	}
-	lit := string(d.b[start:d.i])
+	return nearest(string(d.b[start:d.i]), n, start)
+}
+
+// maxExponent is the most digits an exponent may have, leading zeros aside.
+// The largest binary64 has three, so a number in range needs more only when
+// it is written with some 100,000 digits.
+const maxExponent = 5
+
+// nearest is lit, a number in JSON's grammar that starts at byte at of the
+// input, as the binary64 nearest to it. The first n bytes of lit are those
+// before any exponent.
+func nearest(lit string, n, at int) (Value, error) {
+	refuse := func(k Kind, why string) (Value, error) {
+		start, more := clip(lit)
+		return nil, &Error{Kind: k, Offset: at, Detail: start + more + why}
+	}
+	zero := !strings.ContainsAny(lit[:n], "123456789")
+	if !zero && len(strings.TrimLeft(lit[n:], "eE+-0")) > maxExponent {
+		k := TooLarge
+		if strings.Contains(lit[n:], "-") {
+			k = Underflow
+		}
+		return refuse(k, " has an exponent of more than "+strconv.Itoa(maxExponent)+" digits")
+	}
 	f, err := strconv.ParseFloat(lit, 64)
 	switch {
 	case err != nil || math.Abs(f) > MaxSafe:
 		// err is ErrRange alone here, a magnitude past a binary64's.
-		return nil, &Error{Kind: TooLarge, Offset: start, Detail: lit + " is past 2^53 - 1, so a reader would round it"}
-	case f == 0 && strings.ContainsAny(lit[:mantissa-start], "123456789"):
-		return nil, &Error{Kind: Underflow, Offset: start, Detail: lit + " is too small for a binary64, so a reader would read 0"}
+		return refuse(TooLarge, " is past 2^53 - 1, so a reader would round it")
+	case f == 0 && !zero:
+		return refuse(Underflow, " is too small for a binary64, so a reader would read 0")
 	case f == math.Trunc(f):
 		return Int(int64(f)), nil
 	}

@@ -1,6 +1,9 @@
 package canon
 
-import "strconv"
+import (
+	"strconv"
+	"unicode/utf8"
+)
 
 // Kind says why canon refused a value, an input or a call. The set is
 // closed: the constants below, each with the word String returns. A caller
@@ -18,14 +21,16 @@ const (
 	BadUTF8
 	// DuplicateKey is an object that names one key twice.
 	DuplicateKey
-	// TooLarge is a number whose magnitude is past MaxSafe, which a binary64
-	// reader would round, or a number too large for a binary64 at all.
+	// TooLarge is a number whose nearest binary64 is past MaxSafe, one too
+	// large for any binary64 included, or one other than zero with an exponent
+	// of more than five digits, leading zeros aside, and no minus before them.
 	TooLarge
 	// NotFinite is a Float that is NaN or an infinity, which JSON cannot
 	// write.
 	NotFinite
-	// Underflow is a number other than zero too small for a binary64, which a
-	// reader would read as 0.
+	// Underflow is a number other than zero whose nearest binary64 is 0, or
+	// one with an exponent of more than five digits, leading zeros aside, after
+	// a minus.
 	Underflow
 	// TooDeep is a value that nests deeper than MaxDepth.
 	TooDeep
@@ -78,8 +83,32 @@ type Error struct {
 	// value being encoded, "" for the top or for a refusal of Decode or
 	// SortByID.
 	Path string
-	// Detail is display only: what was found, for a person to read.
+	// Detail is display only: what was found, for a person to read. It quotes
+	// at most 64 bytes of a key, a string, an id or a number, and "..." stands
+	// for the rest.
 	Detail string
+}
+
+// clip is s to quote in a Detail: its first 64 bytes at most, cut between two
+// characters, and "..." where there is more. A character that lies across the
+// 64th byte's end starts in one of the three bytes before it, so where none of
+// them starts one, the cut at 64 is in no character.
+func clip(s string) (start, more string) {
+	if len(s) <= 64 {
+		return s, ""
+	}
+	for n := 64; n > 64-utf8.UTFMax; n-- {
+		if utf8.RuneStart(s[n]) {
+			return s[:n], "..."
+		}
+	}
+	return s[:64], "..."
+}
+
+// twice is the Detail for a key or an id that stands twice.
+func twice(s string) string {
+	start, more := clip(s)
+	return strconv.Quote(start) + more + " twice"
 }
 
 // Error is the refusal in one line: the kind's word, where, and the detail.

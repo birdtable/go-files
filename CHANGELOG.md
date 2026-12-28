@@ -10,19 +10,19 @@ v0.38.0 is a minor release. It adds the package `canon`, a JSON value in one for
 ### Added
 
 - The package `canon`. `canon.Encode(value, layout)` writes a value built from seven types, `Null`, `Bool`, `Int`, `Float`, `String`, `Array` and `Object`, in RFC 8785's canonical form. The bytes are those of `Value.Canonicalize` in the standard library's `encoding/json/jsontext`. There are three layouts: `Canonical` is the RFC's bytes alone, `Line` the same with a line end after them, and `Document` is indented for a file a person reads. A value that has no canonical form is refused, as NaN, text that is not UTF-8, or a nil `Value`.
-  - `canon.Decode(b)` reads JSON anyone wrote and refuses what two readers could read two ways: a key given twice, bytes that are not UTF-8, half a surrogate pair, a number past 2^53 - 1 or one a binary64 reads as 0, and nesting past 512 levels.
-  - Every refusal is a `*canon.Error`, with a `Kind` to switch on, and the byte `Decode` stopped at or the JSON Pointer of the place `Encode` refused. Its text may quote a key, a string or a number of the document: do not log it for a document that holds a secret.
+  - `canon.Decode(b)` reads JSON anyone wrote and refuses what two readers could read two ways: a key given twice, bytes that are not UTF-8, half a surrogate pair, a number whose nearest binary64 is past 2^53 - 1, one other than zero that a binary64 reads as 0, one other than zero whose exponent has more than five digits, leading zeros aside, and nesting past 512 levels. It sets no limit on the length of `b`.
+  - Every refusal is a `*canon.Error`, with a `Kind` to switch on, and the byte `Decode` stopped at or the JSON Pointer of the place `Encode` refused. Its `Detail` may quote up to 64 bytes of a key, a string or a number of the document, and the text of a refusal of `Encode` also holds its `Path`, with its keys whole: do not log the text for a document that holds a secret.
   - `canon.Compare`, `canon.SortedKeys` and `canon.SortByID` give the order the keys are written in, by UTF-16 code units. `SortByID` refuses an id that stands twice.
   - It imports the standard library alone, and does not normalize Unicode.
 - `filestest.Files(t, dir, skip...)`. Every file below a folder, by its slash path, with its bytes, as a map, so a folder is compared before and after with `maps.Equal`. `skip` names folders that are not entered, as `.git`. It calls `Fatalf` where it finds no file, so no compare passes on nothing, and, saying the name, at a link, a pipe, a socket or a device, which it does not open, and at a file it cannot read.
 
 ### API
 
-Since v0.37.0, added: the package `canon`, with `Encode`, `Decode`, `Compare`, `SortedKeys` and `SortByID`; `Value` and its types `Null`, `Bool`, `Int`, `Float`, `String`, `Array` and `Object`; `Layout` and its three constants; `Kind`, its ten constants and its method `String`; `Error` and its method `Error`; and `MaxDepth` and `MaxSafe`; and `Files` in `filestest`. No exported name is removed, moved or changed. There is no `api/breaks/v0.37.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 26 promise rows, 23 for `canon` and 3 for `filestest`, and loses none: 25 on every system, and 1 on macOS and Linux.
+Since v0.37.0, added: the package `canon`, with `Encode`, `Decode`, `Compare`, `SortedKeys` and `SortByID`; `Value` and its types `Null`, `Bool`, `Int`, `Float`, `String`, `Array` and `Object`; `Layout` and its three constants; `Kind`, its ten constants and its method `String`; `Error` and its method `Error`; and `MaxDepth` and `MaxSafe`; and `Files` in `filestest`. No exported name is removed, moved or changed. There is no `api/breaks/v0.37.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 29 promise rows, 26 for `canon` and 3 for `filestest`, and loses none: 28 on every system, and 1 on macOS and Linux.
 
 ### Size
 
-Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 25,935 to 26,772, the new ceiling, up 837 (3.2%): 773 in `canon` and 64 in `filestest`. treesum stays 935 and journal 1,307, their ceilings.
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 25,935 to 26,830, the new ceiling, up 895 (3.5%): 831 in `canon` and 64 in `filestest`. treesum stays 935 and journal 1,307, their ceilings.
 
 go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
 

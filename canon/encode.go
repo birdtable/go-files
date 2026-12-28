@@ -38,8 +38,8 @@ const (
 // It refuses a nil Value with NilValue, a String or key that is not UTF-8 with
 // BadUTF8, a Float that is not finite with NotFinite, an Int or Float past
 // MaxSafe with TooLarge, a value nested deeper than MaxDepth with TooDeep, a
-// type outside canon's set (one that implements Value by embedding a canon
-// type) with Misuse, and a layout that is not one of the three with Misuse.
+// type outside canon's set (one that embeds a canon type, or a pointer to one)
+// with Misuse, and a layout that is not one of the three with Misuse.
 // The *Error's Path names where.
 func Encode(v Value, layout Layout) ([]byte, error) {
 	if layout != Document && layout != Line && layout != Canonical {
@@ -116,12 +116,10 @@ func (c *checker) value(v Value, depth int) error {
 }
 
 func (c *checker) text(s, what string) error {
-	if !utf8.ValidString(s) {
-		return c.fail(BadUTF8, what+strconv.QuoteToASCII(s))
-	}
 	b, err := jsontext.AppendQuote(c.buf, s)
-	if err != nil {
-		return c.fail(BadUTF8, what+strconv.QuoteToASCII(s))
+	if err != nil || !utf8.ValidString(s) {
+		start, more := clip(s)
+		return c.fail(BadUTF8, what+strconv.QuoteToASCII(start)+more)
 	}
 	c.buf = b
 	return nil

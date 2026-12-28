@@ -25,6 +25,11 @@ func TestDecodeReadsJSONAnyoneWrote(t *testing.T) {
 		{"the smallest binary64 is no underflow", "5e-324", canon.Float(5e-324)},
 		{"a number nearer the smallest binary64 than 0 reads as it", "3e-324", canon.Float(5e-324)},
 		{"zero written small is zero, not an underflow", "[0e-400,0.000e5]", canon.Array{canon.Int(0), canon.Int(0)}},
+		{"a fraction whose nearest binary64 is 2^53 - 1", "[9007199254740991.4,-9007199254740991.4]", canon.Array{canon.Int(canon.MaxSafe), canon.Int(-canon.MaxSafe)}},
+		{"an exponent of five digits", "0." + zeros(9_999) + "1e10000", canon.Int(1)},
+		{"an exponent of five digits after a minus", "1" + zeros(9_999) + "e-10000", canon.Float(0.1)},
+		{"an exponent of more digits on a zero", "[0e100005,0.0E+100005,-0e-100005]", canon.Array{canon.Int(0), canon.Int(0), canon.Int(0)}},
+		{"an exponent with leading zeros is read by its value", "[1e0000002,10E-0000001,1e+0000000]", canon.Array{canon.Int(100), canon.Int(1), canon.Int(1)}},
 		{"every short escape", `"\" \\ \/ \b \f \n \r \t"`, canon.String("\" \\ / \b \f \n \r \t")},
 		{"a \\u escape in either case", u(`"U+00e9U+00E9"`), canon.String("\u00e9\u00e9")},
 		{"a surrogate pair", u(`"U+d83dU+de00"`), canon.String("\U0001f600")},
@@ -102,6 +107,17 @@ func TestDecodeRefusesWhatTwoReadersCouldReadTwoWays(t *testing.T) {
 		{"a number too small for a binary64", "1e-400", canon.Underflow, 0},
 		{"a number too small, negative, in an object", `{"a":-2e-324}`, canon.Underflow, 5},
 		{"a number too small with digits after its point", "0.0001e-400", canon.Underflow, 0},
+		// An exponent of more than five digits, leading zeros aside, whatever the
+		// number's value.
+		{"a whole number with an exponent of six digits after a minus", "9" + zeros(9_676) + "e-100000", canon.Underflow, 0},
+		{"a fraction with an exponent of six digits", "0." + zeros(9_984) + "1e100000", canon.TooLarge, 0},
+		{"a smaller fraction with the same exponent", "0." + zeros(9_999) + "1e100000", canon.TooLarge, 0},
+		{"the smaller fraction with another exponent of six digits", "0." + zeros(9_999) + "1e100005", canon.TooLarge, 0},
+		{"a power of ten with an exponent of six digits after a minus", "1" + zeros(9_999) + "e-100005", canon.Underflow, 0},
+		{"the same after a plus and a leading zero", "0." + zeros(9_999) + "1E+0100005", canon.TooLarge, 0},
+		{"the same, negative, in an array, after leading zeros", "[-1" + zeros(9_999) + "e-00100005]", canon.Underflow, 1},
+		{"a 1 written with an exponent of six digits", "0." + zeros(99_999) + "1e100000", canon.TooLarge, 0},
+		{"a 1 written with an exponent of six digits after a minus", "1" + zeros(100_000) + "e-100000", canon.Underflow, 0},
 		{"arrays one level past MaxDepth", strings.Repeat("[", canon.MaxDepth+1) + strings.Repeat("]", canon.MaxDepth+1), canon.TooDeep, canon.MaxDepth},
 		{"objects one level past MaxDepth", strings.Repeat(`{"a":`, canon.MaxDepth) + "{}" + strings.Repeat("}", canon.MaxDepth), canon.TooDeep, 5 * canon.MaxDepth},
 	}
@@ -172,6 +188,39 @@ func TestADecodedNumberEncodesInTheFormOfRFC8785(t *testing.T) {
 		})
 	}
 }
+
+// What it costs when this fails: a plain document, read and written, has other bytes than those a
+// person works out from RFC 8785, and a signature made elsewhere over them does not hold.
+func TestOrdinaryJSONKeepsItsBytes(t *testing.T) {
+	t.Parallel()
+	const want = `{"active":true,"city":"Zürich 東京 😀","count":42,"note":"a/b \"c\"\n",` +
+		`"price":-7.25,"ratio":0.001,"tags":["x",null,[]],"total":1500}`
+	for _, tc := range []struct{ name, in string }{
+		{"written as the RFC writes it", want},
+		{"written with spaces, keys in another order and other spellings", u(`{
+  "total": 1.5E3, "tags": ["x", null, [ ]], "ratio": 1e-3, "price": -7.250,
+  "note": "a\/b U+0022cU+0022U+000a", "count": 42.0, "city": "ZU+00fcrich 東京 U+d83dU+de00", "active": true
+}`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			v, err := canon.Decode([]byte(tc.in))
+			if err != nil {
+				t.Fatalf("Decode: %v", err)
+			}
+			got, err := canon.Encode(v, canon.Canonical)
+			if err != nil {
+				t.Fatalf("Encode: %v", err)
+			}
+			if string(got) != want {
+				t.Errorf("Encode(Decode(b))\n got %s\nwant %s", got, want)
+			}
+		})
+	}
+}
+
+// zeros is n zeros in a row.
+func zeros(n int) string { return strings.Repeat("0", n) }
 
 // u is s with each "U+" made a backslash and a u, so a test input holds JSON
 // \u escapes written plainly: u(`"U+0061"`) is the JSON string "a" escaped.

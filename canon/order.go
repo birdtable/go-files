@@ -3,7 +3,6 @@ package canon
 import (
 	"cmp"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -17,8 +16,9 @@ import (
 // of UTF-8. The two part only on a code point above U+FFFF, whose first code
 // unit is a surrogate (U+D800 to U+DBFF) and so sorts ahead of U+E000 to
 // U+FFFF: U+1F600 comes before U+FB33 here, and after it in byte order.
-// Bytes that are not UTF-8 have no code units; Compare orders them by their
-// bytes, so the order stays total, and the encoder refuses them anyway.
+// A byte that is not UTF-8 has no code unit. It sorts where U+FFFD does, and
+// where two such places meet their own bytes decide, so the order is total
+// over every string. The encoder refuses such a key anyway.
 func Compare(a, b string) int {
 	for a != "" && b != "" {
 		ra, na := utf8.DecodeRuneInString(a)
@@ -35,8 +35,9 @@ func Compare(a, b string) int {
 			// second units are in the order of the code points.
 			return cmp.Compare(ra, rb)
 		}
-		// One rune from two spellings: bytes that are not UTF-8.
-		return strings.Compare(a, b)
+		// U+FFFD from two spellings, a byte that is not UTF-8 among them: these
+		// two pieces alone decide, never what follows them.
+		return strings.Compare(a[:na], b[:nb])
 	}
 	return cmp.Compare(len(a), len(b))
 }
@@ -70,7 +71,7 @@ func SortByID[T any](s []T, id func(T) string) error {
 	slices.SortStableFunc(s, func(a, b T) int { return Compare(id(a), id(b)) })
 	for i := 1; i < len(s); i++ {
 		if k := id(s[i]); k == id(s[i-1]) {
-			return &Error{Kind: DuplicateID, Offset: -1, Detail: strconv.Quote(k) + " twice"}
+			return &Error{Kind: DuplicateID, Offset: -1, Detail: twice(k)}
 		}
 	}
 	return nil

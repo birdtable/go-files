@@ -1,6 +1,7 @@
 package canon_test
 
 import (
+	"cmp"
 	"slices"
 	"testing"
 
@@ -56,6 +57,39 @@ func TestCompareOrdersByUTF16CodeUnits(t *testing.T) {
 				t.Errorf("Compare(%q, %q) = %d, want %d", tc.b, tc.a, got, -tc.want)
 			}
 		})
+	}
+}
+
+// TestTheOrderIsTotalOnBytesThatAreNotUTF8: Compare, SortedKeys and SortByID hold strings that are not
+// UTF-8 to one order too, and SortByID refuses an id that stands twice among them.
+//
+// What it costs when this fails: that order is not settled.
+func TestTheOrderIsTotalOnBytesThatAreNotUTF8(t *testing.T) {
+	t.Parallel()
+	a, b, c := "\xef\x80", "\xef\xc3\xa9", "\xef\xbf\xbd"
+	want := []string{b, a, c}
+	for i, x := range want {
+		for j, y := range want {
+			if got := canon.Compare(x, y); got != cmp.Compare(i, j) {
+				t.Errorf("Compare(%q, %q) = %d, want %d", x, y, got, cmp.Compare(i, j))
+			}
+		}
+	}
+	for _, order := range [][]string{{a, b, c}, {a, c, b}, {b, a, c}, {b, c, a}, {c, a, b}, {c, b, a}} {
+		for range 20 {
+			m := map[string]int{}
+			for i, k := range order {
+				m[k] = i
+			}
+			if got := canon.SortedKeys(m); !slices.Equal(got, want) {
+				t.Fatalf("SortedKeys of a map built as %q = %q, want %q", order, got, want)
+			}
+		}
+	}
+	ids := []string{b, a, c, b}
+	refusal(t, canon.SortByID(ids, func(s string) string { return s }), canon.DuplicateID)
+	if sorted := []string{b, b, a, c}; !slices.Equal(ids, sorted) {
+		t.Errorf("ids after the refusal = %q, want %q", ids, sorted)
 	}
 }
 
