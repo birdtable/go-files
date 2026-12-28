@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("format: 3\nname: a\nversion: 1.0.0\nrun:\n  argv: [\x27{input}\x27, --x]\n")

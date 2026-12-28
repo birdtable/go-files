@@ -1,7 +1,7 @@
 # A run by hand that names tests: those, on os alone, as many times as repeat says, under the race
 # detector where Go has one (go-flake-hunt has none on windows-11-arm). run is go test's -run, repeat
 # is go test's -count, a whole number from 1 to 1000, and os is one runner: macos-latest only for what
-# macOS alone has. A long run starts on a dispatch alone, never on a pull request. Each input reaches
+# macOS alone has. module is the folder of the module, the root's or ordered. A long run starts on a dispatch alone, never on a pull request. Each input reaches
 # a step as an environment variable alone. What each job does and every setting: birdtable/ci
 # docs/go-flake-hunt.md
 name: hunt
@@ -22,6 +22,11 @@ on:
         type: choice
         options: [ubuntu-latest, windows-latest, ubuntu-24.04-arm, windows-11-arm, macos-latest]
         default: ubuntu-latest
+      module:
+        description: the folder of the module whose tests run
+        type: choice
+        options: ['.', ordered]
+        default: '.'
 
 concurrency:
   group: >-
@@ -44,6 +49,7 @@ jobs:
       test: ${{ inputs.run }}
       count: ${{ inputs.repeat }}
       systems: ${{ format('["{0}"]', inputs.os) }}
+      modules: ${{ format('["{0}"]', inputs.module) }}
       race: true
       prepare: .github/ci/prepare.sh
       cleanup: .github/ci/cleanup.sh

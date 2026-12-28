@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"os"
 	"os/exec" //nolint:depguard // cli.process.1: the gate asks git for the last tag and the index it held, as the API gate does; the module has no runner
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -23,6 +24,24 @@ const root = "../.."
 // heldTo is the three systems the library is held to, which "all" in a line's systems names.
 func heldTo() []string { return []string{"darwin", "linux", "windows"} }
 
+// module is a module of the tree: its folder, "" for the root's, whose tags are v* and those of a
+// module below it <folder>/v*, as Go names them.
+type module struct{ folder string }
+
+// modules is every module of the tree with a promise index.
+func modules() []module { return []module{{""}, {"ordered"}} }
+
+// path is name, a slash-separated path in the module's folder, from the tree's root.
+func (m module) path(name string) string { return path.Join(m.folder, name) }
+
+// match is the glob of the module's tags, which git takes with no tag of another module.
+func (m module) match() string { return m.path("v*") }
+
+// breaks is the module's break file for tag, one of its own, named by the version alone.
+func (m module) breaks(tag string) string {
+	return m.path("api/breaks/" + strings.TrimPrefix(tag, m.path("")+"/") + ".contract.txt")
+}
+
 // promise is one line of api/contract.txt.
 type promise struct {
 	pkg, test string
@@ -34,32 +53,41 @@ type promise struct {
 // key is what the index is sorted by: the package, then the test.
 func (p promise) key() string { return p.pkg + "\t" + p.test }
 
-// TestThePromiseIndexHoldsItsLines is the gate: api/contract.txt is well formed and sorted, every
-// line's test is in its package, built on each system the line names and reaching no skip there,
-// and a line removed since the last tag before the head is in that tag's
-// api/breaks/<tag>.contract.txt, and no other line is.
+// TestThePromiseIndexHoldsItsLines is the gate, for each module: its api/contract.txt is well formed
+// and sorted, every line's test is in its package, built on each system the line names and reaching
+// no skip there, and a line removed since the module's last tag before the head is in that tag's
+// api/breaks/<version>.contract.txt, and no other line is.
 //
 // What it costs when this fails: a product relies on a promise no run proves on its system, or a
 // promise a product relied on is gone with no word of it in the tag that drops it.
 func TestThePromiseIndexHoldsItsLines(t *testing.T) {
 	t.Parallel()
-	index := read(t, filepath.Join(root, "api", "contract.txt"))
-	lines, problems := parseIndex("api/contract.txt", index)
-	problems = append(problems, checkTests(root, lines)...)
+	for _, m := range modules() {
+		t.Run("module "+m.path("."), func(t *testing.T) {
+			t.Parallel()
+			name := m.path("api/contract.txt")
+			index := read(t, filepath.Join(root, filepath.FromSlash(name)))
+			lines, problems := parseIndex(name, index)
+			if len(lines) == 0 {
+				problems = append(problems, name+" holds no promise")
+			}
+			problems = append(problems, checkTests(filepath.Join(root, m.folder), lines)...)
 
-	if tag, ok := baseTag(t, root); !ok {
-		t.Log("no tag before HEAD is reachable from it, so no line is checked as removed since one")
-	} else if old, ok := atTag(t, root, tag, "api/contract.txt"); !ok {
-		t.Logf("%s holds no api/contract.txt, so no line is checked as removed since it", tag)
-	} else {
-		breaks, err := os.ReadFile(filepath.Join(root, "api", "breaks", tag+".contract.txt"))
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			t.Fatal(err)
-		}
-		problems = append(problems, checkRemoved(tag, old, index, breaks)...)
-	}
-	for _, p := range problems {
-		t.Error(p)
+			if tag, ok := baseTag(t, root, m.match()); !ok {
+				t.Logf("no tag %s before HEAD is reachable from it, so no line is checked as removed since one", m.match())
+			} else if old, ok := atTag(t, root, tag, name); !ok {
+				t.Logf("%s holds no %s, so no line is checked as removed since it", tag, name)
+			} else {
+				breaks, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(m.breaks(tag))))
+				if err != nil && !errors.Is(err, os.ErrNotExist) {
+					t.Fatal(err)
+				}
+				problems = append(problems, checkRemoved(m, tag, old, index, breaks)...)
+			}
+			for _, p := range problems {
+				t.Error(p)
+			}
+		})
 	}
 }
 
@@ -75,7 +103,7 @@ func read(t *testing.T, path string) []byte {
 
 var (
 	testName = regexp.MustCompile(`^Test[A-Z0-9_][A-Za-z0-9_]*$`)
-	pkgPath  = regexp.MustCompile(`^[a-z0-9_]+(/[a-z0-9_]+)*$`)
+	pkgPath  = regexp.MustCompile(`^(?:\.|[a-z0-9_]+(/[a-z0-9_]+)*)$`) // . is the module's own folder
 )
 
 // lines splits a file of tab-separated lines, each ended by a newline, into its lines, or says
@@ -253,10 +281,10 @@ func gains(was, now promise) bool {
 // checkRemoved says, both ways, where the break file of tag and the index differ: a line of the
 // index at tag that is not in it now, and is not now that line with systems added, must be in the
 // break file; a line of the break file must have been in the index at tag and be in it no more.
-func checkRemoved(tag string, old, cur, breaks []byte) []string {
-	name := "api/breaks/" + tag + ".contract.txt"
-	was, _ := parseIndex(tag+":api/contract.txt", old)
-	now, _ := parseIndex("api/contract.txt", cur)
+func checkRemoved(m module, tag string, old, cur, breaks []byte) []string {
+	name, index := m.breaks(tag), m.path("api/contract.txt")
+	was, _ := parseIndex(tag+":"+index, old)
+	now, _ := parseIndex(index, cur)
 	listed, problems := parseIndex(name, breaks)
 	isNow := map[string]bool{}
 	for _, p := range now {
@@ -273,9 +301,9 @@ func checkRemoved(tag string, old, cur, breaks []byte) []string {
 	for _, l := range listed {
 		switch {
 		case isNow[l.raw]:
-			problems = append(problems, fmt.Sprintf("%s lists %s %s, which api/contract.txt still holds", name, l.pkg, l.test))
+			problems = append(problems, fmt.Sprintf("%s lists %s %s, which %s still holds", name, l.pkg, l.test, index))
 		case !slices.ContainsFunc(was, func(w promise) bool { return w.raw == l.raw }):
-			problems = append(problems, fmt.Sprintf("%s lists %s %s, which api/contract.txt did not hold so at %s", name, l.pkg, l.test, tag))
+			problems = append(problems, fmt.Sprintf("%s lists %s %s, which %s did not hold so at %s", name, l.pkg, l.test, index, tag))
 		}
 	}
 	return problems
@@ -297,16 +325,16 @@ func gitCmd(t *testing.T, dir string, args ...string) *exec.Cmd {
 	return cmd
 }
 
-// baseTag is the repository in dir's last v* tag reachable from HEAD that does not point at it,
+// baseTag is the repository in dir's last tag of the glob match reachable from HEAD that does not point at it,
 // found as the API gate finds its base (go-testkit's apigate, run with -before-head), and false where there is none. At a tagged head the base is the tag
 // before, so the run at a new tag holds what it drops since that tag.
-func baseTag(t *testing.T, dir string) (string, bool) {
+func baseTag(t *testing.T, dir, match string) (string, bool) {
 	t.Helper()
-	here, err := gitCmd(t, dir, "tag", "--points-at", "HEAD", "--list", "v*").Output()
+	here, err := gitCmd(t, dir, "tag", "--points-at", "HEAD", "--list", match).Output()
 	if err != nil {
 		t.Fatalf("git tag --points-at HEAD: %v", err)
 	}
-	args := []string{"describe", "--tags", "--abbrev=0", "--match", "v*"}
+	args := []string{"describe", "--tags", "--abbrev=0", "--match", match}
 	for tag := range strings.FieldsSeq(string(here)) {
 		args = append(args, "--exclude="+tag)
 	}
@@ -333,7 +361,8 @@ func atTag(t *testing.T, dir, tag, path string) ([]byte, bool) {
 
 // The base is the tag before the head where the head is tagged: in a scratch repository whose head
 // is tagged v0.2.0 over v0.1.0 the base is v0.1.0, it is v0.2.0 one commit on, and with v0.1.0 alone
-// on the head there is none.
+// on the head there is none. A tag of the module ordered is no base of the root's, and is ordered's
+// own by the same rule.
 //
 // What it costs when this fails: the run at a new tag takes that tag as its base, finds no line
 // gone between the index and itself, and a tag drops a promise with no word of it. The API gate
@@ -351,12 +380,16 @@ func TestTheBaseAtATaggedHeadIsTheTagBefore(t *testing.T) {
 		t.Helper()
 		run("-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "a commit")
 	}
-	want := func(at, base string) {
+	wantOf := func(m module, at, base string) {
 		t.Helper()
-		got, ok := baseTag(t, dir)
+		got, ok := baseTag(t, dir, m.match())
 		if got != base || ok != (base != "") {
 			t.Errorf("%s: the base is %q, %v, and want %q", at, got, ok, base)
 		}
+	}
+	want := func(at, base string) {
+		t.Helper()
+		wantOf(module{""}, at, base)
 	}
 	run("init", "-q")
 	commit()
@@ -367,6 +400,17 @@ func TestTheBaseAtATaggedHeadIsTheTagBefore(t *testing.T) {
 	want("v0.2.0 on the head, over v0.1.0", "v0.1.0")
 	commit()
 	want("one commit past v0.2.0", "v0.2.0")
+	nested := module{"ordered"}
+	wantOf(nested, "ordered with no tag of its own", "")
+	run("tag", "ordered/v0.1.0")
+	want("ordered/v0.1.0 on the head, over v0.2.0", "v0.2.0")
+	wantOf(nested, "ordered/v0.1.0 alone, on the head", "")
+	commit()
+	want("one commit past ordered/v0.1.0", "v0.2.0")
+	wantOf(nested, "one commit past ordered/v0.1.0", "ordered/v0.1.0")
+	if got, want := nested.breaks("ordered/v0.1.0"), "ordered/api/breaks/v0.1.0.contract.txt"; got != want {
+		t.Errorf("ordered/v0.1.0's break file is %s, and want %s", got, want)
+	}
 }
 
 // The gate is red where it should be: for each break, the table writes a package's test files
@@ -455,7 +499,7 @@ func TestARemovedLineIsRedUntilItsBreakFileListsIt(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
-			holds(t, checkRemoved("v0.9.1", []byte(c.old), []byte(c.cur), []byte(c.breaks)), c.red)
+			holds(t, checkRemoved(module{""}, "v0.9.1", []byte(c.old), []byte(c.cur), []byte(c.breaks)), c.red)
 		})
 	}
 }

@@ -22,7 +22,14 @@ type gate struct {
 	getenv func(string) string
 	stdout *stream
 	stderr *stream
+	// dir is the folder, below the tree's root, of the module a step reads, from -C, or empty for
+	// the root's own.
+	dir string
 }
+
+// ordered is the one folder of the tree that holds a module of its own, with its own tags,
+// ordered/v0.1.0 and on, changelog and api/, which -C may name.
+const ordered = "ordered"
 
 // run runs the step args names with the rest of args, and is its exit code. A step that is green
 // but could not write all it said, to stdout or stderr, is red: what it said is the step's record.
@@ -41,8 +48,18 @@ func (g gate) verdict(code int) int {
 	return code
 }
 
-// step runs the step args names with the rest of args.
+// step runs the step args names with the rest of args, in the module -C names where args starts
+// with it. -C is refused for a folder that is no module of its own and for a step that reads the
+// whole tree, so no line says it read a module and read another.
 func (g gate) step(args []string) int {
+	inModule := len(args) > 0 && args[0] == "-C"
+	if inModule {
+		if len(args) < 2 || args[1] != ordered {
+			g.stderr.printf("gate: -C wants %s, the one folder with a module of its own, and was given %q\n", ordered, args[1:])
+			return 2
+		}
+		g.dir, args = args[1], args[2:]
+	}
 	steps := g.steps()
 	names := strings.Join(slices.Sorted(maps.Keys(steps)), ", ")
 	if len(args) == 0 {
@@ -52,6 +69,10 @@ func (g gate) step(args []string) int {
 	step, ok := steps[args[0]]
 	if !ok {
 		g.stderr.printf("gate: no step %q, and wants one of %s\n", args[0], names)
+		return 2
+	}
+	if inModule && !slices.Contains([]string{"api", "changelog", "lint", "run", "systems", "test", "tidy"}, args[0]) {
+		g.stderr.printf("gate: the step %s reads the whole tree, and takes no -C\n", args[0])
 		return 2
 	}
 	return step(args[1:])
@@ -68,6 +89,7 @@ func (g gate) steps() map[string]func([]string) int {
 		"plants":    g.plants,
 		"tidy":      g.tidy,
 		"history":   g.history,
+		"run":       g.runs,
 		"changelog": g.changelog,
 		"test":      g.test,
 		"api":       g.api,
@@ -91,6 +113,48 @@ func (g gate) command(env []string, argv ...string) *exec.Cmd {
 		cmd.Env = append(cmd.Environ(), env...)
 	}
 	return cmd
+}
+
+// within is command, started in the folder of the module the step reads.
+func (g gate) within(env []string, argv ...string) *exec.Cmd { //nolint:forbidigo // cli.process.1: command's own type; the module has no runner, and the gate starts the programs a task's line names
+	cmd := g.command(nil, argv...)
+	cmd.Dir = g.dir
+	if len(env) > 0 {
+		cmd.Env = append(cmd.Environ(), env...)
+	}
+	return cmd
+}
+
+// placed is argv as it runs in the module's folder. At the root it is argv. In a folder below it, go
+// tool -modfile=tools/<tool>.mod <tool> finds no tools/, so go tool -n, at the root, builds the tool
+// and says where it is, and placed starts it from there. It is false, the failure said under step's
+// name, where the tool did not build.
+func (g gate) placed(step string, argv []string) ([]string, bool) {
+	if g.dir == "" || len(argv) < 4 || argv[0] != "go" || argv[1] != "tool" || !strings.HasPrefix(argv[2], "-modfile=") {
+		return argv, true
+	}
+	bin, err := g.output("go", "tool", argv[2], "-n", argv[3])
+	if err != nil {
+		g.code(step, err)
+		return nil, false
+	}
+	return append([]string{strings.TrimSpace(bin)}, argv[4:]...), true
+}
+
+// runs runs the program after -- in the module's folder.
+func (g gate) runs(args []string) int {
+	set := g.flags("run")
+	if set.Parse(args) != nil {
+		return 2
+	}
+	argv, ok := g.program("run", set)
+	if !ok {
+		return 2
+	}
+	if argv, ok = g.placed("run", argv); !ok {
+		return 1
+	}
+	return g.code("run", g.within(nil, argv...).Run())
 }
 
 // output is what the program argv names writes to its stdout, its stderr the gate's own.
