@@ -171,7 +171,7 @@ func yamlFloat(f float64) string {
 	}
 	// YAML 1.1 reads a float by its point, so 1e-05 is text to it and 1.0e-05 is not.
 	mant, exp, scaled := strings.Cut(FloatRepr(f), "e")
-	if !strings.Contains(mant, ".") {
+	if !scaled && !strings.Contains(mant, ".") {
 		mant += ".0"
 	}
 	if scaled {
