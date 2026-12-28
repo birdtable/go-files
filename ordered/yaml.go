@@ -223,7 +223,7 @@ func (c *converter) convert(n *yaml.Node, depth int) (any, error) {
 	switch n.Kind {
 	case yaml.ScalarNode:
 		if c.core12 && n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle|yaml.TaggedStyle) == 0 {
-			return read12(n.Value, n.Line)
+			return resolve12(n.Value), nil
 		}
 		return scalar(n)
 	case yaml.SequenceNode:
