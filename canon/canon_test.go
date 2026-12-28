@@ -2,6 +2,7 @@ package canon_test
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -313,8 +314,10 @@ func TestARefusalQuotesAtMost64Bytes(t *testing.T) {
 	t.Parallel()
 	a := func(n int) string { return strings.Repeat("a", n) }
 	decode := func(s string) error {
-		_, err := canon.Decode([]byte(s))
-		return err
+		if _, err := canon.Decode([]byte(s)); err != nil {
+			return fmt.Errorf("decode: %w", err)
+		}
+		return nil
 	}
 	twice := func(k string) error { return decode(`{"` + k + `":1,"` + k + `":2}`) }
 	ids := []string{a(63) + "é", a(63) + "é"}
@@ -334,8 +337,8 @@ func TestARefusalQuotesAtMost64Bytes(t *testing.T) {
 		{"a string the encoder refuses", encErr, `a string "` + a(64) + `"...`},
 		{"a string with a whole character and bytes of none at the cut", strayErr, `a string "` + a(59) + `\U0001f600\x80"...`},
 	} {
-		var ce *canon.Error
-		if !errors.As(c.err, &ce) {
+		ce, ok := errors.AsType[*canon.Error](c.err)
+		if !ok {
 			t.Errorf("%s: err = %v, want a *canon.Error", c.name, c.err)
 		} else if ce.Detail != c.want {
 			t.Errorf("%s: detail = %q, want %q", c.name, ce.Detail, c.want)
