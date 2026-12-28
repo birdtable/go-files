@@ -197,7 +197,7 @@ func pad(b *strings.Builder, depth int) {
 }
 
 func writeYAMLMap(b *strings.Builder, m *Map, depth int) {
-	for _, k := range m.keys {
+	for i, k := range m.keys {
 		pad(b, depth)
 		key := yamlString(k)
 		if longKey(key) {
@@ -209,7 +209,7 @@ func writeYAMLMap(b *strings.Builder, m *Map, depth int) {
 			b.WriteString(key)
 		}
 		b.WriteByte(':')
-		v := m.vals[k]
+		v := m.held[i].val
 		if !yamlBlock(v) {
 			b.WriteByte(' ')
 			b.WriteString(yamlInline(v))

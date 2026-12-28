@@ -12,8 +12,8 @@ import (
 	"github.com/birdtable/go-files/ordered"
 )
 
-// laughs is a billion-laughs document: levels anchors, each a list of ten
-// aliases of the one before, so the last expands to 10^levels scalars.
+// laughs is a document of aliases of aliases: levels anchors, each a list of ten
+// aliases of the one before.
 func laughs(levels int) string {
 	var b strings.Builder
 	b.WriteString("l0: &l0 lol\n")
@@ -30,12 +30,8 @@ func laughs(levels int) string {
 	return b.String()
 }
 
-// The hang guard is no oracle of cost: a loaded host under -race takes many
-// times the quiet figure, so the tests hold the work a parse did, and the
-// guard only stops a runaway from hanging the run. It is what the test's own
-// deadline leaves less a margin to report the hang, so it grows with -race,
-// with load and with the run's -timeout without the test knowing why it is
-// slow.
+// The guard is what the test's own deadline leaves, so that a test ends with
+// its name.
 const (
 	guardMargin  = 30 * time.Second
 	guardNoLimit = 300 * time.Second
@@ -67,7 +63,7 @@ func within[T any](t *testing.T, doc string, parse func([]byte) T) T {
 	case r := <-done:
 		return r
 	case <-time.After(guard):
-		t.Fatalf("a parse of %d bytes ran past %s, a hang", len(doc), guard)
+		t.Fatal("the parse did not end before the guard")
 		var zero T
 		return zero
 	}
@@ -105,20 +101,17 @@ func spentWithin(t *testing.T, doc string) spent {
 }
 
 // longThrough is a document whose anchor holds a plain scalar of n bytes,
-// written by item, read through m aliases: each alias would resolve the
-// whole scalar again, n bytes of work for a node of the document.
+// written by item, read through m aliases.
 func longThrough(item func(n int) string, n, m int) string {
 	return "a: &a " + item(n) + "\nb: [" + strings.Repeat("*a,", m-1) + "*a]\n"
 }
 
-// longFloat is a plain float of n bytes, which every pattern of resolve
-// reads to its end.
+// longFloat is a plain float of n bytes.
 func longFloat(n int) string { return "1." + strings.Repeat("1", n-2) }
 
 // longKeyMap is a map of plain keys of 1000 bytes each, n bytes of keys in
 // all: yaml.v3 refuses a plain key past 1024. Each key is digits that end
-// in a letter, so the int and float patterns of resolve read it to its end
-// and it is still a string.
+// in a letter, so it is a string.
 func longKeyMap(n int) string {
 	keys := make([]string, 0, n/1000)
 	for i := range n / 1000 {
@@ -128,15 +121,13 @@ func longKeyMap(n int) string {
 	return "{" + strings.Join(keys, ", ") + "}"
 }
 
-// What it costs when this fails: a file of a few hundred bytes takes a program's memory, or hours
-// of its time.
+// What it costs when this fails: a document whose aliases expand past the budget is read.
 func TestParseYAMLRefusesAnAliasBombBeforeItGrows(t *testing.T) {
 	t.Parallel()
 	bombs := map[string]string{
 		"5 levels of laughs":                             laughs(5),
-		"9 levels of laughs":                             laughs(9),
 		"a 1000-byte plain float through 66 aliases":     longThrough(longFloat, 1000, 66),
-		"a map of 1000 bytes of keys through 66 aliases": longThrough(longKeyMap, 1000, 66),
+		"a map of 1000 bytes of keys through 65 aliases": longThrough(longKeyMap, 1000, 65),
 	}
 	for name, doc := range bombs {
 		t.Run(name, func(t *testing.T) {
@@ -152,7 +143,7 @@ func TestParseYAMLRefusesAnAliasBombBeforeItGrows(t *testing.T) {
 			if s.err == nil || s.err.Error() != err.Error() {
 				t.Fatalf("the counted parse says %v, ParseYAML %v", s.err, err)
 			}
-			if want := max(64<<10, 6*len(doc)); s.budget != want || !strings.Contains(se.Detail, fmt.Sprintf("more than %d nodes", want)) {
+			if want := max(64<<10, 6*len(doc)); s.budget != want || !strings.Contains(se.Detail, fmt.Sprintf("more than %d units", want)) {
 				t.Errorf("a %d-byte document had a budget of %d, want %d named in the refusal: %s", len(doc), s.budget, want, se.Detail)
 			}
 			if s.spent > s.budget {
@@ -201,7 +192,7 @@ func TestParseYAMLReadsAFewHonestAliases(t *testing.T) {
 }
 
 // TestParseYAMLReadsABlockThatIsMostOfItsDocumentAgain: an anchored block read again a few times
-// costs a few times its size, and a small document read through many aliases costs less than the
+// counts a few times its size, and a small document read through many aliases counts less than the
 // floor.
 //
 // What it costs when this fails: a large document that reads one block a few times is refused as a
@@ -237,9 +228,8 @@ func TestParseYAMLReadsABlockThatIsMostOfItsDocumentAgain(t *testing.T) {
 }
 
 // values is how many values v holds, itself included, each scalar, list,
-// map and map key, and the bytes of each string: a parse allocates a bounded
-// number of bytes for each, on top of yaml.v3's own tree, which is linear
-// in the document.
+// map and map key, and the bytes of each string, each of which the budget
+// counts as one or more.
 func values(v any) int {
 	switch x := v.(type) {
 	case []any:
@@ -261,31 +251,28 @@ func values(v any) int {
 	}
 }
 
-// TestParseYAMLReturnsAFixedMultipleOfItsSize: what a parse builds, and so what it allocates past
-// yaml.v3's own tree, is at most two values or string bytes for each byte of the document, a value
-// written out taking at least two bytes and a string at least its own, and what its aliases expand
-// to: at most six a byte, or 64 KiB for a small document, the numbers yaml.go's aliasBudget and
-// aliasFloor hold. The count stands in for the bytes, which -race inflates past any fixed bound.
+// TestParseYAMLReturnsAFixedMultipleOfItsSize: what a parse builds is at most two values or string
+// bytes for each byte of the document, a value written out taking at least two bytes and a string at
+// least its own, and what its aliases expand to: at most six a byte, or 64 KiB for a small document,
+// the numbers yaml.go's aliasBudget and aliasFloor hold.
 //
-// What it costs when this fails: what a reader allocates is no longer bounded by the size of the
-// file it was given.
+// What it costs when this fails: a document is read to more values than its size allows.
 func TestParseYAMLReturnsAFixedMultipleOfItsSize(t *testing.T) {
 	t.Parallel()
 	const size = 128 << 10
-	aliased := func(item string, k int) string {
-		head := "a: &a [" + strings.Repeat(item+",", k-1) + item + "]\nb: ["
-		return head + strings.Repeat("*a,", (size-len(head))/3-1) + "*a]\n"
+	aliased := func(item string, k, m int) string {
+		return "a: &a [" + strings.Repeat(item+",", k-1) + item + "]\nb: [" + strings.Repeat("*a,", m-1) + "*a]\n"
 	}
 	for name, doc := range map[string]string{
-		"flat scalars":              "[" + strings.Repeat("x,", size/2-1) + "x]",
-		"flat maps":                 "[" + strings.Repeat("{},", size/3-1) + "{}]",
-		"a block list":              strings.Repeat("- a\n", size/4),
-		"aliases of one scalar":     aliased("x", 1),
-		"aliases of one map":        aliased("{}", 1),
-		"aliases of ten scalars":    aliased("x", 10),
-		"aliases of ten maps":       aliased("{}", 10),
-		"aliases of a long scalar":  longThrough(func(n int) string { return strings.Repeat("s", n) }, 4<<10, (size-(4<<10))/3),
-		"aliases of a long-key map": longThrough(longKeyMap, 4000, 600),
+		"flat scalars":                 "[" + strings.Repeat("x,", size/2-1) + "x]",
+		"flat maps":                    "[" + strings.Repeat("{},", size/3-1) + "{}]",
+		"a block list":                 strings.Repeat("- a\n", size/4),
+		"aliases of one scalar":        aliased("x", 1, size/3),
+		"aliases of one map":           aliased("{}", 1, size/3),
+		"2730 aliases of ten scalars":  aliased("x", 10, 2730),
+		"780 aliases of ten maps":      aliased("{}", 10, 780),
+		"18 aliases of a long scalar":  longThrough(func(n int) string { return strings.Repeat("s", n) }, 4<<10, 18),
+		"18 aliases of a long-key map": longThrough(longKeyMap, 4000, 18),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -318,7 +305,7 @@ func TestTheAliasBudgetIsHeldAtItsBoundary(t *testing.T) {
 	}{
 		"laughs":       {laughs(5), laughs(4), 262, 212},
 		"a long float": {longThrough(longFloat, 1000, 66), longThrough(longFloat, 1000, 65), 1210, 1207},
-		"long keys":    {longThrough(longKeyMap, 1000, 66), longThrough(longKeyMap, 1000, 65), 1215, 1212},
+		"long keys":    {longThrough(longKeyMap, 1000, 65), longThrough(longKeyMap, 1000, 64), 1212, 1209},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

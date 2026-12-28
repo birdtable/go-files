@@ -395,6 +395,16 @@ linters:
           files: ["**/jsonl/*_test.go"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/jsonl$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
+        # canon imports the standard library alone, encoding/json/jsontext among it, and its tests
+        # canon, internal/testtoken and testkit besides.
+        layer-canon:
+          files: ["**/canon/*.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd]
+        layer-canon-tests:
+          files: ["**/canon/*_test.go"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/canon$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # ordered is a module of its own, in its own folder: it imports the standard library and the
         # YAML parser its go.mod names, and its tests ordered and testkit besides. It imports no
         # package of go-files, nor any of them it.
@@ -583,7 +593,7 @@ linters:
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/lock$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/trust$, github.com/birdtable/go-files/appdirs$, github.com/birdtable/go-files/treesum$, github.com/birdtable/go-files/journal$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/trust/trusttest$, github.com/birdtable/go-testkit$]
         layer-no-row:
-          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/scratch/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/ordered/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/fileprint/*.go", "!**/keep/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
+          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/scratch/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/canon/*.go", "!**/ordered/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/fileprint/*.go", "!**/keep/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict
           allow: [$gostd]
         # No file of go-files, a test among them, imports go-proc or go-run, whatever a strict row

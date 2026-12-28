@@ -39,12 +39,12 @@ var (
 // int64, float64, Timestamp or string. Read12 is the value of the YAML 1.2
 // core schema: nil, bool, int64, float64 or string, where an integer too large
 // for int64 is the float nearest to it and a date is its text. A number too
-// large for float64 is an infinity in Read12, as 1e999 is, though ParseStrict12
-// refuses it: ParseStrict is the gate here, and to YAML 1.1 1e999 is text. A quoted or
-// block scalar reads as its text under both, and so does one tagged "!", which
-// YAML 1.2 reads as a string whatever it spells; its Read11 is still what
-// ParseStrict gives. NaN is not equal to itself, so a comparison of the two
-// readings with == fails closed on .nan.
+// large for float64 or too long for ParseStrict12 is an infinity in Read12, as
+// 1e999 is, though ParseStrict12 refuses it: ParseStrict is the gate here, and
+// to YAML 1.1 1e999 is text. A quoted or block scalar reads as its text under
+// both, and so does one tagged "!", which YAML 1.2 reads as a string whatever
+// it spells; its Read11 is still what ParseStrict gives. NaN is not equal to
+// itself, so a comparison of the two readings with == fails closed on .nan.
 type Scalar struct {
 	Text   string
 	Line   int
@@ -55,13 +55,12 @@ type Scalar struct {
 	Read12 any
 }
 
-// ParseStrictScalars is, from one decode of data, ParseStrict's value and every
-// scalar of the one document, keys and values, in the order the document writes
-// them, each with its two readings. It refuses with ParseStrict's error whatever
-// ParseStrict refuses, so one gate decides what a caller sees: no alias, anchor,
-// merge key, explicit tag, repeated key, non-string key or second document ever
-// reaches it. The scalars are nil where the value is, as for an empty document,
-// and both are nil beside an error.
+// ParseStrictScalars is ParseStrict's value and, from the same decode, every
+// scalar of the document, keys and values, in the order they are written, each
+// with its two readings. ParseStrict is its gate: what that refuses is refused
+// here with the same error, so no scalar comes of an alias, a tag but "!", a key
+// written twice or a second document. The scalars are nil where the value is, as
+// for an empty document, and both are nil beside an error.
 func ParseStrictScalars(data []byte) (any, []Scalar, error) {
 	n, err := decodeOne(data)
 	if n == nil || err != nil {
@@ -71,11 +70,8 @@ func ParseStrictScalars(data []byte) (any, []Scalar, error) {
 		return nil, nil, err
 	}
 	v, err := (&converter{}).convert(n, 0)
-	if err != nil {
+	if v == nil || err != nil {
 		return nil, nil, err
-	}
-	if v == nil {
-		return nil, nil, nil
 	}
 	w := scalarWalk{lines: sourceLines(string(data))}
 	if err := w.walk(n, false); err != nil {
@@ -84,10 +80,12 @@ func ParseStrictScalars(data []byte) (any, []Scalar, error) {
 	return v, w.out, nil
 }
 
-// scalarWalk collects the scalars below a node; lines is the source, by line.
+// scalarWalk collects the scalars below a node, in the order they are written.
+// lines is the source, as sourceLines gives it, and last the scalar before.
 type scalarWalk struct {
 	lines [][]rune
 	out   []Scalar
+	last  *yaml.Node
 }
 
 // walk appends the scalars below n. A node of a mapping at an even place is a
@@ -95,22 +93,7 @@ type scalarWalk struct {
 func (w *scalarWalk) walk(n *yaml.Node, key bool) error {
 	switch n.Kind {
 	case yaml.ScalarNode:
-		r11, err := scalar(n)
-		if err != nil {
-			return err
-		}
-		plain := n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) == 0
-		tag := ""
-		if n.Style&yaml.TaggedStyle != 0 {
-			tag = n.Tag
-		} else if w.startsWithBang(n) {
-			tag = "!"
-		}
-		var r12 any = n.Value
-		if plain && tag == "" {
-			r12 = resolve12(n.Value)
-		}
-		w.out = append(w.out, Scalar{Text: n.Value, Line: n.Line, Key: key, Plain: plain, Tag: tag, Read11: r11, Read12: r12})
+		return w.scalar(n, key)
 	case yaml.MappingNode:
 		for i, c := range n.Content {
 			if err := w.walk(c, i%2 == 0); err != nil {
@@ -129,43 +112,49 @@ func (w *scalarWalk) walk(n *yaml.Node, key bool) error {
 	return nil
 }
 
-// startsWithBang is whether the source at n's position is a "!": the
-// non-specific tag, which the node does not keep. A plain scalar cannot begin
-// with "!", and a quoted or block one begins with its quote or indicator, so
-// the character there is a tag.
-func (w *scalarWalk) startsWithBang(n *yaml.Node) bool {
-	if n.Line < 1 || n.Line > len(w.lines) {
-		return false
+// scalar appends the scalar n.
+func (w *scalarWalk) scalar(n *yaml.Node, key bool) error {
+	r11, err := scalar(n)
+	if err != nil {
+		return err
 	}
-	row := w.lines[n.Line-1]
-	return n.Column >= 1 && n.Column <= len(row) && row[n.Column-1] == '!'
+	plain := n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle) == 0
+	tag := ""
+	if n.Style&yaml.TaggedStyle != 0 {
+		tag = n.Tag
+	} else if w.bareTag(n) {
+		tag = "!"
+	}
+	if w.last != nil && w.last.Line == n.Line && w.last.Column == n.Column {
+		// The one before is a value left out, as after "? a", which the parser
+		// puts where the next key starts: a tag there is the key's.
+		leftOut := &w.out[len(w.out)-1]
+		leftOut.Tag, leftOut.Read12 = "", nil
+	}
+	w.last = n
+	var r12 any = n.Value
+	if plain && tag == "" {
+		r12 = resolve12(n.Value)
+	}
+	w.out = append(w.out, Scalar{Text: n.Value, Line: n.Line, Key: key, Plain: plain, Tag: tag, Read11: r11, Read12: r12})
+	return nil
 }
 
-// sourceLines is s by line, split where YAML breaks a line: \n, \r, \r\n and
-// the Unicode breaks NEL, LS and PS, with a leading byte order mark dropped
-// as the parser drops it.
-func sourceLines(s string) [][]rune {
-	rs := []rune(s)
-	if len(rs) > 0 && rs[0] == rune(0xFEFF) {
-		rs = rs[1:]
+// bareTag is whether the source at n's position is a "!". The parser keeps a
+// scalar's position from its tag on, and nothing else of a tag that is "!"
+// alone. No scalar starts with that character, and an anchor, which may stand
+// before a tag, is refused before this is asked. A value left out at the end of
+// the text lies past its last line.
+func (w *scalarWalk) bareTag(n *yaml.Node) bool {
+	if n.Line > len(w.lines) {
+		return false
 	}
-	var lines [][]rune
-	start := 0
-	for i := 0; i < len(rs); i++ {
-		switch rs[i] {
-		case '\r', '\n', rune(0x85), rune(0x2028), rune(0x2029):
-			lines = append(lines, rs[start:i])
-			if rs[i] == '\r' && i+1 < len(rs) && rs[i+1] == '\n' {
-				i++
-			}
-			start = i + 1
-		}
-	}
-	return append(lines, rs[start:])
+	line := w.lines[n.Line-1]
+	return n.Column <= len(line) && line[n.Column-1] == '!'
 }
 
 // read12 is resolve12 of the plain scalar s at line, and a refusal where s is a
-// number float64 cannot hold.
+// number float64 cannot hold or a longNumber.
 func read12(s string, line int) (any, error) {
 	v := resolve12(s)
 	if f, isFloat := v.(float64); isFloat && math.IsInf(f, 0) && !re12Inf.MatchString(s) {
@@ -175,7 +164,7 @@ func read12(s string, line int) (any, error) {
 }
 
 // resolve12 is a plain scalar's value by the YAML 1.2 core schema, an infinity
-// for a number float64 cannot hold.
+// for a number float64 cannot hold or a longNumber.
 func resolve12(s string) any {
 	if !couldBeTyped(s) {
 		return s
@@ -199,14 +188,48 @@ func resolve12(s string) any {
 	case re12NaN.MatchString(s):
 		return math.NaN()
 	case re12Float.MatchString(s):
-		f, err := strconv.ParseFloat(s, 64)
-		if err != nil && !errors.Is(err, strconv.ErrRange) {
-			return s
-		}
-		return f
+		return float12(s)
 	default:
 		return s
 	}
+}
+
+// float12 is the number s as a float, an infinity with its sign where it is a
+// longNumber.
+func float12(s string) any {
+	if longNumber(s) {
+		if s[0] == '-' {
+			return math.Inf(-1)
+		}
+		return math.Inf(1)
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil && !errors.Is(err, strconv.ErrRange) {
+		return s
+	}
+	return f
+}
+
+// maxWhole is the most digits a number may have before its point, or before its
+// exponent where it has no point, and maxExponent the most its exponent may
+// have after a plus or no sign.
+const (
+	maxWhole    = 800
+	maxExponent = 5
+)
+
+// longNumber is whether the number s, in base 10 and with no underscore, has more
+// than maxWhole digits before its point, or is other than zero and has more than
+// maxExponent in an exponent with no minus. Signs and the zeros either starts
+// with are not counted, and digits after the point have no limit.
+func longNumber(s string) bool {
+	digits, exponent, _ := strings.Cut(strings.ToLower(s), "e")
+	whole, _, _ := strings.Cut(digits, ".")
+	if len(strings.TrimLeft(whole, "+-0")) > maxWhole {
+		return true
+	}
+	zero := strings.Trim(digits, "+-.0") == ""
+	return !zero && len(strings.TrimLeft(exponent, "+0")) > maxExponent && exponent[0] != '-'
 }
 
 // mostDigits is more digits than any number float64 holds has in base 8 or 16.
@@ -226,7 +249,7 @@ func integer12(digits string, base int) any {
 	}
 	digits = strings.TrimLeft(digits, "0")
 	if len(digits) > mostDigits {
-		return math.Inf(1) // reading them all would cost the square of their number
+		return math.Inf(1)
 	}
 	var n big.Int
 	n.SetString(digits, base) // the patterns let only digits of base through

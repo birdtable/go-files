@@ -26,19 +26,33 @@
 // the bytes of a line reads them from its own source.
 package ordered
 
-import "math"
+import (
+	"math"
+	"slices"
+)
 
 // Map is a mapping that keeps the order its keys were first written in.
 // A key written twice keeps its first position and takes its last value,
 // and Repeats says where, for a reader that refuses it.
+// A Map is used by its pointer and not copied.
 type Map struct {
 	// Line is the 1-based source line of the mapping, 0 when unknown.
-	Line     int
-	keys     []string
-	vals     map[string]any
-	keyLines map[string]int
-	repeats  []Repeat
+	Line    int
+	keys    []string
+	held    []held         // what each of keys has, in their order
+	index   map[string]int // each key's place in keys, nil up to searched keys
+	repeats []Repeat
 }
+
+// held is what a Map has under a key: its value, and the line of its last write.
+type held struct {
+	val  any
+	line int
+}
+
+// searched is how many keys a Map finds by a search in order; with more it has
+// an index.
+const searched = 8
 
 // Repeat is a key written twice in one mapping of a YAML document: the
 // line it was written on before (First), and the line it was written again
@@ -58,17 +72,36 @@ func (m *Map) Repeats() []Repeat { return m.repeats }
 type Timestamp string
 
 // NewMap returns an empty map that starts at the given source line.
-func NewMap(line int) *Map {
-	return &Map{Line: line, vals: map[string]any{}, keyLines: map[string]int{}}
-}
+func NewMap(line int) *Map { return &Map{Line: line} }
 
 // Set stores v under k; line is the key's source line.
 func (m *Map) Set(k string, v any, line int) {
-	if _, ok := m.vals[k]; !ok {
-		m.keys = append(m.keys, k)
+	if i := m.at(k); i >= 0 {
+		m.held[i] = held{v, line}
+		return
 	}
-	m.vals[k] = v
-	m.keyLines[k] = line
+	m.keys = append(m.keys, k)
+	m.held = append(m.held, held{v, line})
+	switch {
+	case m.index != nil:
+		m.index[k] = len(m.keys) - 1
+	case len(m.keys) > searched:
+		m.index = make(map[string]int, len(m.keys))
+		for i, key := range m.keys {
+			m.index[key] = i
+		}
+	}
+}
+
+// at is the place of k in keys, -1 when it is absent.
+func (m *Map) at(k string) int {
+	if m.index == nil {
+		return slices.Index(m.keys, k)
+	}
+	if i, ok := m.index[k]; ok {
+		return i
+	}
+	return -1
 }
 
 // Keys returns the keys in order. The caller must not change the slice.
@@ -79,17 +112,24 @@ func (m *Map) Len() int { return len(m.keys) }
 
 // Get returns the value under k and whether k is present.
 func (m *Map) Get(k string) (any, bool) {
-	v, ok := m.vals[k]
-	return v, ok
+	if i := m.at(k); i >= 0 {
+		return m.held[i].val, true
+	}
+	return nil, false
 }
 
 // KeyLine is the source line of key k, 0 when unknown. A line ends at "\n",
 // "\r\n", a lone "\r", NEL, LS or PS, not at "\n" alone.
-func (m *Map) KeyLine(k string) int { return m.keyLines[k] }
+func (m *Map) KeyLine(k string) int {
+	if i := m.at(k); i >= 0 {
+		return m.held[i].line
+	}
+	return 0
+}
 
 // Str returns the string under k, or "" when k is absent or not a string.
 func (m *Map) Str(k string) string {
-	if s, ok := m.vals[k].(string); ok {
+	if s, ok := m.Val(k).(string); ok {
 		return s
 	}
 	return ""
@@ -97,7 +137,7 @@ func (m *Map) Str(k string) string {
 
 // List returns the list under k, or nil when k is absent or not a list.
 func (m *Map) List(k string) []any {
-	if l, ok := m.vals[k].([]any); ok {
+	if l, ok := m.Val(k).([]any); ok {
 		return l
 	}
 	return nil
@@ -105,7 +145,7 @@ func (m *Map) List(k string) []any {
 
 // Sub returns the mapping under k, or nil when k is absent or not a mapping.
 func (m *Map) Sub(k string) *Map {
-	if s, ok := m.vals[k].(*Map); ok {
+	if s, ok := m.Val(k).(*Map); ok {
 		return s
 	}
 	return nil
@@ -114,7 +154,7 @@ func (m *Map) Sub(k string) *Map {
 // Truthy reports whether the value under k is present and not empty: "", [],
 // {}, nil, false and 0 are empty.
 func (m *Map) Truthy(k string) bool {
-	switch v := m.vals[k].(type) {
+	switch v := m.Val(k).(type) {
 	case nil:
 		return false
 	case string:
@@ -215,8 +255,8 @@ func Plain(v any) any {
 	switch x := v.(type) {
 	case *Map:
 		out := make(map[string]any, x.Len())
-		for _, k := range x.keys {
-			out[k] = Plain(x.vals[k])
+		for i, k := range x.keys {
+			out[k] = Plain(x.held[i].val)
 		}
 		return out
 	case []any:
@@ -238,11 +278,14 @@ func Plain(v any) any {
 }
 
 // Val returns the value under k, or nil when k is absent.
-func (m *Map) Val(k string) any { return m.vals[k] }
+func (m *Map) Val(k string) any {
+	v, _ := m.Get(k)
+	return v
+}
 
 // ValOr returns the value under k, or d when k is absent.
 func (m *Map) ValOr(k string, d any) any {
-	if v, ok := m.vals[k]; ok {
+	if v, ok := m.Get(k); ok {
 		return v
 	}
 	return d

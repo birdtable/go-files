@@ -80,9 +80,9 @@ func (w *jsonWriter) write(v any) {
 		w.token(jsontext.EndArray)
 	case *Map:
 		w.token(jsontext.BeginObject)
-		for _, k := range x.keys {
+		for i, k := range x.keys {
 			w.token(jsontext.String(k))
-			w.write(x.vals[k])
+			w.write(x.held[i].val)
 		}
 		w.token(jsontext.EndObject)
 	default:
@@ -221,7 +221,7 @@ func writeMapRepr(b *strings.Builder, m *Map) {
 		}
 		writeStrRepr(b, k)
 		b.WriteString(": ")
-		writeRepr(b, m.vals[k])
+		writeRepr(b, m.held[i].val)
 	}
 	b.WriteByte('}')
 }

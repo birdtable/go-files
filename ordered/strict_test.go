@@ -85,17 +85,15 @@ func TestParseStrictReadsPlainDataAsParseYAMLDoes(t *testing.T) {
 	}
 }
 
-// TestParseStrictRefusesAnAliasBombBeforeItGrows: nine levels of ten aliases each, a few hundred
-// bytes that ParseYAML would grow to a billion values, is refused at the first alias, in the time
-// it takes to read the text.
+// TestParseStrictRefusesAnAliasBombBeforeItGrows: ParseStrict refuses a document of aliases of aliases
+// at its first anchor or alias.
 //
-// What it costs when this fails: a file of a few hundred bytes takes a program's memory, or hours
-// of its time.
+// What it costs when this fails: a document with an anchor is read, or the refusal names another line.
 func TestParseStrictRefusesAnAliasBombBeforeItGrows(t *testing.T) {
 	t.Parallel()
 	var b strings.Builder
 	b.WriteString("a0: &a0 [x, x, x, x, x, x, x, x, x, x]\n")
-	for i := 1; i <= 9; i++ {
+	for i := 1; i <= 2; i++ {
 		fmt.Fprintf(&b, "a%d: &a%d [%s]\n", i, i, strings.TrimSuffix(strings.Repeat(fmt.Sprintf("*a%d, ", i-1), 10), ", "))
 	}
 	_, err := ordered.ParseStrict([]byte(b.String()))

@@ -83,24 +83,27 @@ func aliasedReaders() map[string]func([]byte) (any, error) {
 	}
 }
 
-// TestParseAliasedBoundsWhatAnAliasExpandsTo: a document of aliases of aliases ends in an error
-// that names the alias's line, as ParseYAML's does, and not in a parse that grows with each level.
+// TestParseAliasedBoundsWhatAnAliasExpandsTo: a document whose aliases expand past the budget is
+// refused with a SyntaxError that has the line of the alias that crosses it. The aliases on lines 2
+// to 5 count 61,660 of 65,536 units, and the first on line 6 would count 55,554 more.
 //
-// What it costs when this fails: allowing the alias has dropped the guard against an alias bomb.
+// What it costs when this fails: a document past the budget is read, or the refusal names another
+// line.
 func TestParseAliasedBoundsWhatAnAliasExpandsTo(t *testing.T) {
 	t.Parallel()
-	_, err := ordered.ParseAliased([]byte(laughs(12)))
-	if !errors.Is(err, ordered.ErrSyntax) || !strings.Contains(err.Error(), "aliases expand to more than") {
-		t.Fatalf("err = %v, want a refusal that the aliases expand past the budget", err)
+	_, err := ordered.ParseAliased([]byte(laughs(5)))
+	se, ok := errors.AsType[*ordered.SyntaxError](err)
+	if !ok || se.Line != 6 || !strings.Contains(err.Error(), "line 6: aliases expand to more than") {
+		t.Fatalf("err = %v, want a refusal at line 6 that the aliases expand past the budget", err)
 	}
 }
 
 // TestParseAliasedTextKeysReadsAWorkflowWithAnchors: a plain key is its text, so a workflow's on: is
 // read, a value is read by YAML 1.1 and an alias where it stands, and what ParseAliased refuses is
-// refused, an alias bomb within the same budget.
+// refused, aliases past the budget too.
 //
 // What it costs when this fails: a workflow that shares a block by an anchor is refused, or its
-// triggers are not found under on, or a bomb is read through the one reader with no guard.
+// triggers are not found under on, or a document past the budget is read.
 func TestParseAliasedTextKeysReadsAWorkflowWithAnchors(t *testing.T) {
 	t.Parallel()
 	v, err := ordered.ParseAliasedTextKeys([]byte("on: &on [push]\nagain: *on\nyes: off\n"))
@@ -114,7 +117,7 @@ func TestParseAliasedTextKeysReadsAWorkflowWithAnchors(t *testing.T) {
 		"merge key":  {"a: &a {k: v}\nb:\n  <<: *a\n", "merge keys"},
 		"tagged key": {"!!bool on: x\n", "the tag !!bool"},
 		"key twice":  {"on: 1\non: 2\n", "the key on is written again, first at line 1"},
-		"alias bomb": {laughs(12), "aliases expand to more than"},
+		"alias bomb": {laughs(5), "aliases expand to more than"},
 	} {
 		if _, err := ordered.ParseAliasedTextKeys([]byte(c.src)); !errors.Is(err, ordered.ErrSyntax) || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: err = %v, want it to say %q", name, err, c.want)

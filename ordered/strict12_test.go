@@ -74,7 +74,7 @@ func TestParseStrict12RefusesTheFormsParseStrictRefuses(t *testing.T) {
 		{"a: 1\nb: 1e999\n", "line 2: float 1e999: value out of range"},
 		{"a: -1.5E+999\n", "line 1: float -1.5E+999: value out of range"},
 		{"a: 1" + strings.Repeat("0", 309) + "\n", ": value out of range"},
-		{"a: 0x" + strings.Repeat("f", 257) + "\n", ": value out of range"},
+		{"a: 0x" + strings.Repeat("f", 256) + "\n", ": value out of range"},
 		{"a: 0o" + strings.Repeat("7", 401) + "\n", ": value out of range"},
 	} {
 		_, err := ordered.ParseStrict12([]byte(tc.in))

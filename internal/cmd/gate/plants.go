@@ -49,6 +49,8 @@ func layerPlants() []layerPlant {
 		{"jsonmerge/p_test.go", "jsonmerge", lib, "layer-jsonmerge-tests"},
 		{"jsonl/p.go", "jsonl", testkit, "layer-jsonl"},
 		{"jsonl/p_test.go", "jsonl", lib, "layer-jsonl-tests"},
+		{"canon/p.go", "canon", testkit, "layer-canon"},
+		{"canon/p_test.go", "canon", lib, "layer-canon-tests"},
 		{"ordered/p.go", "ordered", testkit, "layer-ordered"},
 		{"ordered/p_test.go", "ordered", lib, "layer-ordered-tests"},
 		{"clone/p.go", "clone", testkit, "layer-clone"},

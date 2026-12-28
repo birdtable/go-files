@@ -10,14 +10,14 @@ import (
 // 5,875, moved by each later change by exactly the lines it was measured to add or remove, and by
 // nothing else, with no headroom. A change that adds or removes lines moves it in the same commit,
 // which says what the lines are.
-const Ceiling = 25935
+const Ceiling = 26846
 
 // Apart answers each package counted on its own, under a ceiling of its own, and left out of
 // Ceiling's count. treesum's is the count at v0.2.0, 462, moved as Ceiling is: by the measured lines of each
 // change, and nothing else. journal's was a cap set when it was added, 1,200; v0.22.1's held folder
 // of each step and of each put-back took it to its count, 1,268, and it moves as Ceiling does from then.
 // ordered's, a module of its own that the root's packages never link, is its count when it was added.
-func Apart() []Package { return []Package{{"treesum", 935}, {"journal", 1307}, {"ordered", 1840}} }
+func Apart() []Package { return []Package{{"treesum", 935}, {"journal", 1307}, {"ordered", 2451}} }
 
 // Package is one package of Apart: its folder and its ceiling.
 type Package struct {

@@ -59,6 +59,10 @@ func TestScalarsGiveBothReadingsOfAPlainScalar(t *testing.T) {
 		{"an integer int64 cannot hold is refused by the gate", "9223372036854775808", refused{}, nil},
 		{"the first base 60 integer int64 cannot hold is refused too", "153722867280912930:08", refused{}, nil},
 		{"a number past float64 is a 1.2 infinity and 1.1 text", "1e999", "1e999", math.Inf(1)},
+		{"800 digits and an exponent are a 1.2 float and 1.1 text", nearOne + zeros(746) + "e-799", nearOne + zeros(746) + "e-799", 1.0},
+		{"801 digits and an exponent are a 1.2 infinity and 1.1 text", nearOne + zeros(747) + "e-800", nearOne + zeros(747) + "e-800", math.Inf(1)},
+		{"801 digits after a minus are the other infinity", "-" + nearOne + zeros(747) + "e-800", "-" + nearOne + zeros(747) + "e-800", math.Inf(-1)},
+		{"an exponent of six digits is a 1.2 infinity and 1.1 text", "0." + zeros(99_999) + "1e100000", "0." + zeros(99_999) + "1e100000", math.Inf(1)},
 		{"the least int64 is the same in both", "-9223372036854775808", int64(math.MinInt64), int64(math.MinInt64)},
 		{"the least int64 in base 60", "-153722867280912930:08", int64(math.MinInt64), "-153722867280912930:08"},
 		{"the least int64 in 1.1 hex", "-0x8000000000000000", int64(math.MinInt64), "-0x8000000000000000"},
@@ -162,49 +166,71 @@ func TestScalarsRefuseWhatParseStrictRefuses(t *testing.T) {
 	}
 }
 
-// TestScalarsFindTheNonSpecificTagTheNodeDrops: ParseStrict reads "! yes" as it reads "yes", and
-// the parser keeps no trace of the tag on the node, so the scalar is tagged "!" from the source,
-// wherever the tag sits: after a key, in a list, on a key, before a quote, on the line before its
-// value, after a byte order mark, past a line break of each kind. Its 1.2 reading is its text.
+// TestScalarsFindTheNonSpecificTagTheNodeDrops: a scalar tagged "!" has that tag and its text as its
+// YAML 1.2 reading, wherever the two stand, and every other scalar of the document has no tag. A
+// value left out has none either, though the parser puts it where the next key's tag is.
 //
 // What it costs when this fails: a scalar YAML 1.2 reads as text, and this package does not, goes
-// unsaid.
+// unsaid, or one is said that is not there.
 func TestScalarsFindTheNonSpecificTagTheNodeDrops(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct {
-		doc  string
-		text string
-		key  bool
-	}{
-		{"a: ! yes\n", "yes", false},
-		{"a: !  010\n", "010", false},
-		{"a:\n  - ! true\n", "true", false},
-		{"! a: 1\n", "a", true},
-		{"a: ! 'x'\n", "x", false},
-		{"a: !\n  yes\n", "yes", false},
-		{"\ufeffa: ! yes\n", "yes", false},
-		{"b: 1\r\na: ! yes\r\n", "yes", false},
-		{"b: 1\ra: ! yes\r", "yes", false},
-		{"b: 1\u2028a: ! yes\n", "yes", false},
-		{"é: ! yes\n", "yes", false},
+	for doc, want := range map[string]string{
+		"! yes\n":                       "yes!",
+		"a: ! yes\n":                    "a yes!",
+		"a: !   010\n":                  "a 010!",
+		"a: !\t010\n":                   "a 010!",
+		"a: ! 'b'\n":                    "a b!",
+		"a: ! \"b\"\n":                  "a b!",
+		"a: ! |\n  b\nc: d\n":           "a b\n! c d",
+		"a: !\n  yes\n":                 "a yes!",
+		"a: !\n\n  # b\n  yes\n":        "a yes!",
+		"a: !\nb: c\n":                  "a ! b c",
+		"a: !":                          "a !",
+		"! a: b\n":                      "a! b",
+		"? ! a\n: ! b\n":                "a! b!",
+		"- ! a\n- b\n- ! c\n":           "a! b c!",
+		"[! a, b, ! c]\n":               "a! b c!",
+		"{! a: b, c: ! d}\n":            "a! b c d!",
+		"a: b!\nc: '!'\nd: \"! e\"\n":   "a b! c ! d ! e",
+		"? a":                           "a <nil>",
+		"? a\n! b: c\n":                 "a <nil> b! c",
+		"? a\n? ! b\n":                  "a <nil> b! <nil>",
+		"a:\n  ? b\n! c: d\n":           "a b <nil> c! d",
+		"a:\n! b: c\n":                  "a <nil> b! c",
+		"a:\n  - b\n  -\n! c: d\n":      "a b <nil> c! d",
+		"\uFEFFa: ! b\n":                "a b!",
+		"é: {ü: ! b}\n":                 "é ü b!",
+		"a: b\r! c: d\r":                "a b c! d",
+		"a: b\r\n\r\n! c: d\r\n":        "a b c! d",
+		"a: b\u0085! c: d\u0085":        "a b c! d",
+		"a: b\u2028c:\u2029  ! d\u2028": "a b c d!",
 	} {
-		_, got, err := ordered.ParseStrictScalars([]byte(c.doc))
+		_, got, err := ordered.ParseStrictScalars([]byte(doc))
 		if err != nil {
-			t.Fatalf("%q: %v", c.doc, err)
+			t.Errorf("%q: %v, want it read", doc, err)
+			continue
 		}
-		var tagged []ordered.Scalar
+		var said []string
 		for _, s := range got {
-			if s.Tag != "" {
-				tagged = append(tagged, s)
+			word := s.Text + s.Tag
+			if s.Tag == "" && s.Text == "" && s.Read12 == nil {
+				word = "<nil>"
+			}
+			said = append(said, word)
+			if s.Tag != "" && s.Read12 != s.Text {
+				t.Errorf("%q: %+v, want its text as its 1.2 reading", doc, s)
 			}
 		}
-		if len(tagged) != 1 || tagged[0].Tag != "!" || tagged[0].Text != c.text || tagged[0].Key != c.key || tagged[0].Read12 != c.text {
-			t.Errorf("%q: tagged %+v, want one scalar %q tagged ! reading as its text", c.doc, tagged, c.text)
+		if have := strings.Join(said, " "); have != want {
+			t.Errorf("%q: %q, want %q", doc, have, want)
 		}
 	}
-	// What the tag is not: the same text untagged keeps its two readings.
-	if s := valueOf(t, "a: yes\n"); s.Tag != "" || s.Read11 != true || s.Read12 != "yes" {
-		t.Errorf("an untagged yes: %+v", s)
+	// "b!" above is a text as well as a tagged b, so the tag itself is asked for once.
+	if s := valueOf(t, "a: b!\n"); s.Tag != "" || s.Text != "b!" {
+		t.Errorf("a text that ends in !: %+v, want no tag", s)
+	}
+	if s := valueOf(t, "a: ! yes\n"); s.Tag != "!" || s.Text != "yes" || s.Read11 != true || s.Read12 != "yes" {
+		t.Errorf("a yes tagged !: %+v, want the tag, true by 1.1 and its text by 1.2", s)
 	}
 }
 
@@ -275,61 +301,68 @@ func FuzzParseStrictScalars(f *testing.F) {
 	})
 }
 
-// TestAnEncodingTheSourceFinderCannotFollowIsRefused: the parser decodes UTF-16 and misreads a
-// second byte order mark, so a document in either is refused by the one decode that every reader
-// shares, before any tag is looked for; one leading UTF-8 mark is still read.
+// TestAnEncodingTheSourceFinderCannotFollowIsRefused: a document in UTF-16 or UTF-32, by its mark or
+// by its NUL bytes, one with bytes that are not UTF-8, and one with a byte order mark past its start
+// are refused by every reader and LooseSwitches. A mark at the start is read, and is no part of the
+// first line.
 //
-// What it costs when this fails: a tag is looked for in other text than the parser read, so it is
-// missed or found where it is not.
+// What it costs when this fails: such a document is read, or one with a mark at its start is refused.
 func TestAnEncodingTheSourceFinderCannotFollowIsRefused(t *testing.T) {
 	t.Parallel()
-	utf16 := func(s string, le bool) []byte {
-		out := []byte{0xFE, 0xFF}
-		if le {
-			out = []byte{0xFF, 0xFE}
+	const mark = "\uFEFF"
+	wide := func(text string, before, after int) string {
+		var b strings.Builder
+		for _, c := range []byte(text) {
+			b.WriteString(strings.Repeat("\x00", before) + string(rune(c)) + strings.Repeat("\x00", after))
 		}
-		for _, r := range s {
-			if le {
-				out = append(out, byte(r), 0)
-			} else {
-				out = append(out, 0, byte(r))
-			}
-		}
-		return out
+		return b.String()
 	}
-	bom := "\xEF\xBB\xBF"
-	for _, c := range []struct {
-		name string
-		doc  []byte
-	}{
-		{"UTF-16 little-endian with its mark", utf16("opts:\n  a: ! true\n", true)},
-		{"UTF-16 big-endian with its mark", utf16("opts:\n  a: ! true\n", false)},
-		{"UTF-16 with NUL bytes and no mark", []byte("a\x00:\x00 \x001\x00\n\x00")},
-		{"a doubled mark at the start", []byte(bom + bom + "\n#opts:\n#  a: true\n")},
-		{"a doubled mark before a tag", []byte(bom + bom + "\n\nopts: {a: ! true}\n")},
-		{"a mark in the middle of the file", []byte("a: 1\n" + bom + "b: 2\n")},
-		{"bytes that are not UTF-8", []byte("a: \xff\n")},
-	} {
-		for name, read := range map[string]func([]byte) (any, error){
-			"ParseStrict":   ordered.ParseStrict,
-			"ParseYAML":     ordered.ParseYAML,
-			"ParseTextKeys": ordered.ParseTextKeys,
-			"ParseStrict12": ordered.ParseStrict12,
-			"ParseAliased":  ordered.ParseAliased,
-			"ParseStrictScalars": func(d []byte) (any, error) {
-				v, _, err := ordered.ParseStrictScalars(d)
-				if err != nil {
-					return nil, fmt.Errorf("ParseStrictScalars: %w", err)
-				}
-				return v, nil
-			},
+	readers := map[string]func([]byte) (any, error){
+		"ParseStrict":          ordered.ParseStrict,
+		"ParseStrict12":        ordered.ParseStrict12,
+		"ParseAliased":         ordered.ParseAliased,
+		"ParseAliasedTextKeys": ordered.ParseAliasedTextKeys,
+		"ParseYAML":            ordered.ParseYAML,
+		"ParseTextKeys":        ordered.ParseTextKeys,
+		"ParseStrictScalars": func(data []byte) (any, error) {
+			v, _, err := ordered.ParseStrictScalars(data)
+			if err != nil {
+				return nil, fmt.Errorf("read: %w", err)
+			}
+			return v, nil
+		},
+		"LooseSwitches": func(data []byte) (any, error) {
+			if _, err := ordered.LooseSwitches(data, "a"); err != nil {
+				return nil, fmt.Errorf("read: %w", err)
+			}
+			return nil, nil
+		},
+	}
+	for name, read := range readers {
+		for what, doc := range map[string]string{
+			"UTF-16, the low byte first":     "\xFF\xFE" + wide("a: b\n", 0, 1),
+			"UTF-16, the high byte first":    "\xFE\xFF" + wide("a: b\n", 1, 0),
+			"UTF-16 with no mark":            wide("a: b\n", 0, 1),
+			"UTF-32, the low byte first":     "\xFF\xFE\x00\x00" + wide("a: b\n", 0, 3),
+			"UTF-32, the high byte first":    "\x00\x00\xFE\xFF" + wide("a: b\n", 3, 0),
+			"a byte that is no UTF-8":        "a: \xFF\n",
+			"a character cut short":          "a: \xE2\x80\n",
+			"two marks at the start":         mark + mark + "a: b\n",
+			"two marks and then a comment":   mark + mark + "\n#a: b\n",
+			"a mark after a line":            "a: b\n" + mark + "c: d\n",
+			"a mark at the start and after":  mark + "a: b" + mark + "\n",
+			"a mark in quotes":               "a: \"" + mark + "\"\n",
+			"a mark after the first element": "a" + mark + ": b\n",
 		} {
-			if v, err := read(c.doc); err == nil || !errors.Is(err, ordered.ErrSyntax) {
-				t.Errorf("%s, %s: %v, %v, want a refusal", c.name, name, v, err)
+			if _, err := read([]byte(doc)); !errors.Is(err, ordered.ErrSyntax) {
+				t.Errorf("%s of %s: %v, want it refused", name, what, err)
 			}
 		}
+		if _, err := read([]byte(mark + "a: b\n")); err != nil {
+			t.Errorf("%s of one mark at the start: %v, want it read", name, err)
+		}
 	}
-	if s := valueOf(t, bom+"a: ! yes\n"); s.Tag != "!" {
-		t.Errorf("one leading UTF-8 mark: %+v, want it read and the tag found", s)
+	if s := valueOf(t, mark+"a: ! yes\n"); s.Tag != "!" || s.Line != 1 {
+		t.Errorf("a tag on a first line after a mark: %+v, want it found on line 1", s)
 	}
 }

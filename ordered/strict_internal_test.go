@@ -2,6 +2,7 @@ package ordered
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -109,6 +110,30 @@ func TestSaidAsksEachWordOfARefusalWhoseWordsAreNotApart(t *testing.T) {
 	}
 }
 
+// TestARefusedFormKnowsItsLine: the refusal of a merge key, of a key that is not a string and of a tag
+// the readers do not know has the line it is at, and so has that of a node of no known kind.
+//
+// What it costs when this fails: a program that shows where a file is wrong points at no line.
+func TestARefusedFormKnowsItsLine(t *testing.T) {
+	t.Parallel()
+	for doc, want := range map[string]string{
+		"a: 1\n<<: {b: 1}\n":   "yaml: line 2: merge keys (<<) are not supported; write the keys out",
+		"a: 1\n2: b\n":         "yaml: line 2: a mapping key must be a string, got 2",
+		"a: 1\nk: !mine x\n":   "yaml: line 2: tag !mine is not supported",
+		"a: 1\nk:\n  1.5: x\n": "yaml: line 3: a mapping key must be a string, got 1.5",
+	} {
+		err := parserRefusal(t, doc)
+		se, ok := errors.AsType[*SyntaxError](err)
+		if !ok || !strings.HasPrefix(want, fmt.Sprintf("yaml: line %d: ", se.Line)) || err.Error() != want {
+			t.Errorf("%q: %+v, want %q and its line", doc, se, want)
+		}
+	}
+	_, err := (&converter{}).convert(&yaml.Node{Line: 9}, 0)
+	if se, ok := errors.AsType[*SyntaxError](err); !ok || se.Line != 9 {
+		t.Errorf("a node of no kind: %v, want a refusal at line 9", err)
+	}
+}
+
 // TestARefusedNumberKnowsItsLine: the refusal of an integer or a float that does not fit has the line
 // it is at.
 //
@@ -133,11 +158,10 @@ func parserRefusal(t *testing.T, data string) error {
 	return err
 }
 
-// TestPlainRefusesNestingDeeperThanTheCap: the walk stops at the depth convert stops at, so a deep
-// document is refused and never overflows the stack.
+// TestPlainRefusesNestingDeeperThanTheCap: the walk refuses a value deeper than the depth convert
+// stops at.
 //
-// What it costs when this fails: a deep document overflows the stack, which no caller can recover
-// from.
+// What it costs when this fails: a value deeper than the cap is read.
 func TestPlainRefusesNestingDeeperThanTheCap(t *testing.T) {
 	t.Parallel()
 	n := &yaml.Node{Kind: yaml.ScalarNode, Value: "x", Line: 9}

@@ -21,8 +21,8 @@ func tidiedAlone(base string) bool {
 // go.mod requires testkit for the tests, and nothing it requires, however far down, is go-proc,
 // out of which testkit was moved. depguard's code rows refuse testkit to every package's code.
 //
-// With -C it holds that module's go.mod and go.sum alone. Neither module may require the other
-// (across), so a tag of one never waits on a tag of the other.
+// With -C it holds that module's go.mod and go.sum alone, and its graph names no go-proc either.
+// Neither module may require the other (across), so a tag of one never waits on a tag of the other.
 func (g gate) tidy(_ []string) int {
 	if err := g.within(nil, "go", "mod", "tidy", "-diff").Run(); err != nil {
 		return g.code("tidy", err)
@@ -32,7 +32,7 @@ func (g gate) tidy(_ []string) int {
 		if err != nil {
 			return g.code("tidy", err)
 		}
-		return g.across(graph)
+		return max(g.across(graph), g.noProc(graph))
 	}
 	mods, err := filepath.Glob(filepath.Join("tools", "*.mod"))
 	if err != nil {
@@ -64,16 +64,21 @@ func (g gate) tidy(_ []string) int {
 		g.stderr.printf("tidy: go mod graph names no requirement of github.com/birdtable/go-testkit, which the tests import\n")
 		return 1
 	}
-	if strings.Contains(graph, "github.com/birdtable/go-proc") {
-		g.stderr.printf("tidy: go mod graph names go-proc:\n")
-		for line := range strings.Lines(graph) {
-			if strings.Contains(line, "go-proc") {
-				g.stderr.printf("%s", line)
-			}
-		}
-		return 1
+	return g.noProc(graph)
+}
+
+// noProc is red, naming each line, where graph names go-proc.
+func (g gate) noProc(graph string) int {
+	if !strings.Contains(graph, "github.com/birdtable/go-proc") {
+		return 0
 	}
-	return 0
+	g.stderr.printf("tidy: go mod graph names go-proc:\n")
+	for line := range strings.Lines(graph) {
+		if strings.Contains(line, "go-proc") {
+			g.stderr.printf("%s", line)
+		}
+	}
+	return 1
 }
 
 // graph is what go mod graph prints for the module the step reads.

@@ -14,8 +14,7 @@ import (
 // is nil. The non-specific tag, a "!" alone, is not refused: the parser drops
 // it, so "! yes" is read as "yes" is, and ParseStrictScalars is what finds it.
 //
-// ParseYAML expands an alias where it stands, so a short document of aliases
-// of aliases grows by a factor at every level; here none is ever followed.
+// ParseYAML expands an alias where it stands; here none is ever followed.
 func ParseStrict(data []byte) (any, error) {
 	return parseChecked(data, false, &converter{})
 }
@@ -26,9 +25,11 @@ func ParseStrict(data []byte) (any, error) {
 // block scalar is its text. The forms ParseStrict refuses are refused here, but
 // what a scalar is follows this schema: the key off is text and is read, the
 // key 1e3 is a number and is refused, and an integer int64 cannot hold is the
-// float nearest to it. A number float64 cannot hold, as 1e999, is refused; .inf
-// is read. A scalar tagged "!" is read as if it had no tag, as ParseStrict reads
-// it, where YAML 1.2 makes it text.
+// float nearest to it. A number float64 cannot hold, as 1e999, is refused, and
+// so is a number with more than 800 digits before its point, or one other than
+// zero with more than five in an exponent with no minus; .inf is read. A scalar
+// tagged "!" is read as if it had no tag, as ParseStrict reads it, where YAML
+// 1.2 makes it text.
 //
 // The schema is 1.2's and the lines are 1.1's, as the parser under every reader
 // here ends them: at \n, \r\n and a lone \r, and at NEL (U+0085), LS (U+2028)
@@ -45,10 +46,10 @@ func ParseStrict12(data []byte) (any, error) {
 // merge key, an explicit tag and a key written twice in one mapping are refused
 // as there, and so is every alias used as a key, whose word stands elsewhere.
 // An alias is expanded where it stands, within the budget ParseYAML holds it
-// to (the larger of six nodes and scalar bytes for each byte of the document
-// and 64 KiB), so a short document of aliases of aliases ends in a
-// SyntaxError that names the line of the alias, never in a long parse or a
-// large allocation. An empty document is nil.
+// to (the larger of 65,536 units and six for each byte of the document, where a
+// mapping counts 8, a list 4, a key 4 and its length, any other scalar 1 and
+// its length, and an alias 1), and a document past it is refused with a
+// SyntaxError that names the line of the alias. An empty document is nil.
 func ParseAliased(data []byte) (any, error) {
 	return parseChecked(data, true, &converter{})
 }
@@ -82,14 +83,12 @@ func parseChecked(data []byte, aliases bool, c *converter) (any, error) {
 // it is written. An alias as a key is refused whatever aliases says, and a key
 // that is a mapping or a list by its kind, before anything in it is.
 func plain(n *yaml.Node, depth int, aliases bool) error {
-	if depth > maxDepth {
-		return syntaxAt(n.Line, "nesting deeper than %d", maxDepth)
-	}
 	switch {
+	case depth > maxDepth:
+		return syntaxAt(n.Line, "nesting deeper than %d", maxDepth)
+	case n.Kind == yaml.AliasNode && aliases:
+		return nil
 	case n.Kind == yaml.AliasNode:
-		if aliases {
-			return nil
-		}
 		return syntaxAt(n.Line, "the alias *%s stands for a value written elsewhere; write the value out here", docWord(n.Value))
 	case n.Anchor != "" && !aliases:
 		return syntaxAt(n.Line, "the anchor &%s lets another place stand for this value; remove it", docWord(n.Anchor))

@@ -115,3 +115,18 @@ func TestPipeInMakesANamedPipeInTheFolderOfItsNameOpenedThroughTheRoot(t *testin
 		t.Errorf("the target of the link out after PipeIn of it: %v, and want nothing there", err)
 	}
 }
+
+// Files fails the test, saying the name, at a named pipe, and does not open it.
+//
+// What it costs when this fails: a test of a folder that holds a pipe waits on it for good, or takes
+// from it what the program under test was to read.
+func TestFilesDoesNotOpenAPipe(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	filestest.WriteFile(t, filepath.Join(dir, "a"), []byte("x"))
+	filestest.Pipe(t, filepath.Join(dir, "planted"), 0o600)
+	r := (&recorder{TB: t}).run(func(r *recorder) { filestest.Files(r, dir) })
+	if !r.failed || !r.says(dir) || !r.says("planted") || !r.says(notOpened) {
+		t.Errorf("Files of a folder with a pipe: failed %v, said %q, and want a failure saying the pipe %s", r.failed, r.said, notOpened)
+	}
+}

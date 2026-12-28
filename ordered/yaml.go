@@ -18,35 +18,40 @@ import (
 // "010" is octal and "2026-01-02" is a date. The patterns are PyYAML's (NOTICE).
 var (
 	reNull  = regexp.MustCompile(`^(?:~|null|Null|NULL|)$`)
-	reBool  = regexp.MustCompile(`^(?:yes|Yes|YES|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF)$`)
+	reBool  = regexp.MustCompile(`^(?:` + boolWords + `)$`)
 	reInt   = regexp.MustCompile(`^(?:[-+]?0b[0-1_]+|[-+]?0[0-7_]+|[-+]?(?:0|[1-9][0-9_]*)|[-+]?0x[0-9a-fA-F_]+|[-+]?[1-9][0-9_]*(?::[0-5]?[0-9])+)$`)
 	reFloat = regexp.MustCompile(`^(?:[-+]?(?:[0-9][0-9_]*)\.[0-9_]*(?:[eE][-+][0-9]+)?|\.[0-9_]+(?:[eE][-+][0-9]+)?|[-+]?[0-9][0-9_]*(?::[0-5]?[0-9])+\.[0-9_]*|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$`)
 	reTime  = regexp.MustCompile(`^(?:[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]|[0-9][0-9][0-9][0-9]-[0-9][0-9]?-[0-9][0-9]?(?:[Tt]|[ \t]+)[0-9][0-9]?:[0-9][0-9]:[0-9][0-9](?:\.[0-9]*)?(?:[ \t]*(?:Z|[-+][0-9][0-9]?(?::[0-9][0-9])?))?)$`)
 )
 
-// maxDepth bounds nesting and alias chains, so a cycle fails cleanly.
+// boolWords are the words YAML 1.1 reads as a boolean, a | between two.
+const boolWords = `yes|Yes|YES|no|No|NO|true|True|TRUE|false|False|FALSE|on|On|ON|off|Off|OFF`
+
+// maxDepth is how many open mappings and lists a value may lie under, in the
+// text and through its aliases; one under more is refused.
 const maxDepth = 200
 
-// aliasBudget is how much the aliases of a document may expand to, for each
-// byte of it, and aliasFloor the least they may expand to whatever its size:
-// a node costs 1, and a scalar 1 and its length, as resolve reads the whole
-// of it again for each alias. Each alias is read again in full where it
-// stands, so ten aliases of ten aliases grow a document tenfold a level: a
-// few hundred bytes would expand to billions of nodes, for hours, and a long
-// plain scalar read through many aliases costs its length each time.
-// A budget linear in the document keeps what a parse allocates and the time
-// it takes a fixed multiple of its length. Six a byte reads a block that is
-// most of a document through several aliases, and the floor reads a small
-// document through many.
+// aliasBudget is how many units the aliases of a document may expand to, for
+// each byte of it, and aliasFloor the least they may expand to whatever its
+// size. Each time an alias stands for a value, the value counts: a mapping
+// mapUnits, a list listUnits, each key keyUnits and its length, any other
+// scalar 1 and its length, and an alias in it 1. An alias that is a key counts
+// as the key it stands for.
 const (
 	aliasBudget = 6
 	aliasFloor  = 64 << 10
+	mapUnits    = 8
+	listUnits   = 4
+	keyUnits    = 4
 )
 
-// maxTagLines is how many lines of a document may begin with %TAG. The parser
-// holds each such line against all before it, and only then answers its first
-// node, so many of them would cost the square of their number.
-const maxTagLines = 16
+// maxTagLines is how many lines of a document may begin with %TAG, and
+// maxTagLine how many bytes each of them may have; a document with more of
+// either is refused.
+const (
+	maxTagLines = 16
+	maxTagLine  = 256
+)
 
 // ErrSyntax marks a document that is not readable YAML.
 var ErrSyntax = errors.New("yaml")
@@ -168,14 +173,19 @@ func ParseTextKeys(data []byte) (any, error) {
 }
 
 // decodeOne is the root node of the one YAML document in data, nil for an
-// empty document. It refuses what is not UTF-8 and any byte order mark but one
-// at the start, so the source a caller reads beside the nodes is the source the
-// parser read, and more %TAG lines than maxTagLines before the parser meets one.
+// empty document. Every reader goes through it, so what it refuses before the
+// parse every reader refuses: data utf8Only refuses, more %TAG lines than
+// maxTagLines or a longer one than maxTagLine, a value under more levels than
+// maxDepth, and a "?" in a list with no key after it.
 func decodeOne(data []byte) (*yaml.Node, error) {
 	if err := utf8Only(data); err != nil {
 		return nil, err
 	}
-	if err := fewTagLines(string(data)); err != nil {
+	text := strings.TrimPrefix(string(data), byteOrderMark)
+	if err := fewTagLines(text); err != nil {
+		return nil, err
+	}
+	if err := fewLevels(text); err != nil {
 		return nil, err
 	}
 	dec := yaml.NewDecoder(strings.NewReader(string(data)))
@@ -208,44 +218,77 @@ type converter struct {
 
 func (c *converter) convert(n *yaml.Node, depth int) (any, error) {
 	if depth > maxDepth {
-		return nil, syntax("line %d: nesting or aliases deeper than %d", n.Line, maxDepth)
+		return nil, tooDeep(n)
 	}
-	if c.alias != 0 {
-		cost := 1
-		if n.Kind == yaml.ScalarNode {
-			cost += len(n.Value)
-		}
-		if cost > c.left {
-			return nil, syntax("line %d: aliases expand to more than %d nodes and scalar bytes, the larger of %d for each byte of the document and %d", c.alias, c.budget, aliasBudget, aliasFloor)
-		}
-		c.left -= cost
+	if err := c.spend(units(n)); err != nil {
+		return nil, err
 	}
 	switch n.Kind {
 	case yaml.ScalarNode:
-		if c.core12 && n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle|yaml.TaggedStyle) == 0 {
-			return read12(n.Value, n.Line)
-		}
-		return scalar(n)
+		return c.scalar(n)
 	case yaml.SequenceNode:
 		return c.convertSeq(n, depth)
 	case yaml.MappingNode:
 		return c.convertMap(n, depth)
 	case yaml.AliasNode:
-		outer := c.alias
-		if outer == 0 {
+		if c.alias == 0 {
 			c.alias = n.Line
+			defer func() { c.alias = 0 }()
 		}
-		v, err := c.convert(n.Alias, depth+1)
-		c.alias = outer
-		return v, err
+		if err := c.spend(1); err != nil {
+			return nil, err
+		}
+		return c.convert(n.Alias, depth+1)
 	case yaml.DocumentNode:
 		if len(n.Content) == 0 {
 			return nil, nil
 		}
 		return c.convert(n.Content[0], depth+1)
 	default:
-		return nil, syntax("line %d: unknown node kind %d", n.Line, int(n.Kind))
+		return nil, syntaxAt(n.Line, "unknown node kind %d", int(n.Kind))
 	}
+}
+
+// tooDeep refuses the node n, which is under more than maxDepth levels.
+func tooDeep(n *yaml.Node) error {
+	return syntaxAt(n.Line, "nesting or aliases deeper than %d", maxDepth)
+}
+
+// spend takes n units from the budget inside an alias, and refuses where fewer
+// are left.
+func (c *converter) spend(n int) error {
+	if c.alias == 0 {
+		return nil
+	}
+	if n > c.left {
+		return syntaxAt(c.alias, "aliases expand to more than %d units, the larger of %d for each byte of the document and %d", c.budget, aliasBudget, aliasFloor)
+	}
+	c.left -= n
+	return nil
+}
+
+// units is what the node n counts when convert reaches it. A mapping or a list
+// counts the keyUnits of each key in it and the 1 of each value in it with its
+// own, so a value there comes without its 1.
+func units(n *yaml.Node) int {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		return len(n.Value)
+	case yaml.SequenceNode:
+		return listUnits - 1 + len(n.Content)
+	case yaml.MappingNode:
+		return mapUnits - 1 + len(n.Content)/2*(keyUnits+1)
+	default:
+		return 0
+	}
+}
+
+// scalar is the value of the scalar n by the schema c reads.
+func (c *converter) scalar(n *yaml.Node) (any, error) {
+	if c.core12 && n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle|yaml.TaggedStyle) == 0 {
+		return read12(n.Value, n.Line)
+	}
+	return scalar(n)
 }
 
 // convertSeq converts a sequence node to a list.
@@ -270,13 +313,16 @@ func (c *converter) convertMap(n *yaml.Node, depth int) (any, error) {
 		return nil, err
 	}
 	m := NewMap(n.Line)
+	if pairs := len(n.Content) / 2; pairs > 0 {
+		m.keys, m.held = make([]string, 0, pairs), make([]held, 0, pairs)
+	}
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		kn, vn := n.Content[i], n.Content[i+1]
 		if err := oneWordKey(kn); err != nil {
 			return nil, err
 		}
 		if kn.Tag == "!!merge" {
-			return nil, syntax("line %d: merge keys (<<) are not supported; write the keys out", kn.Line)
+			return nil, syntaxAt(kn.Line, "merge keys (<<) are not supported; write the keys out")
 		}
 		k, err := c.key(kn, depth)
 		if err != nil {
@@ -284,14 +330,14 @@ func (c *converter) convertMap(n *yaml.Node, depth int) (any, error) {
 		}
 		ks, ok := k.(string)
 		if !ok {
-			return nil, syntax("line %d: a mapping key must be a string, got %s", kn.Line, docWord(Repr(k)))
+			return nil, syntaxAt(kn.Line, "a mapping key must be a string, got %s", docWord(Repr(k)))
 		}
 		v, err := c.convert(vn, depth+1)
 		if err != nil {
 			return nil, err
 		}
-		if first, again := m.keyLines[ks]; again {
-			m.repeats = append(m.repeats, Repeat{Key: ks, First: first, Again: kn.Line})
+		if at := m.at(ks); at >= 0 {
+			m.repeats = append(m.repeats, Repeat{Key: ks, First: m.held[at].line, Again: kn.Line})
 		}
 		m.Set(ks, v, kn.Line)
 	}
@@ -330,12 +376,30 @@ func tagIs(n *yaml.Node, core string) error {
 	return nil
 }
 
-// key converts a mapping's key node.
+// key converts a mapping's key node, a scalar or an alias of one, after its
+// length is counted.
 func (c *converter) key(kn *yaml.Node, depth int) (any, error) {
-	if c.textKeys && kn.Kind == yaml.ScalarNode && kn.Style&yaml.TaggedStyle == 0 {
+	text := c.textKeys && kn.Kind == yaml.ScalarNode && kn.Style&yaml.TaggedStyle == 0
+	if kn.Kind == yaml.AliasNode {
+		if c.alias == 0 {
+			c.alias = kn.Line
+			defer func() { c.alias = 0 }()
+			if err := c.spend(keyUnits); err != nil {
+				return nil, err
+			}
+		}
+		kn, depth = kn.Alias, depth+1
+	}
+	if err := c.spend(len(kn.Value)); err != nil {
+		return nil, err
+	}
+	if text {
 		return kn.Value, nil
 	}
-	return c.convert(kn, depth+1)
+	if depth+1 > maxDepth {
+		return nil, tooDeep(kn)
+	}
+	return c.scalar(kn)
 }
 
 func scalar(n *yaml.Node) (any, error) {
@@ -363,7 +427,7 @@ func tagged(n *yaml.Node) (any, error) {
 		}
 	case "!!null", "!!bool", "!!int", "!!timestamp":
 	default:
-		return nil, syntax("line %d: tag %s is not supported", n.Line, docWord(n.Tag))
+		return nil, syntaxAt(n.Line, "tag %s is not supported", docWord(n.Tag))
 	}
 	v, err := resolve(n.Value, n.Line)
 	if err != nil {
@@ -397,8 +461,7 @@ func coreTag(v any) string {
 }
 
 // couldBeTyped is false where no pattern of resolve or resolve12 can match s,
-// by its first byte. Most scalars are words, and trying each pattern on every
-// one is most of what a parse would cost.
+// by its first byte.
 func couldBeTyped(s string) bool {
 	return s == "" || strings.IndexByte("~+-.0123456789nNyYtTfFoO", s[0]) >= 0
 }
@@ -490,7 +553,7 @@ func parseBase60(s string, negative bool) (int64, error) {
 }
 
 // floatAt is the float s at line, and a refusal that names s as it is written
-// where float64 cannot hold it.
+// where float64 cannot hold it or it is a longNumber.
 func floatAt(s string, line int) (any, error) {
 	v, err := parseFloat(s)
 	if err != nil {
@@ -528,6 +591,8 @@ func parseFloat(s string) (float64, error) {
 			return 0, strconv.ErrRange
 		}
 		return sign * v, nil
+	case longNumber(s):
+		return 0, strconv.ErrRange
 	default:
 		v, err := strconv.ParseFloat(s, 64)
 		if err != nil {
@@ -537,19 +602,20 @@ func parseFloat(s string) (float64, error) {
 	}
 }
 
-// fewTagLines refuses text with more lines that begin with %TAG than
-// maxTagLines, a line ending where the parser ends one.
+// fewTagLines refuses text with more than maxTagLines lines that begin with
+// %TAG, and text where one of them has more than maxTagLine bytes, its line end
+// not counted. One inside a text in quotes counts too.
 func fewTagLines(text string) error {
-	if strings.Count(text, "%TAG") <= maxTagLines {
-		return nil
-	}
-	n := 0
-	for i, row := range sourceLines(text) {
-		if len(row) < 4 || string(row[:4]) != "%TAG" {
+	found := 0
+	for n, line := range numbered(text) {
+		if !strings.HasPrefix(line, "%TAG") {
 			continue
 		}
-		if n++; n > maxTagLines {
-			return syntaxAt(i+1, "more than %d lines begin with %%TAG; write each tag out where it is used", maxTagLines)
+		if found++; found > maxTagLines {
+			return syntaxAt(n, "more than %d lines begin with %%TAG; write each tag out where it is used", maxTagLines)
+		}
+		if len(line) > maxTagLine {
+			return syntaxAt(n, "a line that begins with %%TAG has more than %d bytes; write each tag out where it is used", maxTagLine)
 		}
 	}
 	return nil
@@ -557,10 +623,8 @@ func fewTagLines(text string) error {
 
 // utf8Only refuses data that is not UTF-8 (UTF-16 or UTF-32 by a byte order
 // mark or by its NUL bytes, or any other bytes that are not UTF-8 text) and a
-// byte order mark anywhere but once at the start. The parser decodes UTF-16 and
-// keeps its line and column against the decoded text, and it misreads a second
-// mark at the start, with comment lines read as content; a caller
-// holding the bytes beside the nodes would find another place than the parser.
+// byte order mark anywhere but at the start. So the text a caller holds beside
+// the nodes is, by line and column, the text the parser read.
 func utf8Only(data []byte) error {
 	text := string(data)
 	switch {
@@ -571,7 +635,7 @@ func utf8Only(data []byte) error {
 	case strings.ToValidUTF8(text, "") != text:
 		return syntax("the document is not valid UTF-8; write it as UTF-8")
 	}
-	if strings.Contains(strings.TrimPrefix(text, "\xEF\xBB\xBF"), "\xEF\xBB\xBF") {
+	if strings.LastIndex(text, byteOrderMark) > 0 {
 		return syntax("a byte order mark is allowed once, at the start of the document; remove the other")
 	}
 	return nil

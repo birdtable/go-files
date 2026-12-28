@@ -42,12 +42,13 @@ the line of each, each plain scalar read by a stated version of YAML, and the re
 `*SyntaxError` that matches `ErrSyntax` and names its line where it is known. The program chooses the
 reader. The limits are fixed, and each bounds one thing:
 
-- What aliases expand to is held to the larger of 64 KiB and six nodes and scalar bytes for each byte
-  of the document.
-- A document nested past 200 levels is refused by every reader, which bounds each walk of the nodes
-  after the parse.
-- A document with more than 16 lines that begin with `%TAG` is refused before the parse, whose time
-  would grow with the square of their number.
+- What aliases expand to is held to the larger of 65,536 units and six for each byte of the document.
+  Each time an alias stands for a value, a mapping in it counts 8 units, a list 4, each key 4 and its
+  length in bytes, any other scalar 1 and its length, and an alias in it 1.
+- A value under more than 200 open mappings and lists is refused by every reader and by
+  `LooseSwitches`, before the parse. Through its aliases a value is held to the same 200 after it.
+- A document with more than 16 lines that begin with `%TAG` is refused before the parse, and so is one
+  where a line that begins with `%TAG` has more than 256 bytes.
 
 Nothing here limits the bytes the parser is given: a program that reads documents it did not write
 sets that limit itself, before it calls a reader.
@@ -70,14 +71,17 @@ it is.
 
 A number that does not fit is refused with its line: one past int64 or float64 by the YAML 1.1
 readers, and one past float64 by `ParseStrict12`, which reads a whole number past int64 as the float
-nearest to it.
+nearest to it. In every reader a number with more than 800 digits before its point is refused too, and
+so is one other than zero whose exponent has more than five digits with no minus before them, both even
+where the value is in range. The zeros a number or its exponent starts with are not counted.
 
 A bare `!` is no explicit tag: each reader reads the scalar as if it had none, and `ParseStrictScalars`
 reports it, as the scalar's `Tag`.
 
 Every reader refuses a merge key (`<<`), a second document, text that is not UTF-8, and a key that is
 not a string. Where that key is a mapping or a list, the refusal names its kind alone, never what it
-holds.
+holds. Every reader, and `LooseSwitches`, also refuses a `?` in a list in brackets with the `]` right
+after it, as `[? ]`, though YAML 1.2.2 allows it. The refusal comes before the parse and names the line.
 
 ## What it writes
 

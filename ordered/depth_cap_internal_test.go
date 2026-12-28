@@ -1,6 +1,7 @@
 package ordered
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -17,30 +18,35 @@ func nested(n int) *yaml.Node {
 }
 
 // TestNestingIsHeldAtMaxDepthByEachWalkAndByTheParser: a scalar maxDepth deep is read by the plain
-// walk, by the converter and by ParseYAML, and one level deeper is refused by each, with the cap's
-// own words, so the refusal is the cap's and not the text's size.
+// walk, by the converter and by ParseYAML, and one level deeper is refused by each with a SyntaxError
+// that has its line, in the cap's own words.
 //
-// What it costs when this fails: a deep document overflows the stack, which no caller can recover
-// from, or one that was read is refused.
+// What it costs when this fails: a value deeper than the cap is read, or one within it is refused.
 func TestNestingIsHeldAtMaxDepthByEachWalkAndByTheParser(t *testing.T) {
 	t.Parallel()
-	if err := plain(nested(maxDepth), 0, false); err != nil {
-		t.Errorf("plain at maxDepth = %v", err)
-	}
-	if err := plain(nested(maxDepth+1), 0, false); err == nil || !strings.Contains(err.Error(), "nesting deeper than") {
-		t.Errorf("plain at maxDepth+1 = %v, want the depth refused", err)
-	}
-	if _, err := (&converter{}).convert(nested(maxDepth), 0); err != nil {
-		t.Errorf("convert at maxDepth = %v", err)
-	}
-	if _, err := (&converter{}).convert(nested(maxDepth+1), 0); err == nil || !strings.Contains(err.Error(), "deeper than") {
-		t.Errorf("convert at maxDepth+1 = %v, want the depth refused", err)
-	}
 	text := func(n int) []byte { return []byte(strings.Repeat("[", n) + "x" + strings.Repeat("]", n)) }
-	if _, err := ParseYAML(text(maxDepth)); err != nil {
-		t.Errorf("ParseYAML at maxDepth = %v", err)
-	}
-	if _, err := ParseYAML(text(maxDepth + 1)); err == nil || !strings.Contains(err.Error(), "deeper than") {
-		t.Errorf("ParseYAML at maxDepth+1 = %v, want the depth refused", err)
+	for _, c := range []struct {
+		name string
+		line int
+		walk func(n int) error
+	}{
+		{"plain", 9, func(n int) error { return plain(nested(n), 0, false) }},
+		{"convert", 9, func(n int) error {
+			_, err := (&converter{}).convert(nested(n), 0)
+			return err
+		}},
+		{"ParseYAML", 1, func(n int) error {
+			_, err := ParseYAML(text(n))
+			return err
+		}},
+	} {
+		if err := c.walk(maxDepth); err != nil {
+			t.Errorf("%s at maxDepth = %v", c.name, err)
+		}
+		err := c.walk(maxDepth + 1)
+		se, ok := errors.AsType[*SyntaxError](err)
+		if !ok || se.Line != c.line || !strings.Contains(err.Error(), "deeper than 200") {
+			t.Errorf("%s at maxDepth+1 = %v, want the depth refused at line %d", c.name, err, c.line)
+		}
 	}
 }

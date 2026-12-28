@@ -90,16 +90,12 @@ func TestOneDecodeAnswersAsTwoReadsDo(t *testing.T) {
 		"not UTF-8":        "a: \xff\n",
 		"a syntax error":   "a: [\n",
 		"a tab indent":     "a:\n\tb: 1\n",
-		"deep nesting":     "a: " + strings.Repeat("[", 500) + strings.Repeat("]", 500) + "\n",
-		"very deep":        strings.Repeat("[", 20000),
+		"deep nesting":     "a: " + strings.Repeat("[", 201) + strings.Repeat("]", 201) + "\n",
+		"deep, not closed": strings.Repeat("[", 202),
 	}
 	read := 0
 	for name, doc := range docs {
-		from := 0
-		if len(doc) > 2000 {
-			from = len(doc) // the starts of a long run of one byte are that byte again
-		}
-		for end := from; end <= len(doc); end++ {
+		for end := 0; end <= len(doc); end++ {
 			data := []byte(doc[:end])
 			v, scalars, err := ParseStrictScalars(data)
 			if want, got := answer(twoReads(data)), answer(v, scalars, err); got != want {

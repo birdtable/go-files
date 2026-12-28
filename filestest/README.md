@@ -1,10 +1,10 @@
 # filestest
 
 Helpers for a program's tests that write a file, write a program the test then starts, take a
-folder a trust walk accepts, copy a fixture tree, hold a log as an Append in progress does and make a named pipe, naming no mode and no temp path, and check a program's
+folder a trust walk accepts, copy a fixture tree, read a folder's files into a map, hold a log as an Append in progress does and make a named pipe, naming no mode and no temp path, and check a program's
 names against every system's rules and the one list of hostile names, on every
 system. Each calls `t.Helper()` and fails the test, saying the path, when the call under it fails. Each but
-`Pipe` and `PipeIn` is the library's own call under it, and none of those skips; those two make a pipe by `mkfifo` or `mkfifoat`, so a test names no syscall and needs no build tag, and skip the test on Windows, saying why. No package of go-files imports it outside its tests.
+`Files`, `Pipe` and `PipeIn` is the library's own call under it, and none of those skips. `Files` walks the folder through `os.Root`, reads each file by `confine.ReadCapped`, and skips no test. The other two make a pipe by `mkfifo` or `mkfifoat`, so a test names no syscall and needs no build tag, and skip the test on Windows, saying why. No package of go-files imports it outside its tests.
 
 ## Install
 
@@ -16,7 +16,7 @@ The full API is on [pkg.go.dev](https://pkg.go.dev/github.com/birdtable/go-files
 
 ## How it works
 
-Built on the standard library's `testing.T` and on this module's own calls, `write`, `confine`, `trust` and `appdirs`, and on `golang.org/x/sys` for the pipe. It adds the test's side of them: each helper picks the mode and the temp folder so the test names neither, fails the test saying the path where the call under it fails, and lets go of what it holds when the test ends, `Private`'s folder and `HoldLog`'s hold. The program configures the paths, the content, `CopyTree`'s two folders, `HoldLog`'s root and name, and the pipe's path, or root and name, and mode. The modes and the place of `Private`'s folder are fixed, as below.
+Built on the standard library's `testing.T` and on this module's own calls, `write`, `confine`, `trust` and `appdirs`, and on `golang.org/x/sys` for the pipe. It adds the test's side of them: each helper picks the mode and the temp folder so the test names neither, fails the test saying the path where the call under it fails, and lets go of what it holds when the test ends, `Private`'s folder and `HoldLog`'s hold. The program configures the paths, the content, `CopyTree`'s two folders, `Files`' folder and the names it skips, `HoldLog`'s root and name, and the pipe's path, or root and name, and mode. The modes and the place of `Private`'s folder are fixed, as below.
 
 ## What it holds
 
@@ -25,6 +25,7 @@ Built on the standard library's `testing.T` and on this module's own calls, `wri
 | `WriteFile(t, path, content)` | `write.File(path, content)`: the library's private file, 0600 on Unix and the owner-only list on Windows. It makes no missing folder. |
 | `WriteProgram(t, path, content)` | `write.File(path, content, write.Runnable())`: 0700 on Unix and the owner-only list on Windows, with the fork lock held from the create to the close, so the test starts it at once, with no "text file busy". It makes no missing folder. |
 | `CopyTree(t, dst, src)` | `confine.CopyTree` from the root at `src` to the root at `dst`, a folder that is there, each path made absolute from the working folder first: each folder 0700 and each file 0600, or 0700 where the source is runnable, on Unix, the owner-only list on Windows, and each link that leads inside `src` made again to the same name in `dst`. It flushes nothing, where `confine.CopyTree` flushes the folder above each folder it makes: the same walk, refusals and modes, and a power cut may lose the copy, as it loses the test that made it. |
+| `Files(t, dir, skip...)` | Every file below `dir`, by its slash path from `dir`, with its bytes, as a `map[string]string`, so a test compares a folder before and after with `maps.Equal`. `skip` names folders, each by its own name and not a path, that are not entered at any depth below `dir`: `Files(t, dir, ".git")`. `dir` itself is always entered, and may be reached through a link; a file of a skipped name is read. Folders are not in the map, so an empty one is not seen. |
 | `HoldLog(t, root, name)` | Holds the log at `name` beneath `root` as a `write.Append` in progress holds it, by Append's own open, refusals and hold, until the `release` it answers is called or the test ends: an Append from this process or another waits until its ctx ends and is then refused with ctx's error. A log that is not there is made empty first, as `write.File` makes a file, by the root's name (`root.Name()` joined to `name`), not through its handle, so a root whose folder was moved makes it where that name now leads. `release` may be called more than once. |
 | `Private(t)` | A new folder of this account's alone, which `trust.Path` judges a `trust.PrivateFolder` where on Unix it refuses `t.TempDir`'s (0777 less the umask). It is one folder `confine.MkdirFresh` makes in the account's own temp folder for the app `filestest`: `appdirs.TempOverflow`'s in a Linux user namespace that maps this account and not root, and `appdirs.Temp`'s where that is refused with `trust.ErrOverflow`. Its path holds no link and no test's name, and two calls, from parallel tests or two test binaries, never answer one folder. At the test's end it is removed with all it holds; a removal that fails fails the test. On Windows `t.TempDir`'s folder may pass the walk or not, as `TEMP` names a folder of the account's alone or one others share, so a test calls `Private` on every system. |
 | `AllPortable(t, paths...)` | Each slash-separated path through `confine.Local`, and each of its names through `confine.Portable`, a name's refusal said before `Local`'s, so the answer is the same on every system; and every two paths whose leading names, spelled apart, have equal keys, which a folder that folds case or a normal form reads as one: `a/README` and `a/readme` as files, and `A/x` and `a/y` as the folders `A` and `a`. It fails the test once, naming each path refused with its rule and each pair that meets, a line each in sorted order, and says nothing when all pass. |
@@ -40,6 +41,9 @@ Built on the standard library's `testing.T` and on this module's own calls, `wri
 | `Private` with no account's own temp folder (`appdirs.Temp` refused) or no fresh folder in it (`confine.MkdirFresh` refused) | `Fatalf`, saying why |
 | `Private`'s folder that cannot be removed at the test's end | `Errorf`, saying the path |
 | `CopyTree` with any error of `confine.CopyTree`, a link that leads outside `src` or a name already in `dst` among them | `Fatalf`, saying both paths; what it made stays in `dst` |
+| `Files` of a folder with no file below it, or none but in skipped folders | `Fatalf`, saying `dir` and the names skipped, so no compare passes on nothing |
+| `Files` at a link, a junction, a pipe, a socket or a device below `dir` | `Fatalf`, saying `dir` and the name, which is not opened |
+| `Files` at a file or a folder below `dir` that cannot be read, or a `dir` that is missing | `Fatalf`, saying `dir`, and the name below it |
 | `HoldLog` beneath a root on a host's pipes, refused as `write.Append` refuses it before any open beneath it | `Fatalf`, saying the name and `root`; the pipe sees no client |
 | `HoldLog` on a link, a folder or anything else that is not a plain file, a log with a second name, a Windows volume with no file index, or a log another writer moves at each of 8 tries | `Fatalf`, saying the name and `root`; what is at the name is left as it was |
 | `HoldLog`'s let-go that fails, at `release` or the test's end | `Errorf`, saying the name and `root` |
@@ -56,6 +60,7 @@ Built on the standard library's `testing.T` and on this module's own calls, `wri
 | `WriteFile` | 0600 | the same | the owner-only list | 0600 |
 | `WriteProgram` | 0700, under the fork lock | the same | the owner-only list | 0700, under the fork lock |
 | `CopyTree` | folders 0700, files 0600 or 0700 by the exec bit, links made again | the same | folders the owner-only list, files their folder's, a link to a folder a junction | FreeBSD: as on Linux. NetBSD and the others: a tree with a link fails the test |
+| `Files` | the same answer on every system, with slash paths | the same | the same; a junction is refused as a link is | the same |
 | `HoldLog` | `flock` on the whole log, as Append | the same | `LockFileEx` on the one byte far past the log's end that Append locks, which `lock.Take` does not | as on Linux |
 | `Private` | `<temp>/filestest-<uid>/t` and 16 hex digits, 0700; `TempOverflow`'s in a user namespace that maps this account and not root | `Temp`'s, 0700 | `<temp>\filestest\t` and 16 hex digits, the owner-only list | `Temp`'s, 0700 |
 | `AllPortable`, `HostileNames` | the same answer on every system: the strictest of their rules, held on every host | the same | the same | the same |

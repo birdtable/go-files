@@ -79,6 +79,24 @@ func TestNeitherModuleMayRequireTheOther(t *testing.T) {
 	}
 }
 
+// TestNeitherModulesGraphNamesGoProc holds noProc to red, with the line, for a module graph that names
+// go-proc however far down, and to green for one that does not.
+//
+// What it costs when this fails: a module of go-files takes go-proc into every program that requires
+// it.
+func TestNeitherModulesGraphNamesGoProc(t *testing.T) {
+	t.Parallel()
+	const own = "github.com/birdtable/go-files/ordered github.com/birdtable/go-testkit@v0.3.1\n"
+	const proc = "github.com/birdtable/go-testkit@v0.3.1 github.com/birdtable/go-proc@v0.1.0\n"
+	for graph, want := range map[string]int{own: 0, own + proc: 1} {
+		var stderr strings.Builder
+		g := gate{ctx: t.Context(), getenv: func(string) string { return "" }, stdout: &stream{w: &strings.Builder{}}, stderr: &stream{w: &stderr}}
+		if code := g.noProc(graph); code != want || (code != 0) != strings.Contains(stderr.String(), proc) {
+			t.Errorf("a graph of\n%swas %d, saying %q, and want %d", graph, code, stderr.String(), want)
+		}
+	}
+}
+
 // TestAVersionIsOfOneModule holds each module to its own tags: which version is the other module's,
 // and how each names a tag and a file of its own.
 //

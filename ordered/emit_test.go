@@ -80,7 +80,7 @@ func TestYAMLRoundTripsNestedValuesAndRandomStrings(t *testing.T) {
 		out := ordered.YAML(doc)
 		got, err := ordered.ParseStrict([]byte(out))
 		if err != nil {
-			continue // a repeated key from the random draw is the reader's refusal, not the writer's
+			t.Fatalf("round %d: ParseStrict refused what YAML wrote: %v\n%s", i, err, out)
 		}
 		if ordered.JSON(got, 2) != ordered.JSON(doc, 2) {
 			t.Fatalf("round %d: wrote\n%s\nread back %s\nwant %s", i, out, ordered.JSON(got, -1), ordered.JSON(doc, -1))

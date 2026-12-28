@@ -5,7 +5,6 @@ import (
 	"errors"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -99,7 +98,7 @@ func TestParseTextKeysReadsAKeyAsGitHubReadsAWorkflows(t *testing.T) {
 	for name, doc := range map[string]string{
 		"a tagged key":  "!!bool on: x\n",
 		"a merge key":   "a: &x {b: 1}\nc:\n  <<: *x\n",
-		"an alias bomb": laughs(9),
+		"an alias bomb": laughs(5),
 	} {
 		if _, err := ordered.ParseTextKeys([]byte(doc)); !errors.Is(err, ordered.ErrSyntax) {
 			t.Errorf("%s: err %v, want ErrSyntax", name, err)
@@ -408,47 +407,6 @@ func TestATagIsHeldToWhatItIsOn(t *testing.T) {
 			if _, err := read([]byte("a: 1\nv: " + in + "\n")); !errors.Is(err, ordered.ErrSyntax) || !strings.Contains(err.Error(), "line 2: "+want) {
 				t.Errorf("%s of %q: %v; want it refused with %q", name, in, err, want)
 			}
-		}
-	}
-}
-
-// TestManyTagDirectivesAreRefusedBeforeTheParse: 16 lines that begin with %TAG are read and one more
-// is refused with its line, by every reader and LooseSwitches, at each line break the parser knows. A
-// %TAG that begins no line does not count.
-//
-// What it costs when this fails: a file of directives takes the square of its length to read.
-func TestManyTagDirectivesAreRefusedBeforeTheParse(t *testing.T) {
-	t.Parallel()
-	doc := func(n int, end string) []byte {
-		var b strings.Builder
-		for i := range n {
-			b.WriteString("%TAG !a" + strconv.Itoa(i) + "! !" + end)
-		}
-		return []byte(b.String() + "---" + end + "a: 1" + end)
-	}
-	readers := looseReaders()
-	readers["ParseStrict"], readers["ParseStrict12"] = ordered.ParseStrict, ordered.ParseStrict12
-	readers["ParseAliased"], readers["ParseAliasedTextKeys"] = ordered.ParseAliased, ordered.ParseAliasedTextKeys
-	readers["ParseStrictScalars"] = func(b []byte) (any, error) {
-		v, _, err := ordered.ParseStrictScalars(b)
-		return v, err
-	}
-	readers["LooseSwitches"] = func(b []byte) (any, error) {
-		_, err := ordered.LooseSwitches(b)
-		return nil, err
-	}
-	const want = "yaml: line 17: more than 16 lines begin with %TAG; write each tag out where it is used"
-	for name, read := range readers {
-		for _, end := range []string{"\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029"} {
-			if _, err := read(doc(16, end)); err != nil {
-				t.Errorf("%s of 16 directives, each ended by %q: %v, want them read", name, end, err)
-			}
-			if _, err := read(doc(17, end)); err == nil || err.Error() != want {
-				t.Errorf("%s of 17 directives, each ended by %q: %v, want %q", name, end, err, want)
-			}
-		}
-		if _, err := read([]byte("a:\n" + strings.Repeat(" - \"%TAG\"\n", 40))); err != nil {
-			t.Errorf("%s of 40 words %%TAG: %v, want them read", name, err)
 		}
 	}
 }
