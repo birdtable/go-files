@@ -1,3 +1,0 @@
-kind: Added
-body: '`filestest.Files(t, dir, skip...)`. Every file below a folder, by its slash path, with its bytes, as a map, so a folder is compared before and after with `maps.Equal`. `skip` names folders that are not entered, as `.git`. It calls `Fatalf` where it finds no file, so no compare passes on nothing, and, saying the name, at a link, a pipe, a socket or a device, which it does not open, and at a file it cannot read.'
-time: 2026-12-28T02:04:41.549914+01:00
