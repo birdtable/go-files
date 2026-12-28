@@ -39,6 +39,7 @@ func layerPlants() []layerPlant {
 		{"journal/p.go", "journal", testkit, "layer-journal"},
 		{"journal/p_test.go", "journal", lib, "layer-journal-tests"},
 		{"scratch/p.go", "scratch", testkit, "layer-scratch"},
+		{"scratch/p_windows.go", "scratch", testkit, "layer-scratch-windows"},
 		{"scratch/p_test.go", "scratch", lib, "layer-scratch-tests"},
 		{"nowait/p.go", "nowait", testkit, "layer-nowait"},
 		{"nowait/p_windows.go", "nowait", testkit, "layer-nowait-windows"},

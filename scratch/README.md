@@ -3,7 +3,7 @@
 `scratch` gives each run of a program a folder of its own, held by a lock for as long as the run
 uses it, and sweeps away the folders of runs that ended without removing them, a killed run's
 among them. A folder a run still holds is never removed, whatever its age. It imports the standard
-library, `lock` and `confine`.
+library, `lock` and `confine`, and on Windows `internal/winapi`.
 
 ## Install
 
@@ -113,6 +113,9 @@ name and `.lock`.
 | A folder and its lock file, the lock free | removes both | the name |
 | A folder whose lock is held | leaves both | `Held` |
 | A lock file with no folder | removes it | nothing, or `Err` where the lock cannot be taken |
+| On Windows, a lock file or a folder that another process is just removing | leaves it to that process | nothing |
+| On Windows, a lock file that another process has open, and shares for reading but not for its lock to be taken | tries for about 635 ms, each such file after the other, then leaves it, and the folder | what it finds then, or `Err` |
+| On Windows, a lock file that another process has open and does not share even for reading | leaves it, and the folder | `Err`, at once |
 | A folder that cannot be removed | leaves what is left of it, and its lock file, for the next sweep; goes on to the other folders | `Err` |
 | A link, a pipe or a folder in place of a lock file | leaves it, and the folder | `Err`, matching `fs.ErrInvalid` |
 | A link in place of a folder, its lock free | removes the link, never what it leads to | the name |
