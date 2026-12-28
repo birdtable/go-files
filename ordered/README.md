@@ -40,9 +40,17 @@ Built on [`go.yaml.in/yaml/v3`](https://pkg.go.dev/go.yaml.in/yaml/v3), which pa
 into nodes. It adds the values: each mapping a `*Map` that keeps its keys in the order written, with
 the line of each, each plain scalar read by a stated version of YAML, and the refusals below, each a
 `*SyntaxError` that matches `ErrSyntax` and names its line where it is known. The program chooses the
-reader. The limits are fixed: a document nested past 200 levels is refused by every reader, and what aliases
-expand to is held to the larger of 64 KiB and six nodes and scalar bytes for each byte of the
-document, so a short document never makes a long parse.
+reader. The limits are fixed, and each bounds one thing:
+
+- What aliases expand to is held to the larger of 64 KiB and six nodes and scalar bytes for each byte
+  of the document.
+- A document nested past 200 levels is refused by every reader, which bounds each walk of the nodes
+  after the parse.
+- A document with more than 16 lines that begin with `%TAG` is refused before the parse, whose time
+  would grow with the square of their number.
+
+Nothing here limits the bytes the parser is given: a program that reads documents it did not write
+sets that limit itself, before it calls a reader.
 
 ## Which reader
 
@@ -51,10 +59,18 @@ document, so a short document never makes a long parse.
 | `ParseStrict` | YAML 1.1: `yes` is true, `010` is eight, a date is a `Timestamp` | refused | refused | refused, with both lines |
 | `ParseStrict12` | YAML 1.2's core schema: `yes` is text, `010` is ten, a date is its text | refused | refused | refused, with both lines |
 | `ParseStrictScalars` | `ParseStrict`'s value, and beside it every scalar with its line and both readings | refused | refused | refused, with both lines |
-| `ParseAliased` | YAML 1.1 | read, within the budget | refused | refused, with both lines |
-| `ParseAliasedTextKeys` | YAML 1.1, and a key is its text, so `on` is a key | read, within the budget | refused | refused, with both lines |
+| `ParseAliased` | YAML 1.1 | read as a value, within the budget; an alias as a key is refused | refused | refused, with both lines |
+| `ParseAliasedTextKeys` | YAML 1.1, and a key is its text, so `on` is a key | read as a value, within the budget; an alias as a key is refused | refused | refused, with both lines |
 | `ParseYAML` | YAML 1.1 | read, within the budget | a core tag is read, any other refused | the last is kept, and `Map.Repeats` lists it |
 | `ParseTextKeys` | YAML 1.1, and a key is its text, as GitHub reads a workflow | read, within the budget | a core tag is read, any other refused | the last is kept, and `Map.Repeats` lists it |
+
+A core tag is read on a value of its own kind and refused on another: `!!int 12` is read and
+`!!int abc` is not, `!!map` stands on a mapping alone, and `!!float` takes a whole number as the float
+it is.
+
+A number that does not fit is refused with its line: one past int64 or float64 by the YAML 1.1
+readers, and one past float64 by `ParseStrict12`, which reads a whole number past int64 as the float
+nearest to it.
 
 A bare `!` is no explicit tag: each reader reads the scalar as if it had none, and `ParseStrictScalars`
 reports it, as the scalar's `Tag`.
@@ -68,10 +84,10 @@ holds.
 | call | what it does |
 |---|---|
 | `JSON(v, indent)` | Writes a value as JSON, its keys in their order, text outside ASCII as itself. With an indent below 0 it is one line. |
-| `YAML(v)` | Writes a value as a block-style YAML document. A string is plain only where YAML 1.1 and YAML 1.2 both read that same string from it, so a loader of either version reads back what was written. |
+| `YAML(v)` | Writes a value as a block-style YAML document. A string is plain only where YAML 1.1 and YAML 1.2 both read that same string from it, so a loader of either version reads back what was written. A `Timestamp` is written in quotes, and reads back as text. |
 | `Plain(v)` | Answers the value as the plain Go values a JSON Schema validator reads. |
 | `Pointer(v, p)`, `PointerOf(keys...)` | Reads the value a JSON pointer (RFC 6901) points at, and writes a pointer. |
-| `LineAt(v, path)` | Answers the source line of the value at a path of keys and list indexes. |
+| `LineAt(v, path)` | Answers the source line of the value at a path of keys and list indexes. A line ends at `\n`, `\r\n`, a lone `\r`, NEL, LS and PS, as the parser counts them. |
 | `LooseSwitches(data, keys...)` | Lists each value under the named keys that YAML 1.1 reads as a boolean and that is not the plain word `true` or `false`. |
 
 ## Per system

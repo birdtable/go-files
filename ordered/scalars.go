@@ -3,10 +3,10 @@ package ordered
 import (
 	"errors"
 	"math"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
-	"unicode"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -38,7 +38,9 @@ var (
 // Read11 is the value ParseStrict reads, by the YAML 1.1 tables: nil, bool,
 // int64, float64, Timestamp or string. Read12 is the value of the YAML 1.2
 // core schema: nil, bool, int64, float64 or string, where an integer too large
-// for int64 is the float it rounds to and a date is its text. A quoted or
+// for int64 is the float nearest to it and a date is its text. A number too
+// large for float64 is an infinity in Read12, as 1e999 is, though ParseStrict12
+// refuses it: ParseStrict is the gate here, and to YAML 1.1 1e999 is text. A quoted or
 // block scalar reads as its text under both, and so does one tagged "!", which
 // YAML 1.2 reads as a string whatever it spells; its Read11 is still what
 // ParseStrict gives. NaN is not equal to itself, so a comparison of the two
@@ -162,7 +164,18 @@ func sourceLines(s string) [][]rune {
 	return append(lines, rs[start:])
 }
 
-// resolve12 is a plain scalar's value by the YAML 1.2 core schema.
+// read12 is resolve12 of the plain scalar s at line, and a refusal where s is a
+// number float64 cannot hold.
+func read12(s string, line int) (any, error) {
+	v := resolve12(s)
+	if f, isFloat := v.(float64); isFloat && math.IsInf(f, 0) && !re12Inf.MatchString(s) {
+		return nil, syntaxAt(line, "float %s: %w", s, strconv.ErrRange)
+	}
+	return v, nil
+}
+
+// resolve12 is a plain scalar's value by the YAML 1.2 core schema, an infinity
+// for a number float64 cannot hold.
 func resolve12(s string) any {
 	if !couldBeTyped(s) {
 		return s
@@ -196,7 +209,10 @@ func resolve12(s string) any {
 	}
 }
 
-// integer12 is digits in base as an int64, or the float it rounds to when it
+// mostDigits is more digits than any number float64 holds has in base 8 or 16.
+const mostDigits = 400
+
+// integer12 is digits in base as an int64, or the float nearest to it when it
 // does not fit.
 func integer12(digits string, base int) any {
 	if v, err := strconv.ParseInt(digits, base, 64); err == nil {
@@ -208,10 +224,12 @@ func integer12(digits string, base int) any {
 		}
 		return digits
 	}
-	f := 0.0
-	for _, c := range digits {
-		d := float64(strings.IndexRune("0123456789abcdef", unicode.ToLower(c)))
-		f = f*float64(base) + d
+	digits = strings.TrimLeft(digits, "0")
+	if len(digits) > mostDigits {
+		return math.Inf(1) // reading them all would cost the square of their number
 	}
+	var n big.Int
+	n.SetString(digits, base) // the patterns let only digits of base through
+	f, _ := n.Float64()
 	return f
 }

@@ -1,7 +1,9 @@
 package ordered_test
 
 import (
+	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -42,13 +44,15 @@ func TestYAMLKeepsAStringPlainOnlyWhereBothReadingsEqualIt(t *testing.T) {
 }
 
 // TestYAMLRoundTripsNestedValuesAndRandomStrings: seeded random strings from an alphabet of the
-// awkward characters, in a key and a value, in a list, read back equal; every plain scalar of the
-// output has equal 1.1 and 1.2 readings.
+// awkward characters, in a key and a value, in a list, read back equal, and so do seeded floats over
+// the whole range and the ends of int64; every plain scalar of the output has equal 1.1 and 1.2
+// readings.
 //
 // What it costs when this fails: a value written to a file is not the value read back from it.
 func TestYAMLRoundTripsNestedValuesAndRandomStrings(t *testing.T) {
 	t.Parallel()
 	rng := &xorshift{1171}
+	floats := &xorshift{233}
 	alphabet := []rune("ab01 _-./:#,[]{}!&*?|>'\"%@`\\\t\né~.eEyYnN+")
 	str := func() string {
 		n := rng.Intn(8)
@@ -63,8 +67,11 @@ func TestYAMLRoundTripsNestedValuesAndRandomStrings(t *testing.T) {
 		inner.Set(str(), str(), 0)
 		inner.Set("n", int64(rng.Intn(100)-50), 0)
 		inner.Set("f", float64(rng.Intn(1000))/8, 0)
+		inner.Set("any", floats.Float(i), 0)
 		inner.Set("b", rng.Intn(2) == 0, 0)
 		inner.Set("z", nil, 0)
+		inner.Set("least", int64(math.MinInt64), 0)
+		inner.Set("most", int64(math.MaxInt64), 0)
 		doc := ordered.NewMap(0)
 		doc.Set("list", []any{str(), str(), inner}, 0)
 		doc.Set("empty", []any{}, 0)
@@ -113,4 +120,20 @@ func (x *xorshift) Intn(n int) int {
 	x.s ^= x.s >> 7
 	x.s ^= x.s << 17
 	return int(x.s % uint64(n))
+}
+
+// Float is the float of round i: by turns any float but NaN, which equals nothing, and one digit at a
+// power of ten, which FloatRepr writes with no point where it has an exponent.
+func (x *xorshift) Float(i int) float64 {
+	if i%2 == 0 {
+		x.Intn(1)
+		if f := math.Float64frombits(x.s); !math.IsNaN(f) {
+			return f
+		}
+	}
+	f, err := strconv.ParseFloat(strconv.Itoa(1+x.Intn(9))+"e"+strconv.Itoa(x.Intn(631)-323), 64)
+	if err != nil {
+		panic(err)
+	}
+	return f
 }

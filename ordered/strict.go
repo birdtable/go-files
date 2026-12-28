@@ -26,16 +26,24 @@ func ParseStrict(data []byte) (any, error) {
 // block scalar is its text. The forms ParseStrict refuses are refused here, but
 // what a scalar is follows this schema: the key off is text and is read, the
 // key 1e3 is a number and is refused, and an integer int64 cannot hold is the
-// float it rounds to. A scalar tagged "!" is read as if it had no tag, as
-// ParseStrict reads it, where YAML 1.2 makes it text.
+// float nearest to it. A number float64 cannot hold, as 1e999, is refused; .inf
+// is read. A scalar tagged "!" is read as if it had no tag, as ParseStrict reads
+// it, where YAML 1.2 makes it text.
+//
+// The schema is 1.2's and the lines are 1.1's, as the parser under every reader
+// here ends them: at \n, \r\n and a lone \r, and at NEL (U+0085), LS (U+2028)
+// and PS (U+2029) too, which YAML 1.2 takes for characters of the line they are
+// in. So a key after one of those three is a key here, and part of a comment or
+// a text to a YAML 1.2 reader.
 func ParseStrict12(data []byte) (any, error) {
 	return parseChecked(data, false, &converter{core12: true})
 }
 
 // ParseAliased reads one YAML document a project owns and a tool of its own
 // reads with anchors, such as a Taskfile that shares a vars block between
-// tasks. It is ParseStrict with the anchor and the alias allowed: a merge key,
-// an explicit tag and a key written twice in one mapping are refused as there.
+// tasks. It is ParseStrict with the anchor allowed, and the alias as a value: a
+// merge key, an explicit tag and a key written twice in one mapping are refused
+// as there, and so is every alias used as a key, whose word stands elsewhere.
 // An alias is expanded where it stands, within the budget ParseYAML holds it
 // to (the larger of six nodes and scalar bytes for each byte of the document
 // and 64 KiB), so a short document of aliases of aliases ends in a
@@ -71,8 +79,8 @@ func parseChecked(data []byte, aliases bool, c *converter) (any, error) {
 // plain refuses, below n, each node that names or reuses another (unless
 // aliases allows the anchor and the alias) and each key written twice in one
 // mapping. An alias is not followed: the node it stands for is checked where
-// it is written. An alias that is a key is the key it stands for, so it is
-// written twice beside that key, or beside another alias of it.
+// it is written. An alias as a key is refused whatever aliases says, and a key
+// that is a mapping or a list by its kind, before anything in it is.
 func plain(n *yaml.Node, depth int, aliases bool) error {
 	if depth > maxDepth {
 		return syntaxAt(n.Line, "nesting deeper than %d", maxDepth)
@@ -92,20 +100,25 @@ func plain(n *yaml.Node, depth int, aliases bool) error {
 	}
 	seen := map[string]int{}
 	for i, c := range n.Content {
+		isKey := n.Kind == yaml.MappingNode && i%2 == 0
+		if isKey && c.Kind == yaml.AliasNode {
+			return syntaxAt(c.Line, "the alias *%s stands for a key written elsewhere; write the key out here", docWord(c.Value))
+		}
+		if isKey {
+			if err := oneWordKey(c); err != nil {
+				return err
+			}
+		}
 		if err := plain(c, depth+1, aliases); err != nil {
 			return err
 		}
-		key := c
-		if c.Kind == yaml.AliasNode {
-			key = c.Alias
-		}
-		if n.Kind != yaml.MappingNode || i%2 != 0 || key.Kind != yaml.ScalarNode {
+		if !isKey {
 			continue
 		}
-		if first, again := seen[key.Value]; again {
-			return syntaxAt(c.Line, "the key %s is written again, first at line %d", docWord(key.Value), first)
+		if first, again := seen[c.Value]; again {
+			return syntaxAt(c.Line, "the key %s is written again, first at line %d", docWord(c.Value), first)
 		}
-		seen[key.Value] = c.Line
+		seen[c.Value] = c.Line
 	}
 	return nil
 }

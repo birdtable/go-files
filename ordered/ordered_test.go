@@ -5,6 +5,8 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/birdtable/go-files/ordered"
@@ -292,13 +294,161 @@ func TestParseYAMLDoesNotShowAKeyThatIsAMappingOrAList(t *testing.T) {
 		{"? [token, made-up]\n: 1\n", head + "a list" + rest},
 		{"a: {[made-up]: 1}\n", head + "a list" + rest},
 		{"a: {{ made-up }}\n", head + "a mapping" + rest},
+		{"a: {{ 271828 }}\n", head + "a mapping" + rest},
+		{"a: {{ 99999999999999999999 }}\n", head + "a mapping" + rest},
+		{"a: {{made-up: 1, made-up: 2}: 1}\n", head + "a mapping" + rest},
+		{"a: {[!made-up x]: 1}\n", head + "a list" + rest},
+		{"a: {!made-up {b: 1}: 1}\n", head + "a mapping" + rest},
 		{"true: 1\n", head + "True"},
 		{"3: 1\n", head + "3"},
 	} {
-		_, err := ordered.ParseYAML([]byte(tc.in))
-		var se *ordered.SyntaxError
-		if !errors.As(err, &se) || se.Detail != tc.want {
-			t.Errorf("ParseYAML of %q: %v; want %q", tc.in, err, tc.want)
+		for name, read := range map[string]func([]byte) (any, error){
+			"ParseYAML":     ordered.ParseYAML,
+			"ParseStrict":   ordered.ParseStrict,
+			"ParseStrict12": ordered.ParseStrict12,
+			"ParseAliased":  ordered.ParseAliased,
+		} {
+			_, err := read([]byte(tc.in))
+			var se *ordered.SyntaxError
+			if !errors.As(err, &se) || se.Detail != tc.want {
+				t.Errorf("%s of %q: %v; want %q", name, tc.in, err, tc.want)
+			}
+		}
+	}
+	// An alias of such a key is refused at its own line, by the kind of what it stands for.
+	for in, kind := range map[string]string{
+		"k: &x {made-up: 1}\nm:\n  *x : 2\n": "a mapping",
+		"k: &x [271828]\nm:\n  *x : 2\n":     "a list",
+	} {
+		for name, read := range map[string]func([]byte) (any, error){"ParseYAML": ordered.ParseYAML, "ParseTextKeys": ordered.ParseTextKeys} {
+			if _, err := read([]byte(in)); err == nil || err.Error() != "yaml: line 3: a mapping key must be a string, got "+kind+rest {
+				t.Errorf("%s of %q: %v; want %s refused by its kind", name, in, err, kind)
+			}
+		}
+	}
+}
+
+// looseReaders is each reader that keeps the last of a key written twice.
+func looseReaders() map[string]func([]byte) (any, error) {
+	return map[string]func([]byte) (any, error){"ParseYAML": ordered.ParseYAML, "ParseTextKeys": ordered.ParseTextKeys}
+}
+
+// TestAKeyRepeatedThroughAnAliasIsReported: a key an alias writes is the key it stands for to
+// ParseYAML and ParseTextKeys, so where that key is there already the last value is kept and Repeats
+// lists it, whichever of the two is the alias. An alias of a word YAML 1.1 types is refused as a key.
+//
+// What it costs when this fails: a value of a file is dropped, and no list says so.
+func TestAKeyRepeatedThroughAnAliasIsReported(t *testing.T) {
+	t.Parallel()
+	for name, read := range looseReaders() {
+		for _, in := range []string{"k: &x a\nm:\n  a: 1\n  *x : 2\n", "k: &x a\nm:\n  *x : 1\n  a: 2\n"} {
+			v, err := read([]byte(in))
+			if err != nil {
+				t.Errorf("%s of %q: %v", name, in, err)
+				continue
+			}
+			m := v.(*ordered.Map).Sub("m")
+			if want := []ordered.Repeat{{Key: "a", First: 3, Again: 4}}; m.Val("a") != int64(2) || m.Len() != 1 || !slices.Equal(m.Repeats(), want) {
+				t.Errorf("%s of %q = %s, repeats %v; want a: 2 and %v", name, in, ordered.JSON(m, -1), m.Repeats(), want)
+			}
+		}
+		if _, err := read([]byte("k: &x on\nm:\n  a: 1\n  *x : 2\n")); err == nil || err.Error() != "yaml: line 4: a mapping key must be a string, got True" {
+			t.Errorf("%s of an alias of on as a key: %v, want it refused at line 4", name, err)
+		}
+	}
+}
+
+// TestATagIsHeldToWhatItIsOn: ParseYAML and ParseTextKeys read a core tag on a value of its own kind,
+// and refuse one on another, and any other tag, on a mapping and a list as on a scalar.
+//
+// What it costs when this fails: a value a file says is of one kind is read as another, or a tag
+// that asks for more than a value, as one for an encrypted block does, is passed over.
+func TestATagIsHeldToWhatItIsOn(t *testing.T) {
+	t.Parallel()
+	for name, read := range looseReaders() {
+		for in, want := range map[string]any{
+			"!!int 12":                      int64(12),
+			"!!int 0x1f":                    int64(31),
+			"!!float 1":                     1.0,
+			"!!float 010":                   8.0,
+			"!!float 1:30":                  90.0,
+			"!!float 1.5":                   1.5,
+			"!!float -9_223372036854775809": -float64(1 << 63),
+			"!!bool yes":                    true,
+			"!!null ~":                      nil,
+			"!!null":                        nil,
+			"!!str 12":                      "12",
+			"!!timestamp 2026-01-02":        ordered.Timestamp("2026-01-02"),
+		} {
+			v, err := read([]byte("v: " + in + "\n"))
+			if err != nil || v.(*ordered.Map).Val("v") != want {
+				t.Errorf("%s of %q: %v, %v; want %#v", name, in, v, err, want)
+			}
+		}
+		if v, err := read([]byte("v: !!map {a: !!seq [1]}\n")); err != nil || ordered.JSON(v, -1) != `{"v": {"a": [1]}}` {
+			t.Errorf("%s of a mapping and a list with their own tags: %v, %v", name, v, err)
+		}
+		for in, want := range map[string]string{
+			"!!int abc":            "the tag !!int does not hold what is written under it",
+			"!!int 1.5":            "the tag !!int does not hold",
+			"!!int":                "the tag !!int does not hold",
+			"!!float abc":          "the tag !!float does not hold",
+			"!!float 1.0e+999":     "float 1.0e+999: value out of range",
+			"!!bool maybe":         "the tag !!bool does not hold",
+			"!!bool 1":             "the tag !!bool does not hold",
+			"!!null abc":           "the tag !!null does not hold",
+			"!!timestamp tomorrow": "the tag !!timestamp does not hold",
+			"!vault {x: 1}":        "tag !vault is not supported",
+			"!vault [x]":           "tag !vault is not supported",
+			"!!str [a]":            "tag !!str is not supported",
+			"!!set {a}":            "tag !!set is not supported",
+			"!!seq {a: 1}":         "tag !!seq is not supported",
+			"!!map [a]":            "tag !!map is not supported",
+		} {
+			if _, err := read([]byte("a: 1\nv: " + in + "\n")); !errors.Is(err, ordered.ErrSyntax) || !strings.Contains(err.Error(), "line 2: "+want) {
+				t.Errorf("%s of %q: %v; want it refused with %q", name, in, err, want)
+			}
+		}
+	}
+}
+
+// TestManyTagDirectivesAreRefusedBeforeTheParse: 16 lines that begin with %TAG are read and one more
+// is refused with its line, by every reader and LooseSwitches, at each line break the parser knows. A
+// %TAG that begins no line does not count.
+//
+// What it costs when this fails: a file of directives takes the square of its length to read.
+func TestManyTagDirectivesAreRefusedBeforeTheParse(t *testing.T) {
+	t.Parallel()
+	doc := func(n int, end string) []byte {
+		var b strings.Builder
+		for i := range n {
+			b.WriteString("%TAG !a" + strconv.Itoa(i) + "! !" + end)
+		}
+		return []byte(b.String() + "---" + end + "a: 1" + end)
+	}
+	readers := looseReaders()
+	readers["ParseStrict"], readers["ParseStrict12"] = ordered.ParseStrict, ordered.ParseStrict12
+	readers["ParseAliased"], readers["ParseAliasedTextKeys"] = ordered.ParseAliased, ordered.ParseAliasedTextKeys
+	readers["ParseStrictScalars"] = func(b []byte) (any, error) {
+		v, _, err := ordered.ParseStrictScalars(b)
+		return v, err
+	}
+	readers["LooseSwitches"] = func(b []byte) (any, error) {
+		_, err := ordered.LooseSwitches(b)
+		return nil, err
+	}
+	const want = "yaml: line 17: more than 16 lines begin with %TAG; write each tag out where it is used"
+	for name, read := range readers {
+		for _, end := range []string{"\n", "\r\n", "\r", "\u0085", "\u2028", "\u2029"} {
+			if _, err := read(doc(16, end)); err != nil {
+				t.Errorf("%s of 16 directives, each ended by %q: %v, want them read", name, end, err)
+			}
+			if _, err := read(doc(17, end)); err == nil || err.Error() != want {
+				t.Errorf("%s of 17 directives, each ended by %q: %v, want %q", name, end, err, want)
+			}
+		}
+		if _, err := read([]byte("a:\n" + strings.Repeat(" - \"%TAG\"\n", 40))); err != nil {
+			t.Errorf("%s of 40 words %%TAG: %v, want them read", name, err)
 		}
 	}
 }

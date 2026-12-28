@@ -2,6 +2,7 @@ package ordered_test
 
 import (
 	"errors"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -29,6 +30,13 @@ func TestParseStrict12ReadsAPlainScalarByTheCoreSchema(t *testing.T) {
 		{"1:30", "1:30"},
 		{"1e3", float64(1000)},
 		{"9223372036854775808", float64(1 << 63)},
+		{"0x10000000000000801", float64(18446744073709555712)},
+		{"0o2000000000000000004001", float64(18446744073709555712)},
+		{"-9223372036854775808", int64(math.MinInt64)},
+		{"0x" + strings.Repeat("0", 500) + "10000000000000000", float64(1 << 64)},
+		{"1.7976931348623157e308", math.MaxFloat64},
+		{".inf", math.Inf(1)},
+		{"-.INF", math.Inf(-1)},
 		{"2026-01-02", "2026-01-02"},
 		{"'12'", "12"},
 		{"\"true\"", "true"},
@@ -63,6 +71,11 @@ func TestParseStrict12RefusesTheFormsParseStrictRefuses(t *testing.T) {
 		{"a: 1\na: 2\n", "line 2: the key a is written again, first at line 1"},
 		{"a: 1\n---\nb: 2\n", "expected a single document"},
 		{"1e3: x\n", "line 1: a mapping key must be a string, got 1000.0"},
+		{"a: 1\nb: 1e999\n", "line 2: float 1e999: value out of range"},
+		{"a: -1.5E+999\n", "line 1: float -1.5E+999: value out of range"},
+		{"a: 1" + strings.Repeat("0", 309) + "\n", ": value out of range"},
+		{"a: 0x" + strings.Repeat("f", 257) + "\n", ": value out of range"},
+		{"a: 0o" + strings.Repeat("7", 401) + "\n", ": value out of range"},
 	} {
 		_, err := ordered.ParseStrict12([]byte(tc.in))
 		if !errors.Is(err, ordered.ErrSyntax) || !strings.Contains(err.Error(), tc.want) {

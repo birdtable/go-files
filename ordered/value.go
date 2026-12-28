@@ -18,8 +18,10 @@
 // Every mapping knows the 1-based source line it starts on (Map.Line), and every key the line it
 // is written on (Map.KeyLine), so a program can edit a file a person wrote in the lines it owns
 // alone. A key no document was read for has line 0. A key written twice keeps its first place and
-// the line of its last write. The lines count every "\n" of the bytes the reader was given: a
-// caller that gives it a part of a file adds the lines before that part. LineAt reads the line of
+// the line of its last write. A line ends where the parser ends one: at "\n", at "\r\n", at a lone
+// "\r", and at NEL (U+0085), LS (U+2028) and PS (U+2029), so a caller that edits by line splits its
+// bytes at each of these. The count starts at the bytes the reader was given: a caller that gives it a
+// part of a file adds the lines before that part. LineAt reads the line of
 // a path of keys and list indexes. No column and no byte offset is recorded: a caller that needs
 // the bytes of a line reads them from its own source.
 package ordered
@@ -52,6 +54,7 @@ func (m *Map) Repeats() []Repeat { return m.repeats }
 
 // Timestamp is a plain YAML scalar that YAML 1.1 reads as a date or time.
 // It is kept apart from strings so that a schema expecting a string refuses it.
+// YAML writes one in quotes, so it reads back as a string.
 type Timestamp string
 
 // NewMap returns an empty map that starts at the given source line.
@@ -80,7 +83,8 @@ func (m *Map) Get(k string) (any, bool) {
 	return v, ok
 }
 
-// KeyLine is the source line of key k, 0 when unknown.
+// KeyLine is the source line of key k, 0 when unknown. A line ends at "\n",
+// "\r\n", a lone "\r", NEL, LS or PS, not at "\n" alone.
 func (m *Map) KeyLine(k string) int { return m.keyLines[k] }
 
 // Str returns the string under k, or "" when k is absent or not a string.

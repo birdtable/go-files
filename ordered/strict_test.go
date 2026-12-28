@@ -29,7 +29,8 @@ func TestParseStrictRefusesEveryFormThatStandsForAnotherPlace(t *testing.T) {
 		{"a merge key", "a:\n  <<: {b: 1}\n", "line 2: merge keys (<<) are not supported", false},
 		{"a core tag", "a: !!str 12\n", "line 1: the tag !!str is not read here", true},
 		{"a local tag", "a: !env HOME\n", "line 1: the tag !env is not read here", false},
-		{"a tag on a mapping", "a: !thing {b: 1}\n", "line 1: the tag !thing", true},
+		{"a tag on a mapping", "a: !thing {b: 1}\n", "line 1: the tag !thing", false},
+		{"a core tag on a mapping", "a: !!map {b: 1}\n", "line 1: the tag !!map", true},
 		{"a key written twice", "a: 1\nb:\n  c: 1\n  c: 2\n", "line 4: the key c is written again, first at line 3", true},
 		{"two documents", "a: 1\n---\nb: 2\n", "expected a single document", false},
 	}

@@ -11,8 +11,9 @@ import (
 // float64, string, Timestamp, []any and *Map. It keeps a string plain only
 // where the YAML 1.1 and the YAML 1.2 readings of the text both give that same
 // string, so a loader of either generation reads back what was written; any
-// other string is written double-quoted. A value of another type is written as null. The
-// output ends in a newline and holds no date and no clock reading.
+// other string is written double-quoted. A Timestamp is written double-quoted
+// too, and so reads back as a string of the same text. A value of another type
+// is written as null. The output ends in a newline and holds no date and no clock reading.
 func YAML(v any) string {
 	var b strings.Builder
 	switch x := v.(type) {
@@ -168,11 +169,15 @@ func yamlFloat(f float64) string {
 	case f < -1.7976931348623157e308:
 		return "-.inf"
 	}
-	s := FloatRepr(f)
-	if !strings.ContainsAny(s, ".eE") {
-		s += ".0"
+	// YAML 1.1 reads a float by its point, so 1e-05 is text to it and 1.0e-05 is not.
+	mant, exp, scaled := strings.Cut(FloatRepr(f), "e")
+	if !strings.Contains(mant, ".") {
+		mant += ".0"
 	}
-	return s
+	if scaled {
+		return mant + "e" + exp
+	}
+	return mant
 }
 
 func yamlBlock(v any) bool {

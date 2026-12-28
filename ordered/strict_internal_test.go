@@ -65,7 +65,7 @@ func TestARefusalIsApartOnlyWhereEachWordIsKnown(t *testing.T) {
 // TestSaidAsksEachWordOfARefusalWhoseWordsAreNotApart: where a refusal's words are not known apart,
 // each word of its text is asked, with the quotes round it or the mark after it and without. One
 // that say changes hides the text and leaves the line, and where it changes none the text is said
-// whole.
+// whole. A number that is refused is among its words as the document writes it.
 //
 // What it costs when this fails: a word of the document is said past a mask that finds it only when
 // it stands alone.
@@ -81,6 +81,7 @@ func TestSaidAsksEachWordOfARefusalWhoseWordsAreNotApart(t *testing.T) {
 		}
 	}
 	unknown, unread := parserRefusal(t, "a: *zorbquux\n"), parserRefusal(t, "a: 1\nb: [\n")
+	float, integer := parserRefusal(t, "a: 1\nk: -1_0.0E+999\n"), parserRefusal(t, "a: 1\nk: -9_223372036854775809\n")
 	for name, c := range map[string]struct {
 		err  error
 		say  func(string) string
@@ -93,6 +94,9 @@ func TestSaidAsksEachWordOfARefusalWhoseWordsAreNotApart(t *testing.T) {
 		"a plain string say leaves":     {syntaxAt(2, "the key %s, first at line %d", "x", 1), alone("y"), "line 2: the key x, first at line 1"},
 		"the line the parser names":     {unread, alone("node"), "line 2: " + hidden},
 		"a text of the parser's, whole": {unread, alone(), "yaml: line 2: did not find expected node content"},
+		"a float as it is written":      {float, alone("-1_0.0E+999"), "line 2: " + hidden},
+		"a float, whole":                {float, alone(), "line 2: float -1_0.0E+999: value out of range"},
+		"an integer as it is written":   {integer, alone("-9_223372036854775809"), "line 2: " + hidden},
 		"a refusal of a text alone":     {&SyntaxError{Detail: "line 3: the word x", Line: 3}, alone("x"), "line 3: " + hidden},
 	} {
 		se, ok := errors.AsType[*SyntaxError](c.err)
@@ -101,6 +105,20 @@ func TestSaidAsksEachWordOfARefusalWhoseWordsAreNotApart(t *testing.T) {
 		}
 		if got := se.Said(c.say); got != c.want {
 			t.Errorf("%s: said %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// TestARefusedNumberKnowsItsLine: the refusal of an integer or a float that does not fit has the line
+// it is at.
+//
+// What it costs when this fails: a program that shows where a file is wrong points at no line.
+func TestARefusedNumberKnowsItsLine(t *testing.T) {
+	t.Parallel()
+	for _, doc := range []string{"a: 1\nk: 1.0e+999\n", "a: 1\nk: 9223372036854775808\n"} {
+		se, ok := errors.AsType[*SyntaxError](parserRefusal(t, doc))
+		if !ok || se.Line != 2 {
+			t.Errorf("%q: %+v, want a refusal at line 2", doc, se)
 		}
 	}
 }

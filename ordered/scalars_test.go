@@ -28,7 +28,7 @@ func valueOf(t *testing.T, doc string) ordered.Scalar {
 // is said to part.
 func TestScalarsGiveBothReadingsOfAPlainScalar(t *testing.T) {
 	t.Parallel()
-	type refused struct{} // ParseStrict refuses an integer int64 cannot hold: the gate is one.
+	type refused struct{} // ParseStrict refuses a number int64 or float64 cannot hold: the gate is one.
 	for _, c := range []struct {
 		name, text string
 		r11, r12   any
@@ -58,6 +58,15 @@ func TestScalarsGiveBothReadingsOfAPlainScalar(t *testing.T) {
 		{"the last base 60 integer int64 holds", "153722867280912930:07", int64(math.MaxInt64), "153722867280912930:07"},
 		{"an integer int64 cannot hold is refused by the gate", "9223372036854775808", refused{}, nil},
 		{"the first base 60 integer int64 cannot hold is refused too", "153722867280912930:08", refused{}, nil},
+		{"a number past float64 is a 1.2 infinity and 1.1 text", "1e999", "1e999", math.Inf(1)},
+		{"the least int64 is the same in both", "-9223372036854775808", int64(math.MinInt64), int64(math.MinInt64)},
+		{"the least int64 in base 60", "-153722867280912930:08", int64(math.MinInt64), "-153722867280912930:08"},
+		{"the least int64 in 1.1 hex", "-0x8000000000000000", int64(math.MinInt64), "-0x8000000000000000"},
+		{"one below the least int64 is refused", "-9223372036854775809", refused{}, nil},
+		{"one below the least int64 in base 60 is refused", "-153722867280912930:09", refused{}, nil},
+		{"a base 60 float is 1.1 alone", "1:30.5", 90.5, "1:30.5"},
+		{"a float past float64 is refused", "1.0e+999", refused{}, nil},
+		{"a base 60 float past float64 is refused too", "1" + strings.Repeat(":0", 174) + ".0", refused{}, nil},
 		{"a base 60 integer far past int64 is refused too", "307445734561825861:00", refused{}, nil},
 	} {
 		doc := "k: " + c.text + "\n"

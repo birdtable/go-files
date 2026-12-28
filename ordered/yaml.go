@@ -43,6 +43,11 @@ const (
 	aliasFloor  = 64 << 10
 )
 
+// maxTagLines is how many lines of a document may begin with %TAG. The parser
+// holds each such line against all before it, and only then answers its first
+// node, so many of them would cost the square of their number.
+const maxTagLines = 16
+
 // ErrSyntax marks a document that is not readable YAML.
 var ErrSyntax = errors.New("yaml")
 
@@ -165,9 +170,12 @@ func ParseTextKeys(data []byte) (any, error) {
 // decodeOne is the root node of the one YAML document in data, nil for an
 // empty document. It refuses what is not UTF-8 and any byte order mark but one
 // at the start, so the source a caller reads beside the nodes is the source the
-// parser read.
+// parser read, and more %TAG lines than maxTagLines before the parser meets one.
 func decodeOne(data []byte) (*yaml.Node, error) {
 	if err := utf8Only(data); err != nil {
+		return nil, err
+	}
+	if err := fewTagLines(string(data)); err != nil {
 		return nil, err
 	}
 	dec := yaml.NewDecoder(strings.NewReader(string(data)))
@@ -215,7 +223,7 @@ func (c *converter) convert(n *yaml.Node, depth int) (any, error) {
 	switch n.Kind {
 	case yaml.ScalarNode:
 		if c.core12 && n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle|yaml.LiteralStyle|yaml.FoldedStyle|yaml.TaggedStyle) == 0 {
-			return resolve12(n.Value), nil
+			return read12(n.Value, n.Line)
 		}
 		return scalar(n)
 	case yaml.SequenceNode:
@@ -242,6 +250,9 @@ func (c *converter) convert(n *yaml.Node, depth int) (any, error) {
 
 // convertSeq converts a sequence node to a list.
 func (c *converter) convertSeq(n *yaml.Node, depth int) (any, error) {
+	if err := tagIs(n, "!!seq"); err != nil {
+		return nil, err
+	}
 	out := make([]any, 0, len(n.Content))
 	for _, child := range n.Content {
 		v, err := c.convert(child, depth+1)
@@ -255,9 +266,15 @@ func (c *converter) convertSeq(n *yaml.Node, depth int) (any, error) {
 
 // convertMap converts a mapping node to a Map, keeping key order and lines.
 func (c *converter) convertMap(n *yaml.Node, depth int) (any, error) {
+	if err := tagIs(n, "!!map"); err != nil {
+		return nil, err
+	}
 	m := NewMap(n.Line)
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		kn, vn := n.Content[i], n.Content[i+1]
+		if err := oneWordKey(kn); err != nil {
+			return nil, err
+		}
 		if kn.Tag == "!!merge" {
 			return nil, syntax("line %d: merge keys (<<) are not supported; write the keys out", kn.Line)
 		}
@@ -267,7 +284,7 @@ func (c *converter) convertMap(n *yaml.Node, depth int) (any, error) {
 		}
 		ks, ok := k.(string)
 		if !ok {
-			return nil, syntax("line %d: a mapping key must be a string, got %s", kn.Line, docWord(keyShown(k)))
+			return nil, syntax("line %d: a mapping key must be a string, got %s", kn.Line, docWord(Repr(k)))
 		}
 		v, err := c.convert(vn, depth+1)
 		if err != nil {
@@ -281,20 +298,36 @@ func (c *converter) convertMap(n *yaml.Node, depth int) (any, error) {
 	return m, nil
 }
 
-// keyShown is a key that is no string, as its refusal names it. A mapping or a
-// list holds whatever its file wrote there, a secret among it, so it is named
-// by its kind alone.
-func keyShown(k any) string {
-	kind := ""
-	switch k.(type) {
-	case *Map:
-		kind = "a mapping"
-	case []any:
-		kind = "a list"
+// oneWordKey refuses the key node kn where it is a mapping or a list, or an
+// alias of one. Such a key holds whatever its file wrote there, a secret among
+// it, so the refusal names its kind alone, and it is made before anything in the
+// key is read, which could be refused by its words.
+func oneWordKey(kn *yaml.Node) error {
+	switch stoodFor(kn).Kind {
+	case yaml.MappingNode:
+		return syntaxAt(kn.Line, "a mapping key must be a string, got a mapping, not shown; quote it if it is text")
+	case yaml.SequenceNode:
+		return syntaxAt(kn.Line, "a mapping key must be a string, got a list, not shown; quote it if it is text")
 	default:
-		return Repr(k)
+		return nil
 	}
-	return kind + ", not shown; quote it if it is text"
+}
+
+// stoodFor is the node n is an alias of, and n itself where it is none.
+func stoodFor(n *yaml.Node) *yaml.Node {
+	if n.Kind == yaml.AliasNode {
+		return n.Alias
+	}
+	return n
+}
+
+// tagIs refuses a tag on the mapping or list n that is not core, its own
+// kind's.
+func tagIs(n *yaml.Node, core string) error {
+	if n.Style&yaml.TaggedStyle != 0 && n.Tag != core {
+		return syntaxAt(n.Line, "tag %s is not supported", docWord(n.Tag))
+	}
+	return nil
 }
 
 // key converts a mapping's key node.
@@ -316,20 +349,50 @@ func scalar(n *yaml.Node) (any, error) {
 	return resolve(n.Value, n.Line)
 }
 
+// tagged is the value of a scalar with a core tag: its text for !!str, and else
+// what the YAML 1.1 tables read, where that is of the tag's kind. A !!float
+// takes an integer too, as the float it is.
 func tagged(n *yaml.Node) (any, error) {
 	switch n.Tag {
 	case "!!str":
 		return n.Value, nil
-	case "!!null":
-		return nil, nil
-	case "!!bool", "!!int", "!!float", "!!timestamp":
-		v, err := resolve(n.Value, n.Line)
-		if err != nil {
-			return nil, err
+	case "!!float":
+		// An integer in base 10 or 60 is read as a float is, past int64 too.
+		if reInt.MatchString(n.Value) && !strings.HasPrefix(strings.TrimLeft(n.Value, "-+"), "0") {
+			return floatAt(n.Value, n.Line)
 		}
-		return v, nil
+	case "!!null", "!!bool", "!!int", "!!timestamp":
 	default:
 		return nil, syntax("line %d: tag %s is not supported", n.Line, docWord(n.Tag))
+	}
+	v, err := resolve(n.Value, n.Line)
+	if err != nil {
+		return nil, err
+	}
+	if i, whole := v.(int64); whole && n.Tag == "!!float" {
+		return float64(i), nil
+	}
+	if coreTag(v) != n.Tag {
+		return nil, syntaxAt(n.Line, "the tag %s does not hold what is written under it", docWord(n.Tag))
+	}
+	return v, nil
+}
+
+// coreTag is the core tag of what resolve reads.
+func coreTag(v any) string {
+	switch v.(type) {
+	case nil:
+		return "!!null"
+	case bool:
+		return "!!bool"
+	case int64:
+		return "!!int"
+	case float64:
+		return "!!float"
+	case Timestamp:
+		return "!!timestamp"
+	default:
+		return "!!str"
 	}
 }
 
@@ -360,11 +423,11 @@ func resolve(s string, line int) (any, error) {
 	case reInt.MatchString(s):
 		v, err := parseInt(s)
 		if err != nil {
-			return nil, syntax("line %d: integer %s: %w", line, s, err)
+			return nil, syntaxAt(line, "integer %s: %w", s, err)
 		}
 		return v, nil
 	case reFloat.MatchString(s):
-		return parseFloat(s)
+		return floatAt(s, line)
 	case reTime.MatchString(s):
 		return Timestamp(s), nil
 	default:
@@ -372,14 +435,13 @@ func resolve(s string, line int) (any, error) {
 	}
 }
 
+// parseInt is the integer s. Its sign is read with its digits, since the least
+// int64 has no positive of its own.
 func parseInt(s string) (int64, error) {
 	s = strings.ReplaceAll(s, "_", "")
-	sign := int64(1)
+	sign := ""
 	if s[0] == '-' || s[0] == '+' {
-		if s[0] == '-' {
-			sign = -1
-		}
-		s = s[1:]
+		sign, s = s[:1], s[1:]
 	}
 	var v int64
 	var err error
@@ -387,31 +449,58 @@ func parseInt(s string) (int64, error) {
 	case s == "0":
 		return 0, nil
 	case strings.HasPrefix(s, "0b"):
-		v, err = strconv.ParseInt(s[2:], 2, 64)
+		v, err = strconv.ParseInt(sign+s[2:], 2, 64)
 	case strings.HasPrefix(s, "0x"):
-		v, err = strconv.ParseInt(s[2:], 16, 64)
+		v, err = strconv.ParseInt(sign+s[2:], 16, 64)
 	case s[0] == '0':
-		v, err = strconv.ParseInt(s[1:], 8, 64)
+		v, err = strconv.ParseInt(sign+s[1:], 8, 64)
 	case strings.Contains(s, ":"):
-		for part := range strings.SplitSeq(s, ":") {
-			d, perr := strconv.ParseInt(part, 10, 64)
-			if perr != nil {
-				return 0, fmt.Errorf("sexagesimal part %q: %w", part, perr)
-			}
-			if v > (math.MaxInt64-d)/60 {
-				return 0, fmt.Errorf("sexagesimal part %q: %w", part, strconv.ErrRange)
-			}
-			v = v*60 + d
-		}
+		v, err = parseBase60(s, sign == "-")
 	default:
-		v, err = strconv.ParseInt(s, 10, 64)
+		v, err = strconv.ParseInt(sign+s, 10, 64)
 	}
 	if err != nil {
 		return 0, fmt.Errorf("parse: %w", err)
 	}
-	return sign * v, nil
+	return v, nil
 }
 
+// parseBase60 is the integer of the base 60 digits s, split by colons. It
+// counts down from 0, as the least int64 is one further from it than the
+// greatest.
+func parseBase60(s string, negative bool) (int64, error) {
+	var v int64
+	for part := range strings.SplitSeq(s, ":") {
+		d, err := strconv.ParseInt(part, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("sexagesimal part %q: %w", part, err)
+		}
+		if v < (math.MinInt64+d)/60 {
+			return 0, fmt.Errorf("sexagesimal part %q: %w", part, strconv.ErrRange)
+		}
+		v = v*60 - d
+	}
+	switch {
+	case negative:
+		return v, nil
+	case v == math.MinInt64:
+		return 0, strconv.ErrRange
+	}
+	return -v, nil
+}
+
+// floatAt is the float s at line, and a refusal that names s as it is written
+// where float64 cannot hold it.
+func floatAt(s string, line int) (any, error) {
+	v, err := parseFloat(s)
+	if err != nil {
+		return nil, syntaxAt(line, "float %s: %w", s, err)
+	}
+	return v, nil
+}
+
+// parseFloat is the float s. Its error says what is wrong and none of s, which
+// it has changed by then.
 func parseFloat(s string) (float64, error) {
 	s = strings.ToLower(strings.ReplaceAll(s, "_", ""))
 	sign := 1.0
@@ -431,18 +520,39 @@ func parseFloat(s string) (float64, error) {
 		for part := range strings.SplitSeq(s, ":") {
 			d, err := strconv.ParseFloat(part, 64)
 			if err != nil {
-				return 0, syntax("float %s: %w", s, err)
+				return 0, errors.Unwrap(err)
 			}
 			v = v*60 + d
+		}
+		if math.IsInf(v, 0) {
+			return 0, strconv.ErrRange
 		}
 		return sign * v, nil
 	default:
 		v, err := strconv.ParseFloat(s, 64)
 		if err != nil {
-			return 0, syntax("float %s: %w", s, err)
+			return 0, errors.Unwrap(err)
 		}
 		return sign * v, nil
 	}
+}
+
+// fewTagLines refuses text with more lines that begin with %TAG than
+// maxTagLines, a line ending where the parser ends one.
+func fewTagLines(text string) error {
+	if strings.Count(text, "%TAG") <= maxTagLines {
+		return nil
+	}
+	n := 0
+	for i, row := range sourceLines(text) {
+		if len(row) < 4 || string(row[:4]) != "%TAG" {
+			continue
+		}
+		if n++; n > maxTagLines {
+			return syntaxAt(i+1, "more than %d lines begin with %%TAG; write each tag out where it is used", maxTagLines)
+		}
+	}
+	return nil
 }
 
 // utf8Only refuses data that is not UTF-8 (UTF-16 or UTF-32 by a byte order
