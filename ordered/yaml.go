@@ -290,7 +290,7 @@ func (c *converter) convertMap(n *yaml.Node, depth int) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if first, again := m.keyLines[ks]; again {
+		if first, again := m.keyLines[ks]; again && kn.Kind != yaml.AliasNode {
 			m.repeats = append(m.repeats, Repeat{Key: ks, First: first, Again: kn.Line})
 		}
 		m.Set(ks, v, kn.Line)
