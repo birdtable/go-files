@@ -23,6 +23,8 @@ import (
 //   - a number other than zero whose exponent has more than five digits,
 //     leading zeros aside, even where the digits before the exponent bring
 //     its value into range (Underflow after a minus, else TooLarge);
+//   - any other number written with more than 800 digits before its point,
+//     even where its value is in range (TooLarge);
 //   - arrays and objects nested deeper than MaxDepth (TooDeep).
 //
 // A number reads as RFC 8785 reads it, as the binary64 nearest to it. A whole
@@ -86,6 +88,8 @@ func (d *decoder) value(depth int) (Value, error) {
 		return Bool(false), d.word("false")
 	case c == 'n':
 		return Null{}, d.word("null")
+	case c >= utf8.RuneSelf:
+		return nil, d.refuse(BadSyntax, "a value cannot start with the byte 0x"+strconv.FormatUint(uint64(c), 16))
 	default:
 		return nil, d.refuse(BadSyntax, "a value cannot start with "+strconv.QuoteRune(rune(c)))
 	}
@@ -333,6 +337,12 @@ func (d *decoder) number() (Value, error) {
 // it is written with some 100,000 digits.
 const maxExponent = 5
 
+// maxWhole is the most digits a number may have before its point, or before
+// its exponent where it has no point. The largest binary64 has 309, so a number
+// in range needs more only where its exponent takes them away again. Digits
+// after the point have no limit.
+const maxWhole = 800
+
 // nearest is lit, a number in JSON's grammar that starts at byte at of the
 // input, as the binary64 nearest to it. The first n bytes of lit are those
 // before any exponent.
@@ -348,6 +358,10 @@ func nearest(lit string, n, at int) (Value, error) {
 			k = Underflow
 		}
 		return refuse(k, " has an exponent of more than "+strconv.Itoa(maxExponent)+" digits")
+	}
+	whole, _, _ := strings.Cut(lit[:n], ".")
+	if len(strings.TrimPrefix(whole, "-")) > maxWhole {
+		return refuse(TooLarge, " has more than "+strconv.Itoa(maxWhole)+" digits before its point")
 	}
 	f, err := strconv.ParseFloat(lit, 64)
 	switch {

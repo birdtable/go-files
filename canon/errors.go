@@ -22,8 +22,10 @@ const (
 	// DuplicateKey is an object that names one key twice.
 	DuplicateKey
 	// TooLarge is a number whose nearest binary64 is past MaxSafe, one too
-	// large for any binary64 included, or one other than zero with an exponent
-	// of more than five digits, leading zeros aside, and no minus before them.
+	// large for any binary64 included; one other than zero with an exponent of
+	// more than five digits, leading zeros aside, and no minus before them; or
+	// one written with more than 800 digits before its point, unless its
+	// exponent makes it an Underflow.
 	TooLarge
 	// NotFinite is a Float that is NaN or an infinity, which JSON cannot
 	// write.

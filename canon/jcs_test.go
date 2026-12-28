@@ -12,8 +12,8 @@ import (
 // every other implementation. For text both read, canon's bytes are Canonicalize's, at the number
 // boundaries, the escapes and the key orders where RFC 8785 and byte order part. Canonicalize writes
 // some JSON that canon refuses: a number past 2^53 - 1, one a binary64 reads as 0, one with an exponent
-// of more than five digits, leading zeros aside, and nesting past MaxDepth. This test holds the first
-// of them.
+// of more than five digits, leading zeros aside, one with more than 800 digits before its point, and
+// nesting past MaxDepth. This test holds the first of them.
 func TestCanonBytesAreJsontextCanonicalizeBytes(t *testing.T) {
 	t.Parallel()
 	same := []string{

@@ -27,7 +27,15 @@ func TestDecodeReadsJSONAnyoneWrote(t *testing.T) {
 		{"zero written small is zero, not an underflow", "[0e-400,0.000e5]", canon.Array{canon.Int(0), canon.Int(0)}},
 		{"a fraction whose nearest binary64 is 2^53 - 1", "[9007199254740991.4,-9007199254740991.4]", canon.Array{canon.Int(canon.MaxSafe), canon.Int(-canon.MaxSafe)}},
 		{"an exponent of five digits", "0." + zeros(9_999) + "1e10000", canon.Int(1)},
-		{"an exponent of five digits after a minus", "1" + zeros(9_999) + "e-10000", canon.Float(0.1)},
+		// The value of each of these is worked out with whole numbers alone. The
+		// digits of nearOne after its first are those of 2^-53, so with its point
+		// after the 1 it lies halfway between 1 and the next binary64, and the
+		// even one of the two is 1.
+		{"800 digits before the point", nearOne + zeros(746) + "e-799", canon.Int(1)},
+		{"800 digits before the point after a minus", "-" + nearOne + zeros(746) + "e-799", canon.Int(-1)},
+		{"800 digits before the point and 800 after it", nearOne + zeros(746) + "." + zeros(799) + "1e-799", canon.Float(1.0000000000000002)},
+		{"one digit before the point and 853 after it", "1." + nearOne[1:] + zeros(800), canon.Int(1)},
+		{"one digit before the point and 854 after it, the last not 0", "1." + nearOne[1:] + zeros(800) + "1", canon.Float(1.0000000000000002)},
 		{"an exponent of more digits on a zero", "[0e100005,0.0E+100005,-0e-100005]", canon.Array{canon.Int(0), canon.Int(0), canon.Int(0)}},
 		{"an exponent with leading zeros is read by its value", "[1e0000002,10E-0000001,1e+0000000]", canon.Array{canon.Int(100), canon.Int(1), canon.Int(1)}},
 		{"every short escape", `"\" \\ \/ \b \f \n \r \t"`, canon.String("\" \\ / \b \f \n \r \t")},
@@ -118,6 +126,15 @@ func TestDecodeRefusesWhatTwoReadersCouldReadTwoWays(t *testing.T) {
 		{"the same, negative, in an array, after leading zeros", "[-1" + zeros(9_999) + "e-00100005]", canon.Underflow, 1},
 		{"a 1 written with an exponent of six digits", "0." + zeros(99_999) + "1e100000", canon.TooLarge, 0},
 		{"a 1 written with an exponent of six digits after a minus", "1" + zeros(100_000) + "e-100000", canon.Underflow, 0},
+		// More than 800 digits before the point, whatever the number's value. The
+		// value of each but the third is 1, -1, 1e15 or 0.1.
+		{"801 digits before the point", nearOne + zeros(747) + "e-800", canon.TooLarge, 0},
+		{"854 digits before the point", nearOne + zeros(800) + "e-853", canon.TooLarge, 0},
+		{"801 digits before the point, past 2^53 - 1", "9007199254740993" + zeros(784) + "1e-785", canon.TooLarge, 0},
+		{"801 digits before the point, a power of ten in range", "10000000000000000625" + zeros(781) + "e-785", canon.TooLarge, 0},
+		{"801 digits before the point after a minus, in an array", "[-" + nearOne + zeros(747) + "e-800]", canon.TooLarge, 1},
+		{"801 digits and then a point", nearOne + zeros(747) + ".0e-800", canon.TooLarge, 0},
+		{"10,000 digits before the point and an exponent of five after a minus", "1" + zeros(9_999) + "e-10000", canon.TooLarge, 0},
 		{"arrays one level past MaxDepth", strings.Repeat("[", canon.MaxDepth+1) + strings.Repeat("]", canon.MaxDepth+1), canon.TooDeep, canon.MaxDepth},
 		{"objects one level past MaxDepth", strings.Repeat(`{"a":`, canon.MaxDepth) + "{}" + strings.Repeat("}", canon.MaxDepth), canon.TooDeep, 5 * canon.MaxDepth},
 	}
@@ -218,6 +235,9 @@ func TestOrdinaryJSONKeepsItsBytes(t *testing.T) {
 		})
 	}
 }
+
+// nearOne is the 54 digits of 1 + 2^-53, written without their point.
+const nearOne = "100000000000000011102230246251565404236316680908203125"
 
 // zeros is n zeros in a row.
 func zeros(n int) string { return strings.Repeat("0", n) }

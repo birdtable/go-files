@@ -291,12 +291,16 @@ func TestTheErrorSaysItsKindAndWhere(t *testing.T) {
 	t.Parallel()
 	_, encErr := canon.Encode(canon.Array{nil}, canon.Line)
 	_, decErr := canon.Decode([]byte(`{"a":1,"a":2}`))
+	_, markErr := canon.Decode([]byte("\xef\xbb\xbf{}"))
+	_, plusErr := canon.Decode([]byte("+1"))
 	for _, c := range []struct {
 		err  error
 		want string
 	}{
 		{encErr, `canon: nil value at "/0": a nil Value: write Null{} for null, or leave the member out`},
 		{decErr, `canon: duplicate key at byte 7: "a" twice`},
+		{markErr, `canon: bad syntax at byte 0: a value cannot start with the byte 0xef`},
+		{plusErr, `canon: bad syntax at byte 0: a value cannot start with '+'`},
 	} {
 		if c.err == nil {
 			t.Errorf("no refusal, want %q", c.want)
@@ -334,6 +338,7 @@ func TestARefusalQuotesAtMost64Bytes(t *testing.T) {
 		{"an id with a character of two bytes across the cut", canon.SortByID(ids, func(s string) string { return s }), `"` + a(63) + `"... twice`},
 		{"a number too large", decode("9" + strings.Repeat("0", 99)), "9" + strings.Repeat("0", 63) + "... is past 2^53 - 1, so a reader would round it"},
 		{"a number with a long exponent", decode("1e" + strings.Repeat("9", 99)), "1e" + strings.Repeat("9", 62) + "... has an exponent of more than 5 digits"},
+		{"a number with 801 digits before its point", decode("1" + strings.Repeat("0", 800) + "e-800"), "1" + strings.Repeat("0", 63) + "... has more than 800 digits before its point"},
 		{"a string the encoder refuses", encErr, `a string "` + a(64) + `"...`},
 		{"a string with a whole character and bytes of none at the cut", strayErr, `a string "` + a(59) + `\U0001f600\x80"...`},
 	} {

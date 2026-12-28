@@ -29,6 +29,8 @@ func FuzzDecode(f *testing.F) {
 		"[9007199254740991,9007199254740992]",
 		"[1e-400,0e-400,5e-324]",
 		"[0e100000,1e0000002,1e-100000]",
+		nearOne + zeros(746) + "e-799",
+		nearOne + zeros(747) + "e-800",
 		"\xef\xbb\xbf[]",
 		`"\ud800A"`,
 		strings.Repeat("[", 600),
