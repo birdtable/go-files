@@ -457,7 +457,10 @@ func parseInt(s string) (int64, error) {
 	case strings.Contains(s, ":"):
 		v, err = parseBase60(s, sign == "-")
 	default:
-		v, err = strconv.ParseInt(sign+s, 10, 64)
+		v, err = strconv.ParseInt(s, 10, 64)
+		if sign == "-" {
+			v = -v
+		}
 	}
 	if err != nil {
 		return 0, fmt.Errorf("parse: %w", err)
