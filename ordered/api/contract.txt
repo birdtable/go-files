@@ -11,6 +11,7 @@
 .	TestParseAliasedBoundsWhatAnAliasExpandsTo	all	ParseAliased refuses a document whose aliases expand past the budget, naming the alias's line.
 .	TestParseAliasedReadsAnAnchorAndItsAliasWhereTheyStand	all	ParseAliased reads an anchor and gives each alias of it the anchor's value.
 .	TestParseAliasedStillRefusesWhatParseStrictRefusesBesidesTheAlias	all	ParseAliased refuses a merge key, a tag and a key written twice, each with its line.
+.	TestParseAliasedTextKeysReadsAWorkflowWithAnchors	all	ParseAliasedTextKeys reads a plain key as its text and an alias as its anchor's value, and refuses what ParseAliased refuses.
 .	TestParseStrict12ReadsAPlainScalarByTheCoreSchema	all	ParseStrict12 reads a plain scalar by YAML 1.2's core schema, so off is text, 010 is ten and a date is its text.
 .	TestParseStrict12RefusesTheFormsParseStrictRefuses	all	ParseStrict12 refuses an anchor, an alias, a merge key, an explicit tag and a key written twice, as ParseStrict does.
 .	TestParseStrictReadsPlainDataAsParseYAMLDoes	all	ParseStrict reads a document with none of the refused forms to the value and the lines ParseYAML gives.

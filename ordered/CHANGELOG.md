@@ -16,7 +16,7 @@ v0.1.0 is the first release of `github.com/birdtable/go-files/ordered`, a module
 
 ### API
 
-The first release: every exported name is new. `api/marks.txt` marks none, so each may still change before v1. The surface is the same on darwin, linux and windows. `api/contract.txt` holds 36 promises, each named by the test that proves it on every system.
+The first release: every exported name is new. `api/marks.txt` marks none, so each may still change before v1. The surface is the same on darwin, linux and windows. `api/contract.txt` holds 37 promises, each named by the test that proves it on every system.
 
 ### Size
 

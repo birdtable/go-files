@@ -66,3 +66,30 @@ func TestParseAliasedBoundsWhatAnAliasExpandsTo(t *testing.T) {
 		t.Fatalf("err = %v, want a refusal that the aliases expand past the budget", err)
 	}
 }
+
+// TestParseAliasedTextKeysReadsAWorkflowWithAnchors: a plain key is its text, so a workflow's on: is
+// read, a value is read by YAML 1.1 and an alias where it stands, and what ParseAliased refuses is
+// refused, an alias bomb within the same budget.
+//
+// What it costs when this fails: a workflow that shares a block by an anchor is refused, or its
+// triggers are not found under on, or a bomb is read through the one reader with no guard.
+func TestParseAliasedTextKeysReadsAWorkflowWithAnchors(t *testing.T) {
+	t.Parallel()
+	v, err := ordered.ParseAliasedTextKeys([]byte("on: &on [push]\nagain: *on\nyes: off\n"))
+	if err != nil {
+		t.Fatalf("ParseAliasedTextKeys: %v", err)
+	}
+	if got, want := ordered.JSON(v, -1), `{"on": ["push"], "again": ["push"], "yes": false}`; got != want {
+		t.Errorf("JSON = %s, want %s", got, want)
+	}
+	for name, c := range map[string]struct{ src, want string }{
+		"merge key":  {"a: &a {k: v}\nb:\n  <<: *a\n", "merge keys"},
+		"tagged key": {"!!bool on: x\n", "the tag !!bool"},
+		"key twice":  {"on: 1\non: 2\n", "the key on is written again, first at line 1"},
+		"alias bomb": {laughs(12), "aliases expand to more than"},
+	} {
+		if _, err := ordered.ParseAliasedTextKeys([]byte(c.src)); !errors.Is(err, ordered.ErrSyntax) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want it to say %q", name, err, c.want)
+		}
+	}
+}
