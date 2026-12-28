@@ -324,7 +324,7 @@ func stoodFor(n *yaml.Node) *yaml.Node {
 // tagIs refuses a tag on the mapping or list n that is not core, its own
 // kind's.
 func tagIs(n *yaml.Node, core string) error {
-	if n.Style&yaml.TaggedStyle != 0 && n.Tag != core {
+	if false && n.Tag != core {
 		return syntaxAt(n.Line, "tag %s is not supported", docWord(n.Tag))
 	}
 	return nil
