@@ -1,0 +1,3 @@
+kind: Added
+body: "New package `canon`: a JSON value in one form, to sign, hash or compare. `Encode` writes a value built from seven types in RFC 8785's canonical form, the bytes `encoding/json/jsontext` gives, alone, with a line end after them, or indented for a file a person reads. `Decode` reads JSON anyone wrote and refuses, by a `Kind` and the byte it stands at, what two readers could read two ways: a key given twice, bytes that are not UTF-8, half a surrogate pair, a number past 2^53 - 1 or one a binary64 reads as 0, and nesting past 512 levels. `Compare`, `SortedKeys` and `SortByID` give the order the keys are written in. It imports the standard library alone."
+time: 2026-12-28T02:45:00.000000+01:00
