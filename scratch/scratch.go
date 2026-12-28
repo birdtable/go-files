@@ -35,6 +35,18 @@ const (
 	tries = 16
 )
 
+// ErrNoLock is matched by Make's error where no lock could be taken in root, as on a volume with no
+// file locks, and not where another run held each name tried. A lock file refused for want of
+// permission matches too, and fs.ErrPermission tells it apart: errors.Is finds the cause as well.
+var ErrNoLock = errors.New("no lock could be taken")
+
+// A noLockError is a lock's failure that matches ErrNoLock too, and says and wraps what it did before.
+type noLockError struct{ error }
+
+func (e noLockError) Is(target error) bool { return target == ErrNoLock }
+
+func (e noLockError) Unwrap() error { return e.error }
+
 // errNotPlain is why a lock file that is a link, a pipe or a folder is left as it is.
 var errNotPlain = fmt.Errorf("is not a plain file, so it is no lock file and is left: %w", fs.ErrInvalid)
 
@@ -59,7 +71,8 @@ type Folder struct {
 //
 // A prefix that is empty, or that makes no portable name (confine.Portable), as one with a
 // separator, is refused before anything is made, matching fs.ErrInvalid. After any error no folder
-// is held; one that could not be taken away again is said, and is the next Sweep's.
+// is held; one that could not be taken away again is said, and is the next Sweep's. One for a lock
+// that could not be taken, and that nobody held, matches ErrNoLock.
 func Make(root *os.Root, prefix string) (*Folder, error) {
 	return makeIn(root, prefix, func(string, string) {})
 }
@@ -102,7 +115,11 @@ func claim(root *os.Root, name string, reached func(step, name string)) (*lock.L
 	reached("before lock", name)
 	held, err := lock.TakeIn(root, name+lockSuffix, "")
 	if err != nil {
-		return nil, fmt.Errorf("take the lock %s: %w", name+lockSuffix, err)
+		err = fmt.Errorf("take the lock %s: %w", name+lockSuffix, err)
+		if !lock.IsHeld(err) {
+			err = noLockError{err}
+		}
+		return nil, err
 	}
 	reached("locked", name)
 	there, err := present(root, name)
@@ -286,7 +303,7 @@ func drop(root *os.Root, lockFile, folder string, held *lock.Lock) error {
 // or it stays: once the lock is let go another may hold it, and the file is not to go from under
 // them. Windows refuses that removal, as the holder has the file open, so there it goes once the
 // lock is let go, and is refused again where another has it open by then. A lock file that stays is
-// no error: its folder is gone, and a later sweep takes it.
+// no error: a later sweep takes it, with anything at its folder's name.
 func dropLock(root *os.Root, lockFile string, held *lock.Lock, remove func(name string) error) error {
 	removed := remove(lockFile)
 	if err := held.Release(); err != nil {

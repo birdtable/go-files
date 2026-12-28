@@ -90,6 +90,19 @@ name and `.lock`.
 
 `Make` sweeps nothing: a program calls `Sweep` when it wants to, at its start perhaps.
 
+### When `Make` fails
+
+`errors.Is` tells the failures apart, and finds the cause beneath each.
+
+| what went wrong | what the error matches |
+|---|---|
+| No lock could be taken, as on a volume with no file locks | `ErrNoLock` |
+| The lock file was refused for want of permission | `ErrNoLock` and `fs.ErrPermission` |
+| The lock of each of the 16 names was held by another | `lock.Held`, by `lock.IsHeld`, and not `ErrNoLock` |
+| Something was at each of the 16 folders' names | `fs.ErrExist`, and not `ErrNoLock` |
+| The lock was taken, and the folder could not be made | the cause, and not `ErrNoLock` |
+| The prefix is empty, or makes no portable name | `fs.ErrInvalid`, and not `ErrNoLock` |
+
 ### What a sweep answers
 
 `Sweep` answers a `Found` for each folder: its name, whether it is held, and what went wrong.
