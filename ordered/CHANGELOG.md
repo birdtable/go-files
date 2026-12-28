@@ -1,0 +1,27 @@
+# Changelog
+
+What each release of go-files/ordered changed. Made by changie from the files in ordered/.changes/unreleased.
+
+
+## v0.1.0 (2026-12-28)
+
+v0.1.0 is the first release of `github.com/birdtable/go-files/ordered`, a module of its own beside go-files, with its own tags, `ordered/vX.Y.Z`. Neither module requires the other.
+
+### Added
+
+- Readers of a YAML document as values that keep key order and source lines. `ParseStrict` and `ParseStrict12` refuse an anchor, an alias, an explicit tag and a key written twice, and read a plain scalar by YAML 1.1 and by YAML 1.2's core schema. `ParseStrictScalars` gives beside `ParseStrict`'s value every scalar with its line and both readings. `ParseAliased` and `ParseAliasedTextKeys` read aliases within a budget, and refuse a tag and a key written twice. `ParseYAML` and `ParseTextKeys` read aliases and core tags, keep the last of a key written twice, and list it in `Map.Repeats`.
+- `SyntaxError`, the error of every refusal, which matches `ErrSyntax` and names its line where it is known. A key that is a mapping or a list is refused by its kind alone, never by what it holds.
+- `Map`, `Timestamp` and the writers `JSON` and `YAML`. `YAML` writes a string plain only where YAML 1.1 and YAML 1.2 both read that same string from it.
+- `Plain`, the value as plain Go values, `Pointer` and `PointerOf` for JSON pointers (RFC 6901), `LineAt` for a value's source line, and `LooseSwitches`, which lists each value under the keys named that YAML 1.1 reads as a boolean and that is not `true` or `false`.
+
+### API
+
+The first release: every exported name is new. `api/marks.txt` marks none, so each may still change before v1. The surface is the same on darwin, linux and windows. `api/contract.txt` holds 36 promises, each named by the test that proves it on every system.
+
+### Size
+
+1,687 non-test Go lines, counted as go-files' `task size` counts, the ceiling it is held to from here.
+
+go.mod: go 1.27.4 with `toolchain go1.27.5`. It requires `go.yaml.in/yaml/v3` v3.0.6, and `github.com/birdtable/go-testkit` v0.3.1 for its tests alone.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and `task ordered` at the tag; the run ids are in Tag check: The proved runs. Lint runs on Linux alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted and not tested.

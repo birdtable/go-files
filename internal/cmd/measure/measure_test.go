@@ -54,6 +54,8 @@ func TestSizeCountsTheNonTestLinesAndRefusesAboveTheCeiling(t *testing.T) {
 		"treesum/s_test.go":                 lines(5000),
 		"journal/j.go":                      lines(Apart()[1].Ceiling),
 		"journal/j_test.go":                 lines(5000),
+		"ordered/o.go":                      lines(Apart()[2].Ceiling),
+		"ordered/o_test.go":                 lines(5000),
 		"a/notes.txt":                       lines(5000),
 	}
 	dir := tree(t, files)
@@ -61,9 +63,10 @@ func TestSizeCountsTheNonTestLinesAndRefusesAboveTheCeiling(t *testing.T) {
 	if code := run([]string{"size"}, dir, &out); code != 0 {
 		t.Errorf("size exited %d at the ceiling, and want 0: %s", code, &out)
 	}
-	if want := fmt.Sprintf("non-test Go lines outside internal/ but internal/winapi/, and outside treesum/ and journal/: %d (the ceiling is %d)\n", Ceiling, Ceiling) +
+	if want := fmt.Sprintf("non-test Go lines outside internal/ but internal/winapi/, and outside treesum/ and journal/ and ordered/: %d (the ceiling is %d)\n", Ceiling, Ceiling) +
 		fmt.Sprintf("non-test Go lines of treesum/: %d (its ceiling is %d)\n", Apart()[0].Ceiling, Apart()[0].Ceiling) +
-		fmt.Sprintf("non-test Go lines of journal/: %d (its ceiling is %d)\n", Apart()[1].Ceiling, Apart()[1].Ceiling); out.String() != want {
+		fmt.Sprintf("non-test Go lines of journal/: %d (its ceiling is %d)\n", Apart()[1].Ceiling, Apart()[1].Ceiling) +
+		fmt.Sprintf("non-test Go lines of ordered/: %d (its ceiling is %d)\n", Apart()[2].Ceiling, Apart()[2].Ceiling); out.String() != want {
 		t.Errorf("size said %q, and want %q", &out, want)
 	}
 	for _, c := range []struct{ file, want string }{
@@ -71,6 +74,7 @@ func TestSizeCountsTheNonTestLinesAndRefusesAboveTheCeiling(t *testing.T) {
 		{"internal/winapi/w_windows.go", fmt.Sprintf("%d lines is 1 above the ceiling", Ceiling+1)},
 		{"treesum/s_unix.go", fmt.Sprintf("treesum/: %d lines is 1 above its ceiling", Apart()[0].Ceiling+1)},
 		{"journal/j.go", fmt.Sprintf("journal/: %d lines is 1 above its ceiling", Apart()[1].Ceiling+1)},
+		{"ordered/o.go", fmt.Sprintf("ordered/: %d lines is 1 above its ceiling", Apart()[2].Ceiling+1)},
 	} {
 		dir := tree(t, files)
 		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(c.file)))

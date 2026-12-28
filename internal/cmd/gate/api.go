@@ -8,7 +8,8 @@ package main
 // a shallow clone red; and that go doc finds each name api/marks.txt marks, with no doc that says
 // Experimental. -before-head keeps a run at a tagged head from taking that tag as its base and
 // finding nothing between the tree and itself. Its code is apigate's: 0 green, 1 red, 2 a word it
-// does not take.
+// does not take. With -C, apigate's own -dir names the module's folder, whose tags are
+// ordered/v*, and it builds apidiff at the tree's root all the same.
 func (g gate) api(args []string) (code int) {
 	set := g.flags("api")
 	if set.Parse(args) != nil {
@@ -27,5 +28,9 @@ func (g gate) api(args []string) (code int) {
 	if !ok {
 		return 1
 	}
-	return g.code("api", g.command(nil, bin, "-before-head").Run())
+	words := []string{bin, "-before-head"}
+	if g.dir != "" {
+		words = append(words, "-dir", g.dir)
+	}
+	return g.code("api", g.command(nil, words...).Run())
 }

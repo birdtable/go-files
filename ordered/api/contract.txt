@@ -1,0 +1,36 @@
+.	TestAKeyWrittenTwiceIsReportedWhereItRepeats	all	ParseYAML keeps the last value of a key written twice, and Repeats names the key, the line before and the line again.
+.	TestAMapAnswersAValueByItsKind	all	Str, List, Sub, Val and ValOr answer the value under a key where it is of the kind asked for, and the zero value or the default where it is not or the key is absent.
+.	TestAPointerMadeOfKeysReadsBackToThem	all	A pointer PointerOf makes of keys, / and ~ in them, is read by Pointer as those keys.
+.	TestAnEncodingTheSourceFinderCannotFollowIsRefused	all	Every reader refuses a document that is not UTF-8 or that holds a byte order mark past its start.
+.	TestEveryMappingAndKeyKnowsItsLine	all	A mapping knows the line it starts on and a key the line it is written on, the last one where it is written twice, and a key that is not there has line 0.
+.	TestFloatRepr	all	FloatRepr writes a float in its shortest round-trip form, laid out as Python's repr.
+.	TestJSON	all	JSON writes a value with its keys in their order, text outside ASCII as itself and floats as FloatRepr writes them.
+.	TestKeyOrderAndLines	all	A mapping keeps its keys in the order the document writes them, each with its line.
+.	TestLooseSwitchesAreTheBooleansAYAML12ReaderDoesNotRead	all	LooseSwitches lists each value under a named key that ParseYAML reads as a boolean and that is not the plain word true or false, with its line, key and word, and nothing else.
+.	TestNestingIsHeldAtMaxDepthByEachWalkAndByTheParser	all	A document nested 200 levels deep is read and one nested deeper is refused as a SyntaxError.
+.	TestParseAliasedBoundsWhatAnAliasExpandsTo	all	ParseAliased refuses a document whose aliases expand past the budget, naming the alias's line.
+.	TestParseAliasedReadsAnAnchorAndItsAliasWhereTheyStand	all	ParseAliased reads an anchor and gives each alias of it the anchor's value.
+.	TestParseAliasedStillRefusesWhatParseStrictRefusesBesidesTheAlias	all	ParseAliased refuses a merge key, a tag and a key written twice, each with its line.
+.	TestParseStrict12ReadsAPlainScalarByTheCoreSchema	all	ParseStrict12 reads a plain scalar by YAML 1.2's core schema, so off is text, 010 is ten and a date is its text.
+.	TestParseStrict12RefusesTheFormsParseStrictRefuses	all	ParseStrict12 refuses an anchor, an alias, a merge key, an explicit tag and a key written twice, as ParseStrict does.
+.	TestParseStrictReadsPlainDataAsParseYAMLDoes	all	ParseStrict reads a document with none of the refused forms to the value and the lines ParseYAML gives.
+.	TestParseStrictRefusesAnAliasBombBeforeItGrows	all	ParseStrict refuses a document of aliases of aliases at its first anchor or alias, following none.
+.	TestParseStrictRefusesEveryFormThatStandsForAnotherPlace	all	ParseStrict refuses an anchor, an alias, a merge key, an explicit tag and a key written twice, each as a SyntaxError that names its line.
+.	TestParseTextKeysReadsAKeyAsGitHubReadsAWorkflows	all	ParseTextKeys takes an untagged scalar key as its text, so on is the key on, and reads a value as ParseYAML does.
+.	TestParseYAMLDoesNotShowAKeyThatIsAMappingOrAList	all	The refusal of a key that is a mapping or a list names its kind and none of what it holds.
+.	TestParseYAMLRefuses	all	ParseYAML refuses a key that is not a string, a merge key, a second document and text the parser cannot read, each matching ErrSyntax.
+.	TestParseYAMLRefusesAnAliasBombBeforeItGrows	all	ParseYAML refuses a document whose aliases expand past the larger of 64 KiB and six nodes and scalar bytes for each byte of it.
+.	TestPointerFindsWhatRFC6901PointsAt	all	Pointer answers the value an RFC 6901 pointer names, and none for a pointer that names no value or writes an index with a zero before it.
+.	TestResolveYAML11	all	ParseYAML reads a plain scalar by the YAML 1.1 tables.
+.	TestSaidAsksEachWordOfARefusalWhoseWordsAreNotApart	all	Said lays the caller's mask on each word of a refusal, and leaves only the line where the words are not apart and the mask changes one.
+.	TestScalarsComeInDocumentOrderWithTheirLines	all	ParseStrictScalars gives every scalar in the order the document writes them, each with its line and whether it is a key.
+.	TestScalarsFindTheNonSpecificTagTheNodeDrops	all	ParseStrictScalars gives a scalar tagged "!" the tag "!" and its text as its YAML 1.2 reading.
+.	TestScalarsGiveBothReadingsOfAPlainScalar	all	ParseStrictScalars gives a plain scalar its reading by YAML 1.1 and by the core schema of YAML 1.2.
+.	TestScalarsRefuseWhatParseStrictRefuses	all	ParseStrictScalars refuses what ParseStrict refuses, with ParseStrict's error.
+.	TestTheAliasBudgetIsHeldAtItsBoundary	all	The smallest document whose aliases cross the budget is refused and its one-smaller neighbour is read.
+.	TestTruthyIsFalseForAnEmptyValueOfEachKind	all	Truthy is false for an absent key and for "", [], {}, nil, false and 0, and true for any other value.
+.	TestYAMLKeepsAStringPlainOnlyWhereBothReadingsEqualIt	all	YAML writes a string plain only where YAML 1.1 and YAML 1.2 both read that string from it, and quotes any other.
+.	TestYAMLQuotesWhatYAMLCannotHoldRaw	all	A string with a control character, a line separator or a byte order mark that YAML writes reads back as the same string.
+.	TestYAMLRoundTripsNestedValuesAndRandomStrings	all	A value YAML writes is read back as the same value.
+.	TestYAMLWritesALongKeyInTheExplicitForm	all	YAML writes a key of more than 1,024 characters in the explicit form, and both readers give it back.
+.	TestYAMLWritesTheSameBytesTwice	all	YAML writes the same bytes for the same value each time, ended by one newline.

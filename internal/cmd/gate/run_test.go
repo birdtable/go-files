@@ -23,9 +23,91 @@ func TestItRefusesAStepItDoesNotHave(t *testing.T) {
 		if code := run(t.Context(), args, func(string) string { return "" }, &strings.Builder{}, &stderr); code != 2 {
 			t.Errorf("gate %q exited %d, want 2", args, code)
 		}
-		if !strings.Contains(stderr.String(), "changelog, fmt, gragas, history, lint, measure, plants, systems, test, tidy, tools") {
+		if !strings.Contains(stderr.String(), "changelog, fmt, gragas, history, lint, measure, plants, run, systems, test, tidy, tools") {
 			t.Errorf("gate %q said %q, want the steps named", args, stderr.String())
 		}
+	}
+}
+
+// TestAModuleIsReadByTheStepsThatTakeOneAlone holds -C to the one folder with a module of its own and
+// to the steps that read one module: anything else is 2, before any step runs.
+//
+// What it costs when this fails: a task's line says it held the module ordered, and the step read the
+// root's packages, or none, and was green.
+func TestAModuleIsReadByTheStepsThatTakeOneAlone(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		args []string
+		says string
+	}{
+		{[]string{"-C"}, "gate: -C wants ordered"},
+		{[]string{"-C", "journal", "tidy"}, "gate: -C wants ordered"},
+		{[]string{"-C", "../ordered", "tidy"}, "gate: -C wants ordered"},
+		{[]string{"-C", "ordered"}, "changelog, fmt"},
+		{[]string{"-C", "ordered", "fmt"}, "the step fmt reads the whole tree"},
+		{[]string{"-C", "ordered", "plants"}, "the step plants reads the whole tree"},
+		{[]string{"-C", "ordered", "history"}, "the step history reads the whole tree"},
+	} {
+		var stderr strings.Builder
+		if code := run(t.Context(), c.args, func(string) string { return "" }, &strings.Builder{}, &stderr); code != 2 || !strings.Contains(stderr.String(), c.says) {
+			t.Errorf("gate %q exited %d saying %q, want 2 saying %q", c.args, code, stderr.String(), c.says)
+		}
+	}
+}
+
+// TestNeitherModuleMayRequireTheOther holds across to red for a module graph with a requirement of
+// go-files or of ordered in it, and to green for one with neither.
+//
+// What it costs when this fails: go-files takes ordered's YAML parser into every program that
+// requires it, or a tag of one module waits on a tag of the other.
+func TestNeitherModuleMayRequireTheOther(t *testing.T) {
+	t.Parallel()
+	const own = "github.com/birdtable/go-files github.com/birdtable/go-testkit@v0.3.1\ngithub.com/birdtable/go-files/ordered go.yaml.in/yaml/v3@v3.0.6\n"
+	for _, c := range []struct {
+		graph string
+		code  int
+	}{
+		{own, 0},
+		{own + "github.com/birdtable/go-files github.com/birdtable/go-files/ordered@v0.1.0\n", 1},
+		{own + "github.com/birdtable/go-files/ordered github.com/birdtable/go-files@v0.37.0\n", 1},
+	} {
+		var stderr strings.Builder
+		g := gate{ctx: t.Context(), getenv: func(string) string { return "" }, stdout: &stream{w: &strings.Builder{}}, stderr: &stream{w: &stderr}}
+		if code := g.across(c.graph); code != c.code || (code != 0) != strings.Contains(stderr.String(), "neither go-files nor its module ordered may require the other") {
+			t.Errorf("a graph of\n%swas %d, saying %q, and want %d", c.graph, code, stderr.String(), c.code)
+		}
+	}
+}
+
+// TestAVersionIsOfOneModule holds each module to its own tags: which version is the other module's,
+// and how each names a tag and a file of its own.
+//
+// What it costs when this fails: a release of ordered is red on the root's missing notes, or passes
+// with none of its own.
+func TestAVersionIsOfOneModule(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		dir, version string
+		others       bool
+	}{
+		{"", "v0.1.0", false},
+		{"", "ordered/v0.1.0", true},
+		{"", "ordered/v0.1", false},
+		{"", "journal/v0.1.0", false},
+		{"", "", false},
+		{"ordered", "v0.1.0", true},
+		{"ordered", "ordered/v0.1.0", false},
+		{"ordered", "", false},
+	} {
+		if got := (gate{dir: c.dir}).others(c.version); got != c.others {
+			t.Errorf("in the module %q, %q is the other's version: %v, want %v", c.dir, c.version, got, c.others)
+		}
+	}
+	if got := (gate{}).tagged("v*") + " " + (gate{}).file("CHANGELOG.md"); got != "v* CHANGELOG.md" {
+		t.Errorf("the root's tags and changelog are %s", got)
+	}
+	if got := (gate{dir: "ordered"}).tagged("v*") + " " + (gate{dir: "ordered"}).file("CHANGELOG.md"); got != "ordered/v* ordered/CHANGELOG.md" {
+		t.Errorf("ordered's tags and changelog are %s", got)
 	}
 }
 

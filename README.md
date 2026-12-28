@@ -140,6 +140,8 @@ func ExampleOpen() {
 | [`appdirs`](https://pkg.go.dev/github.com/birdtable/go-files/appdirs) | Names your program's config, state, cache, run and data folders on each system, makes a private temp folder, and says how much room a folder has. |
 | [`filestest`](https://pkg.go.dev/github.com/birdtable/go-files/filestest) | For tests: writes a file or a program, copies a fixture tree, holds a log open, makes a named pipe, and checks names against every system's rules. |
 
+[`ordered`](ordered/README.md) is a module of its own in this repository, with its own tags (`ordered/v0.1.0`) and changelog: YAML documents as values that keep key order and source lines, read strictly and written as JSON or YAML. It needs a YAML parser, which go-files does not, so it is added by itself: `go get github.com/birdtable/go-files/ordered`.
+
 Each package stands alone, and its folder's README says what its calls promise on each system. go-files is built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the system calls and [`golang.org/x/text`](https://pkg.go.dev/golang.org/x/text) for `confine`'s checks of a name. [`go-testkit`](https://github.com/birdtable/go-testkit) is for its own tests only, and no public package imports it.
 
 ## Platforms

@@ -20,9 +20,19 @@ func tidiedAlone(base string) bool {
 //
 // go.mod requires testkit for the tests, and nothing it requires, however far down, is go-proc,
 // out of which testkit was moved. depguard's code rows refuse testkit to every package's code.
+//
+// With -C it holds that module's go.mod and go.sum alone. Neither module may require the other
+// (across), so a tag of one never waits on a tag of the other.
 func (g gate) tidy(_ []string) int {
-	if err := g.command(nil, "go", "mod", "tidy", "-diff").Run(); err != nil {
+	if err := g.within(nil, "go", "mod", "tidy", "-diff").Run(); err != nil {
 		return g.code("tidy", err)
+	}
+	if g.dir != "" {
+		graph, err := g.graph()
+		if err != nil {
+			return g.code("tidy", err)
+		}
+		return g.across(graph)
 	}
 	mods, err := filepath.Glob(filepath.Join("tools", "*.mod"))
 	if err != nil {
@@ -43,9 +53,12 @@ func (g gate) tidy(_ []string) int {
 			return code
 		}
 	}
-	graph, err := g.output("go", "mod", "graph")
+	graph, err := g.graph()
 	if err != nil {
 		return g.code("tidy", err)
+	}
+	if code := g.across(graph); code != 0 {
+		return code
 	}
 	if !strings.Contains(graph, " github.com/birdtable/go-testkit@") {
 		g.stderr.printf("tidy: go mod graph names no requirement of github.com/birdtable/go-testkit, which the tests import\n")
@@ -61,6 +74,29 @@ func (g gate) tidy(_ []string) int {
 		return 1
 	}
 	return 0
+}
+
+// graph is what go mod graph prints for the module the step reads.
+func (g gate) graph() (string, error) {
+	var out strings.Builder
+	cmd := g.within(nil, "go", "mod", "graph")
+	cmd.Stdout = &out
+	err := cmd.Run()
+	return out.String(), err
+}
+
+// across is red, naming each line, where graph, a module graph as go mod graph prints it, holds a
+// requirement of go-files or of its module ordered. The main module has no version there, so a line
+// that names either with one is the other module, or a published copy of the module itself.
+func (g gate) across(graph string) int {
+	code := 0
+	for line := range strings.Lines(graph) {
+		if strings.Contains(line, " github.com/birdtable/go-files@") || strings.Contains(line, " github.com/birdtable/go-files/"+ordered+"@") {
+			g.stderr.printf("tidy: neither go-files nor its module %s may require the other: %s\n", ordered, strings.TrimSpace(line))
+			code = 1
+		}
+	}
+	return code
 }
 
 // tidyAloneMod tidies tools/<base> and its .sum alone, as the go.mod and go.sum of a scratch

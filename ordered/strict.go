@@ -1,0 +1,106 @@
+package ordered
+
+import (
+	"go.yaml.in/yaml/v3"
+)
+
+// ParseStrict reads one YAML document from a source the caller does not
+// control. It is
+// ParseYAML with every form that makes one place stand for another refused
+// before anything is expanded: an anchor (&name), an alias (*name), a merge
+// key (<<) and an explicit tag (!name or !!type). A key written twice in one
+// mapping is refused too, with both lines, where ParseYAML keeps the last
+// value. Each refusal is a SyntaxError that names the line. An empty document
+// is nil. The non-specific tag, a "!" alone, is not refused: the parser drops
+// it, so "! yes" is read as "yes" is, and ParseStrictScalars is what finds it.
+//
+// ParseYAML expands an alias where it stands, so a short document of aliases
+// of aliases grows by a factor at every level; here none is ever followed.
+func ParseStrict(data []byte) (any, error) {
+	return parseChecked(data, false, &converter{})
+}
+
+// ParseStrict12 is ParseStrict with each plain scalar read by YAML 1.2's core
+// schema, the reading of a tool that runs on that version: off is the text
+// off, 010 is ten, a date is its text, and true is still a boolean. A quoted or
+// block scalar is its text. The forms ParseStrict refuses are refused here, but
+// what a scalar is follows this schema: the key off is text and is read, the
+// key 1e3 is a number and is refused, and an integer int64 cannot hold is the
+// float it rounds to. A scalar tagged "!" is read as if it had no tag, as
+// ParseStrict reads it, where YAML 1.2 makes it text.
+func ParseStrict12(data []byte) (any, error) {
+	return parseChecked(data, false, &converter{core12: true})
+}
+
+// ParseAliased reads one YAML document a project owns and a tool of its own
+// reads with anchors, such as a Taskfile that shares a vars block between
+// tasks. It is ParseStrict with the anchor and the alias allowed: a merge key,
+// an explicit tag and a key written twice in one mapping are refused as there.
+// An alias is expanded where it stands, within the budget ParseYAML holds it
+// to (the larger of six nodes and scalar bytes for each byte of the document
+// and 64 KiB), so a short document of aliases of aliases ends in a
+// SyntaxError that names the line of the alias, never in a long parse or a
+// large allocation. An empty document is nil.
+func ParseAliased(data []byte) (any, error) {
+	return parseChecked(data, true, &converter{})
+}
+
+// ParseAliasedTextKeys is ParseAliased with the keys read as ParseTextKeys
+// reads them, for a reader that may be given a workflow.
+func ParseAliasedTextKeys(data []byte) (any, error) {
+	return parseChecked(data, true, &converter{textKeys: true})
+}
+
+// parseChecked is what c makes of the one document in data once plain has
+// passed it, with the budget for its aliases where they are allowed.
+func parseChecked(data []byte, aliases bool, c *converter) (any, error) {
+	n, err := decodeOne(data)
+	if n == nil || err != nil {
+		return nil, err
+	}
+	if err := plain(n, 0, aliases); err != nil {
+		return nil, err
+	}
+	if aliases {
+		c.budget = max(aliasFloor, aliasBudget*len(data))
+		c.left = c.budget
+	}
+	return c.convert(n, 0)
+}
+
+// plain refuses, below n, each node that names or reuses another (unless
+// aliases allows the anchor and the alias) and each key written twice in one
+// mapping. An alias is not followed: the node it stands for is checked where
+// it is written.
+func plain(n *yaml.Node, depth int, aliases bool) error {
+	if depth > maxDepth {
+		return syntaxAt(n.Line, "nesting deeper than %d", maxDepth)
+	}
+	switch {
+	case n.Kind == yaml.AliasNode:
+		if aliases {
+			return nil
+		}
+		return syntaxAt(n.Line, "the alias *%s stands for a value written elsewhere; write the value out here", docWord(n.Value))
+	case n.Anchor != "" && !aliases:
+		return syntaxAt(n.Line, "the anchor &%s lets another place stand for this value; remove it", docWord(n.Anchor))
+	case n.Tag == "!!merge":
+		return syntaxAt(n.Line, "merge keys (<<) are not supported; write the keys out")
+	case n.Style&yaml.TaggedStyle != 0:
+		return syntaxAt(n.Line, "the tag %s is not read here; write the value without it", docWord(n.Tag))
+	}
+	seen := map[string]int{}
+	for i, c := range n.Content {
+		if err := plain(c, depth+1, aliases); err != nil {
+			return err
+		}
+		if n.Kind != yaml.MappingNode || i%2 != 0 || c.Kind != yaml.ScalarNode {
+			continue
+		}
+		if first, again := seen[c.Value]; again {
+			return syntaxAt(c.Line, "the key %s is written again, first at line %d", docWord(c.Value), first)
+		}
+		seen[c.Value] = c.Line
+	}
+	return nil
+}

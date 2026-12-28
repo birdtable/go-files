@@ -1,0 +1,132 @@
+package ordered
+
+import (
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// TestPlainRefusesAnAliasItMeets: every alias follows its anchor, so the anchor is refused first in
+// any parsed text; this holds the alias's own refusal, which stands in case the walk or the library
+// ever changes order.
+//
+// What it costs when this fails: should the parser or the walk change its order, an alias is
+// followed by the reader that says it follows none.
+func TestPlainRefusesAnAliasItMeets(t *testing.T) {
+	t.Parallel()
+	target := &yaml.Node{Kind: yaml.ScalarNode, Value: "1", Line: 1}
+	alias := &yaml.Node{Kind: yaml.AliasNode, Value: "x", Alias: target, Line: 2}
+	root := &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{target, alias}, Line: 1}
+	err := plain(root, 0, false)
+	if err == nil || !strings.Contains(err.Error(), "line 2: the alias *x stands for a value written elsewhere") {
+		t.Errorf("plain = %v, want the alias at line 2 refused", err)
+	}
+	var se *SyntaxError
+	if !errors.As(err, &se) || !se.Apart() || !strings.Contains(se.Said(strings.ToUpper), "the alias *X stands") {
+		t.Errorf("plain = %v, want the alias's name said apart", err)
+	}
+	if err := plain(&yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{target}}, 0, false); err != nil {
+		t.Errorf("plain of the scalar alone = %v, want nil", err)
+	}
+}
+
+// TestARefusalIsApartOnlyWhereEachWordIsKnown: a refusal given a plain string, or the parser's own
+// error, does not say its words are apart, so its reader masks it whole.
+//
+// What it costs when this fails: a caller that hides private words takes a refusal as safe to show,
+// and a word of the document is shown.
+func TestARefusalIsApartOnlyWhereEachWordIsKnown(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"a word and a number": {syntaxAt(2, "the key %s, first at line %d", docWord("x"), 1), true},
+		"no word":             {syntax("a document of no words"), true},
+		"a plain string":      {syntaxAt(2, "the key %s, first at line %d", "x", 1), false},
+		"a word and a string": {syntax("the key %s is %s", docWord("x"), "x"), false},
+		"the parser's error":  {syntax("%w", errors.New("x")), false},
+	} {
+		var se *SyntaxError
+		if !errors.As(c.err, &se) || se.Apart() != c.want {
+			t.Errorf("%s: %v apart = %v, want %v", name, c.err, !c.want, c.want)
+		}
+	}
+	_, err := (&converter{}).convert(&yaml.Node{Kind: 99, Line: 4}, 0)
+	var se *SyntaxError
+	if !errors.As(err, &se) || !se.Apart() {
+		t.Errorf("convert = %v, want a node of no known kind refused, its number apart", err)
+	}
+}
+
+// TestSaidAsksEachWordOfARefusalWhoseWordsAreNotApart: where a refusal's words are not known apart,
+// each word of its text is asked, with the quotes round it or the mark after it and without. One
+// that say changes hides the text and leaves the line, and where it changes none the text is said
+// whole.
+//
+// What it costs when this fails: a word of the document is said past a mask that finds it only when
+// it stands alone.
+func TestSaidAsksEachWordOfARefusalWhoseWordsAreNotApart(t *testing.T) {
+	t.Parallel()
+	const hidden = "what is wrong is not shown, since a word of it may be private"
+	alone := func(words ...string) func(string) string {
+		return func(s string) string {
+			if slices.Contains(words, s) {
+				return "<name>"
+			}
+			return s
+		}
+	}
+	unknown, unread := parserRefusal(t, "a: *zorbquux\n"), parserRefusal(t, "a: 1\nb: [\n")
+	for name, c := range map[string]struct {
+		err  error
+		say  func(string) string
+		want string
+	}{
+		"a word in quotes":              {unknown, alone("zorbquux"), hidden},
+		"a word with its quotes":        {unknown, alone("'zorbquux'"), hidden},
+		"no word of the parser's":       {unknown, alone("zorb"), "yaml: unknown anchor 'zorbquux' referenced"},
+		"a word before a comma":         {syntaxAt(2, "the key %s, first at line %d", "x", 1), alone("x"), "line 2: " + hidden},
+		"a plain string say leaves":     {syntaxAt(2, "the key %s, first at line %d", "x", 1), alone("y"), "line 2: the key x, first at line 1"},
+		"the line the parser names":     {unread, alone("node"), "line 2: " + hidden},
+		"a text of the parser's, whole": {unread, alone(), "yaml: line 2: did not find expected node content"},
+		"a refusal of a text alone":     {&SyntaxError{Detail: "line 3: the word x", Line: 3}, alone("x"), "line 3: " + hidden},
+	} {
+		se, ok := errors.AsType[*SyntaxError](c.err)
+		if !ok {
+			t.Fatalf("%s: %v", name, c.err)
+		}
+		if got := se.Said(c.say); got != c.want {
+			t.Errorf("%s: said %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// parserRefusal is what ParseYAML refuses data with.
+func parserRefusal(t *testing.T, data string) error {
+	t.Helper()
+	_, err := ParseYAML([]byte(data))
+	if err == nil {
+		t.Fatalf("%q was read", data)
+	}
+	return err
+}
+
+// TestPlainRefusesNestingDeeperThanTheCap: the walk stops at the depth convert stops at, so a deep
+// document is refused and never overflows the stack.
+//
+// What it costs when this fails: a deep document overflows the stack, which no caller can recover
+// from.
+func TestPlainRefusesNestingDeeperThanTheCap(t *testing.T) {
+	t.Parallel()
+	n := &yaml.Node{Kind: yaml.ScalarNode, Value: "x", Line: 9}
+	for range maxDepth + 1 {
+		n = &yaml.Node{Kind: yaml.SequenceNode, Content: []*yaml.Node{n}, Line: 9}
+	}
+	if err := plain(n, 0, false); err == nil || !strings.Contains(err.Error(), "nesting deeper than") {
+		t.Errorf("plain = %v, want the depth refused", err)
+	}
+}
