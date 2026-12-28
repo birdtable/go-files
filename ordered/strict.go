@@ -101,7 +101,7 @@ func plain(n *yaml.Node, depth int, aliases bool) error {
 	seen := map[string]int{}
 	for i, c := range n.Content {
 		isKey := n.Kind == yaml.MappingNode && i%2 == 0
-		if isKey && c.Kind == yaml.AliasNode {
+		if isKey && c.Kind == yaml.AliasNode && !aliases {
 			return syntaxAt(c.Line, "the alias *%s stands for a key written elsewhere; write the key out here", docWord(c.Value))
 		}
 		if isKey {
