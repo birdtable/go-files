@@ -704,6 +704,47 @@ kernel before 5.12, and a seccomp profile older than the kernel that refuses `op
 whose flags `trust` does not judge, as a tmpfs `/tmp`, or, for `NoexecWithoutNosuid`, one mounted
 `nosuid`.
 
+`FUSERun(t, options, body)` gives a test on Linux a real FUSE mount for `trust` to judge, as another
+program's file system is: `options` is `allow_other`, `default_permissions`, both with a comma between,
+or `""`. `body` gets `dir`, the mount itself, root's and 0755, which holds one empty file, `f`, root's
+and 0644. With `allow_other` alone `trust` refuses `f` with `ErrMount` until `Who.Mounts` names `dir`:
+
+```go
+func TestAFUSEMountIsRefusedUntilItIsNamed(t *testing.T) {
+	trusttest.FUSERun(t, "allow_other", func(dir string) {
+		f := filepath.Join(dir, "f")
+		if _, err := trust.Path(f, trust.File, trust.Who{}); !errors.Is(err, trust.ErrMount) {
+			t.Errorf("an unnamed FUSE mount: %v, and want ErrMount", err)
+		}
+		if _, err := trust.Path(f, trust.File, trust.Who{Mounts: []string{dir}}); err != nil {
+			t.Errorf("a named FUSE mount: %v", err)
+		}
+	})
+}
+```
+
+The mount wants real root, since the kernel shows a mount made in a user namespace as one `trust`
+always refuses. So `FUSERun` runs the test binary again as root, the calling test alone, in a mount
+namespace of its own, and that run's result is the test's. **The caller's `TestMain` and the whole
+test run as root there, not `body` alone**, so a rule of the program's that treats root apart is not
+tested in it. Under CI (the variable `CI`, as the test binary started) it gets root by `sudo -n`.
+Elsewhere, and where `CI` is `0`, `f`, `false`, `n`, `no` or `off` in any case, it never calls
+`sudo`: it runs where the test is root already and skips where not. Where it can't mount it skips,
+saying why, and on Linux under CI it fails instead; where the run's tmpfs can't be made it always fails.
+
+The run as root has `PATH`, `HOME`, `TMPDIR`, `CI=true` under CI and the variable that marks it, and no
+variable of the caller's, so no token of a CI job. `HOME` and `TMPDIR` are a folder on a tmpfs of the
+run's own, over `/mnt` in its namespace alone, which is gone when the run ends, however it ends. So a
+test binary or a working folder below `/mnt` fails the test before anything starts, as does a binary
+whose path holds a `=`. **The run starts in the test's working folder, the package's under `go test`, so
+what the test or its `TestMain` writes by a relative path is root's, there, and stays.** Of the
+test binary's flags it gets `-test.v`, `-test.short`, `-test.fullpath` and `-test.paniconexit0`, so it
+writes no profile, no coverage and no log. `body` has 20 s, past which the mount is ended and the test
+fails, and the run has 90 s in all or, where that is less, 10 s less than is left to the test's own
+deadline, and 1 s at least. One that does not end then, as where a `TestMain` hangs, is killed 5 s
+later; where it had that 1 s, the test's own deadline may come first, and a test that is root already
+then leaves it running. One mount stands at a time, so `body` calls no `FUSERun`.
+
 On Windows each put back writes the descriptor read before the change, its control bits too,
 by `SetKernelObjectSecurity`, as `SetSecurityInfo` would mark an inheriting list auto-inherited;
 it opens the name by `NtCreateFile` with `READ_CONTROL` and `WRITE_DAC` alone, the rights its owner
@@ -968,6 +1009,7 @@ It leaves out:
 | `trusttest.GiveGroup`: the test skipped, saying why, the group unchanged and no cleanup asked for, before any `chown` where the name's own group is not one of this account's and it is not root (a name below `/private/tmp` on macOS, group 0), where `chown` is refused with `EPERM` (a real group this account is not in, as an account but root) or `EINVAL`, where the disk keeps another group than `gid`, and on Windows; failed, `chown` never called, by a `gid` of `math.MaxUint32`, and failed by any other `chown` error (`ENOENT`); a file, a file set-user-ID and set-group-ID, a folder and a link to a file given to a second group of this account's, and at the test's end given back their group and mode, the special bits a change of group clears among them; a put back refused fails the test, but for a name the test removed | `TestGiveGroupGivesTheNameToTheGroupUntilTheTestEnds`, `TestGiveGroupSkipsWhereTheGroupCannotBeGivenAndFailsOtherwise`, `TestGiveGroupFailsAPutBackRefusedButNotOfANameRemoved` (Unix), `TestGiveGroupSkipsOnWindows` (Windows) |
 | `trusttest.SystemFile`: a candidate refused, with why, where a link is on the way to it (the name a link, or a folder above it), it cannot be opened, it is not a regular file, this account owns it, or this account's open of it to write is not refused, opened or failing for another reason; the test failed, naming this account and each candidate with why, where none passes, and skipped, saying nothing is proved, only where this account is root or SYSTEM: Administrators and any other account fail; a candidate that passes taken whoever runs the test, root and SYSTEM included; in `unshare --user` with `--map-current-user` and with `--map-root-user`, `/etc/passwd` answered owned by the overflow account, never `uid:0`; on Windows, `ntdll.dll` of `GetSystemDirectory`'s folder with `SystemRoot` and `windir` set elsewhere | `TestSystemFileTakesTheFirstCandidateThatPassesWhoeverRunsTheTest`, `TestSystemFileFailsNamingEachCandidateAndWhyItDidNotPass`, `TestSystemFileFailsACandidateWithALinkOnTheWay` (Unix), `TestSystemFileSkipsOnlyForTheSystemsOwnAccountWhereNoCandidatePasses`, `TestSystemFileAnswersAFileOfAnotherAccountsThisAccountMayNotWrite`, `TestSystemFileInAUserNamespaceAnswersTheOverflowAccountAsTheOwner` (Linux), `TestSystemFileOnWindowsTakesItsFolderFromTheSystemNotTheEnvironment` (Windows) |
 | `trusttest.Bind`: a test failed by a `Bound` that is none; skipped, saying why, off Linux, in a namespace where it may not mount (this process's own, the first user namespace by its `uid_map`, one that maps root, as `unshare --map-root-user` makes, and `unshare` without `--keep-caps`, the mount refused, and a kernel before 5.12, the skip naming the call refused, `open_tree` before 5.2 and `mount_setattr` from 5.2 to 5.11, which comes before the `statx` that gives no mount id before 5.8, and the errno, `ENOSYS` or `EPERM`, as a seccomp profile's refusal does), where no folder qualifies as the entry (each one's reason given, trust's refusal of a folder an account made and a name that is none), over an entry another `Bind` of this process holds, over one mountinfo shows a `Bind`'s mount at, another process's in the namespace or one whose process ended (a second test binary's `Bind` holding `/mnt`; mountinfo's lines split on the kernel's one space and no other, so a temp folder named with `\r` or U+00A0 shifts no root or mount point, and a root with an escaped space read; a root ending `//deleted` held, the root's last element matched exactly, so `x-trusttest-bind`, `trusttest-bind-2` and `trusttest-bind/sub` are not held, a mount point with a space, a tab, a newline and a backslash read through its octal escapes, and a marked mount below the entry or at a name the entry is a prefix of not held), and over one whose mount, made at once with another process's, stood on that one's and was undone (two processes' `Binds` over one entry past a barrier, exactly one holding it, and in one process a `Bind` blind to the first's checks, the first's mount at the entry unchanged and passing `trust`, and unmounted at its end), where the temp folder is on a tmpfs, whose flags trust does not judge, and, for `NoexecWithoutNosuid`, on a disk mounted `nosuid`; in `unshare --user --map-current-user --mount --keep-caps`, each `Bound`'s flags shown by `fstatfs` on `/mnt` or `/srv`, the entry passing as a folder of `Who.Mounts`, a key in its folder refused with `ErrMount` without `Mounts` and passing with it, by `Path` and by `ReadOwned` (its `Who.Overflow` in the second of its `mounts`), all with `Who.Overflow`, a `nodev` the kernel locks from a namespace above kept, and the entry on another mount, unmounted, at the test's end; a `Bind` whose mount went off with the one beneath it, at that one's end, going on to the next entry, no unmount error at either end, neither entry on its `Bind`'s mount after (a mount not found read as held, an unmount through the handle off already counted an error, and one unmount through the handle, which reaches the topmost mount on it, each turn it red), and an unmount that stops, with an error, after one unmount for each mount mountinfo shows and one more where the mount stands still; its runs in a namespace make their temp folders on a disk, `TMPDIR` a tmpfs or not. A `statx` of its copy that fails or gives no mount id fails the test. Its own check that the mount it made is refused without `Mounts` and passes with it fails the test, and no row reaches it: `judgeBound` holds the same of every mount it gives | `TestBindFailsABoundItDoesNotKnow`, `TestBindSkipsOffLinux` (not Linux), `TestBindMountsEachBoundOverAnEntryInTheTestsOwnNamespace`, `TestABindsMountIsReadFromMountinfoSplitOnTheKernelsSpaceAlone`, `TestASkipOfARefusedMountNamesItsErrno`, `TestABindsMarkIsItsRootsLastElementAtTheEntryItself`, `TestBindsUnmountStopsOnAMountThatStandsStill`, `TestBindFailsAStatxThatGivesNoMountID` (Linux) |
+| `trusttest.FUSERun`: a test failed by an option but the two; skipped, saying why and with `sudo` never called, where the test is not root and not under CI, and where it can't mount; under CI failed instead, a refused `sudo -n` with its own words; failed, too, by a run as root that failed, skipped under CI, ended or hung with no result recorded, or whose body ran past its limit, the mount then ended | `TestNoWordButTheTwoOptionsReachesTheMount`, `TestSudoIsAskedUnderCIAloneAndItsRefusalIsRed`, `TestWhereItCannotMountItSkipsAndUnderCIFails`, `TestOnlyARunThatRecordedAPassPasses`, `TestAMountPastItsLimitIsEnded` (Linux, but the first; all in `internal/fusetest`) |
 | `MkdirPrivate`: a path that is not absolute and clean, and `RootOnly`, before any name is read, with nothing made | `TestMkdirPrivateRefusesRootOnlyAndAPathThatIsNotAbsoluteAndClean` |
 | `MkdirPrivate`: a folder that was there and is not private, refused with `Path`'s refusal and its `Fix`, and left as it was | `TestMkdirPrivateRefusesAFolderThatWasThereAndIsNotPrivateAndLeavesItAsItWas` |
 | `MkdirPrivate`: a folder above that others can write, a link with `NoLinks`, a link to a name not there, and a link to the name it would make, each with nothing made below or where it points; a link this account owns, followed when `Who` allows | `TestMkdirPrivateMakesNothingBelowAFolderAboveItRefuses` |

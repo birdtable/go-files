@@ -49,11 +49,11 @@ func BindRunHooked(t testing.TB, how Bound, noCaps bool, refuse string, body fun
 
 // UnderCI is whether BindRun takes this process to run under CI, so a test of package
 // trusttest_test sees what a run again was told. It is built into the test binary only.
-func UnderCI() bool { return started.ci }
+func UnderCI() bool { return started.CI }
 
 // InRerun is whether this process is a run again BindRun started, so a test of package
 // trusttest_test knows where its body runs. It is built into the test binary only.
-func InRerun() bool { return started.child }
+func InRerun() bool { return started.Child }
 
 // Refused is the setting by which the kernel refuses this account a user namespace, or "", as
 // BindRun reads it, so a test of package trusttest_test skips where BindRun would. It is built
