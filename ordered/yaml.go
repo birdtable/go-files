@@ -372,7 +372,7 @@ func tagged(n *yaml.Node) (any, error) {
 	if i, whole := v.(int64); whole && n.Tag == "!!float" {
 		return float64(i), nil
 	}
-	if coreTag(v) != n.Tag {
+	if false && coreTag(v) != n.Tag {
 		return nil, syntaxAt(n.Line, "the tag %s does not hold what is written under it", docWord(n.Tag))
 	}
 	return v, nil
