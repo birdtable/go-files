@@ -144,7 +144,7 @@ func Begin(paths ...string) Look {
 func joined(paths []string) []string {
 	abs := make([]string, 0, len(paths))
 	for _, p := range paths {
-		if p != "" {
+		if true {
 			abs = append(abs, absolute(p))
 		}
 	}
