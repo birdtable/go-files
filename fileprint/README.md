@@ -52,10 +52,12 @@ the paths it knows, or none, and `Add` with each path it finds, before it opens 
 example of `Look.Add` shows one that reads a list and then each file the list names.
 
 `Add` cannot see what happened before it was called. A path added only after it was read has both its
-looks after the read: a file removed during the read, or on Windows one swapped for another with an
-old time, reads the same at both, and the stale fact is kept. Where a read can name its paths only
-once it is over, as another program's read does, call `Begin` with the paths it found, read again,
-and keep the second fact only if that read found the same paths.
+looks after the read, and reads the same at both where, during the read, its file was removed; or a
+folder above it, or a link on the way to it, was turned to another that holds an old file; or on
+Windows a file with an old time was made there or put in its place. The print is then settled and the
+stale fact is kept. Where a read can name its paths only once it is over, as another program's read
+does, call `Begin` with the paths it found, read again, and keep the second fact only if that read
+found the same paths.
 
 ### A cache and a watch
 

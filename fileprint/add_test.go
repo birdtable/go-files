@@ -110,11 +110,12 @@ func TestPathsAddedStandBesideBegins(t *testing.T) {
 	}
 }
 
-// A path added twice keeps its first look: one swapped between the two is not settled, though the
-// second look and Take's read the same.
+// A path added twice keeps both its first looks: one swapped between the two is not settled, though
+// the second look and Take's read the same, nor is one swapped before the second and put back before
+// Take, though the first look and Take's do.
 //
 // What it costs when this fails: a file two others include, swapped between the two, is read once as
-// the old file, and the fact is kept under the new file's print.
+// the old file and once as the new, and the fact made of both is kept.
 func TestAPathAddedTwiceKeepsItsFirstLook(t *testing.T) {
 	t.Parallel()
 	path := absolute("include")
@@ -122,17 +123,26 @@ func TestAPathAddedTwiceKeepsItsFirstLook(t *testing.T) {
 	for _, c := range []struct {
 		what  string
 		begin []string
-	}{{"added twice", nil}, {"given to Begin and added", []string{path}}} {
-		f := &files{by: map[string]info{path: {size: 3, mod: old}}}
+		back  bool
+	}{
+		{"added twice, swapped between", nil, false},
+		{"given to Begin and added, swapped between", []string{path}, false},
+		{"added twice, swapped between and put back", nil, true},
+	} {
+		was := info{size: 3, mod: old}
+		f := &files{by: map[string]info{path: was}}
 		l := f.begin(time.Now(), c.begin...)
 		if c.begin == nil {
 			l.Add(path)
 		}
 		f.set(path, info{size: 3, mod: old.Add(-time.Hour)})
 		l.Add(path)
+		if c.back {
+			f.set(path, was)
+		}
 		p := l.Take()
 		if p.Settled() {
-			t.Errorf("a path %s, swapped between: the print is settled", c.what)
+			t.Errorf("a path %s: the print is settled", c.what)
 		}
 		movedAt(t, p, path, c.what)
 		changedAt(t, p, path, c.what)
