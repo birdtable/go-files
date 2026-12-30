@@ -3,6 +3,7 @@ package fileprint
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"testing"
@@ -75,6 +76,70 @@ func TestAFileRemovedAfterAddAndBeforeTakeIsNotSettled(t *testing.T) {
 	movedAt(t, p, path, "a file removed after Add")
 	changedAt(t, p, path, "a file removed after Add")
 	notKept(t, p, "a file removed after Add")
+}
+
+// A folder added before it is listed, on a real disk, moves with its entries: one made, removed or
+// renamed in it before Take is not settled, and one after Take of a settled print moves it at the
+// folder. The folder's time is set an hour back first, so the change shows whatever the tick of the
+// file system's clock.
+//
+// What it costs when this fails: a walk's listing is kept for good, and a file made in a folder it
+// listed is never read.
+func TestAFolderAddedBeforeItIsListedMovesWithItsEntries(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what   string
+		change func(dir string) error
+	}{
+		{"made", func(dir string) error { return os.WriteFile(filepath.Join(dir, "new"), nil, 0o600) }},
+		{"removed", func(dir string) error { return os.Remove(filepath.Join(dir, "old")) }},
+		{"renamed", func(dir string) error { return os.Rename(filepath.Join(dir, "old"), filepath.Join(dir, "other")) }},
+	} {
+		// list is a read, not over, that has listed a folder of one file.
+		list := func() (string, Look) {
+			dir := t.TempDir()
+			write(t, dir, "old", "one")
+			hour := time.Now().Add(-time.Hour)
+			if err := os.Chtimes(dir, hour, hour); err != nil {
+				t.Fatal(err)
+			}
+			l := later()
+			l.Add(dir)
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				l.Add(filepath.Join(dir, e.Name()))
+			}
+			return dir, l
+		}
+
+		what := "an entry " + c.what + " before Take"
+		dir, l := list()
+		if err := c.change(dir); err != nil {
+			t.Fatal(err)
+		}
+		p := l.Take()
+		if p.Settled() {
+			t.Errorf("%s: the print is settled", what)
+		}
+		movedAt(t, p, dir, what)
+		changedAt(t, p, dir, what)
+		notKept(t, p, what)
+
+		what = "an entry " + c.what + " after Take"
+		dir, l = list()
+		p = l.Take()
+		if path, moved := p.Moved(); moved || !p.Settled() {
+			t.Errorf("%s, and not yet: Settled %v, Moved %q %v", what, p.Settled(), path, moved)
+		}
+		if err := c.change(dir); err != nil {
+			t.Fatal(err)
+		}
+		movedAt(t, p, dir, what)
+		changedAt(t, p, dir, what)
+	}
 }
 
 // Paths added stand beside Begin's in one print, in the order they were given, and it settles, moves
@@ -196,18 +261,26 @@ func TestACopiedLookSharesNoPathAddedAfterTheCopy(t *testing.T) {
 
 // A print of no path is not settled and has moved at "", so no fact is kept on it, in this process
 // or by its bytes; and it has not changed, since nothing it holds can. The bytes an older version
-// wrote for one that stood are refused.
+// wrote for one that stood are refused. The path "", which names no file, is left out by Begin and by
+// Add: alone it makes a print of no path, and beside a path it leaves that path's print, settled.
 //
 // What it costs when this fails: a read that was to add the paths it found, and found none or forgot
-// to, has its first fact kept for good.
+// to, or that split a tool's empty answer into one "", has its first fact kept for good.
 func TestAPrintOfNoPathIsNotSettled(t *testing.T) {
 	t.Parallel()
 	added := Begin()
 	added.Add()
+	empty := Begin()
+	empty.Add("")
 	for _, c := range []struct {
 		what string
 		p    Print
-	}{{"Begin of no path", Begin().Take()}, {"Begin and Add of no path", added.Take()}} {
+	}{
+		{"Begin of no path", Begin().Take()},
+		{"Begin and Add of no path", added.Take()},
+		{`Begin of ""`, Begin("").Take()},
+		{`Begin of no path and Add of ""`, empty.Take()},
+	} {
 		if c.p.Settled() {
 			t.Errorf("%s: the print is settled", c.what)
 		}
@@ -225,6 +298,13 @@ func TestAPrintOfNoPathIsNotSettled(t *testing.T) {
 			t.Fatalf("%s: DecodePrint of its bytes: %v", c.what, err)
 		}
 		movedAt(t, back, "", c.what+", read back")
+	}
+	a := write(t, t.TempDir(), "a", "one")
+	beside := settled(t, "", a)
+	for what, p := range map[string]Print{"settled": beside, "from Begin": Begin("", a).Take()} {
+		if got, want := p.Paths(), []string{a}; !slices.Equal(got, want) {
+			t.Errorf(`"" beside a path, %s: Paths is %q, want %q`, what, got, want)
+		}
 	}
 	if _, err := DecodePrint(append(head(formSettled), 0)); !errors.Is(err, ErrEncoding) {
 		t.Errorf("DecodePrint of a settled print of no path is %v, and want ErrEncoding", err)

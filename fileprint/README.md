@@ -51,6 +51,12 @@ A read that follows an include or walks a folder learns its paths as it goes. It
 the paths it knows, or none, and `Add` with each path it finds, before it opens it. The package's
 example of `Look.Add` shows one that reads a list and then each file the list names.
 
+A read that lists a folder adds the folder itself before it lists it, and a walk each folder it
+lists. The prints of the files it found say nothing of one made there later: only the folder's own
+print moves then, as its time does when an entry in it is made, removed or renamed. A FAT volume on
+Windows keeps a folder's time as it was when its entries change, so there no print sees a file made
+in a folder that was listed.
+
 `Add` cannot see what happened before it was called. A path added only after it was read has both its
 looks after the read, and reads the same at both where, during the read, its file was removed; or a
 folder above it, or a link on the way to it, was turned to another that holds an old file; or on
@@ -71,13 +77,13 @@ its size kept, which it does not see until the file next changes. So no fact may
 
 | call | what it does |
 |---|---|
-| `Begin(paths...)` | Notes the moment a read of a fact from `paths` begins and looks at each path. Call it just before the read. A relative path is held joined as text to the working folder, its links resolved, and is not cleaned: `link/..` is kept as the kernel reads it, so the print stands for the same file after a change of working folder. |
-| `Add(paths...)` | Looks at each path now, for a read that finds its paths as it goes. Call it before the path is opened. The read's start stays `Begin`'s. A path added again keeps its first look too, a copied `Look` holds nothing the other copy adds after, and the zero `Look` stays zero. It is not safe for several goroutines at once. |
+| `Begin(paths...)` | Notes the moment a read of a fact from `paths` begins and looks at each path. Call it just before the read. A relative path is held joined as text to the working folder, its links resolved, and is not cleaned: `link/..` is kept as the kernel reads it, so the print stands for the same file after a change of working folder. The path `""` names no file and is left out, so a print of it alone is a print of no path. |
+| `Add(paths...)` | Looks at each path now, for a read that finds its paths as it goes. Call it before the path is opened, and with a folder before it is listed. `""` is left out. The read's start stays `Begin`'s. A path added again keeps its first look too, a copied `Look` holds nothing the other copy adds after, and the zero `Look` stays zero. It is not safe for several goroutines at once. |
 | `Take()` | The print of the paths `Begin` and `Add` looked at, each looked at again. Call it just after the read: a path that reads otherwise than at its first look is not settled, nor one whose time is within `Settle` of the read's start, nor a print of no path. The zero `Look`'s is the zero `Print`. |
 | `Settled()` | Whether the print holds a path, every path read the same at its first look and at `Take`, every path's time is older than `Settle` before the read's start, and every path's stat answered. Only a settled print says a fact still stands. |
 | `Moved()` | The first path that no longer reads as the print found it, and true; or "" and false. A print not settled has moved at its first unsettled path, and a print of no path, the zero `Print` among them, has moved at "". |
 | `Changed()` | For a watch: the first path that reads otherwise than at `Take`, or that read otherwise at `Take` than at its first look, and true; or "" and false. A time within `Settle` alone does not count, nor a stat that failed at both looks and still fails. The zero `Print` has changed at "", and so has one read back as moved; a print `Take` gave of no path never changes. |
-| `Paths()` | The paths the print holds, in the order `Begin` and then `Add` were given them, a relative one joined to the working folder. |
+| `Paths()` | The paths the print holds, in the order `Begin` and then `Add` were given them, a relative one joined to the working folder. `""` is never among them. |
 | `Kept[K, V]`, `Get(key, read)`, `Counts()` | Facts by key, each with its print. `Get` hands back the fact kept at `key` while its print has not moved, and otherwise calls `read`, which calls `Begin` before it reads and hands back the `Take`. A fact read with a print not settled is handed back and not kept, and a read that fails keeps nothing. `Counts` says how many `Get`s found their fact kept and how many read it. The zero value is ready, and it is safe for several goroutines. |
 | `MarshalBinary()`, `DecodePrint(b)` | The print as bytes, and those bytes read back, so a print can be kept beside its fact past the process that took it, as `keep` keeps it. The bytes are led by a version and the system they were written on, and `DecodePrint` refuses another of either, bytes cut short or with more past their end, and any bytes `MarshalBinary` would write otherwise, with `ErrEncoding` and the zero `Print`, which has moved. A print that is not settled, one holding a relative path, and on Windows every print, is written as one that has moved, and `DecodePrint` refuses a relative path. |
 

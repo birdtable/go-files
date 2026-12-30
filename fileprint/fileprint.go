@@ -108,7 +108,7 @@ type Print struct {
 	by    *looker // nil in the zero Print
 	seen  []seen
 	young string // the first path not settled, "" for none
-	any   bool   // whether young is set; a path may be ""
+	any   bool   // whether young is set
 }
 
 // A Look is what each of a set of paths read as just before a fact was read from them, and the
@@ -132,13 +132,23 @@ type added struct {
 // folder as Begin found it, so a print says the same of it after a change of working folder, and in
 // another process: on Unix joined as text to the working folder's path with its links followed, and
 // cleaned of nothing, so a link before a .. is followed first, as the kernel reads it; on Windows by
-// filepath.Abs. Paths and Moved answer the joined path.
+// filepath.Abs. Paths and Moved answer the joined path. The path "" is left out: it names no file on
+// any system, so nothing held for it could say that a fact is stale, and a print of "" alone is a
+// print of no path.
 func Begin(paths ...string) Look {
-	abs := make([]string, len(paths))
-	for i, p := range paths {
-		abs[i] = absolute(p)
-	}
+	abs := joined(paths)
 	return begin(system(), time.Now(), abs)
+}
+
+// joined is each of paths but "", made absolute.
+func joined(paths []string) []string {
+	abs := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p != "" {
+			abs = append(abs, absolute(p))
+		}
+	}
+	return abs
 }
 
 func begin(by *looker, began time.Time, paths []string) Look {
@@ -153,9 +163,15 @@ func begin(by *looker, began time.Time, paths []string) Look {
 // a path and before it opens it: a file swapped, removed or made from then until Take is then not
 // settled, as with a path given to Begin. Add a path the read looks for and does not find too. The
 // read's start stays Begin's, which may be given no path, and Settle counts from it. A relative path
-// is joined as Begin joins one, to the working folder at the moment of Add. A path added again is
-// held again and its first look still counts, so a change between the two is not settled. Add on the
-// zero Look leaves it the zero Look.
+// is joined as Begin joins one, to the working folder at the moment of Add, and "" is left out as
+// Begin leaves it out. A path added again is held again and its first look still counts, so a change
+// between the two is not settled. Add on the zero Look leaves it the zero Look.
+//
+// A read that lists a folder adds the folder itself before it lists it, and a walk each folder it
+// lists. The prints of the files it found say nothing of one made there later: only the folder's own
+// print moves then, as its time does when an entry in it is made, removed or renamed. A FAT volume on
+// Windows keeps a folder's time as it was when its entries change, so there no print sees a file made
+// in a folder that was listed.
 //
 // Add cannot see what happened before it was called. A path added only after it was read has both
 // its looks after the read, and reads the same at both where, during the read, its file was removed;
@@ -171,9 +187,10 @@ func (l *Look) Add(paths ...string) {
 	if l.by == nil {
 		return
 	}
-	a := &added{seen: make([]seen, len(paths)), before: l.added}
-	for i, path := range paths {
-		a.seen[i] = l.by.look(absolute(path))
+	abs := joined(paths)
+	a := &added{seen: make([]seen, len(abs)), before: l.added}
+	for i, path := range abs {
+		a.seen[i] = l.by.look(path)
 	}
 	l.added = a
 }
@@ -261,7 +278,7 @@ func (p Print) Changed() (string, bool) {
 }
 
 // Paths are the paths the print holds, in the order Begin and then Add were given them, each
-// relative one joined to the working folder as that call found it.
+// relative one joined to the working folder as that call found it. "" is never among them.
 func (p Print) Paths() []string {
 	out := make([]string, len(p.seen))
 	for i, s := range p.seen {
