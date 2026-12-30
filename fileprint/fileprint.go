@@ -169,13 +169,15 @@ func begin(by *looker, began time.Time, paths []string) Look {
 // for use by several goroutines at once.
 func (l *Look) Add(paths ...string) {
 	if l.by == nil {
-		return
+		l.by = system()
 	}
-	a := &added{seen: make([]seen, len(paths)), before: l.added}
-	for i, path := range paths {
-		a.seen[i] = l.by.look(absolute(path))
+	l.began = time.Now()
+	for _, path := range paths {
+		if slices.ContainsFunc(l.seen, func(s seen) bool { return s.path == path }) {
+			continue
+		}
+		l.seen = append(l.seen, l.by.look(path))
 	}
-	l.added = a
 }
 
 // first is the first look at each path: Begin's, then each Add's in turn.
@@ -253,7 +255,7 @@ func (p Print) Changed() (string, bool) {
 		return "", true
 	}
 	for _, s := range p.seen {
-		if s.turned || !p.by.look(s.path).same(s) {
+		if !p.by.look(s.path).same(s) {
 			return s.path, true
 		}
 	}
