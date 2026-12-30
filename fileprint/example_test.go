@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/birdtable/go-files/fileprint"
@@ -53,4 +54,51 @@ func ExampleKept() {
 	// colour=blue
 	// colour=blue
 	// colour=green
+}
+
+// A read that finds its files as it goes adds each one before it opens it: here a list, and then
+// each file the list names. A file swapped while the read runs leaves the print not settled.
+//
+//nolint:forbidigo // cli.errors.3: an Example's output is its stdout, which go test compares with the Output line
+func ExampleLook_Add() {
+	dir, err := os.MkdirTemp("", "fileprint")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	for name, body := range map[string]string{"list": "blue green", "blue": "#00f", "green": "#0f0"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600); err != nil {
+			log.Fatal(err)
+		}
+	}
+
+	look := fileprint.Begin()
+	open := func(name string) string {
+		path := filepath.Join(dir, name)
+		look.Add(path) // before the file is opened
+		body, err := os.ReadFile(path)
+		if err != nil {
+			log.Fatal(err)
+		}
+		return string(body)
+	}
+	for name := range strings.FieldsSeq(open("list")) {
+		fmt.Println(name, open(name))
+	}
+	print := look.Take()
+	fmt.Println(len(print.Paths()), "files")
+
+	_, changed := print.Changed()
+	fmt.Println("changed:", changed)
+	if err := os.Remove(filepath.Join(dir, "green")); err != nil {
+		log.Fatal(err)
+	}
+	path, changed := print.Changed()
+	fmt.Println("changed:", changed, filepath.Base(path))
+	// Output:
+	// blue #00f
+	// green #0f0
+	// 3 files
+	// changed: false
+	// changed: true green
 }

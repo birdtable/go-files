@@ -3,6 +3,33 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.40.0 (2026-12-30)
+
+v0.40.0 is a minor release. `fileprint` serves two more reads: one that finds its files as it goes, by `Look.Add`, and a watch, by `Print.Changed`. A print of no path no longer stands. No exported name is removed, moved or changed.
+
+**A caller of `fileprint` looks at this first.** The print of `Begin()` with no path was settled and never moved, so a fact kept on it was kept for good. It is now not settled and has moved at `""`: `Kept` and `keep` keep nothing on it, and `DecodePrint` refuses with `ErrEncoding` the bytes an older version wrote for one, so an entry `keep` holds on such a print is a miss. A caller that hands `Begin` a list that may be empty reads its fact again each time that list is empty. A print that holds a path, and its bytes, are as they were.
+
+### Added
+
+- `fileprint.Look.Add(paths...)`. For a read that finds its paths as it goes, as one that follows an include or walks a folder. It looks at each path at once, and `Take` looks again, so a file swapped, removed or made between the two is not settled, as with a path given to `Begin`. Call it before the path is opened: a path added only after it was read has both looks after the read, and a file removed during the read is then not seen. The doc comment says what to do where a read can name its paths only once it is over. `Begin` may be given no path, and `Settle` counts from it.
+- `fileprint.Print.Changed()`. For a watch: the first path that reads otherwise than when the print was taken, or that was swapped during the read. Unlike `Moved` it does not count a file as changed for having been written just before the read, so a watch begun on a file just saved does not fire until the file is written again. No fact may be kept on its answer: `Settled` and `Moved` say that.
+
+### Changed
+
+- `fileprint`: a print of no path is not settled and has moved at `""`. It was settled and never moved.
+
+### API
+
+Since v0.39.0, added: the method `Add` of `Look` and the method `Changed` of `Print`, in `fileprint`. No exported name is removed, moved or changed. There is no `api/breaks/v0.39.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 11 promise rows, all for `fileprint`, and loses none: 10 on every system, and 1 on macOS and Linux.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 27,048 to 27,131, the new ceiling, up 83 (0.3%), all in `fileprint`. treesum stays 935 and journal 1,307, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the arm64 Linux runner alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, as the README's Platforms section says. FreeBSD and NetBSD, which that section does not name, are linted alone: neither built nor tested.
+
 ## v0.39.0 (2026-12-28)
 
 v0.39.0 is a minor release. `jsonl` refuses, by a name of its own, a number that a float64 cannot hold or whose text is longer than it reads. It adds `appdirs.PerSystem`, one path for each system a caller has one for, and `trusttest.FUSERun`, a real FUSE mount for a test on Linux; and `scratch.Sweep` on Windows answers nothing for a name that another process is just removing. No exported name is removed, moved or changed.

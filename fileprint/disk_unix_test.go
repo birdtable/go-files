@@ -5,6 +5,7 @@ package fileprint
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 )
@@ -129,4 +130,24 @@ func TestALinkTurnedAboveTheFileDuringTheReadIsNotSettledOnUnix(t *testing.T) {
 		t.Error("a print of a file whose link was turned during the read is settled")
 	}
 	movedAt(t, p, path, "a link turned above the file during the read")
+}
+
+// Add joins a relative path to the working folder as it is at Add, with its links followed and
+// nothing cleaned, as Begin joins one.
+//
+// What it costs when this fails: a read that works in another folder than it began in, or whose
+// process moves on after it, has a print of another file than the one it read.
+func TestAddJoinsARelativePathToTheWorkingFolderAtAddOnUnix(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := Begin()
+	t.Chdir(dir)
+	l.Add("l/../x")
+	t.Chdir(t.TempDir())
+	p := l.Take()
+	if got, want := p.Paths(), []string{dir + "/l/../x"}; !slices.Equal(got, want) {
+		t.Fatalf("Add(\"l/../x\") in %s holds %q, want %q", dir, got, want)
+	}
 }
