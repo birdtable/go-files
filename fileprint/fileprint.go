@@ -182,6 +182,9 @@ func (l *Look) Add(paths ...string) {
 func (l Look) first() []seen {
 	var looks [][]seen
 	for a := l.added; a != nil; a = a.before {
+		for i := range a.seen {
+			a.seen[i] = l.by.look(a.seen[i].path)
+		}
 		looks = append(looks, a.seen)
 	}
 	looks = append(looks, l.seen)
@@ -213,14 +216,14 @@ func (l Look) Take() Print {
 // every path's time is older than Settle before the read's start, and every path's stat answered:
 // only a settled print says a fact still stands. A print of no path is not settled, as nothing it
 // holds could ever say that its fact is stale.
-func (p Print) Settled() bool { return len(p.seen) > 0 && !p.any }
+func (p Print) Settled() bool { return p.by != nil && !p.any }
 
 // Moved is the first path that no longer reads as the print found it, and true, or "" and false
 // where every path reads the same. A path whose stat now fails, for a reason other than its not
 // being there, has moved. A print not settled has moved at its first unsettled path, and a print of
 // no path, the zero Print among them, has moved at "".
 func (p Print) Moved() (string, bool) {
-	if len(p.seen) == 0 {
+	if p.by == nil {
 		return "", true
 	}
 	if p.any {
@@ -251,6 +254,9 @@ func (p Print) Moved() (string, bool) {
 func (p Print) Changed() (string, bool) {
 	if p.by == nil {
 		return "", true
+	}
+	if p.any {
+		return p.young, true
 	}
 	for _, s := range p.seen {
 		if s.turned || !p.by.look(s.path).same(s) {
