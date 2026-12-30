@@ -104,7 +104,6 @@ func TestAFolderAddedBeforeItIsListedMovesWithItsEntries(t *testing.T) {
 				t.Fatal(err)
 			}
 			l := later()
-			l.Add(dir)
 			entries, err := os.ReadDir(dir)
 			if err != nil {
 				t.Fatal(err)
