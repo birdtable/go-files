@@ -28,7 +28,9 @@ func write(t *testing.T, dir, name, body string, at ...time.Time) string {
 // later is Begin of paths for a read that began past Settle after now: on Unix a file the test just
 // wrote has a change time of now, which no Chtimes sets back, so a read that began now would find
 // it not settled, and the test waits on no clock to show it.
-func later(paths ...string) Look { return begin(system(), time.Now().Add(Settle+time.Second), paths) }
+func later(paths ...string) Look {
+	return begin(system(), time.Now().Add(Settle+time.Second), joined(paths))
+}
 
 // settled is a print of paths, as later begins it, which must be settled and unmoved.
 func settled(t *testing.T, paths ...string) Print {

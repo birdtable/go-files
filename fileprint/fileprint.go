@@ -15,16 +15,17 @@
 // file's contents are read. A path that was not there is part of the print too, so a file made
 // where the read looked for one moves it.
 //
-// Each path is looked at twice: by [Begin], just before the fact is read, and by [Look.Take], just
-// after. A print is settled only where every path read the same at both looks, and [Kept] never
-// keeps a fact read with a print that is not settled. So a file removed, made, renamed over the path
-// or written with its size or time changed during the read is not settled, and on Unix neither is
-// one whose folder, or a link on the way to it, was turned to another during the read, nor one
-// written in place with its size and time kept, by its change time. Each look sees the path as it is
-// then, not between: a path changed during the read and put back before the second look, with its
-// size, times and identity, reads the same at both. On Windows, whose stat gives no change time, a
-// file written in place during the read with its size kept and its time set back reads the same at
-// both too, and its stale fact may be kept until the file next changes.
+// Each path is looked at twice: first by [Begin], just before the fact is read, or by [Look.Add],
+// as the read finds the path and before it opens it; and again by [Look.Take], just after the read.
+// A print is settled only where it holds a path and every path read the same at both looks, and
+// [Kept] never keeps a fact read with a print that is not settled. So a file removed, made, renamed
+// over the path or written with its size or time changed during the read is not settled, and on
+// Unix neither is one whose folder, or a link on the way to it, was turned to another during the
+// read, nor one written in place with its size and time kept, by its change time. Each look sees
+// the path as it is then, not between: a path changed during the read and put back before the
+// second look, with its size, times and identity, reads the same at both. On Windows, whose stat
+// gives no change time, a file written in place during the read with its size kept and its time set
+// back reads the same at both too, and its stale fact may be kept until the file next changes.
 //
 // A file's time may tick in whole seconds, or coarser, so a file changed just before the read may
 // change again after it and keep its size and its time. A print of a file whose time is within
@@ -36,11 +37,15 @@
 // a second change inside its clock's tick, with its size kept, is not seen until the file next
 // changes. cmd/go keeps the same window for the same reason (modTimeCutoff,
 // cmd/go/internal/modindex/read.go).
+//
+// A cache asks [Print.Moved], which says that a file changed just before the read has moved, so the
+// fact is read again. A watch asks [Print.Changed], which waits until a path reads otherwise.
 package fileprint
 
 import (
 	"errors"
 	"io/fs"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -62,8 +67,10 @@ type seen struct {
 	mod    time.Time
 	mode   fs.FileMode
 	id     sysID
+	turned bool // set by Take alone: the path read otherwise at Take than at its first look
 }
 
+// same is whether two looks at a path read the same, whatever turned says.
 func (s seen) same(o seen) bool {
 	return s.there == o.there && s.failed == o.failed && s.size == o.size && s.mod.Equal(o.mod) &&
 		s.mode == o.mode && s.id.same(o.id)
@@ -101,7 +108,7 @@ type Print struct {
 	by    *looker // nil in the zero Print
 	seen  []seen
 	young string // the first path not settled, "" for none
-	any   bool   // whether young is set; a path may be ""
+	any   bool   // whether young is set
 }
 
 // A Look is what each of a set of paths read as just before a fact was read from them, and the
@@ -110,6 +117,14 @@ type Look struct {
 	by    *looker // nil in the zero Look
 	began time.Time
 	seen  []seen
+	added *added // the last Add's looks, nil for none
+}
+
+// added is one Add's looks and the Add before it. None is changed once made, so a copy of a Look
+// shares those made before the copy and holds none the other makes after.
+type added struct {
+	seen   []seen
+	before *added
 }
 
 // Begin notes the moment a read of a fact from paths begins and looks at each path. Call it just
@@ -117,13 +132,23 @@ type Look struct {
 // folder as Begin found it, so a print says the same of it after a change of working folder, and in
 // another process: on Unix joined as text to the working folder's path with its links followed, and
 // cleaned of nothing, so a link before a .. is followed first, as the kernel reads it; on Windows by
-// filepath.Abs. Paths and Moved answer the joined path.
+// filepath.Abs. Paths and Moved answer the joined path. The path "" is left out: it names no file on
+// any system, so nothing held for it could say that a fact is stale, and a print of "" alone is a
+// print of no path.
 func Begin(paths ...string) Look {
-	abs := make([]string, len(paths))
-	for i, p := range paths {
-		abs[i] = absolute(p)
-	}
+	abs := joined(paths)
 	return begin(system(), time.Now(), abs)
+}
+
+// joined is each of paths but "", made absolute.
+func joined(paths []string) []string {
+	abs := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p != "" {
+			abs = append(abs, absolute(p))
+		}
+	}
+	return abs
 }
 
 func begin(by *looker, began time.Time, paths []string) Look {
@@ -134,35 +159,85 @@ func begin(by *looker, began time.Time, paths []string) Look {
 	return l
 }
 
-// Take is the print of the paths Begin looked at, each looked at again. Take it just after the
-// read: a path that reads otherwise than at Begin is not settled, nor one whose time is within
-// Settle of the read's start.
+// Add looks at each path now, for a read that finds its paths as it goes. Call it as the read finds
+// a path and before it opens it: a file swapped, removed or made from then until Take is then not
+// settled, as with a path given to Begin. Add a path the read looks for and does not find too. The
+// read's start stays Begin's, which may be given no path, and Settle counts from it. A relative path
+// is joined as Begin joins one, to the working folder at the moment of Add, and "" is left out as
+// Begin leaves it out. A path added again is held again and its first look still counts, so a change
+// between the two is not settled. Add on the zero Look leaves it the zero Look.
+//
+// A read that lists a folder adds the folder itself before it lists it, and a walk each folder it
+// lists. The prints of the files it found say nothing of one made there later: only the folder's own
+// print moves then, as its time does when an entry in it is made, removed or renamed. A FAT volume on
+// Windows keeps a folder's time as it was when its entries change, so there no print sees a file made
+// in a folder that was listed.
+//
+// Add cannot see what happened before it was called. A path added only after it was read has both
+// its looks after the read, and reads the same at both where, during the read, its file was removed;
+// or a folder above it, or a link on the way to it, was turned to another that holds an old file; or
+// on Windows a file with an old time was made there or put in its place. The print is then settled
+// and the stale fact is kept. Where a read can name its paths only once it is over, as another
+// program's read does, call Begin with the paths it found, read again, and keep the second fact only
+// if that read found the same paths.
+//
+// A copy of a Look is a Look of its own: what is added to one is not in the other. Add is not safe
+// for use by several goroutines at once.
+func (l *Look) Add(paths ...string) {
+	if l.by == nil {
+		return
+	}
+	abs := joined(paths)
+	a := &added{seen: make([]seen, len(abs)), before: l.added}
+	for i, path := range abs {
+		a.seen[i] = l.by.look(path)
+	}
+	l.added = a
+}
+
+// first is the first look at each path: Begin's, then each Add's in turn.
+func (l Look) first() []seen {
+	var looks [][]seen
+	for a := l.added; a != nil; a = a.before {
+		looks = append(looks, a.seen)
+	}
+	looks = append(looks, l.seen)
+	slices.Reverse(looks)
+	return slices.Concat(looks...)
+}
+
+// Take is the print of the paths Begin and Add looked at, each looked at again. Take it just after
+// the read: a path that reads otherwise than at its first look is not settled, nor one whose time is
+// within Settle of the read's start, nor a print of no path.
 func (l Look) Take() Print {
 	if l.by == nil {
 		return Print{}
 	}
-	p := Print{by: l.by, seen: make([]seen, len(l.seen))}
-	for i, before := range l.seen {
+	first := l.first()
+	p := Print{by: l.by, seen: make([]seen, len(first))}
+	for i, before := range first {
 		s := l.by.look(before.path)
+		s.turned = !s.same(before)
 		p.seen[i] = s
-		if !p.any && (s.failed || !s.same(before) || s.there && !s.latest().Before(l.began.Add(-Settle))) {
+		if !p.any && (s.failed || s.turned || s.there && !s.latest().Before(l.began.Add(-Settle))) {
 			p.young, p.any = before.path, true
 		}
 	}
 	return p
 }
 
-// Settled is whether every path read the same at Begin and at Take, every path's time is older
-// than Settle before the read's start, and every path's stat answered: only a settled print says a
-// fact still stands.
-func (p Print) Settled() bool { return p.by != nil && !p.any }
+// Settled is whether the print holds a path, every path read the same at its first look and at Take,
+// every path's time is older than Settle before the read's start, and every path's stat answered:
+// only a settled print says a fact still stands. A print of no path is not settled, as nothing it
+// holds could ever say that its fact is stale.
+func (p Print) Settled() bool { return len(p.seen) > 0 && !p.any }
 
 // Moved is the first path that no longer reads as the print found it, and true, or "" and false
 // where every path reads the same. A path whose stat now fails, for a reason other than its not
-// being there, has moved. A print not settled has moved at its first unsettled path, and the zero
-// Print has moved at "".
+// being there, has moved. A print not settled has moved at its first unsettled path, and a print of
+// no path, the zero Print among them, has moved at "".
 func (p Print) Moved() (string, bool) {
-	if p.by == nil {
+	if len(p.seen) == 0 {
 		return "", true
 	}
 	if p.any {
@@ -176,8 +251,34 @@ func (p Print) Moved() (string, bool) {
 	return "", false
 }
 
-// Paths are the paths the print holds, in the order Begin was given them, each relative one joined
-// to the working folder as Begin found it.
+// Changed is for a watch: the first path that reads otherwise now than at Take, or that read
+// otherwise at Take than at its first look, and true; or "" and false. Unlike Moved it does not
+// count a file as changed for a time within Settle of the read's start, so a watch begun on a file
+// just written does not fire until the file is written again. It counts a file swapped during the
+// read, since the fact may be the old file's.
+//
+// A path whose stat failed at both looks and still fails has not changed; one whose stat begins or
+// stops failing has. The zero Print has changed at "", and so has a print DecodePrint read back as
+// one that has moved. A print Take gave of no path never changes.
+//
+// It gives up what Settle is for: a file written again inside one tick of its file system's clock,
+// with its size kept, is not seen until it next changes. So no fact may be kept on its answer: only
+// Settled and Moved say that a fact still stands. It sees each path as it is at the call, so one
+// changed and put back between two calls, with its size, times and identity, has not changed.
+func (p Print) Changed() (string, bool) {
+	if p.by == nil {
+		return "", true
+	}
+	for _, s := range p.seen {
+		if s.turned || !p.by.look(s.path).same(s) {
+			return s.path, true
+		}
+	}
+	return "", false
+}
+
+// Paths are the paths the print holds, in the order Begin and then Add were given them, each
+// relative one joined to the working folder as that call found it. "" is never among them.
 func (p Print) Paths() []string {
 	out := make([]string, len(p.seen))
 	for i, s := range p.seen {

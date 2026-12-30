@@ -43,11 +43,12 @@ var ErrEncoding = errors.New("fileprint: not a print MarshalBinary writes on thi
 // MarshalBinary is the print as bytes DecodePrint reads back, so a print can be kept beside its
 // fact past the process that took it. The bytes are led by a version and the system they were
 // written on, and DecodePrint refuses another of either. A settled print is written with each
-// path's stats; the zero Print, a print that is not settled, and on Windows every print, are
-// written as a print that has moved, which DecodePrint reads back as one that has moved at "". So is
-// a print holding a path that is not absolute, whose stat would answer of whatever folder its reader
-// works in. On Windows a print's identity is the volume serial and file index os.SameFile compares, which its
-// stat does not hand out, so no print written there is ever read back as standing. It never fails.
+// path's stats; the zero Print, a print that is not settled, one of no path among them, and on
+// Windows every print, are written as a print that has moved, which DecodePrint reads back as one
+// that has moved at "". So is a print holding a path that is not absolute, whose stat would answer of
+// whatever folder its reader works in. On Windows a print's identity is the volume serial and file
+// index os.SameFile compares, which its stat does not hand out, so no print written there is ever
+// read back as standing. It never fails.
 func (p Print) MarshalBinary() ([]byte, error) {
 	if !p.Settled() || !idEncodes || !p.absolute() {
 		return head(formMoved), nil
