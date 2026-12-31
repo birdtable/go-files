@@ -22,14 +22,18 @@ import (
 // names a file's stream. The folders above target are followed as the system follows them: a caller
 // that takes target from another account judges them with trust.Path first. The file is opened to be
 // read on Unix, so one this account may not read is the system's error, as is a target on another
-// volume than at's folder, and a volume that keeps no hard links.
+// volume than at's folder, and a volume that keeps no hard links. With fs.protected_hardlinks at 1,
+// Linux also refuses, with its own error, a target this account does not own and may not write.
 //
-// The name made is the file that was looked at. On Windows no other can be named, as that file's
-// handle is what is linked. Elsewhere the system takes target by its path, so the name is looked at
-// once it is made, and where another file was put at target in between, it is removed and the error
-// matches ErrChanged. A third file put at at between that look and a second one is left there; one
-// put there just before the name is removed goes with it, as no call removes a name only while it is
-// one file's. A refusal leaves nothing of its own at at, or its error says the name is still there.
+// The name made is the file that was opened, a regular file with the identity of the one looked at.
+// On Windows no other can be named, as that file's handle is what is linked. Elsewhere the system
+// takes target by its path, so the name is looked at once it is made, and where another file was put
+// at target in between, it is removed and the error matches ErrChanged. From the link to that
+// removal, at may name whatever was put at target, a symbolic link among them, and a process killed
+// there leaves it. A third file put at at between that look and a second one is left there; one put
+// there just before the name is removed goes with it, as no call removes a name only while it is one
+// file's. Where the name made is gone when it is looked at, nothing is removed. A refusal leaves
+// nothing of its own at at, or its error says the name is still there.
 //
 // A call that refuses a file with a second name refuses this one from then on, by either name: Open
 // to write, RenameNoReplace and RenameExchange here, and Append of the package write.

@@ -8,10 +8,12 @@ import (
 )
 
 // The steps of LinkName a test runs something at: the target looked at; the target held and at's
-// folder open, just before the name is made; and the name made seen to be another file.
+// folder open, just before the name is made; the name made, and not looked at yet; and that look
+// done, and not finding the file held. The last two are not reached on Windows.
 const (
 	stepTarget = "target"
 	stepName   = "name"
+	stepLinked = "made"
 	stepOther  = "other"
 )
 
