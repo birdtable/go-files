@@ -107,3 +107,25 @@ func TestTakeRemovesALinkLeftAtTheNoteAndNotItsTarget(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Holder of a note whose folder is not there, one missing or two, names nobody and is no error, by
+// path and below a root, and makes nothing.
+//
+// What it costs when this fails: a program told that the lock is held cannot say so, for a note
+// nobody has written.
+func TestHolderOfANoteWhoseFolderIsMissingNamesNobodyAndMakesNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root := openRoot(t, dir)
+	for _, name := range []string{filepath.Join("none", "app.lock.holder"), filepath.Join("none", "below", "app.lock.holder")} {
+		if h, note, err := Holder(filepath.Join(dir, name)); err != nil || h != (Held{}) || note != nil {
+			t.Errorf("Holder of %s: %#v, %s, %v, and want Held{} and no error", name, h, note, err)
+		}
+		if h, note, err := HolderIn(root, name); err != nil || h != (Held{}) || note != nil {
+			t.Errorf("HolderIn of %s: %#v, %s, %v, and want Held{} and no error", name, h, note, err)
+		}
+	}
+	if names, err := os.ReadDir(dir); err != nil || len(names) != 0 {
+		t.Errorf("the folder after the reads holds %v, %v, and want nothing", names, err)
+	}
+}

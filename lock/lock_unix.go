@@ -98,6 +98,9 @@ func stripped(string) error { return nil }
 // name is refused by its open (openLock).
 func pathOnPipes(...string) error { return nil }
 
+// missing says whether err is that a name, or a folder above it, is not there.
+func missing(err error) bool { return errors.Is(err, fs.ErrNotExist) }
+
 // lstatPath is os.Lstat of the caller's lock or note path; it follows no link.
 func lstatPath(name string) (fs.FileInfo, error) {
 	return os.Lstat(name) //nolint:gosec // the caller's lock or note path; an Lstat follows no link

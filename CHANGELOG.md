@@ -3,6 +3,26 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.43.1 (2026-12-31)
+
+v0.43.1 is a patch release. On Windows, `lock.Probe` and `lock.Holder` take a missing folder as they do on macOS and Linux: it holds no lock and names nobody. No exported name is added, removed, moved or changed.
+
+### Fixed
+
+- `lock.Probe` of a lock whose folder is missing is false with no error on Windows, as on macOS and Linux and as its doc says of a missing lock file; it was the error of the folder's open. Where the note's folder alone is missing, `Probe` answers for the lock and names nobody, and `lock.Holder` of such a note names nobody; both were errors on Windows too. Nothing is made. A folder that is there and shut, a host that cannot be reached, and a name that is a device or a pipe or on a host's pipes stay errors.
+
+### API
+
+No exported name is added, removed, moved or changed since v0.43.0. There is no `api/breaks/v0.43.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 5 promise rows and loses none, all for `lock`: 3 on every system, and 2 on Windows.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 28,919 to 28,943, the new ceiling, up 24 (0.1%), all in `lock`. treesum stays 935 and journal 1,307, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the arm64 Linux runner alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, as the README's Platforms section says. FreeBSD and NetBSD, which that section does not name, are linted alone: neither built nor tested.
+
 ## v0.43.0 (2026-12-31)
 
 v0.43.0 is a minor release. `write.Replace` puts a file already written in the place of another in one rename, and `confine.LinkName` gives a file a second name. For tests, `filestest.ReadOnly` leaves a tree as a module cache is left, and `filestest.PipeReader` reads a named pipe. No exported name is removed, moved or changed.

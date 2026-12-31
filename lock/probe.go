@@ -3,7 +3,6 @@ package lock
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,7 +10,11 @@ import (
 
 // Probe says whether the lock at path is held, without holding it: true, with the holder as
 // Holder reads the note at note (Held{} where note is "" or names nobody), while a process holds
-// the lock, and false while none does. A missing lock file is false, and nothing is made.
+// the lock, and false while none does. A missing lock file is false, and so is one whose folder is
+// missing, and nothing is made. A missing folder of the note alone names nobody, and the lock is
+// judged all the same. On Windows a host that cannot be reached is an error and not a missing
+// folder, as a lock there may be held; a drive letter that stands for no drive is a missing folder;
+// and a note's folder that is there and shut is an error, even where the lock's folder is missing.
 //
 // Probe opens the lock file to read alone, with no link followed, and refuses what Take refuses: a
 // link at path, dangling or not, never followed, what is not a plain file, a note that cleans to
@@ -58,16 +61,24 @@ func probe(at in, path, note string, hold func()) (Held, []byte, bool, error) {
 	if err := stripped(path); err != nil { // before any open of the name, by path or below a root, as Take's make refuses it
 		return Held{}, nil, false, err
 	}
+	gone := false // the lock's folder is missing
 	if at.root == nil {
-		if err := pathOnPipes(path, note); err != nil {
+		err := pathOnPipes(path)
+		if gone = missing(err); err != nil && !gone {
+			return Held{}, nil, false, err
+		}
+		if err := pathOnPipes(note); err != nil && !missing(err) { // holder asks again before it opens the note
 			return Held{}, nil, false, err
 		}
 	}
 	if note != "" && filepath.Clean(note) == filepath.Clean(path) {
 		return Held{}, nil, false, fmt.Errorf("%s: the note's path %w", path, errNoteIsLock)
 	}
+	if gone { // no open after it: a folder made since then was never found on a disk
+		return Held{}, nil, false, nil
+	}
 	f, err := at.open(path, os.O_RDONLY|noBlock, 0) // no wait on a pipe, which plain then refuses
-	if errors.Is(err, fs.ErrNotExist) {
+	if missing(err) {
 		return Held{}, nil, false, nil
 	}
 	if err != nil {

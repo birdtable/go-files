@@ -330,8 +330,8 @@ func (l *Lock) Note(v any) error {
 }
 
 // Holder reads the note at path, as Take's note, without taking the lock: who holds it, since when,
-// and the raw JSON of the holder's Note, nil when none. A note that is missing, torn, a link, or
-// not a plain file (a pipe, a socket) reads as Held{}, "another process holds the lock", never as
+// and the raw JSON of the holder's Note, nil when none. A note that is missing, its folder too, torn,
+// a link, or not a plain file (a pipe, a socket) reads as Held{}, "another process holds the lock", never as
 // free and never as an error. Holder does not say whether the lock is held; only Take does. What it
 // reads is not proven to be the holder's, as Held says. On Windows a note path that names a device
 // or a pipe, or is on a host's pipes share, or whose folder is a host's pipes, is refused before
@@ -341,7 +341,9 @@ func Holder(path string) (Held, []byte, error) { return holder(in{}, path) }
 // holder is Holder of the note at path, looked up as at says.
 func holder(at in, path string) (Held, []byte, error) {
 	if at.root == nil {
-		if err := pathOnPipes(path); err != nil {
+		if err := pathOnPipes(path); missing(err) { // no open after it, as probe opens no lock then
+			return Held{}, nil, nil
+		} else if err != nil {
 			return Held{}, nil, err
 		}
 	}
