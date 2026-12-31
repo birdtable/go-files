@@ -128,6 +128,7 @@ func ExampleOpen() {
 | [`fileprint`](https://pkg.go.dev/github.com/birdtable/go-files/fileprint) | Keeps a fact read from files with their stats, and reads it again only once one of them changed, at one stat a path. A freshness check, not a trust check. |
 | [`keep`](https://pkg.go.dev/github.com/birdtable/go-files/keep) | Keeps bytes by key on disk across processes, each entry held by the `fileprint` print of the files it was read from, in a folder of this account's alone, no access list on it or its entries. Any doubt is a miss, never an error. On Linux and macOS alone; off elsewhere. |
 | [`confine`](https://pkg.go.dev/github.com/birdtable/go-files/confine) | Keeps a path beneath one folder, with no link followed. Also renames that never replace, tree copies, a second name for a file, folders made for one group, and an open that follows only links that stay inside the folder and never waits on a pipe. It isn't a sandbox: it holds paths, not your process. |
+| [`portable`](https://pkg.go.dev/github.com/birdtable/go-files/portable) | Says whether a file name means one file, and the same one, on every system, and gives the key two names share where a folder folds case. A pure function over a string: it opens no file. |
 | [`clone`](https://pkg.go.dev/github.com/birdtable/go-files/clone) | Clones a folder tree copy-on-write, sharing its data blocks: one `clonefile` on macOS, `FICLONE` per file on Linux. Where the file system cannot clone it answers `ErrNoClone`, and never copies in full. |
 | [`trust`](https://pkg.go.dev/github.com/birdtable/go-files/trust) | Says whether you may believe a path, given who owns and can write it and each folder above it. `RootOwners` lists the owners it counts as root on this system. It's about owners, not signatures. |
 | [`trust/trusttest`](https://pkg.go.dev/github.com/birdtable/go-files/trust/trusttest) | For tests: changes who may read or write a path, and puts it back when the test ends. |
@@ -144,7 +145,7 @@ func ExampleOpen() {
 
 [`ordered`](ordered/README.md) is a module of its own in this repository, with its own tags (`ordered/v0.1.0`) and changelog: YAML documents as values that keep key order and source lines, read strictly and written as JSON or YAML. It needs a YAML parser, which go-files does not, so it is added by itself: `go get github.com/birdtable/go-files/ordered`.
 
-Each package stands alone, and its folder's README says what its calls promise on each system. go-files is built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the system calls and [`golang.org/x/text`](https://pkg.go.dev/golang.org/x/text) for `confine`'s checks of a name. [`go-testkit`](https://github.com/birdtable/go-testkit) is for its own tests only, and no public package imports it.
+Each package stands alone, and its folder's README says what its calls promise on each system. go-files is built on [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys) for the system calls and [`golang.org/x/text`](https://pkg.go.dev/golang.org/x/text) for `portable`'s checks of a name. [`go-testkit`](https://github.com/birdtable/go-testkit) is for its own tests only, and no public package imports it.
 
 ## Platforms
 
@@ -157,10 +158,12 @@ Each package stands alone, and its folder's README says what its calls promise o
 | Windows | arm64 | tested, on `windows-11-arm` |
 | macOS | amd64 | built and vetted, not tested |
 | Linux | 386, arm | vetted, not tested |
+| WebAssembly (`wasip1`) | wasm | `portable`, `splice` and `jsonmerge`: built, not tested |
 
 - **Linux** needs 5.8 or later for `trust` to read a mount's type. Below it, `trust` turns down every name on tmpfs, overlayfs, FUSE, NFS, 9p, btrfs and ZFS.
 - **Windows** has access lists, not modes. By default, a file or folder you make gets a list that only your account and SYSTEM reach. On FAT and exFAT, which keep no lists, you get `ErrNoAccessList`.
 - **`inuse`** answers on Windows alone. On every other system `inuse.By` gives `ErrCannotAsk`, never an empty answer.
+- **WebAssembly**: CI builds those three packages with `GOOS=wasip1 GOARCH=wasm`, and runs none of their tests there. Nothing is promised there of any other package, and what `appdirs`' README says of `wasip1` isn't proved by CI.
 - **Other Unix systems** aren't built or tested. `trust` turns down every name there, and `lock` doesn't build on AIX or Solaris.
 
 ## Compared with

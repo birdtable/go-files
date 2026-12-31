@@ -1552,11 +1552,12 @@ func TestThePushTierIsTheLeakTierAlone(t *testing.T) {
 // member, gate or budget step. Its go commands are these and no other, each a set number of
 // times: go list -export, which compiles and runs nothing it builds, once for each system vet's
 // and build's gate systems lines name and once for each GOOS lint's gate lint line names; go vet
-// and go build, once for each system of vet's line and of build's, as those members run them; go
-// test -c, once, the race build, which builds and vets the test binaries and runs none; and go run
-// of the gate's measure step, which links measure and gives it no word, so it does nothing, and of
-// its tools step, which builds each tool by go tool -n and runs none. No other task names warm, so
-// no tier runs it and none of its time is a tier's.
+// and go build, once for each system of vet's line and of build's, as those members run them,
+// and once more for build's packages on wasip1; go test -c, once, the race build, which builds and
+// vets the test binaries and runs none; and go run of the gate's measure step, which links measure
+// and gives it no word, so it does nothing, and of its tools step, which builds each tool by go
+// tool -n and runs none. No other task names warm, so no tier runs it and none of its time is a
+// tier's.
 //
 // What it costs when this fails: the untimed step runs a test or a gate, so a host's first run of
 // the tier, the one that is timed, goes untimed under another name, or a tier pays for the warm-up
@@ -1596,6 +1597,8 @@ func TestWarmBuildsAndRunsNothing(t *testing.T) {
 		goos, goarch, _ := strings.Cut(s, "/")
 		lines[fmt.Sprintf("GOOS=%s GOARCH=%s go build ./...", goos, goarch)]++
 	}
+	wasm := wasmBuild(t, file)
+	lines["GOOS=wasip1 GOARCH=wasm "+wasm] = 1
 	for _, goos := range lint {
 		lines[fmt.Sprintf("GOOS=%s go list -export -test -deps ./... > /dev/null", goos)]++
 	}
@@ -1610,6 +1613,7 @@ func TestWarmBuildsAndRunsNothing(t *testing.T) {
 		"go list -export -test -deps ./... > /dev/null": listed,
 		"go vet ./...":                          len(vet),
 		"go build ./...":                        len(build),
+		wasm:                                    1,
 		"go test -race -c -o .task/warm/ ./...": 1,
 		"go run ./internal/cmd/gate measure":    1,
 		"go run ./internal/cmd/gate tools":      1,
@@ -1646,6 +1650,45 @@ func TestWarmBuildsAndRunsNothing(t *testing.T) {
 			t.Errorf("warm runs %q %d times, want %d:\n%s", g, runs[g], want, out)
 		}
 	}
+}
+
+// TestBuildNamesThePackagesTheReadmeSaysAreBuiltForWebAssembly holds the WebAssembly row of
+// README.md's Platforms to build's go build line for wasip1: the same packages, in its order, and
+// the row says they are built, not tested.
+//
+// What it costs when this fails: the README promises a WebAssembly build of a package that no run
+// builds, and the first to see it broken is a program that took it.
+func TestBuildNamesThePackagesTheReadmeSaysAreBuiltForWebAssembly(t *testing.T) {
+	t.Parallel()
+	file, err := os.ReadFile("Taskfile.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := regexp.MustCompile("(?m)^\\| WebAssembly \\(`wasip1`\\) \\| wasm \\| (.*): built, not tested \\|$").FindSubmatch(readme)
+	if row == nil {
+		t.Fatal("README.md's Platforms has no WebAssembly row that says its packages are built, not tested")
+	}
+	var said []string
+	for _, m := range regexp.MustCompile("`([^`]+)`").FindAllSubmatch(row[1], -1) {
+		said = append(said, "./"+string(m[1]))
+	}
+	if built := strings.Fields(strings.TrimPrefix(wasmBuild(t, string(file)), "go build ")); !slices.Equal(said, built) {
+		t.Errorf("README.md says %q are built for WebAssembly, and task build builds %q", said, built)
+	}
+}
+
+// wasmBuild is the go build command of the one line of task build that builds for wasip1 on wasm.
+func wasmBuild(t *testing.T, file string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^ +- cmd: GOOS=wasip1 GOARCH=wasm (go build [^\n]+)$`).FindAllStringSubmatch(taskBlock(t, file, "build"), -1)
+	if len(m) != 1 {
+		t.Fatalf("task build has %d lines that build for wasip1, and want one", len(m))
+	}
+	return m[0][1]
 }
 
 // gateSystems is the systems of the task's one line that runs the gate's step: what follows

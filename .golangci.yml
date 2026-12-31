@@ -295,11 +295,11 @@ linters:
         layer-confine:
           files: ["**/confine/*.go", "!$test", "!**/confine/*_windows.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, golang.org/x/text/unicode/norm$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/procfs$, github.com/birdtable/go-files/internal/copyhook$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/portable$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/procfs$, github.com/birdtable/go-files/internal/copyhook$]
         layer-confine-windows:
           files: ["**/confine/*_windows.go", "!$test"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, golang.org/x/text/unicode/norm$, github.com/birdtable/go-files/internal/winapi$, github.com/birdtable/go-files/internal/fileid$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/internal/winapi$, github.com/birdtable/go-files/internal/fileid$]
         layer-write:
           files: ["**/write/*.go", "!$test", "!**/write/*_windows.go"]
           list-mode: strict
@@ -315,7 +315,7 @@ linters:
         layer-confine-tests:
           files: ["**/confine/*_test.go"]
           list-mode: strict
-          allow: [$gostd, golang.org/x/sys, golang.org/x/text/unicode/norm$, golang.org/x/text/cases$, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$, github.com/birdtable/go-files/internal/childtest$, github.com/birdtable/go-files/internal/sockettest$]
+          allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/confine$, github.com/birdtable/go-files/portable$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/imagetest$, github.com/birdtable/go-files/internal/childtest$, github.com/birdtable/go-files/internal/sockettest$]
         layer-treesum:
           files: ["**/treesum/*.go", "!$test", "!**/treesum/*_windows.go"]
           list-mode: strict
@@ -371,6 +371,17 @@ linters:
           files: ["**/nowait/*_test.go"]
           list-mode: strict
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/nowait$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$, github.com/birdtable/go-files/internal/sockettest$]
+        # portable imports the standard library and x/text's normal forms alone, and nothing of this
+        # module, so a wasip1 build can take it. Its tests take portable, filestest's hostile names,
+        # x/text's case folding to hold the rule to, internal/testtoken and testkit besides.
+        layer-portable:
+          files: ["**/portable/*.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd, golang.org/x/text/unicode/norm$]
+        layer-portable-tests:
+          files: ["**/portable/*_test.go"]
+          list-mode: strict
+          allow: [$gostd, golang.org/x/text/unicode/norm$, golang.org/x/text/cases$, github.com/birdtable/go-files/portable$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         # splice imports the standard library alone, so a wasip1 build with the standard library only
         # can take it, and its tests splice, internal/testtoken and testkit besides.
         layer-splice:
@@ -633,7 +644,7 @@ linters:
           list-mode: strict
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/internal/rerun$, github.com/birdtable/go-files/internal/childtest$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-testkit$]
         layer-no-row:
-          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/scratch/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/canon/*.go", "!**/ordered/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/inuse/*.go", "!**/fileprint/*.go", "!**/keep/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/rerun/*.go", "!**/internal/fusetest/*.go", "!**/internal/secondconsumer/*.go"]
+          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/scratch/*.go", "!**/nowait/*.go", "!**/portable/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/canon/*.go", "!**/ordered/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/inuse/*.go", "!**/fileprint/*.go", "!**/keep/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/rerun/*.go", "!**/internal/fusetest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict
           allow: [$gostd]
         # No file of go-files, a test among them, imports go-proc or go-run, whatever a strict row
