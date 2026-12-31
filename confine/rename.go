@@ -20,10 +20,10 @@ import (
 // from folders opened with no link followed; a kernel or file system that does not take the flag
 // refuses with an error matching errors.ErrUnsupported. On Windows it moves by handle, from folders
 // it holds open so none can be swapped for a junction. The call refuses a name taken since the look,
-// but for a second name of the moved file itself. There the answer may be nil: on Windows, in any
-// folder, with from gone; on macOS, in one folder that ignores case, with from perhaps still there. The
-// file keeps a name, and no other is replaced. FreeBSD and the others refuse with
-// errors.ErrUnsupported. A refusal moves nothing.
+// but for another name of the moved entry itself: a second name of it, be it a file or a link, or its
+// own name in another case. There the answer may be nil: on Windows, in any folder, with the entry at
+// to; on macOS, in one folder that ignores case, with it perhaps still at from. It keeps a name, and no
+// other is replaced. FreeBSD and the others refuse with errors.ErrUnsupported. A refusal moves nothing.
 func RenameNoReplace(root *os.Root, from, to string) error {
 	return renameIn(root, from, to, actMove)
 }
@@ -31,21 +31,21 @@ func RenameNoReplace(root *os.Root, from, to string) error {
 // RenameEntry moves the entry at from, whatever it is, to to, as RenameNoReplace moves a file: a
 // link, a junction, a link to nothing and a file with a second name are moved as they are. Nothing
 // is followed or opened through the entry, and what it leads to is not touched. A name at to,
-// whatever it is, is fs.ErrExist, a link and a hard link among them. All else is RenameNoReplace's:
-// a link or junction on the way to either name is refused, and so is a name it refuses, with an
-// error matching ErrOutside, and a system or file system with no such move refuses with one
-// matching errors.ErrUnsupported. A refusal moves nothing.
+// whatever it is, is fs.ErrExist, a link and a hard link among them, with RenameNoReplace's one
+// exception. All else is RenameNoReplace's: a link or junction on the way to either name is refused,
+// and so is a name it refuses, with an error matching ErrOutside, and a system or file system with no
+// such move refuses with one matching errors.ErrUnsupported. A refusal moves nothing.
 //
 // The caller gives up what RenameNoReplace's refusals hold: the entry moved may be a second name of
 // a file elsewhere, and a relative link moved to another folder leads somewhere else from there.
 //
-// Where the folder ignores case, a change of case alone, a to A, is fs.ErrExist on every system:
-// the name is there. Where it does not, A is another name, and the entry is moved.
+// Where the folder ignores case, the look at to answers fs.ErrExist to a change of case alone, a to
+// A, on every system; an entry put at from after that look may go through, by the same exception.
+// Where it does not, A is another name, and the entry is moved.
 //
 // On Linux and macOS the entry is looked at and not held, so one put at from between the look and
-// the move is moved in its place, whatever it is: a caller to whom that matters looks at the entry
-// once it is moved. On Windows it is held from the look to the move. RenameNoReplace's one
-// case, a second name of the same file made at to in between, is RenameEntry's too.
+// the move is moved in its place, whatever it is: a caller to whom that matters looks at it once it is
+// moved. On Windows the entry is held from the look at it to the move; to is looked at before that.
 func RenameEntry(root *os.Root, from, to string) error {
 	return renameIn(root, from, to, actEntry)
 }

@@ -207,13 +207,16 @@ A rename on Linux or macOS acts in the folders the kernel opened, wherever in th
 since moved them. Its last components are looked at from those folders before the call: a hard
 link given to the file in between is not seen. `RenameEntry` refuses nothing for what it is, so an
 entry put at `from` in between is moved in place of the one looked at, whatever it is: a caller to
-whom that matters looks at the entry once it is moved. On macOS, in a folder that ignores case, the
-system does not refuse a second name of the moved file itself made at `to`, in `from`'s own folder, in
-between: the answer of `RenameNoReplace` and `RenameEntry` may then be nil with the file still at
-`from`. It keeps a name, and no other file is replaced.
+whom that matters looks at the entry once it is moved. On macOS, in one folder that ignores case, the
+system's call does not refuse another name of the moved entry itself, there since the look: a second
+name of it, be it a file or a link, or its own name in another case. The answer of `RenameNoReplace`
+and `RenameEntry` may then be nil with the entry still at `from`. It keeps a name, and no other entry
+is replaced.
 
 A change of case alone, `a` to `A`, is `fs.ErrExist` for `RenameNoReplace` and `RenameEntry` where
-the folder ignores case, on every system, as the name is there. Where it does not, `A` is another name.
+the folder ignores case, on every system, as the look at `to` finds the name there. An entry put at
+`from` after that look may go through on macOS and Windows, as its own name in another case. Where the
+folder does not ignore case, `A` is another name.
 
 A rename on Windows is by handle. Each folder of either name is opened from the folder before it,
 from the root's own handle down, with no reparse point followed, and refused when it is a junction
@@ -223,9 +226,11 @@ privilege. A test tries that through a seam between the hold and the move. The s
 from its held folder, with no share to delete, and refused, but by `RenameEntry`, when it is a reparse
 point or a file with a second name; it is moved with `NtSetInformationFile` and `FILE_RENAME_INFORMATION`, its
 `RootDirectory` the held folder of `to` and `ReplaceIfExists` false, so the system refuses a name
-made at `to` since the look, but for a second name of the moved file itself: the answer of
-`RenameNoReplace` and `RenameEntry` is then nil, the name at `from` is gone, and the file is at `to`.
-No other file is replaced. `SetFileInformationByHandle` refuses a `RootDirectory` on Windows 11
+made at `to` since the look, but for another name of the moved entry itself: a second name of it, in
+any folder, be it a file or a link, or its own name in another case. The answer of `RenameNoReplace`
+and `RenameEntry` may then be nil, with the entry at `to`. It keeps a name, and no other entry is
+replaced. The source is held from the look at it to the move, and `to` is looked at before that.
+`SetFileInformationByHandle` refuses a `RootDirectory` on Windows 11
 26200. The root's own folder is the anchor and is not held: moved, it takes
 the whole tree with it, and nothing leaves the root. A name with a component that ends in a dot or
 a space is refused before any call, with an error matching `ErrOutside`: the Win32 name rules

@@ -54,40 +54,58 @@ func TestEachAnswerOfTheRenameIsTheErrorItMeans(t *testing.T) {
 	}
 }
 
-// The system's own rename of a file to its second name, as it is asked where that name is made
-// between the look and the move of RenameNoReplace or RenameEntry, refuses it with EEXIST. On macOS, in the file's own
-// folder where that ignores case, it may answer nil in place of EEXIST. Either way the file keeps a
-// name and its bytes, and no other file changes.
+// The system's own rename of a file, or of a link, to a second name of it, as it is asked where that
+// name is made between the look and the move of RenameNoReplace or RenameEntry, refuses it with
+// EEXIST. On macOS, in the entry's own folder where that ignores case, it may answer nil in place of
+// EEXIST, and so it may to the entry's own name in another case. Either way the entry keeps a name
+// and is what it was, and no other entry changes.
 //
-// What it costs when this fails: a file loses its last name, and its bytes with it, to a process
+// What it costs when this fails: an entry loses its last name, a file its bytes with it, to a process
 // that gives it another name at the wrong moment.
 func TestTheSystemsRenameToTheFilesOwnSecondNameLeavesItAName(t *testing.T) {
 	t.Parallel()
-	for _, to := range []string{"b.txt", filepath.Join("d", "b.txt")} {
-		dir := t.TempDir()
-		must(t, os.Mkdir(filepath.Join(dir, "d"), 0o755))
-		must(t, os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other\n"), 0o644))
-		must(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644))
-		_, err := os.Lstat(filepath.Join(dir, "A.TXT"))
-		folds := err == nil
-		must(t, os.Link(filepath.Join(dir, "a.txt"), filepath.Join(dir, to)))
-		err = renameAt(unix.AT_FDCWD, filepath.Join(dir, "a.txt"), unix.AT_FDCWD, filepath.Join(dir, to), false)
-		t.Logf("a.txt to its second name %s, the folder ignoring case %t: %v", to, folds, err)
-		gap := folds && to == "b.txt"
-		if !errors.Is(err, unix.EEXIST) && (!gap || err != nil) {
-			t.Errorf("a.txt to its second name %s: %v, want EEXIST", to, err)
+	for _, kind := range []string{"file", "link"} {
+		for _, to := range []string{"b.txt", filepath.Join("d", "b.txt")} {
+			toSecondName(t, kind, to)
 		}
-		var names []string
-		for _, name := range []string{"a.txt", to} {
-			b, rerr := os.ReadFile(filepath.Join(dir, name))
-			if rerr == nil && string(b) == "a\n" {
-				names = append(names, name)
-			}
-		}
-		t.Logf("a.txt to its second name %s answered %v and left the file at %q", to, err, names)
-		if len(names) == 0 || err != nil && len(names) != 2 {
-			t.Errorf("a.txt to its second name %s answered %v and left the file at %q", to, err, names)
-		}
-		holds(t, dir, "other.txt", "other\n")
 	}
+	caseAlone(t, func(dir string) error {
+		return renameAt(unix.AT_FDCWD, filepath.Join(dir, "a"), unix.AT_FDCWD, filepath.Join(dir, "A"), false)
+	})
+}
+
+// toSecondName asks the system's rename for a.txt, of the kind given, to a second name of it at to.
+// Where the system makes no second name of a link, it says so in the log and holds nothing.
+func toSecondName(t *testing.T, kind, to string) {
+	t.Helper()
+	dir := t.TempDir()
+	at := func(name string) string { return filepath.Join(dir, name) }
+	must(t, os.Mkdir(at("d"), 0o755))
+	must(t, os.WriteFile(at("other.txt"), []byte("other\n"), 0o644))
+	plantKind(t, kind, at("a.txt"))
+	was := whatItIs(at("a.txt"))
+	_, err := os.Lstat(at("A.TXT"))
+	folds := err == nil
+	err = unix.Linkat(unix.AT_FDCWD, at("a.txt"), unix.AT_FDCWD, at(to), 0) // 0: a link is not followed
+	if kind == "link" && (err != nil || !ownName(at("a.txt"), at(to))) {
+		t.Logf("the system made no second name %s of the link: %v", to, err)
+		return
+	}
+	must(t, err)
+	err = renameAt(unix.AT_FDCWD, at("a.txt"), unix.AT_FDCWD, at(to), false)
+	gap := folds && to == "b.txt"
+	if !errors.Is(err, unix.EEXIST) && (!gap || err != nil) {
+		t.Errorf("a %s to its second name %s: %v, want EEXIST", kind, to, err)
+	}
+	var names []string
+	for _, name := range []string{"a.txt", to} {
+		if whatItIs(at(name)) == was {
+			names = append(names, name)
+		}
+	}
+	t.Logf("a %s to its second name %s, the folder ignoring case %t, answered %v and left it at %q", kind, to, folds, err, names)
+	if len(names) == 0 || err != nil && len(names) != 2 {
+		t.Errorf("a %s to its second name %s answered %v and left it at %q", kind, to, err, names)
+	}
+	holds(t, dir, "other.txt", "other\n")
 }

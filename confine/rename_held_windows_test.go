@@ -85,42 +85,77 @@ func TestOnWindowsANameMadeAtToBeforeTheRenameIsNotReplaced(t *testing.T) {
 	}
 }
 
-// A second name of the moved file itself, made at to between the hold and the rename, in its own
+// A second name of the moved entry itself, made at to between the hold and the rename, in its own
 // folder and in another, may not be refused by the system, ReplaceIfExists false or not: the answer
-// is then nil, from is gone, and the file is at to with its bytes. A refusal is fs.ErrExist, and
-// leaves both names. It is so for RenameNoReplace and for RenameEntry, and no other file changes.
+// is then nil, from is gone, and the entry is at to as it was. A refusal is fs.ErrExist, and leaves
+// both names. It is so for a file under RenameNoReplace and RenameEntry, and for a link under
+// RenameEntry, which alone moves one; and the entry's own name in another case may pass too. No other
+// entry changes.
 //
-// What it costs when this fails: a file loses its last name, and its bytes with it, to a process
+// What it costs when this fails: an entry loses its last name, a file its bytes with it, to a process
 // that gives it another name at the wrong moment, or a move answers nil that was not made.
 func TestOnWindowsASecondNameOfTheFileMadeAtToBeforeTheRenameKeepsTheFile(t *testing.T) {
 	t.Parallel()
-	from, tried := filepath.Join("s", "a.txt"), 0
-	for _, how := range []act{actMove, actEntry} {
-		for _, to := range []string{filepath.Join("s", "b.txt"), filepath.Join("p", "d", "a.txt")} {
-			root, dir, _, hook := heldFolder(t, func(dir, _ string) {
-				must(t, os.Link(filepath.Join(dir, from), filepath.Join(dir, to)))
-			})
-			must(t, os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other\n"), 0o644))
-			err := renameHeld(root, from, to, how, hook)
-			t.Logf("act %d, onto the file's own second name %s, made since the look: %v", how, to, err)
-			switch {
-			case err == nil:
-				if _, gone := os.Lstat(filepath.Join(dir, from)); !errors.Is(gone, fs.ErrNotExist) {
-					t.Errorf("act %d answered nil for %s, and %s is still there: %v", how, to, from, gone)
-				}
-			case errors.Is(err, fs.ErrExist) && !errors.Is(err, ErrOutside):
-				holds(t, dir, from, "a\n")
-			default:
-				t.Errorf("act %d onto the file's own second name %s: %v, want nil or fs.ErrExist", how, to, err)
-			}
-			holds(t, dir, to, "a\n")
-			holds(t, dir, "other.txt", "other\n")
-			tried++
+	for _, to := range []string{filepath.Join("s", "b.txt"), filepath.Join("p", "d", "a.txt")} {
+		ontoSecondName(t, actMove, "file", to)
+		ontoSecondName(t, actEntry, "file", to)
+		ontoSecondName(t, actEntry, "link", to)
+	}
+	caseAlone(t, func(dir string) (err error) {
+		root, err := os.OpenRoot(dir)
+		must(t, err)
+		defer closing(root, &err)
+		top, err := root.Open(".")
+		must(t, err)
+		defer closing(top, &err)
+		f, err := source(windows.Handle(top.Fd()), "a", actEntry)
+		must(t, err)
+		defer closing(f, &err)
+		return moveTo(f.h, windows.Handle(top.Fd()), "a", "A")
+	})
+}
+
+// ontoSecondName renames s\a.txt, of the kind given, to to, where a second name of it is made
+// between the hold and the rename. Where the system makes no second name of a link, it says so in the
+// log and holds nothing.
+func ontoSecondName(t *testing.T, how act, kind, to string) {
+	t.Helper()
+	from, made := filepath.Join("s", "a.txt"), true
+	root, dir, _, hook := heldFolder(t, func(dir, _ string) {
+		err := os.Link(filepath.Join(dir, from), filepath.Join(dir, to))
+		if kind == "link" && (err != nil || !ownName(filepath.Join(dir, from), filepath.Join(dir, to))) {
+			t.Logf("the system made no second name %s of the link: %v", to, err)
+			made = false
+			return
 		}
+		must(t, err)
+	})
+	must(t, os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other\n"), 0o644))
+	must(t, os.Remove(filepath.Join(dir, from)))
+	plantKind(t, kind, filepath.Join(dir, from))
+	was := whatItIs(filepath.Join(dir, from))
+	err := renameHeld(root, from, to, how, hook)
+	if !made {
+		return
 	}
-	if tried != 4 {
-		t.Fatalf("tried %d of 4", tried)
+	t.Logf("act %d, a %s onto its own second name %s, made since the look: %v", how, kind, to, err)
+	left := whatItIs(filepath.Join(dir, from))
+	switch {
+	case err == nil:
+		if left != "" {
+			t.Errorf("act %d answered nil for %s, and %s is still there: %s", how, to, from, left)
+		}
+	case errors.Is(err, fs.ErrExist) && !errors.Is(err, ErrOutside):
+		if left != was {
+			t.Errorf("act %d refused %s, and %s is now %q, was %q", how, to, from, left, was)
+		}
+	default:
+		t.Errorf("act %d, a %s onto its own second name %s: %v, want nil or fs.ErrExist", how, kind, to, err)
 	}
+	if is := whatItIs(filepath.Join(dir, to)); is != was {
+		t.Errorf("act %d, a %s onto its own second name %s: %v, and it is now %q, was %q", how, kind, to, err, is, was)
+	}
+	holds(t, dir, "other.txt", "other\n")
 }
 
 // The held folder of to, p/d, made a junction to a folder outside the root in place, between the

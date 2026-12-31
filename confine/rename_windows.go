@@ -95,7 +95,7 @@ func hold(top windows.Handle, name, op string) (*held, error) {
 }
 
 // missing refuses to when its last component is in in: a reparse point or hard link with
-// ErrOutside but for actEntry, anything else with fs.ErrExist. The move refuses a name made since.
+// ErrOutside but for actEntry, anything else with fs.ErrExist. The move refuses another entry made since.
 func missing(in windows.Handle, to string, how act) error {
 	f, err := openAt(in, filepath.Base(to), filepath.ToSlash(to), 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE)
 	if errors.Is(err, fs.ErrNotExist) {
