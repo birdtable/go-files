@@ -275,8 +275,9 @@ func putNames(all []*shutName, end bool) error {
 
 // put gives back the rights n denies, on the file its list was read from alone: at the test's end,
 // end, whatever the list is by then, and before it only where the list is still the one its hold set.
-// What another DenyWrite denies on the file stays denied. Once put back it does nothing, so what the
-// test did with the name after a restore stands. A file another was put in place of is gone, as a
+// What another DenyWrite denies on the file stays denied. Once it has put the list back it does
+// nothing, so what the test did with the name after a restore stands; where a restore found the old
+// list there already, set by something else, the end sets it once more. A file another was put in place of is gone, as a
 // removed one is, and has nothing to put back; a folder at path that another was put in place of is
 // errSwapped.
 func (n *shutName) put(end bool) error {

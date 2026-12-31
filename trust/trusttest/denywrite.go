@@ -51,7 +51,9 @@ var errSwapped = errors.New("it holds a folder other than the one that was shut,
 // restore puts everything back now, for a test that writes path again halfway; the test's end does
 // it where the test did not. Called again it does nothing, whatever holds path by then. A file that
 // was removed while shut, or that another was put in place of, has nothing to put back, and the
-// other is left as it is; a folder at path that another was put in place of fails the test.
+// other is left as it is; one that was moved away and not removed stays shut under its new name. A
+// folder at path that another was put in place of fails the test. On Unix a path restored and then
+// shut again by a change of its mode alone, to the same mode, is opened when the test ends.
 //
 // A path this account may not write already fails the test, unchanged: one that a Deny or another
 // DenyWrite holds, or one with no write bit. A Deny of path, or a Deny, Loosen or DenyWrite of a

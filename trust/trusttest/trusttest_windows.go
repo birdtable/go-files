@@ -340,11 +340,16 @@ func (l list) setAutoInherited(h windows.Handle, path string, info windows.SECUR
 // CreateFile adds SYNCHRONIZE and FILE_READ_ATTRIBUTES to what it is asked, which Deny's empty
 // list refuses the owner too, so path is opened by NtCreateFile beneath its folder, asking no
 // synchronous I/O, which would need SYNCHRONIZE. The folder is opened to traverse it, so a name
-// beneath a folder Deny was given is reopened once the folder's list is back.
+// beneath a folder Deny was given is reopened once the folder's list is back. A path in the \\?\ form,
+// as finalPath gives, is whole, and is taken as it is: filepath.Abs asks GetFullPathName, which takes
+// a dot or a space off a name's end in that form too, and so gives another name.
 func reopen(path string, write bool, options uint32) (windows.Handle, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return 0, &fs.PathError{Op: "open", Path: path, Err: err}
+	abs := path
+	if !strings.HasPrefix(path, `\\?\`) {
+		var err error
+		if abs, err = filepath.Abs(path); err != nil {
+			return 0, &fs.PathError{Op: "open", Path: path, Err: err}
+		}
 	}
 	d, err := windows.UTF16PtrFromString(filepath.Dir(abs))
 	if err != nil {
