@@ -39,3 +39,22 @@ func TestPipeAndPipeInSkipOnWindowsNamingTheSystem(t *testing.T) {
 		}
 	}
 }
+
+// PipeReader on Windows skips the test as Pipe does, with a reason that names Windows, and makes
+// nothing.
+//
+// What it costs when this fails: a caller's test of what a program writes to a pipe fails on
+// Windows, or passes there having read nothing.
+func TestPipeReaderSkipsOnWindowsNamingTheSystem(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "pipe")
+
+	r := (&recorder{TB: t}).run(func(r *recorder) { filestest.PipeReader(r, path, 0o600) })
+	r.end()
+	if !r.skipped || r.failed || !r.says("Windows") {
+		t.Errorf("PipeReader: skipped %v, failed %v, said %q, and want the test skipped naming Windows", r.skipped, r.failed, r.said)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("%s after the skip: %v, and want nothing there", path, err)
+	}
+}
