@@ -99,8 +99,9 @@ func NamesBeforeOpen(root *os.Root, name string, before func()) (int, error) {
 	})
 }
 
-// LinkNameAt is LinkName with at run at its steps: "target" once the target is looked at, and "name"
-// just before the name is made, the target held and at's folder open. It is built into the test
+// LinkNameAt is LinkName with step run at its steps: "target" once the target is looked at, "name"
+// just before the name is made, the target held and at's folder open, and off Windows "made" once it
+// is made and "other" once the look at it did not find the file held. It is built into the test
 // binary only.
 func LinkNameAt(root *os.Root, target, at string, step func(string)) error {
 	return linkName(root, target, at, step)

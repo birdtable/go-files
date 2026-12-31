@@ -57,7 +57,8 @@ const (
 var ErrOutside = errors.New("the path leads outside the folder, or through a link")
 
 // ErrChanged is Resolve's, Below's and Final's refusal of a path that changed while it was walked, and
-// LinkName's of a target another file was put at once it was looked at:
+// LinkName's of a target another file was put at once it was looked at, or of a name it made that was
+// gone when it was looked at:
 // the system's own look at it found another file than the walk, or something where the walk found
 // nothing, or a folder of the walk was another file when its file index was read, or the name the
 // system gave Final for the file it opened is not that file. A missing name

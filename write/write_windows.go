@@ -354,7 +354,7 @@ func attrs(root *os.Root, name string, was fs.FileInfo, perm fs.FileMode) (fi fs
 	}
 	defer func() { err = errors.Join(err, f.Close()) }()
 	if fi, err = f.Stat(); err == nil && was != nil && !os.SameFile(fi, was) {
-		err = fmt.Errorf("another file took %s, so its read-only attribute was left as it is", name)
+		err = fmt.Errorf("another file took %s, so the read-only attribute was not put back on it, nor cleared", name)
 	}
 	if err != nil {
 		return nil, err
