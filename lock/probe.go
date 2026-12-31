@@ -13,7 +13,8 @@ import (
 // the lock, and false while none does. A missing lock file is false, and so is one whose folder is
 // missing, and nothing is made. A missing folder of the note alone names nobody, and the lock is
 // judged all the same. On Windows a host that cannot be reached is an error and not a missing
-// folder, as a lock there may be held.
+// folder, as a lock there may be held; a drive letter that stands for no drive is a missing folder;
+// and a note's folder that is there and shut is an error, even where the lock's folder is missing.
 //
 // Probe opens the lock file to read alone, with no link followed, and refuses what Take refuses: a
 // link at path, dangling or not, never followed, what is not a plain file, a note that cleans to
