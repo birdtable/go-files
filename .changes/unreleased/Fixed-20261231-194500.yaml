@@ -1,7 +1,0 @@
-kind: Fixed
-body: >-
-  The doc of `confine.RenameNoReplace` promised that a taken name is always refused. It now names the one
-  case that is not, with no change in what the call does: a second name of the moved file itself, made at
-  `to` while the call runs, on Windows, and on macOS in one folder that ignores case. The file keeps a name
-  and its bytes, and no other file is replaced.
-time: 2026-12-31T19:45:00Z
