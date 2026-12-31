@@ -57,45 +57,83 @@ func system(img, mnt string) (host, func() error) {
 	if err != nil {
 		wait = func(time.Time) (bool, error) { return false, err }
 	}
+	l := &laps{now: time.Now}
+	var disks []string // the whole disks the last listing named for the image
 	return host{
 		run: func(way []string, disk string) ([]byte, error) {
 			return exec.Command(way[0], append(way[1:len(way):len(way)], disk)...).CombinedOutput() //nolint:noctx,gosec // run from cleanups, after the test's context has ended; G204: a way by its full path, on the test's own image
 		},
-		disk:    func() (string, error) { return Disk(img) },
-		mounted: func() ([]string, error) { return mountsBeneath(mnt) },
+		disk: func() (string, error) {
+			defer l.lap("hdiutil info")()
+			devs, _, err := entries(img)
+			if disks = wholeDisks(devs); err != nil || len(devs) == 0 {
+				return "", err
+			}
+			return devs[0], nil
+		},
+		mounted: func() ([]string, error) {
+			defer l.lap("getfsstat")()
+			return mountsBeneath(mnt)
+		},
 		wait:    wait,
 		now:     time.Now,
-		holders: func(disk string) string { return holders(mnt, disk) },
+		holders: func(disk string) string { return holders(l, mnt, disk) },
 		helper: func() (int, error) {
+			defer l.lap("hdiutil info, for the helper")()
 			_, pid, err := attached(img)
 			return pid, err
 		},
 		exited:  exited,
 		hosted:  os.Getenv("GITHUB_ACTIONS") == "true", //nolint:forbidigo // cli.config.3: the runner's own mark of a GitHub Actions job: off it, no hold is excused
-		holding: rootHolders,
+		holding: func(disk string) ([]Holder, error) { return rootHolders(l, disk) },
 		report:  func(line string) error { return appendHeld(os.Getenv(HeldFile), line) }, //nolint:forbidigo // cli.config.3: the one file CI's prepare step names for the job log
 		loose:   func() ([]int, error) { return looseBy(childtest.Marked, named) },
 		mark:    childtest.RunMark,
+		atOnce: func() ([]string, []Holder, string, error) {
+			if len(disks) == 0 {
+				return nil, nil, "", errors.New("the last listing named no disk of the image")
+			}
+			out, said, err := rootLsof(l, deviceNodes(disks))
+			if err != nil {
+				return disks, nil, "", err
+			}
+			hs, err := parseLsof(out)
+			return disks, hs, said, err
+		},
+		laps: l,
 	}, w.close
 }
 
 // rootHolders is each process root's lsof names with a device node of disk's disks open, as
 // rootHoldersBy reads it, from diskutil's listing and root's lsof. It runs by sudo -n, only once a
-// disk is still held at its cleanup's deadline on a hosted runner, read-only. lsof exits 1 where
-// one node it was given is open by nobody, so exit 1 is read as an answer; sudo -n that would need
-// a password exits 1 too, and prints nothing, which names nobody. Any other failure is the error.
-func rootHolders(disk string) ([]Holder, error) {
+// disk is still held at its cleanup's deadline on a hosted runner, read-only. Each command it runs
+// is timed in l.
+func rootHolders(l *laps, disk string) ([]Holder, error) {
 	return rootHoldersBy(disk, func(disk string) ([]string, error) {
-		disks, _, err := disksOf(disk)
+		disks, _, err := disksOf(l, disk)
 		return disks, err
 	}, func(nodes []string) ([]byte, error) {
-		ask := append([]string{"-n", "/usr/sbin/lsof", "-n", "-P", "+c", "0", "-F", "pcu", "--"}, nodes...)
-		out, err := exec.Command("/usr/bin/sudo", ask...).Output() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: sudo and lsof by their full paths, read-only, on the image's own device nodes
-		if exit := (*exec.ExitError)(nil); err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-			return nil, fmt.Errorf("sudo -n lsof: %w", err)
-		}
-		return out, nil
+		out, _, err := rootLsof(l, nodes)
+		return out, err
 	})
+}
+
+// rootLsof is root's lsof's field output (-F pcu) on nodes, by sudo -n, read-only, timed in l. lsof
+// exits 1 where one node it was given is open by nobody, so exit 1 is read as an answer; sudo -n
+// that would need a password exits 1 too, and prints nothing, which names nobody. What an exit 1
+// said on standard error is said, for a log. Any other failure is the error.
+func rootLsof(l *laps, nodes []string) (out []byte, said string, err error) {
+	defer l.lap("sudo -n lsof")()
+	ask := append([]string{"-n", "/usr/sbin/lsof", "-n", "-P", "+c", "0", "-F", "pcu", "--"}, nodes...)
+	out, err = exec.Command("/usr/bin/sudo", ask...).Output() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: sudo and lsof by their full paths, read-only, on the image's own device nodes
+	if err == nil {
+		return out, "", nil
+	}
+	exit := (*exec.ExitError)(nil)
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return nil, "", fmt.Errorf("sudo -n lsof: %w", err)
+	}
+	return out, string(bytes.TrimSpace(exit.Stderr)), nil
 }
 
 // rootHoldersBy is each process ask, root's lsof's field output (-F pcu) on device nodes, names
@@ -242,8 +280,8 @@ func fsstat() ([]unix.Statfs_t, error) {
 // this account cannot see (go-files daily run 49419263104 named none). Root's lsof and fuser are
 // read-only and run only for a red; where a sudo ticket is still cached they run as root without
 // asking, and on a hosted runner what they print (each holder's command, pid, user and node) goes
-// into the job's log, which a public repository's readers can see.
-func holders(mnt, disk string) string {
+// into the job's log, which a public repository's readers can see. Each command it runs is timed in l.
+func holders(l *laps, mnt, disk string) string {
 	on, err := mountsBeneath(mnt)
 	if err != nil {
 		return err.Error()
@@ -251,7 +289,9 @@ func holders(mnt, disk string) string {
 	var b strings.Builder
 	if len(on) > 0 {
 		for _, at := range on {
+			ended := l.lap("lsof +f")
 			out, err := exec.Command("/usr/sbin/lsof", "-n", "-P", "+f", "--", at).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: lsof by its full path, on the test's own mount point
+			ended()
 			fmt.Fprintf(&b, "lsof +f -- %s (%v):\n%s", at, err, out)
 		}
 		return b.String()
@@ -260,7 +300,7 @@ func holders(mnt, disk string) string {
 	if disk == "" {
 		return b.String()
 	}
-	disks, listing, lerr := disksOf(disk)
+	disks, listing, lerr := disksOf(l, disk)
 	fmt.Fprintf(&b, "; diskutil list %s (%v):\n%s", disk, lerr, listing)
 	from, err := mountsFrom(disks)
 	fmt.Fprintf(&b, "mounted from %s anywhere: %q (%v)\n", strings.Join(disks, ", "), from, err)
@@ -270,7 +310,9 @@ func holders(mnt, disk string) string {
 		append([]string{"/usr/bin/sudo", "-n", "/usr/sbin/lsof", "-n", "-P", "--"}, nodes...),
 		append([]string{"/usr/bin/sudo", "-n", "/usr/bin/fuser"}, nodes...),
 	} {
+		ended := l.lap("the red's " + strings.Join(ask[:len(ask)-len(nodes)], " "))
 		out, err := exec.Command(ask[0], ask[1:]...).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: sudo, lsof and fuser by their full paths, read-only, on the image's own device nodes
+		ended()
 		fmt.Fprintf(&b, "%s (%v):\n%s", strings.Join(ask, " "), err, out)
 	}
 	return b.String()
@@ -278,9 +320,11 @@ func holders(mnt, disk string) string {
 
 // disksOf is disk and each disk diskutil's listing of it names, an APFS image's container among
 // them, by their device paths, and the listing, for a red. A listing that fails is named in it,
-// disk alone is answered, and the failure is the error.
-func disksOf(disk string) ([]string, string, error) {
+// disk alone is answered, and the failure is the error. It is timed in l.
+func disksOf(l *laps, disk string) ([]string, string, error) {
+	ended := l.lap("diskutil list")
 	out, err := exec.Command("/usr/sbin/diskutil", "list", disk).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: diskutil by its full path, on the image's own disk
+	ended()
 	disks := []string{disk}
 	if err != nil {
 		return disks, fmt.Sprintf("%v: %s", err, out), fmt.Errorf("%w: %s", err, bytes.TrimSpace(out))
@@ -348,13 +392,38 @@ func WantOff(t testing.TB, when, img string) {
 	wantOff(t, when, img, disk, err)
 }
 
-// attached is Disk's disk, and the process id hdiutil info names for the image attached from img,
-// its hdid-pid ("process ID" in its text): the image's diskimages-helper, or 0 where it names none.
-// A pid that is not a number is an error.
+// attached is Disk's disk, the first of entries' devices, and its process id.
 func attached(img string) (string, int, error) {
+	devs, pid, err := entries(img)
+	if len(devs) == 0 {
+		return "", pid, err
+	}
+	return devs[0], pid, err
+}
+
+// deviceDisk is the whole disk a device's path begins with, its own or its slice's.
+var deviceDisk = regexp.MustCompile(`^/dev/disk[0-9]+`)
+
+// wholeDisks is each whole disk of devs, once, in their order: an image's own, and an APFS image's
+// container beside it.
+func wholeDisks(devs []string) []string {
+	var disks []string
+	for _, dev := range devs {
+		if d := deviceDisk.FindString(dev); d != "" && !slices.Contains(disks, d) {
+			disks = append(disks, d)
+		}
+	}
+	return disks
+}
+
+// entries is each device hdiutil info names for the image attached from img, its own disk first,
+// none where it names no image from img, and the process id it names for that image, its hdid-pid
+// ("process ID" in its text): the image's diskimages-helper, or 0 where it names none.
+// A pid that is not a number is an error, and so is an image named with no device yet, errNoDisk.
+func entries(img string) ([]string, int, error) {
 	images, err := info()
 	if err != nil {
-		return "", 0, err
+		return nil, 0, err
 	}
 	for _, image := range images.Items {
 		if path, _ := image.get("image-path"); path.Text != img {
@@ -363,18 +432,22 @@ func attached(img string) (string, int, error) {
 		pid := 0
 		if v, ok := image.get("hdid-pid"); ok {
 			if pid, err = strconv.Atoi(strings.TrimSpace(v.Text)); err != nil {
-				return "", 0, fmt.Errorf("hdiutil info names the image %s with the hdid-pid %q: %w", img, v.Text, err)
+				return nil, 0, fmt.Errorf("hdiutil info names the image %s with the hdid-pid %q: %w", img, v.Text, err)
 			}
 		}
 		entities, _ := image.get("system-entities")
+		var devs []string
 		for _, e := range entities.Items {
 			if dev, ok := e.get("dev-entry"); ok && dev.Text != "" {
-				return dev.Text, pid, nil
+				devs = append(devs, dev.Text)
 			}
 		}
-		return "", pid, fmt.Errorf("hdiutil info names the image %s attached: %w", img, errNoDisk)
+		if len(devs) == 0 {
+			return nil, pid, fmt.Errorf("hdiutil info names the image %s attached: %w", img, errNoDisk)
+		}
+		return devs, pid, nil
 	}
-	return "", 0, nil
+	return nil, 0, nil
 }
 
 // plist is a node of a property list as hdiutil writes one: an element, its text, and its children.

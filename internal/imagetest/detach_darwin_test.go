@@ -96,7 +96,7 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 	if on, err := mountsBeneath(mnt); err != nil || len(on) != 0 {
 		t.Errorf("getfsstat lists %q (%v) on or beneath %s once the wait ended, and want nothing", on, err, mnt)
 	}
-	if got := holders(mnt, dev); !strings.HasPrefix(got, "nothing is mounted there") || !strings.Contains(got, "mounted from "+dev) || !strings.Contains(got, "anywhere: [] (<nil>)") {
+	if got := holders(nil, mnt, dev); !strings.HasPrefix(got, "nothing is mounted there") || !strings.Contains(got, "mounted from "+dev) || !strings.Contains(got, "anywhere: [] (<nil>)") {
 		t.Errorf("the holders of an unmounted image are %q, and want that nothing is mounted there, or anywhere from its disk %s, with no lsof of the volume beneath", got, dev)
 	}
 	// The same image with its raw disk open in this process: lsof names this process on it.
@@ -105,7 +105,8 @@ func TestOnMacOSTheWaitWakesWhenTheVolumeIsUnmounted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("opening the image's raw disk: %v", err)
 	}
-	got := holders(mnt, dev)
+	got := holders(nil, mnt, dev)
+	namesUsAtOnce(t, h, dev)
 	if err := f.Close(); err != nil {
 		t.Error(err)
 	}
@@ -191,5 +192,45 @@ func TestTheRunsLooseHelpersAreThoseItStartedThatNoAttachedImageNames(t *testing
 				t.Errorf("looseBy = %v, %v, asking %q, and want %v, %v, asking %q", got, err, asked, c.want, c.err, c.asked)
 			}
 		})
+	}
+}
+
+// namesUsAtOnce fails t unless root's lsof, asked as right after a try, of the disks the last listing
+// named and with no diskutil, names this process, which has the raw disk of the APFS image on dev
+// open, and was asked about the image's container too. Off a hosted runner it asks nothing, as sudo
+// may want a password there.
+func namesUsAtOnce(t *testing.T, h host, dev string) {
+	t.Helper()
+	if !h.hosted {
+		return
+	}
+	_, lerr := h.disk()
+	disks, seen, _, err := h.atOnce()
+	if lerr != nil || err != nil || len(disks) != 2 || disks[0] != dev || !slices.ContainsFunc(seen, func(p Holder) bool { return p.PID == os.Getpid() }) {
+		t.Errorf("right after a look (%v), root's lsof on %q names %+v (%v), and want the image's disk %s and its container asked about, and this process, %d, named", lerr, disks, seen, err, dev, os.Getpid())
+	}
+	// A node that is gone: exit 1, as where nobody has it open, and lsof says why.
+	gone := dev + "-gone"
+	if out, said, err := rootLsof(nil, []string{gone}); err != nil || len(out) != 0 || !strings.Contains(said, gone) {
+		t.Errorf("root's lsof on %s, which is not there, is %q, said %q (%v), and want no holder and what lsof said of it", gone, out, said, err)
+	}
+}
+
+// The whole disks of an image are its own and an APFS container's, each once, as hdiutil info names
+// them beside their slices, and by a slice alone where it names no whole disk.
+//
+// What it costs when this fails: the read right after a try asks lsof about the image's own disk
+// alone, and its log says nobody held a disk whose container a process had open.
+func TestTheWholeDisksOfAnImageAreItsOwnAndItsContainersOnce(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ devs, want []string }{
+		{nil, nil},
+		{[]string{"/dev/disk7", "/dev/disk7s1"}, []string{"/dev/disk7"}},
+		{[]string{"/dev/disk7", "/dev/disk7s1", "/dev/disk18", "/dev/disk18s1"}, []string{"/dev/disk7", "/dev/disk18"}},
+		{[]string{"/dev/disk7s1"}, []string{"/dev/disk7"}},
+	} {
+		if got := wholeDisks(c.devs); !slices.Equal(got, c.want) {
+			t.Errorf("wholeDisks(%q) = %q, and want %q", c.devs, got, c.want)
+		}
 	}
 }
