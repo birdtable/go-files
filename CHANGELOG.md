@@ -16,7 +16,7 @@ v0.43.0 is a minor release. `write.Replace` puts a file already written in the p
 
 ### API
 
-Since v0.42.0, added: the functions `confine.LinkName`, `filestest.PipeReader`, `filestest.ReadOnly` and `write.Replace`. No exported name is removed, moved or changed. There is no `api/breaks/v0.42.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 25 promise rows and loses none: 12 on every system, 11 on Linux and macOS, and 2 on Windows. One row, of `filestest.Pipe` on Windows, now names `PipeReader` too.
+Since v0.42.0, added: the functions `confine.LinkName`, `filestest.PipeReader`, `filestest.ReadOnly` and `write.Replace`. No exported name is removed, moved or changed. There is no `api/breaks/v0.42.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 26 promise rows and loses none: 12 on every system, 11 on Linux and macOS, and 3 on Windows.
 
 ### Size
 
