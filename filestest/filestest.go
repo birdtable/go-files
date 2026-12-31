@@ -1,13 +1,14 @@
 // Package filestest writes a file, writes a program a test then starts, copies a fixture tree,
 // reads a folder's files into a map, takes a folder a trust walk accepts, holds a log as an Append
-// in progress does, makes a named pipe, and checks a program's names against every system's rules
-// and the one list of hostile names, for a program's tests, naming no mode and no temp path, on
-// every system. Each call but Files, Pipe and PipeIn is the library's own call under it, and fails
-// the test, saying the path, when that call fails; none of those skips. Files walks the folder through os.Root, reads each file
-// by confine.ReadCapped, and skips no test. Pipe and PipeIn make the pipe with mkfifo or mkfifoat, so
-// a test names no syscall and needs no build tag, and skip the test on Windows, which keeps no
-// named pipe in a folder, saying so.
-// It imports the standard library, golang.org/x/sys for the pipe, write, appdirs, confine, trust,
+// in progress does, leaves a tree read-only as a module cache is, makes a named pipe and reads one to
+// its end, and checks a program's names against every system's rules and the one list of hostile
+// names, for a program's tests, naming no mode and no temp path, on every system. Each call but
+// Files, ReadOnly, Pipe, PipeIn and PipeReader is the library's own call under it, and fails the
+// test, saying the path, when that call fails; none of those skips. Files and ReadOnly go through
+// os.Root and skip no test, and Files reads each file by confine.ReadCapped. Pipe, PipeIn and
+// PipeReader make the pipe with mkfifo or mkfifoat, so a test names no syscall and needs no build
+// tag, and skip the test on Windows, which keeps no named pipe in a folder, saying so.
+// It imports the standard library, golang.org/x/sys for the pipes, write, appdirs, confine, trust,
 // internal/loghold, Append's hold, and internal/copyhook, confine's copy that flushes nothing, and
 // no package of the module imports it but its tests.
 //
@@ -15,7 +16,7 @@
 // side of them: the mode and the temp folder picked so the test names neither, a failure that says
 // the path, and what it holds let go of when the test ends. The program configures the paths, the
 // content, CopyTree's two folders, Files' folder and the names it skips, HoldLog's root and name,
-// and the pipe's path or root and name and its mode.
+// ReadOnly's paths, and the pipe's path or root and name and its mode.
 package filestest
 
 import (

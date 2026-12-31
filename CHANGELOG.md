@@ -3,6 +3,29 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.43.0 (2026-12-31)
+
+v0.43.0 is a minor release. `write.Replace` puts a file already written in the place of another in one rename, and `confine.LinkName` gives a file a second name. For tests, `filestest.ReadOnly` leaves a tree as a module cache is left, and `filestest.PipeReader` reads a named pipe. No exported name is removed, moved or changed.
+
+### Added
+
+- `write.Replace(file, fresh, opts...)` gives a file already written the name of another, over it, in one rename, so the name always holds the old file or the new one: for content another program wrote, or too large to copy through `write.File`. Both are plain names in one folder, neither a link. A missing `file` is fine. The bytes of `fresh` and the folder are flushed, unless `NoSync` is given, and `fresh` keeps its own mode or access list. `IfHolds` is taken as `Swap` takes it, and every other option is refused. On Windows a reader that holds the old file for a moment is waited out, as `File` waits. A refusal leaves both names as they were.
+- `confine.LinkName(root, target, at)` makes `at`, in `root`, a second name of the plain file `target`, a hard link: never a symbolic link or a copy, and never over a name that is there. A link at `target` is refused and not followed. The name made is the regular file that was looked at and opened. Off Windows, where another file was put at `target` just before, the name is that one's for a moment, and is then removed. The calls that refuse a file with a second name refuse this one from then on: `Open` to write, `RenameNoReplace` and `RenameExchange`, and `write.Append`. A target on another volume, or a volume with no hard links, is the system's error. Linux, macOS, FreeBSD and Windows; every other system refuses with `errors.ErrUnsupported`.
+- `filestest.ReadOnly(t, paths...)` leaves each file or tree as the go command leaves a module cache, for a test of a program that must remove or replace one: on Unix without its write bits, so a plain `os.RemoveAll` fails on it, and on Windows with the read-only attribute. `confine.RemoveAllOwned` removes such a tree on every system. What is still there at the test's end gets its mode back, so the test's folder can go. No link is followed.
+- `filestest.PipeReader(t, path, perm)` makes a named pipe and answers its read end, open before any writer, for a test of what a program writes to one. A read waits for the first writer and answers `io.EOF` after the last, the same on Linux and macOS, and misses no writer that wrote and closed before it. No read waits past the test's deadline, or a minute where the test has none: it fails the test, saying that no writer came or that one still holds the pipe. On Windows it skips the test, as `Pipe` does.
+
+### API
+
+Since v0.42.0, added: the functions `confine.LinkName`, `filestest.PipeReader`, `filestest.ReadOnly` and `write.Replace`. No exported name is removed, moved or changed. There is no `api/breaks/v0.42.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 26 promise rows and loses none: 12 on every system, 11 on Linux and macOS, and 3 on Windows.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/`, `journal/` and `ordered/`. The count goes from 28,128 to 28,919, the new ceiling, up 791 (2.8%): 294 in `filestest`, 316 in `confine` and 181 in `write`. treesum stays 935, journal 1,307 and ordered 2,456, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the arm64 Linux runner alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, as the README's Platforms section says. FreeBSD and NetBSD, which that section does not name, are linted alone: neither built nor tested.
+
 ## v0.42.0 (2026-12-31)
 
 v0.42.0 is a minor release. `trusttest.DenyWrite` keeps a test's account from writing a file, or the names of a folder, that it may still read, the same way on Unix and on Windows. No exported name is removed, moved or changed.
