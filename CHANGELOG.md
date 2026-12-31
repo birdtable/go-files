@@ -17,7 +17,7 @@ Since v0.41.0, added: the function `trust/trusttest.DenyWrite`. No exported name
 
 ### Size
 
-Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 27,525 to 27,968, the new ceiling, up 443 (1.6%), all for `DenyWrite` in `trust/trusttest`. treesum stays 935 and journal 1,307, their ceilings.
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 27,525 to 28,120, the new ceiling, up 595 (2.2%), all for `DenyWrite` in `trust/trusttest`. treesum stays 935 and journal 1,307, their ceilings.
 
 go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
 

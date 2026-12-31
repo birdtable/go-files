@@ -167,10 +167,59 @@ func TestDenyWriteOnWindowsGivesNoListToAFileSwappedInAtThePath(t *testing.T) {
 		t.Fatal(err)
 	}
 	restore()
-	putRefused(t, r, p)
 	wantStates(t, "after restore", before)
 	r.end()
 	wantStates(t, "after the test's end", before)
+	if r.failed {
+		t.Errorf("a file another was put in place of: %q", r.said)
+	}
+}
+
+// What it costs when this fails: on Windows a name in the folder this account may remove still
+// passes for shut, as DenyWrite asked for the folder's own rights alone.
+func TestDenyWriteOnWindowsSkipsWhereANameInTheFolderCanStillBeRemoved(t *testing.T) {
+	t.Parallel()
+	folder, _ := shutTree(t)
+	file := filepath.Join(folder, "file")
+	before := states(t, folder, file)
+	r := call(t, func(r *recorder) {
+		trusttest.DenyWriteBy(r, folder, func(path string) (string, error) {
+			setList(t, file, ownList(t)) // the denied DELETE taken off the name again
+			return trusttest.TryWrite(path)
+		})
+	})
+	if !r.skipped || r.failed || !r.says("may write it still") {
+		t.Errorf("skipped %v, failed %v, %q, and want a skip", r.skipped, r.failed, r.said)
+	}
+	wantStates(t, "after the skip", before)
+}
+
+// What it costs when this fails: on Windows a folder that holds two names of one file, or a name with
+// a dot at its end, which only a path of the long form opens, fails its test, or keeps a denied DELETE.
+func TestDenyWriteOnWindowsShutsTwoNamesOfOneFileAndANameWithADotAtItsEnd(t *testing.T) {
+	t.Parallel()
+	folder, _ := shutTree(t)
+	file, twin, dot := filepath.Join(folder, "file"), filepath.Join(folder, "twin"), `\\?\`+filepath.Join(folder, "dot.")
+	if err := os.Link(file, twin); err != nil {
+		t.Fatal(err)
+	}
+	write(t, dot)
+	before := states(t, folder, file, twin, dot)
+	r, restore, _ := denyWrite(t, folder)
+	for _, p := range []string{file, twin, dot} {
+		wantRefused(t, "remove "+p, os.Remove(p))
+	}
+	restore()
+	wantStates(t, "after restore", before)
+	for _, p := range []string{file, twin, dot} {
+		if err := os.Remove(p); err != nil {
+			t.Errorf("remove %s after restore: %v", p, err)
+		}
+	}
+	r.end()
+	if r.failed {
+		t.Errorf("%q", r.said)
+	}
 }
 
 // What it costs when this fails: a program whose TestMain leaves First out has every DenyWrite test

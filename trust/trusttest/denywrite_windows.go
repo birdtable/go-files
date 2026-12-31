@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"sync"
 
 	"golang.org/x/sys/windows" //nolint:depguard // arch.ports.24: go-files is the platform library that holds the system calls; DenyWrite reads and sets access lists by them
 )
@@ -26,21 +28,44 @@ const (
 	writeRights = windows.FILE_WRITE_DATA | windows.FILE_APPEND_DATA | deleteChild
 )
 
-// shutName is a name DenyWrite shuts: path itself, or one directly in the folder it names, opened
-// with options, FILE_OPEN_REPARSE_POINT for one in the folder. old is the list read before any was
-// set, shut the list set in its place as the system reads it back, and back whether old was put back.
+// shutName is a name one DenyWrite shuts: path itself, or one directly in the folder it names, opened
+// with options, FILE_OPEN_REPARSE_POINT for one in the folder. id is the file it was read from,
+// folder whether path is one, rights what the DenyWrite denies on it, and held the hold it is of,
+// nil before it is shut and once it is put back.
 type shutName struct {
 	path    string
 	options uint32
-	old     list
-	shut    string
-	back    bool
+	id      fileID
+	folder  bool
+	rights  uint32
+	held    *hold
 }
+
+// hold is the list of one file that DenyWrites shut: old, as read before the first of them, shut, as
+// the system reads it back now, and by, the names each shuts it by. So a DenyWrite of a folder and
+// one of a name in it, each of which denies a right on that name, come and go in any order, as on
+// Unix, where the two change different modes. under is the hold of the same file whose list
+// something else, as a Loosen, changed before this one read it.
+type hold struct {
+	who   *windows.SID
+	old   list
+	shut  string
+	by    []*shutName
+	under *hold
+}
+
+// holds are the holds of this process by file, the last made of each, changed under its lock alone.
+var holds = struct { //nolint:gochecknoglobals // the tests of one process share it, as they share the files
+	sync.Mutex
+	of map[fileID]*hold
+}{of: map[fileID]*hold{}}
 
 // denyWrite denies this account writeRights on path, and DELETE on each name directly in it where
 // it is a folder, and is the put that sets the lists they had. Every list is read before any is
 // set. A name with the empty list a Deny sets gives no DELETE as it is, and is left to that Deny.
 func denyWrite(path string) (put func(end bool) error, err error) {
+	holds.Lock()
+	defer holds.Unlock()
 	h, err := open(path, windows.READ_CONTROL|windows.FILE_WRITE_DATA)
 	if errors.Is(err, fs.ErrPermission) {
 		return nil, fmt.Errorf("%w: %w", errShut, err)
@@ -57,62 +82,96 @@ func denyWrite(path string) (put func(end bool) error, err error) {
 	if err != nil {
 		return nil, err
 	}
-	names, err := namesIn(root)
+	names, folder, err := namesIn(root)
 	if err != nil {
 		return nil, err
 	}
-	all := []*shutName{{path: path, old: top}}
+	all := []*shutName{{path: path, id: *top.id, folder: folder, rights: writeRights}}
+	lists := map[fileID]list{*top.id: top}
 	for _, p := range names {
 		l, err := ownListOf(p)
 		if err != nil {
 			return nil, err
 		}
-		if !l.empty() {
-			all = append(all, &shutName{path: p, options: windows.FILE_OPEN_REPARSE_POINT, old: l})
+		if _, twice := lists[*l.id]; twice || l.empty() { // twice: two names of one file have the one list
+			continue
 		}
+		lists[*l.id] = l
+		all = append(all, &shutName{path: p, options: windows.FILE_OPEN_REPARSE_POINT, id: *l.id, rights: windows.DELETE})
 	}
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return nil, fmt.Errorf("GetTokenInformation: %w", err)
 	}
-	rights := uint32(writeRights)
 	for _, n := range all {
-		if err := n.deny(user.User.Sid, rights); err != nil {
+		if err := n.deny(user.User.Sid, lists[n.id]); err != nil {
 			if perr := putNames(all, true); perr != nil {
 				return nil, errors.Join(err, fmt.Errorf("putting back the lists it read: %w", perr))
 			}
 			return nil, fmt.Errorf("%w; the lists it read are put back", err)
 		}
-		rights = windows.DELETE // of each name after path
 	}
-	return func(end bool) error { return putNames(all, end) }, nil
+	return func(end bool) error {
+		holds.Lock()
+		defer holds.Unlock()
+		return putNames(all, end)
+	}, nil
 }
 
-// namesIn is the path of each name directly in root, none where root is no folder.
-func namesIn(root string) ([]string, error) {
+// namesIn is the path of each name directly in root, and whether root is a folder: one that is not
+// has none.
+func namesIn(root string) (names []string, folder bool, err error) {
 	info, err := os.Stat(root)
 	if err != nil {
-		return nil, fmt.Errorf("is it a folder: %w", err)
+		return nil, false, fmt.Errorf("is it a folder: %w", err)
 	}
 	if !info.IsDir() {
-		return nil, nil
+		return nil, false, nil
 	}
 	entries, err := os.ReadDir(root)
 	if err != nil {
-		return nil, fmt.Errorf("the names in it: %w", err)
+		return nil, true, fmt.Errorf("the names in it: %w", err)
 	}
-	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		names = append(names, filepath.Join(root, e.Name()))
 	}
-	return names, nil
+	return names, true, nil
 }
 
-// deny sets n's list with rights denied to who, and keeps the list the system then reads back.
-func (n *shutName) deny(who *windows.SID, rights uint32) error {
-	l, err := n.old.denying(who, rights)
+// deny denies who n's rights on it. l is the list it has: the one a hold of its file set, which n
+// then joins, or one no hold knows, which a new hold keeps to put back.
+func (n *shutName) deny(who *windows.SID, l list) error {
+	before := l.sd.String()
+	h := holds.of[n.id]
+	if h == nil || h.shut != before {
+		h = &hold{who: who, old: l, shut: before, under: h}
+		holds.of[n.id] = h
+	}
+	h.by = append(h.by, n)
+	n.held = h
+	err := h.set(n)
+	if err == nil {
+		return nil
+	}
+	if now, nerr := listNow(n.path, n.options); nerr == nil && now.sd.String() == before {
+		h.drop(n) // nothing was changed, so nothing is to be put back
+	}
+	return fmt.Errorf("%s: %w", n.path, err)
+}
+
+// set gives h's file, by the name n, h's old list with the rights denied that every name of h's by
+// denies, or the old list itself where by is empty, and keeps the list the system then reads back.
+func (h *hold) set(n *shutName) error {
+	var rights uint32
+	for _, b := range h.by {
+		rights |= b.rights
+	}
+	if rights == 0 {
+		return h.old.set(n.path, n.options)
+	}
+	l, err := h.old.denying(h.who, rights)
 	if err != nil {
-		return fmt.Errorf("%s: %w", n.path, err)
+		return err
 	}
 	if err := l.set(n.path, n.options); err != nil {
 		return err
@@ -121,8 +180,24 @@ func (n *shutName) deny(who *windows.SID, rights uint32) error {
 	if err != nil {
 		return err
 	}
-	n.shut = now.sd.String()
+	h.shut = now.sd.String()
 	return nil
+}
+
+// drop takes n out of h, and h out of holds once it has no name, for the hold under it that has one.
+func (h *hold) drop(n *shutName) {
+	n.held = nil
+	h.by = slices.DeleteFunc(h.by, func(b *shutName) bool { return b == n })
+	if len(h.by) > 0 || holds.of[n.id] != h {
+		return
+	}
+	delete(holds.of, n.id)
+	for u := h.under; u != nil; u = u.under {
+		if len(u.by) > 0 {
+			holds.of[n.id] = u
+			return
+		}
+	}
 }
 
 // denying is l with an entry before every other that denies who rights, on the name alone. A null
@@ -198,31 +273,45 @@ func putNames(all []*shutName, end bool) error {
 	return errors.Join(errs...)
 }
 
-// put sets n's old list back, on the file it was read from alone: at the test's end, end, whatever
-// the list is by then, and before it only where the list is still the one deny set. Once put back,
-// it is set again only where it is found shut again, as a later change's own put leaves it, so what
-// the test did with the name after a restore stands.
+// put gives back the rights n denies, on the file its list was read from alone: at the test's end,
+// end, whatever the list is by then, and before it only where the list is still the one its hold set.
+// What another DenyWrite denies on the file stays denied. Once put back it does nothing, so what the
+// test did with the name after a restore stands. A file another was put in place of is gone, as a
+// removed one is, and has nothing to put back; a folder at path that another was put in place of is
+// errSwapped.
 func (n *shutName) put(end bool) error {
-	now, err := listNow(n.path, n.options)
-	same := err == nil && *now.id == *n.old.id
-	shut := same && now.sd.String() == n.shut
-	switch {
-	case n.back && !shut:
+	h := n.held
+	if h == nil {
 		return nil
+	}
+	if end {
+		defer h.drop(n)
+	}
+	now, err := listNow(n.path, n.options)
+	switch {
 	case err != nil:
 		return err
-	case same && now.sd.String() == n.old.sd.String():
-		n.back = true
+	case *now.id != n.id && n.folder:
+		return errSwapped
+	case *now.id != n.id:
 		return nil
-	case !end && same && !shut && now.empty():
-		return errHeld
-	case !end && same && !shut:
+	}
+	if s := now.sd.String(); !end && s != h.shut {
+		switch {
+		case s == h.old.sd.String():
+			return nil
+		case now.empty():
+			return errHeld
+		}
 		return errSince
 	}
-	if err := n.old.set(n.path, n.options); err != nil {
+	by := h.by
+	h.by = slices.DeleteFunc(slices.Clone(by), func(b *shutName) bool { return b == n })
+	if err := h.set(n); err != nil {
+		h.by = by
 		return err
 	}
-	n.back = true
+	h.drop(n)
 	return nil
 }
 
@@ -236,7 +325,15 @@ func tryWrite(path string) (made string, err error) {
 			return "", err
 		}
 	}
-	names, err := namesIn(path)
+	h, err := open(path, windows.READ_CONTROL)
+	if err != nil {
+		return "", err
+	}
+	root, err := finalPath(h, path) // as denyWrite names each, so one with a dot at its end is found
+	if err := errors.Join(err, closed(h, nil)); err != nil {
+		return "", err
+	}
+	names, _, err := namesIn(root)
 	if err != nil {
 		return "", err
 	}

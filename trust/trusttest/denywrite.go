@@ -15,6 +15,10 @@ var errShut = errors.New("this account may not write it already, as under a Deny
 // a Deny: a put back would undo that too, and nothing would say so.
 var errSince = errors.New("it was changed since, as by a Loosen, so it stays shut until the test ends")
 
+// errSwapped is a put back that finds another folder at path than the one DenyWrite shut, which is
+// shut still, wherever it was moved.
+var errSwapped = errors.New("it holds a folder other than the one that was shut, so nothing is put back on it")
+
 // DenyWrite keeps this account from writing path, which it may still read, until restore is called
 // or the test ends, when what it changed is put back as it was. It follows a link at path.
 //
@@ -45,16 +49,18 @@ var errSince = errors.New("it was changed since, as by a Loosen, so it stays shu
 // unless the test package's TestMain gives testkit.Before(First). Any other failure fails the test.
 //
 // restore puts everything back now, for a test that writes path again halfway; the test's end does
-// it where the test did not. Called twice it does nothing more, and a name the test removed has
-// nothing to put back.
+// it where the test did not. Called again it does nothing, whatever holds path by then. A file that
+// was removed while shut, or that another was put in place of, has nothing to put back, and the
+// other is left as it is; a folder at path that another was put in place of fails the test.
 //
 // A path this account may not write already fails the test, unchanged: one that a Deny or another
 // DenyWrite holds, or one with no write bit. A Deny of path, or a Deny, Loosen or DenyWrite of a
-// name in it, may come before or after, and all is as it was once the test ends. A restore while a
-// later one of them holds leaves that one holding: path stays shut under a later Deny of it, and on
-// Windows a name in the folder that was changed since keeps its denied DELETE; the test's end puts
-// those back. A restore of a path changed since by anything but a Deny, as by a Loosen, fails the
-// test, and the test's end puts it back.
+// name in it, may come before or after, and all is as it was once the test ends. DenyWrites of a
+// folder and of a name in it are restored in any order, each giving back its own part. A restore
+// while a later Deny or Loosen holds leaves that one holding: path stays shut under a later Deny of
+// it, and on Windows a name in the folder that was changed since keeps its denied DELETE; the test's
+// end puts those back. A restore of a path changed since by anything but a Deny, as by a Loosen,
+// fails the test, and the test's end puts it back.
 func DenyWrite(t testing.TB, path string) (restore func()) {
 	t.Helper()
 	return denyWriteBy(t, path, tryWrite)
@@ -87,10 +93,15 @@ func denyWriteBy(t testing.TB, path string, try func(string) (made string, err e
 		t.Fatalf("trusttest.DenyWrite %s: a try to write it, shut, failed with %v, not a refusal of this account", path, err)
 	}
 	t.Cleanup(putBack(t, "DenyWrite", path, func() error { return put(true) }))
+	restored := false
 	return putBack(t, "DenyWrite", path, func() error {
-		if err := put(false); err != nil {
+		if restored { // a later DenyWrite may hold path by now, and nothing in its mode or list says whose it is
+			return nil
+		}
+		if err := put(false); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("restore: %w", err)
 		}
+		restored = true
 		return nil
 	})
 }

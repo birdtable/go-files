@@ -2,6 +2,7 @@ package trusttest_test
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -333,40 +334,181 @@ func TestDenyWriteAndADenyOfItOrOfANameInItHoldTogetherAndAllIsPutBack(t *testin
 	}
 }
 
-// What it costs when this fails: a test that shuts a folder and a folder in it, and restores the
-// outer one first, is failed on one system and not on another, or opens the inner one too.
-func TestDenyWriteOfAFolderAndOfOneInItAreRestoredInEitherOrder(t *testing.T) {
+// What it costs when this fails: a test that shuts a folder and a name in it, in either order, is
+// failed by one of the two restores on one system and not on another; or the one restored opens the
+// other, or leaves a part of itself.
+func TestDenyWriteOfAFolderAndOfANameInItAreShutAndRestoredInAnyOrder(t *testing.T) {
 	t.Parallel()
-	for _, outerFirst := range []bool{false, true} {
-		folder, _ := shutTree(t)
-		full, inner := filepath.Join(folder, "full"), filepath.Join(folder, "full", "inner")
-		before := states(t, folder, filepath.Join(folder, "file"), full, inner)
-		outer, restoreOuter, ok := denyWrite(t, folder)
-		if !ok {
-			return
-		}
-		in, restoreInner, _ := denyWrite(t, full)
-		wantRefused(t, "both shut: remove a file of the inner", os.Remove(inner))
-		wantRefused(t, "both shut: remove a file of the outer", os.Remove(filepath.Join(folder, "file")))
-		if outerFirst {
-			restoreOuter()
-			if err := os.WriteFile(filepath.Join(folder, "made"), nil, 0o600); err != nil {
-				t.Errorf("the outer restored: make a file in it: %v", err)
+	for _, name := range []string{"full", "file"} {
+		for _, shutFolderFirst := range []bool{false, true} {
+			for _, restoreFolderFirst := range []bool{false, true} {
+				shutBoth(t, name, shutFolderFirst, restoreFolderFirst)
 			}
-			wantRefused(t, "the outer restored: remove a file of the inner", os.Remove(inner))
-			restoreInner()
-		} else {
-			restoreInner()
-			wantRefused(t, "the inner restored: remove a file of the outer", os.Remove(filepath.Join(folder, "file")))
-			restoreOuter()
 		}
-		in.end()
-		outer.end()
-		if in.failed || outer.failed {
-			t.Errorf("the outer first %v: %q, %q", outerFirst, in.said, outer.said)
+	}
+}
+
+// shutBoth shuts a folder and name in it, and restores both, in the orders told.
+func shutBoth(t *testing.T, name string, shutFolderFirst, restoreFolderFirst bool) {
+	t.Helper()
+	at := fmt.Sprintf("%s, the folder shut first %v, restored first %v", name, shutFolderFirst, restoreFolderFirst)
+	folder, _ := shutTree(t)
+	in, other := filepath.Join(folder, name), filepath.Join(folder, "empty")
+	before := states(t, folder, other, filepath.Join(folder, "file"), filepath.Join(folder, "full"), filepath.Join(folder, "full", "inner"))
+	var restoreFolder, restoreIn func()
+	r := call(t, func(r *recorder) {
+		if shutFolderFirst {
+			restoreFolder = trusttest.DenyWrite(r, folder)
+		}
+		restoreIn = trusttest.DenyWrite(r, in)
+		if !shutFolderFirst {
+			restoreFolder = trusttest.DenyWrite(r, folder)
+		}
+	})
+	if isRoot() {
+		if !r.skipped {
+			t.Errorf("%s, as root: %q, and want a skip", at, r.said)
+		}
+		return
+	}
+	if r.failed || r.skipped {
+		t.Fatalf("%s: %q", at, r.said)
+	}
+	writeIn := func() error {
+		if name == "file" {
+			return os.WriteFile(in, []byte("data"), 0o600)
+		}
+		return os.WriteFile(filepath.Join(in, "made"), nil, 0o600)
+	}
+	wantRefused(t, at+", both shut: write the name", writeIn())
+	wantRefused(t, at+", both shut: remove a name in the folder", os.Remove(other))
+	wantRefused(t, at+", both shut: rename the name", os.Rename(in, in+"2"))
+	if restoreFolderFirst {
+		restoreFolder()
+		if err := os.WriteFile(filepath.Join(folder, "made"), nil, 0o600); err != nil {
+			t.Errorf("%s, the folder restored: make a file in it: %v", at, err)
+		}
+		wantRefused(t, at+", the folder restored: write the name", writeIn())
+		restoreIn()
+	} else {
+		restoreIn()
+		if err := writeIn(); err != nil {
+			t.Errorf("%s, the name restored: write it: %v", at, err)
+		}
+		wantRefused(t, at+", the name restored: remove a name in the folder", os.Remove(other))
+		wantRefused(t, at+", the name restored: rename it", os.Rename(in, in+"2"))
+		restoreFolder()
+	}
+	wantStates(t, at+", both restored", before)
+	r.end()
+	if r.failed {
+		t.Errorf("%s: %q", at, r.said)
+	}
+	wantStates(t, at+", after the test's end", before)
+}
+
+// What it costs when this fails: a restore called again, as by a test's helper, opens the path a
+// later DenyWrite holds, and the test goes on as though it were shut.
+func TestDenyWritesRestoreCalledAgainLeavesALaterDenyWriteHolding(t *testing.T) {
+	t.Parallel()
+	for _, folder := range []bool{false, true} {
+		p, _ := private(t, folder)
+		target := p
+		if folder {
+			target = filepath.Join(p, "made")
+		}
+		before := states(t, p)
+		first, restoreFirst, ok := denyWrite(t, p)
+		if !ok {
+			continue
+		}
+		restoreFirst()
+		second, restoreSecond, _ := denyWrite(t, p)
+		during := states(t, p)
+		restoreFirst()
+		wantRefused(t, "write it once the first restore is called again", os.WriteFile(target, nil, 0o600))
+		wantStates(t, "after the first restore called again", during)
+		restoreSecond()
+		if err := os.WriteFile(target, nil, 0o600); err != nil {
+			t.Errorf("write it once the second is restored: %v", err)
+		}
+		second.end()
+		first.end()
+		if first.failed || second.failed {
+			t.Errorf("a folder %v: %q, %q", folder, first.said, second.said)
 		}
 		wantStates(t, "after the test's end", before)
 	}
+}
+
+// What it costs when this fails: a program that writes a file beside the one shut and renames it
+// over that one, which the shut allows, fails its test on one system; or the file it put there is
+// given the mode or the list of the other.
+func TestDenyWriteOfAFileReplacedWhileShutPutsNothingBackOnTheOther(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []fs.FileMode{0o600, 0o640, 0o400} {
+		for _, byRemoval := range []bool{false, true} {
+			for _, early := range []bool{false, true} {
+				p, _ := private(t, false)
+				r, restore, ok := denyWrite(t, p)
+				if !ok {
+					return
+				}
+				put := p + ".new"
+				if byRemoval {
+					if err := os.Remove(p); err != nil {
+						t.Fatal(err)
+					}
+					put = p
+				}
+				if err := os.WriteFile(put, []byte("new"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(put, mode); err != nil {
+					t.Fatal(err)
+				}
+				if !byRemoval {
+					if err := os.Rename(put, p); err != nil {
+						t.Fatalf("rename a file over the one shut: %v", err)
+					}
+				}
+				after := states(t, p)
+				if early {
+					restore()
+					wantStates(t, "after restore", after)
+				}
+				r.end()
+				if r.failed {
+					t.Errorf("mode %v, removed first %v, restored early %v: %q", mode, byRemoval, early, r.said)
+				}
+				wantStates(t, "after the test's end", after)
+			}
+		}
+	}
+}
+
+// What it costs when this fails: a folder moved away while shut stays shut with nothing said, or
+// the folder now in its place is given its mode or list.
+func TestDenyWriteOfAFolderAnotherWasPutInPlaceOfFailsTheTest(t *testing.T) {
+	t.Parallel()
+	p, _ := private(t, true)
+	r, restore, ok := denyWrite(t, p)
+	if !ok {
+		return
+	}
+	if err := os.Rename(p, p+".old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	after := states(t, p)
+	restore()
+	if !r.failed || !r.says("a folder other than the one that was shut") {
+		t.Errorf("failed %v, %q, and want a failure that says the folder is another", r.failed, r.said)
+	}
+	r.end()
+	wantStates(t, "after the test's end", after)
 }
 
 // What it costs when this fails: a restore undoes a Loosen the test still counts on, or leaves the
