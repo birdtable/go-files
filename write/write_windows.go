@@ -57,6 +57,61 @@ func unflushed(err error) error {
 	return err
 }
 
+// flushHeld flushes mine, the file at name beneath root that Replace holds open to read, through a
+// handle open to write, as FlushFileBuffers asks for one. A read-only file, which opens for no
+// write, is made writable first and read-only again after, on mine alone (attrs).
+func flushHeld(root *os.Root, name string, _ *os.File, mine fs.FileInfo) (err error) {
+	if perm := mine.Mode().Perm(); perm&0o200 == 0 {
+		if _, err := attrs(root, name, mine, 0o600); err != nil {
+			return err
+		}
+		defer func() {
+			_, back := attrs(root, name, mine, perm)
+			err = errors.Join(err, back)
+		}()
+	}
+	if err := winapi.Retried(func() error { return flushNamed(root, name, mine) }); err != nil {
+		return fmt.Errorf("flush %s: %w", name, err)
+	}
+	return nil
+}
+
+// flushNamed is one try of flushHeld's flush: name opened to write (shared), held to mine by
+// os.SameFile, and flushed.
+func flushNamed(root *os.Root, name string, mine fs.FileInfo) (err error) {
+	f, err := shared(root, name, windows.FILE_WRITE_DATA|windows.FILE_READ_ATTRIBUTES)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, f.Close()) }()
+	got, err := f.Stat()
+	if err != nil {
+		return fmt.Errorf("look at %s: %w", name, err)
+	}
+	if !os.SameFile(got, mine) {
+		return swapped(name)
+	}
+	if err := f.Sync(); err != nil {
+		return fmt.Errorf("flush its bytes: %w", err)
+	}
+	return nil
+}
+
+// shared opens the file at name beneath root for access, following no link and sharing all.
+func shared(root *os.Root, name string, access uint32) (*os.File, error) {
+	d, err := root.Open(filepath.Dir(name))
+	if err != nil {
+		return nil, fmt.Errorf("open the folder of %s: %w", name, err)
+	}
+	h, err := winapi.OpenAt(windows.Handle(d.Fd()), filepath.Base(name), winapi.How{Access: access,
+		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN,
+		Options: windows.FILE_NON_DIRECTORY_FILE, Attributes: windows.OBJ_CASE_INSENSITIVE})
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("open %s: %w", name, winapi.Dos(err)), d.Close())
+	}
+	return os.NewFile(uintptr(h), name), d.Close()
+}
+
 func idsOf(fs.FileInfo) (uid, gid int, ok bool) { return -1, -1, false } // a SID, which heldBy holds to the writer's
 
 func mode(*os.File, fs.FileMode) error { return nil } // a new file has the owner-only list it was made with (newFile)
@@ -290,23 +345,16 @@ func (s sysOptions) over(root *os.Root, _, name string, g *grip) error {
 // attrs sets perm's read-only attribute through a handle to the file at name beneath root, opened
 // for its attributes alone and following no link, and answers that handle's look. Given was, it
 // sets nothing unless that file is was, by os.SameFile: over clears the attribute of the file it
-// looked at and puts it back on that file alone, never on one another program put at the name since.
+// looked at and puts it back on that file alone, never on one another program put at the name
+// since, and flushHeld clears and puts back Replace's fresh the same.
 func attrs(root *os.Root, name string, was fs.FileInfo, perm fs.FileMode) (fi fs.FileInfo, err error) {
-	d, err := root.Open(filepath.Dir(name))
+	f, err := shared(root, name, windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_ATTRIBUTES)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { err = errors.Join(err, d.Close()) }()
-	h, err := winapi.OpenAt(windows.Handle(d.Fd()), filepath.Base(name), winapi.How{Access: windows.FILE_READ_ATTRIBUTES | windows.FILE_WRITE_ATTRIBUTES,
-		Share: windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE | windows.FILE_SHARE_DELETE, Disposition: windows.FILE_OPEN,
-		Options: windows.FILE_NON_DIRECTORY_FILE, Attributes: windows.OBJ_CASE_INSENSITIVE})
-	if err != nil {
-		return nil, winapi.Dos(err)
-	}
-	f := os.NewFile(uintptr(h), name)
 	defer func() { err = errors.Join(err, f.Close()) }()
 	if fi, err = f.Stat(); err == nil && was != nil && !os.SameFile(fi, was) {
-		err = fmt.Errorf("another file took %s, so the read-only attribute was not put back on it", name)
+		err = fmt.Errorf("another file took %s, so the read-only attribute was not put back on it, nor cleared", name)
 	}
 	if err != nil {
 		return nil, err

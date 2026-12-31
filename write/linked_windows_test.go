@@ -34,7 +34,7 @@ func TestLinkedLeavesANoIndexFileAtTheName(t *testing.T) {
 	var o options
 	noFileIndex()(&o)
 	err = linked(root, ".app.tmp", "app", mine, o)
-	if !errors.Is(err, ErrNoFileIndex) || !errors.Is(err, errors.ErrUnsupported) || !strings.Contains(err.Error(), "was swapped for another file while it was written") {
+	if !errors.Is(err, ErrNoFileIndex) || !errors.Is(err, errors.ErrUnsupported) || !strings.Contains(err.Error(), "was swapped for another file since it was opened") {
 		t.Errorf("linked over another file with no index: %v, and want the swap's refusal joined to ErrNoFileIndex (matching ErrUnsupported)", err)
 	}
 	holds(t, filepath.Join(dir, "app"), "theirs")

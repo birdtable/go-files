@@ -18,6 +18,14 @@ func own(f *os.File, uid, gid int) error { return f.Chown(uid, gid) }
 
 func flushOpen(d *os.File) error { return d.Sync() }
 
+// flushHeld flushes the file held, through that descriptor: one open to read flushes here.
+func flushHeld(_ *os.Root, name string, held *os.File, _ fs.FileInfo) error {
+	if err := held.Sync(); err != nil {
+		return fmt.Errorf("flush %s: %w", name, err)
+	}
+	return nil
+}
+
 // idsOf is fi's owner and group, which every Unix stat gives.
 func idsOf(fi fs.FileInfo) (uid, gid int, ok bool) {
 	st, ok := fi.Sys().(*syscall.Stat_t)

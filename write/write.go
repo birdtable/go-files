@@ -1,7 +1,8 @@
 // Package write replaces a file whole, so a reader sees the old file or the new one and never half
 // of either, and a power cut leaves one of the two. File and FileFrom go by a path, FileIn and
 // FileFromIn by a name beneath an os.Root. Append adds a line to a log kept under a cap. Keep makes a copy of a
-// file at a name the caller gives, and PutBack puts one back. Swap replaces a program that may be
+// file at a name the caller gives, and PutBack puts one back. Replace gives a file already written
+// the name of another, over it. Swap replaces a program that may be
 // running, the old one moved aside and put back on failure. The README says each step.
 //
 // Built on the standard recipe of a temp file beside the name, flushed and renamed over it, over
@@ -63,6 +64,7 @@ type options struct {
 	// set by the package's tests alone (seam_test.go), read only under testing.Testing()
 	step       func(at string)
 	flush      func(root *os.Root, dir string) error
+	flushFile  func(f *os.File) error                 // a test's flush of the file Replace moves, handed the descriptor held on it
 	closing    func(err error) error                  // a test's answer to the close of the grip, read only under testing.Testing()
 	remove     func(root *os.Root, name string) error // a test's remove of the name linked just in place, in linked, and of the temp name after the link
 	goOpen     func(dir string)                       // handed each folder openFolder opens by os.OpenRoot, before the open
@@ -107,7 +109,7 @@ func Mode(perm fs.FileMode) Option {
 // holds its folder's list, as the first such write made, is refused with
 // ErrNoMode when that list grants another account, as KeepMode refuses any
 // old file that does. Keep and PutBack take it and, as Mode, do
-// not apply it; Swap refuses it.
+// not apply it; Replace and Swap refuse it.
 func Shared() Option { return func(o *options) { o.shared = true } }
 
 // KeepMode keeps the mode of the plain file it replaces, when there is one;
@@ -207,7 +209,8 @@ func Check(check func(*os.File) error) Option { return func(o *options) { o.chec
 // compared again once the hash has read it: those are the first look's, and the new file is given
 // them. On Windows the mode is the read-only attribute, and the later looks also compare the owner
 // under KeepOwner and the access list under KeepMode with the first look's: a try's open, which shares
-// no write, holds none of the three. For Swap the window is between its look and its first move, as
+// no write, holds none of the three. Replace looks as File does, its second look once fresh is
+// flushed. For Swap the window is between its look and its first move, as
 // Swap's doc says. The caller holds its own lock for any of these.
 func IfHolds(sum [sha256.Size]byte) Option { return func(o *options) { o.holds = &sum } }
 
@@ -261,7 +264,7 @@ var (
 	// place. FAT and exFAT, which keep neither, are refused first, with
 	// ErrNoAccessList.
 	ErrNoHardLinks = errors.New("the volume keeps no hard links, which NoReplace puts a file in place by, so nothing was written")
-	// ErrNoFileIndex is a write's, Swap's or Append's refusal on Windows of a
+	// ErrNoFileIndex is a write's, Replace's, Swap's or Append's refusal on Windows of a
 	// file whose 64-bit file index reads zero or all-ones, which os.SameFile
 	// needs to tell it apart from another put in its place. A zero index is a
 	// volume's answer: every file on a volume that keeps no file IDs (a WebDAV
@@ -377,7 +380,7 @@ func settle(opts []Option) options {
 }
 
 // errGone is the refusal of Gone given to any write but PutBackIn: PutBack, File, FileFrom,
-// FileIn, FileFromIn, Keep, KeepIn and Swap.
+// FileIn, FileFromIn, Keep, KeepIn, Replace and Swap.
 var errGone = fmt.Errorf("Gone is PutBackIn's alone, which puts back a copy where nothing is: %w", fs.ErrInvalid)
 
 // errMixed is the refusal of Shared given with Mode, in either order: one says the mode by intent and
@@ -421,38 +424,53 @@ func put(root *os.Root, name string, src io.Reader, o options) (err error) {
 		return err
 	}
 	o.reached("closed")
-	mine, g, err := ready(root, tmp, held, o)
+	placed, err = putInPlace(root, moved{tmp, held, perm}, name, first, o)
+	return err
+}
+
+// moved is a file putInPlace moves: the name it has, a descriptor held on it, and its mode.
+type moved struct {
+	at   string
+	held *os.File
+	perm fs.FileMode
+}
+
+// putInPlace moves the file tmp to name and flushes the folder: the last looks at both names, the
+// one move, and what follows it, for put and Replace alike. placed says the file is at name,
+// whatever err says. tmp's descriptor is closed here.
+func putInPlace(root *os.Root, tmp moved, name string, first *firstLook, o options) (placed bool, err error) {
+	mine, g, err := ready(root, tmp.at, tmp.held, o)
 	if err != nil {
-		return err
+		return false, err
 	}
 	o.reached("written")
 	if err := first.second(root, name, o); err != nil {
-		return errors.Join(err, shut(g, o))
+		return false, errors.Join(err, shut(g, o))
 	}
 	o.relookWith(first.pin(o), o.reached)
-	placed, err = place(root, tmp, name, mine, g, o)
+	placed, err = place(root, tmp.at, name, mine, g, o)
 	said, err := settled(placed, name, err, shut(g, o))
 	if err != nil {
-		return err
+		return placed, err
 	}
 	if said != nil {
 		defer func() { err = errors.Join(err, said) }()
 	}
 	o.reached("placed")
-	if err := stays(root, name, perm, mine, o); err != nil {
-		return err
+	if err := stays(root, name, tmp.perm, mine, o); err != nil {
+		return true, err
 	}
 	if o.noSync {
-		return nil
+		return true, nil
 	}
 	flush := syncFolder
 	if o.flush != nil && testing.Testing() {
 		flush = o.flush
 	}
 	if err := flush(root, filepath.Dir(name)); err != nil {
-		return fmt.Errorf("%s %w: %w", name, ErrNotDurable, err)
+		return true, fmt.Errorf("%s %w: %w", name, ErrNotDurable, err)
 	}
-	return nil
+	return true, nil
 }
 
 // kept is the new file's mode, and o with the owner it is given: under KeepMode the mode of the
@@ -633,9 +651,9 @@ func ready(root *os.Root, tmp string, held *os.File, o options) (mine fs.FileInf
 	if err == nil && !os.SameFile(mine, at) {
 		err = swapped(tmp)
 	}
-	// No told here: again (create) refuses a no-index volume on this same temp file, on every write
-	// path, before ready is reached, so ready's compare is a second look at a file already told
-	// apart.
+	// No told here: again (create), or regular for Replace, refuses a no-index volume on this same
+	// file, on every path, before ready is reached, so ready's compare is a second look at a file
+	// already told apart.
 	if err != nil {
 		return nil, nil, err
 	}
@@ -645,7 +663,7 @@ func ready(root *os.Root, tmp string, held *os.File, o options) (mine fs.FileInf
 }
 
 func swapped(tmp string) error {
-	return fmt.Errorf("%s was swapped for another file while it was written, so it was not put in place", tmp)
+	return fmt.Errorf("%s was swapped for another file since it was opened, so it was not put in place", tmp)
 }
 
 // told refuses when the file f is a handle to has no file index os.SameFile can tell it apart by: a

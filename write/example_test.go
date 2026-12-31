@@ -36,6 +36,35 @@ func ExampleFile() {
 	// Output: {"theme": "dark"}
 }
 
+// A program builds a new index as a file of its own beside the one in use, taking as long as it
+// takes, and then gives it the name: whoever opens the index finds the old one or the new one.
+//
+//nolint:forbidigo // cli.errors.3: an Example's output is its stdout, which go test compares with the Output line
+func ExampleReplace() {
+	dir, err := os.MkdirTemp("", "myprogram")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	index, built := filepath.Join(dir, "index"), filepath.Join(dir, "index.new")
+	if err := os.WriteFile(index, []byte("12 pages\n"), 0o600); err != nil {
+		log.Fatal(err)
+	}
+	if err := os.WriteFile(built, []byte("15 pages\n"), 0o600); err != nil {
+		log.Fatal(err)
+	}
+
+	if err := write.Replace(index, built); err != nil {
+		log.Fatal(err)
+	}
+	b, err := os.ReadFile(index)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(string(b))
+	// Output: 15 pages
+}
+
 // A program keeps a copy of a project's settings in its own state folder before an upgrade writes
 // them, and puts the copy back when the upgrade fails, only over the bytes the upgrade wrote. The
 // project and the state folder are two roots; every step goes through the root its name is

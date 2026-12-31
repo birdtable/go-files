@@ -112,7 +112,7 @@ type pathCall struct {
 }
 
 // pathCalls are the calls of write that take a path, File, FileFrom, Keep (at its copy and at its
-// source), PutBack (at the file and at the copy) and Swap, each tried at a path, with a file on a
+// source), PutBack (at the file and at the copy), Replace and Swap, each tried at a path, with a file on a
 // disk for the side the path is not, and opts given to each.
 func pathCalls(t *testing.T, opts ...Option) []pathCall {
 	t.Helper()
@@ -135,6 +135,9 @@ func pathCalls(t *testing.T, opts ...Option) []pathCall {
 		}},
 		{"PutBack, the file", func(pipe string) error { return PutBack(file, pipe, holds, opts...) }},
 		{"PutBack, the copy", func(pipe string) error { return PutBack(pipe, file, holds, opts...) }},
+		{"Replace", func(pipe string) error {
+			return Replace(pipe, filepath.Join(filepath.Dir(pipe), "fresh"), opts...)
+		}},
 		{"Swap", func(pipe string) error {
 			return Swap(pipe, filepath.Join(filepath.Dir(pipe), "fresh"), filepath.Join(filepath.Dir(pipe), "aside"), opts...)
 		}},

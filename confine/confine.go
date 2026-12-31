@@ -6,8 +6,8 @@
 // reads a regular file so opened up to a cap, IsRunnable says from a file so opened, and
 // IsRunnableFile from any open file, whether this system would run it, Names and NamesFile how many
 // names a file so opened has, by hard links, RenameNoReplace and RenameExchange move names in one
-// step under the same refusals, LinkFolder makes a link to a folder, a junction on Windows, and
-// CopyTree copies a tree root to root, making each link inside it again and refusing one that leads
+// step under the same refusals, LinkFolder makes a link to a folder, a junction on Windows, LinkName
+// gives a file a second name, and CopyTree copies a tree root to root, making each link inside it again and refusing one that leads
 // outside. Final answers the system's own name for a folder or file, read from a handle open on it,
 // so two spellings of one file answer the same bytes. OpenNoWait is the one call that keeps
 // os.Root's rule for links: it follows a link that stays inside the root, as .env to .env.local,
@@ -56,7 +56,9 @@ const (
 // before that error.
 var ErrOutside = errors.New("the path leads outside the folder, or through a link")
 
-// ErrChanged is Resolve's, Below's and Final's refusal of a path that changed while it was walked:
+// ErrChanged is Resolve's, Below's and Final's refusal of a path that changed while it was walked, and
+// LinkName's of a target another file was put at once it was looked at, or of a name it made that was
+// gone when it was looked at:
 // the system's own look at it found another file than the walk, or something where the walk found
 // nothing, or a folder of the walk was another file when its file index was read, or the name the
 // system gave Final for the file it opened is not that file. A missing name
