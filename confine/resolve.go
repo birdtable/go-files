@@ -181,8 +181,11 @@ func (byName) close()                                          {}
 // never by spelling: an 8.3 short name, another case on a volume that folds case, and a link to
 // folder all name folder. The name answered is spelled as the resolved path spells it below the
 // folder that matched. A path not in folder is refused with an *fs.PathError matching ErrOutside, and
-// so is every refusal of Resolve's. path is absolute, clean or not, as Resolve takes it. folder is
-// absolute and clean, a folder now, and walked as Resolve walks a path before any look by name.
+// so is every refusal of Resolve's. A path the walk follows out of folder matches ErrOutside too where
+// the system's own look at it then fails, as on Windows a file link to what is now a folder fails, with
+// the system's error wrapped beside it; one that ends in folder, or whose end cannot be judged, is
+// refused with the system's error as it is. path is absolute, clean or not, as Resolve takes it. folder
+// is absolute and clean, a folder now, and walked as Resolve walks a path before any look by name.
 func Below(folder, path string) (string, error) {
 	return below(folder, nil, path, false, func(string, string) {})
 }
@@ -254,6 +257,12 @@ func below(folder string, held fs.FileInfo, path string, everyHop bool, seam fun
 	}
 	done, rest, err := resolveCheckedFollowing(path, w, followed, func() {})
 	if err != nil {
+		if done == "" || errors.Is(err, ErrOutside) {
+			return "", err
+		}
+		if _, in, unjudged := judge(done); unjudged == nil && !in {
+			err = &fs.PathError{Op: opResolve, Path: path, Err: fmt.Errorf("it is not in %s: %w, and the system's own look at it failed: %w", folder, ErrOutside, err)}
+		}
 		return "", err
 	}
 	name, in, err := judge(done)
@@ -363,7 +372,9 @@ func resolveChecked(path string, walked func()) (string, []string, error) {
 
 // resolveCheckedFollowing is resolveChecked with the walk's looks made by w, so a test of this
 // package changes a folder the walk has passed, through byName's looking, and with followed run
-// before each link the walk follows, as resolveFollowing runs it.
+// before each link the walk follows, as resolveFollowing runs it. Where the walk reached its end and
+// the system's look then failed, the refusal comes with the name of that end, so below judges it; a
+// walk refused on its way answers "" for it.
 func resolveCheckedFollowing(path string, w walker, followed func(done, next string, fi fs.FileInfo) error, walked func()) (string, []string, error) {
 	done, rest, err := resolveFollowing(path, w, followed)
 	if err != nil {
@@ -386,16 +397,16 @@ func resolveCheckedFollowing(path string, w walker, followed func(done, next str
 		return "", nil, changed
 	}
 	if sysErr != nil || err != nil {
-		return "", nil, errors.Join(sysErr, err)
+		return done, nil, errors.Join(sysErr, err)
 	}
 	if !os.SameFile(sys, got) {
 		return "", nil, changed
 	}
 	if err := indexAtPath(path, sys, path, changed); err != nil {
-		return "", nil, err
+		return done, nil, err
 	}
 	if err := indexAtPath(done, got, done, changed); err != nil {
-		return "", nil, err
+		return done, nil, err
 	}
 	return done, nil, nil
 }

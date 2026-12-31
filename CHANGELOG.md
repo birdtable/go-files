@@ -3,6 +3,33 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.41.0 (2026-12-31)
+
+v0.41.0 is a minor release. A new package, `inuse`, says which programs Windows lists as using a file, for the message when a remove or a replace fails. `confine.Below` now says that a path leads outside in one case on Windows where it gave the system's error alone. No exported name is removed, moved or changed.
+
+**A caller of `confine.Below` looks at this first.** Its refusal of a file link to what is now a folder, on Windows, matches `ErrOutside` where the link leads out of the folder, with the system's error still wrapped beside it. A caller that tests for `fs.ErrPermission` before `ErrOutside` turns the two round.
+
+### Added
+
+- `inuse.By(path)`. For a program on Windows whose own last try to remove or replace a file has failed: the programs Windows lists as using it, each with its process ID and name, by Restart Manager. It ends no program, and does not open the file; Restart Manager reads it by its name, after `By`'s own look at the path, so do not ask, from an account with more rights, about a path another account may change, nor about a file another account may hold: Windows may read the program file of each program it names, as the asking account. No programs and no error is a list with nobody on it, which is no proof that nobody uses the file. A question that could not be asked is never an empty answer: it is an error matching `inuse.ErrCannotAsk`, as is every call on a system but Windows, where it matches `errors.ErrUnsupported` too, a path of more than about 255 characters, which Restart Manager does not take, and a list with nobody on it for a file on a share, where Windows lists only the programs of this computer that reached it by the share, or on a file system other than NTFS, ReFS, FAT, FAT32 and exFAT, the five on which Windows was seen to name a program that holds a file. A program's name is its author's text: quote it. Experimental.
+
+### Changed
+
+- `confine`: on Windows, `Below` refuses a file link to what is now a folder outside with `ErrOutside` beside the system's error. It gave the system's error alone. `CopyTree` refuses such a link in the tree it copies the same way. A link to a folder inside is refused as before, and nothing that was refused is let through.
+
+### API
+
+Since v0.40.0, added: the package `inuse`, with the function `By`, the type `Program` with its fields `PID` and `Name`, and the error `ErrCannotAsk`. No exported name is removed, moved or changed. There is no `api/breaks/v0.40.0.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 22 promise rows and loses none: 2 for `confine`, 8 for `internal/winapi` and 11 for `inuse` on Windows, and 1 for `inuse` on macOS and Linux.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 27,150 to 27,525, the new ceiling, up 375 (1.4%): 362 for `inuse` and its calls in `internal/winapi`, and 13 in `confine`. treesum stays 935 and journal 1,307, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the arm64 Linux runner alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, as the README's Platforms section says. FreeBSD and NetBSD, which that section does not name, are linted alone: neither built nor tested.
+
+
 ## v0.40.0 (2026-12-30)
 
 v0.40.0 is a minor release. `fileprint` serves two more reads: one that finds its files as it goes, by `Look.Add`, and a watch, by `Print.Changed`. A print of no path no longer stands. No exported name is removed, moved or changed.

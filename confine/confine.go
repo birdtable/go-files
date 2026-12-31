@@ -51,7 +51,9 @@ const (
 
 // ErrOutside is matched by every refusal of a path: one that leaves the root or names nothing in
 // it, a link or junction on the way, a file swapped between the walk and the open, and a second
-// name of a file opened to be written or moved.
+// name of a file opened to be written or moved. It may be wrapped beside the system's own error, as
+// where Below's walk ends outside the folder and the system's look at the path fails, so match it
+// before that error.
 var ErrOutside = errors.New("the path leads outside the folder, or through a link")
 
 // ErrChanged is Resolve's, Below's and Final's refusal of a path that changed while it was walked:

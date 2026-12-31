@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -238,6 +239,18 @@ func TestEachPlantUnreportedIsNamed(t *testing.T) {
 	want = []string{"lint: the plant confine/p.go (os.ReadFile) is not refused by the pipe-by-path row"}
 	if missed := pipeMissed(pipe.String()); strings.Join(missed, "\n") != strings.Join(want, "\n") {
 		t.Errorf("pipeMissed = %q, want %q", missed, want)
+	}
+	report = ""
+	for i, p := range procPlants() {
+		_, at := p.source()
+		if i == 0 {
+			at-- // the line before the plant's own, which the exclusion holds
+		}
+		report += fmt.Sprintf("%s:%d:9: use of `windows.LazyDLL.NewProc` forbidden because \"register: no DLL's proc is acquired in any file ...\" (forbidigo)\n", p.file, at)
+	}
+	want = []string{"lint: the plant internal/winapi/restartmanager_windows.go (procRmShutdown = rstrtmgr.NewProc(\"RmShutdown\")) is not refused by the DLL-proc row"}
+	if missed := procMissed(report); strings.Join(missed, "\n") != strings.Join(want, "\n") {
+		t.Errorf("procMissed = %q, want %q", missed, want)
 	}
 }
 

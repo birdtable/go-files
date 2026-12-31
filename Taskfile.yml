@@ -301,7 +301,8 @@ tasks:
       # is read on. unread refuses a Go file no system here reads.
       - cmd: go run ./internal/cmd/gate lint linux darwin windows freebsd netbsd
         timeout: 10m
-      # The layer rows and the pipe-by-path row are held by plants, which the gate's plants step
+      # The layer rows, the pipe-by-path row and the one exclusion of Restart Manager's lines from
+      # the DLL-proc row are held by plants, which the gate's plants step
       # writes, a table of each in internal/cmd/gate/plants.go. A scratch module has one file for
       # each layer row, importing what that row must refuse, and depguard's report must name that
       # file with that row's list; a row loosened, dropped or matching no file leaves its plant
@@ -311,8 +312,10 @@ tasks:
       # requires by a replace, so the plants load with no network. A second scratch module has files
       # of confine, appdirs, trust, lock and write that Windows builds, with no suffix or with one Go
       # reads no system in (_unix, _passwd, _other), each calling os.ReadFile, and forbidigo's
-      # report must name each with the pipe-by-path row. Both runs are for windows, the one system
-      # that builds every plant, the _windows.go ones among them.
+      # report must name each with the pipe-by-path row. A third has a proc more in the file that
+      # exclusion names, and its lines in other files, and each must be named with the DLL-proc row.
+      # Every run is for windows, the one system that builds every plant, the _windows.go ones among
+      # them.
       - cmd: go run ./internal/cmd/gate plants
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/lint-{{.GOVERSION}}
@@ -387,7 +390,7 @@ tasks:
         timeout: 10m
 
   size:
-    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 27,150, treesum's of 935, journal's of 1,307, or ordered's of 2,456
+    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 27,525, treesum's of 935, journal's of 1,307, or ordered's of 2,456
     sources: ["**/*.go", Taskfile.yml]
     generates: [".task/pass/size-{{.GOVERSION}}"]
     cmds:
