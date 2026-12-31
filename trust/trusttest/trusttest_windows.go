@@ -46,8 +46,7 @@ func identifyOnly() *windows.SECURITY_QUALITY_OF_SERVICE {
 }
 
 // entry is the allow entry that lets who in: Users or Everyone, with the rights to read or to
-// write a file, on the name alone. It holds the group's SID by its address alone, which the garbage
-// collector does not follow, so entry pins the SID with pin: the entry is good until pin is unpinned.
+// write a file, as explicit makes it with pin.
 func entry(who Who, pin *runtime.Pinner) (windows.EXPLICIT_ACCESS, error) {
 	sid, rights := everyone, uint32(windows.FILE_GENERIC_WRITE)
 	if who == GroupReads || who == GroupWrites {
@@ -60,17 +59,24 @@ func entry(who Who, pin *runtime.Pinner) (windows.EXPLICIT_ACCESS, error) {
 	if err != nil {
 		return windows.EXPLICIT_ACCESS{}, err
 	}
-	pin.Pin(s)
+	return explicit(s, windows.GRANT_ACCESS, rights, pin), nil
+}
+
+// explicit is the entry that grants who rights, or denies it them, as mode says, on the name alone.
+// It holds who by its address alone, which the garbage collector does not follow, so explicit pins
+// it with pin: the entry is good until pin is unpinned.
+func explicit(who *windows.SID, mode windows.ACCESS_MODE, rights uint32, pin *runtime.Pinner) windows.EXPLICIT_ACCESS {
+	pin.Pin(who)
 	return windows.EXPLICIT_ACCESS{
 		AccessPermissions: windows.ACCESS_MASK(rights),
-		AccessMode:        windows.GRANT_ACCESS,
+		AccessMode:        mode,
 		Inheritance:       windows.NO_INHERITANCE,
 		Trustee: windows.TRUSTEE{
 			TrusteeForm:  windows.TRUSTEE_IS_SID,
-			TrusteeType:  windows.TRUSTEE_IS_WELL_KNOWN_GROUP,
-			TrusteeValue: windows.TrusteeValueFromSID(s),
+			TrusteeType:  windows.TRUSTEE_IS_UNKNOWN,
+			TrusteeValue: windows.TrusteeValueFromSID(who),
 		},
-	}, nil
+	}
 }
 
 // loosen adds who's allow entry to path's access list, and is the put that sets the list it had.
@@ -334,11 +340,16 @@ func (l list) setAutoInherited(h windows.Handle, path string, info windows.SECUR
 // CreateFile adds SYNCHRONIZE and FILE_READ_ATTRIBUTES to what it is asked, which Deny's empty
 // list refuses the owner too, so path is opened by NtCreateFile beneath its folder, asking no
 // synchronous I/O, which would need SYNCHRONIZE. The folder is opened to traverse it, so a name
-// beneath a folder Deny was given is reopened once the folder's list is back.
+// beneath a folder Deny was given is reopened once the folder's list is back. A path in the \\?\ form,
+// as finalPath gives, is whole, and is cleaned alone, of a backslash at its end: filepath.Abs asks
+// GetFullPathName, which takes a dot or a space off a name's end too, and so gives another name.
 func reopen(path string, write bool, options uint32) (windows.Handle, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return 0, &fs.PathError{Op: "open", Path: path, Err: err}
+	abs := filepath.Clean(path)
+	if !strings.HasPrefix(path, `\\?\`) {
+		var err error
+		if abs, err = filepath.Abs(path); err != nil {
+			return 0, &fs.PathError{Op: "open", Path: path, Err: err}
+		}
 	}
 	d, err := windows.UTF16PtrFromString(filepath.Dir(abs))
 	if err != nil {
@@ -391,20 +402,29 @@ func listOf(path string) (list, error) {
 // ownListOf is the access list of the name path, a link's own for a link. Where its open is
 // refused, the name is read by heldListOf.
 func ownListOf(path string) (list, error) {
-	p, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return list{}, &fs.PathError{Op: "open", Path: path, Err: err}
-	}
-	h, err := createFile(p, windows.READ_CONTROL, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
-		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	h, err := openOwn(path, windows.READ_CONTROL)
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 		return heldListOf(path, err)
 	}
 	if err != nil {
-		return list{}, &fs.PathError{Op: "open", Path: path, Err: err}
+		return list{}, err
 	}
 	defer windows.CloseHandle(h) //nolint:errcheck // a handle only read
 	return readList(h, path, true)
+}
+
+// openOwn opens the name path with access, a link itself for a link.
+func openOwn(path string, access uint32) (windows.Handle, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return 0, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	h, err := createFile(p, access, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_BACKUP_SEMANTICS|windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return 0, &fs.PathError{Op: "open", Path: path, Err: err}
+	}
+	return h, nil
 }
 
 // heldListOf is the access list of the name path, whose open was refused with denied, read on a
@@ -423,7 +443,7 @@ func heldListOf(path string, denied error) (list, error) {
 		return list{}, err
 	}
 	if !l.empty() {
-		return list{}, &fs.PathError{Op: "open", Path: path, Err: denied}
+		return list{}, denied
 	}
 	return l, nil
 }
