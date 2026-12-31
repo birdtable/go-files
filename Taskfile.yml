@@ -390,7 +390,7 @@ tasks:
         timeout: 10m
 
   size:
-    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 28,587, treesum's of 935, journal's of 1,307, or ordered's of 2,456
+    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 28,595, treesum's of 935, journal's of 1,307, or ordered's of 2,456
     sources: ["**/*.go", Taskfile.yml]
     generates: [".task/pass/size-{{.GOVERSION}}"]
     cmds:

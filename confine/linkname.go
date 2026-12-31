@@ -7,14 +7,6 @@ import (
 	"path/filepath"
 )
 
-// The steps of LinkName a test runs something at: the target looked at; the target held and at's
-// folder open, just before the name is made; and the name made seen to be another file.
-const (
-	stepTarget = "target"
-	stepName   = "name"
-	stepOther  = "other"
-)
-
 // LinkName makes at, in root, a second name of the plain file target, a hard link: one file with
 // two names, so a write by either is read by both, and its bytes stay until both are removed. It is
 // never a symbolic link and never a copy. On Linux, macOS and FreeBSD it is made by linkat from at's
@@ -61,14 +53,6 @@ func linkName(root *os.Root, target, at string, step func(string)) error {
 		return notLinked(target, at, err)
 	}
 	return secondName(root, target, at, step)
-}
-
-// plainTarget refuses what is at a target unless it is a regular file.
-func plainTarget(info fs.FileInfo) error {
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("the target is not a regular file, and only one is given a second name: %w", fs.ErrInvalid)
-	}
-	return nil
 }
 
 // notLinked is LinkName's refusal of target, or the system's of the link.
