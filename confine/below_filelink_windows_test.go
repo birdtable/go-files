@@ -61,9 +61,8 @@ func TestOnWindowsBelowSaysAFileLinkToAFolderOutsideIsOutside(t *testing.T) {
 	}
 }
 
-// A name that is not there below such a link is refused as outside where the link leads out. Where
-// it leads to a folder inside, the name there is answered if the system's look finds nothing too,
-// and refused with ErrChanged, which matches ErrOutside, if that look fails otherwise.
+// A name that is not there below such a link is refused as outside where the link leads out, and
+// answered, as the name in the folder the link leads to, where that is inside.
 //
 // What it costs when this fails: a name to be made outside the tree is answered as one in it, or
 // its refusal does not say the path leads out.
@@ -84,8 +83,8 @@ func TestOnWindowsBelowSaysAMissingNameBelowAFileLinkOutsideIsOutside(t *testing
 
 		got, err = below(in, at(in, "stays", "gone"))
 		t.Logf("%s of a missing name below a file link to a folder inside: %q, %v", name, got, err)
-		if (err != nil || got != at("late", "gone")) && !errors.Is(err, confine.ErrChanged) {
-			t.Errorf("%s(tree, tree/stays/gone), below a file link to a folder inside, = %q, %v, want late's gone or a refusal matching ErrChanged", name, got, err)
+		if err != nil || got != at("late", "gone") {
+			t.Errorf("%s(tree, tree/stays/gone), below a file link to a folder inside, = %q, %v, want late's gone", name, got, err)
 		}
 	}
 }

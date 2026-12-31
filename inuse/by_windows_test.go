@@ -223,8 +223,58 @@ func TestOnWindowsAQuestionAboutNoFileIsRefused(t *testing.T) {
 	refused(t, filepath.Join(dir, "gone", "kiln.txt"), fs.ErrNotExist)
 }
 
+// A file on a host that is not there cannot be asked about, and is not said to be gone. The name
+// ends in .invalid, which no host may have.
+//
+// What it costs when this fails: a caller told fs.ErrNotExist takes a file for removed that is still
+// on its server.
+func TestOnWindowsAHostThatIsNotReachedIsNoMissingFile(t *testing.T) {
+	t.Parallel()
+	programs, err := inuse.By(`\\kiln.invalid\share\kiln.txt`)
+	t.Logf("native: By of a file on no host = %#v, %v", programs, err)
+	if programs != nil || !errors.Is(err, inuse.ErrCannotAsk) || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("By of a file on no host = %#v, %v, want none, ErrCannotAsk and not fs.ErrNotExist", programs, err)
+	}
+}
+
+// A path longer than Restart Manager takes is refused, and not told as a file nobody uses.
+//
+// What it costs when this fails: "nobody" is said of a file that is held, by how deep it lies.
+func TestOnWindowsAPathLongerThanTheSystemTakesCannotBeAsked(t *testing.T) {
+	t.Parallel()
+	deep := filepath.Join(t.TempDir(), strings.Repeat("clay", 30), strings.Repeat("glaze", 30))
+	if err := os.MkdirAll(deep, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	long := filepath.Join(deep, "kiln.txt")
+	if err := os.WriteFile(long, []byte("kiln"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	holder(t, long)
+	refused(t, long, inuse.ErrCannotAsk)
+}
+
+// For a file on a share the system lists only the programs that reached it by the share. One that
+// did is named, and a list with nobody on it is no answer, as a program that holds the file by its
+// local name is not there.
+//
+// What it costs when this fails: "nobody" is said of a file on a share that a program holds.
+func TestOnWindowsNobodyNamedOnAShareIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	share := func(path string) string {
+		volume := filepath.VolumeName(path)
+		return `\\localhost\` + strings.Replace(volume, ":", "$", 1) + path[len(volume):]
+	}
+	local, remote := kiln(t), kiln(t)
+	holder(t, local)
+	refused(t, share(local), inuse.ErrCannotAsk)
+	refused(t, share(kiln(t)), inuse.ErrCannotAsk)
+	pid := holder(t, share(remote))
+	named(t, asked(t, share(remote)), pid)
+}
+
 // Each way to write a full path to a file that is held names its holder: with slashes, with a step
-// up, in the \\?\ form, past the 260 units an old name may have, and over this host's own share.
+// up, in the \\?\ form, and in upper case.
 //
 // What it costs when this fails: "nobody" is said of a file that is held, by how its path was
 // written.
@@ -233,23 +283,7 @@ func TestOnWindowsEachSpellingOfAHeldFilesPathNamesItsHolder(t *testing.T) {
 	path := kiln(t)
 	pid := holder(t, path)
 	dir, name := filepath.Split(path)
-	volume := filepath.VolumeName(path)
-	deep := filepath.Join(dir, strings.Repeat("clay", 30), strings.Repeat("glaze", 30))
-	if err := os.MkdirAll(deep, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	long := filepath.Join(deep, name)
-	if err := os.WriteFile(long, []byte("kiln"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for p, pid := range map[string]int{
-		filepath.ToSlash(path):  pid,
-		dir + `gone\..\` + name: pid,
-		`\\?\` + path:           pid,
-		`\\localhost\` + strings.Replace(volume, ":", "$", 1) + path[len(volume):]: pid,
-		strings.ToUpper(path): pid,
-		long:                  holder(t, long),
-	} {
+	for _, p := range []string{filepath.ToSlash(path), dir + `gone\..\` + name, `\\?\` + path, strings.ToUpper(path)} {
 		t.Run(p, func(t *testing.T) {
 			t.Parallel()
 			named(t, asked(t, p), pid)

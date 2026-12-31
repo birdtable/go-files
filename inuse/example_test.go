@@ -1,9 +1,7 @@
 package inuse_test
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"strings"
 
@@ -17,7 +15,7 @@ import (
 //nolint:wrapcheck // go.errors.2: os.Remove's error is answered as it is, as it names the path
 func remove(path string) error {
 	err := os.Remove(path)
-	if err == nil || errors.Is(err, fs.ErrNotExist) {
+	if err == nil {
 		return nil
 	}
 	programs, askErr := inuse.By(path)

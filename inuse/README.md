@@ -25,7 +25,7 @@ more than a try does.
 ```go
 func remove(path string) error {
 	err := os.Remove(path)
-	if err == nil || errors.Is(err, fs.ErrNotExist) {
+	if err == nil {
 		return nil
 	}
 	programs, askErr := inuse.By(path)
@@ -45,7 +45,23 @@ and nobody named does not say that nobody uses the file: a program may have let 
 and the call, or be one the system does not list. Decide nothing on it, and end no process by it:
 Windows gives a process ID to a new process once its own has ended.
 
-It asks and changes nothing: it ends and starts no program, and never opens the file.
+It asks and changes nothing: it ends and starts no program. This package does not open the file;
+Restart Manager reads it by its name.
+
+`By` looks at the path before it asks, and a path changed between the two is not seen: Restart
+Manager then reads what the name leads to by then, and a pipe's server put there may act as your
+account. So do not ask, from an account with more rights, about a path another account may change.
+
+What Windows was seen to answer, on GitHub's Windows machines:
+
+- A program that holds the file, or runs from it, is named, and so is one that does so by another hard
+  link of the file, one of another account, and your own program where it holds the file itself.
+- For a file on a share, by its path or by a drive letter, only the programs of this computer that
+  reached it by the share are listed. One that holds it on its own computer, or from a third, may not
+  be named, so a list with nobody on it is `ErrCannotAsk` there.
+- A file of this computer that is held over a share is used by `System`.
+- A path of more than about 255 characters is not taken, and is `ErrCannotAsk`.
+- One call took from 16 to 114 milliseconds.
 
 ## What it holds
 
@@ -53,13 +69,16 @@ It asks and changes nothing: it ends and starts no program, and never opens the 
 |---|---|
 | `By(path)` | Answers the programs Windows lists as using the file at `path`, a full path, in the order it lists them; one process may be there more than once, as one that runs several services. None and no error is a list with nobody on it. Anything else is an `*fs.PathError` matching `ErrCannotAsk`, and no programs. |
 | `Program` | One program: `PID`, its process ID when the system answered, and `Name`, the name Windows shows for it, which its author chose, or a service's long name. The name is another program's text, given as it is: quote it, by `%q`, wherever it is shown. No path, command line or start time is given. |
-| `ErrCannotAsk` | The question was not put to the system, or not answered, so nothing is known of who uses the file. It is never told as an empty answer. The error matches `errors.ErrUnsupported` too on every system but Windows, `fs.ErrNotExist` where there is no file at `path`, and `fs.ErrInvalid` for a question about no file, as the guards below say. It matches `ErrCannotAsk` alone where the system refused or failed: a Windows without Restart Manager, a folder whose entries this account may not read, or a list that kept growing. |
+| `ErrCannotAsk` | The question was not put to the system, or not answered, so nothing is known of who uses the file. It is never told as an empty answer. The error matches `errors.ErrUnsupported` too on every system but Windows, `fs.ErrNotExist` where there is no file at `path`, and not where the path's host was not reached, and `fs.ErrInvalid` for a question about no file, as the guards below say. It matches `ErrCannotAsk` alone where the system refused or failed: a Windows without Restart Manager, a folder whose entries this account may not read, a host that was not reached, a path longer than Restart Manager takes, a file on a share with nobody listed, or a list that kept growing. |
 
 ## What it refuses
 
 | guard | test |
 |---|---|
 | a path that is not full, a folder, a link, a junction, a device's, a pipe's or a stream's name, a wildcard, and a path on a host's pipes share, matching `ErrCannotAsk` and `fs.ErrInvalid`; a missing file, matching `ErrCannotAsk` and `fs.ErrNotExist` | `TestOnWindowsAQuestionAboutNoFileIsRefused` |
+| a path whose host was not reached, matching `ErrCannotAsk` and not `fs.ErrNotExist` | `TestOnWindowsAHostThatIsNotReachedIsNoMissingFile`, and `TestAHostThatIsNotReachedIsNoMissingFile` in internal/winapi |
+| a list with nobody on it for a file on a share, by its path or by a drive letter | `TestOnWindowsNobodyNamedOnAShareIsNoAnswer`, and `TestNobodyListedOnAShareIsNoAnswer` in internal/winapi |
+| a path longer than Restart Manager takes | `TestOnWindowsAPathLongerThanTheSystemTakesCannotBeAsked` |
 | a reparse point that stands for another name, by its tag, matching `fs.ErrInvalid`; one that is the file itself, as a cloud drive or the system's own compression leaves, is asked about | `TestOnlyAReparsePointThatStandsForAnotherNameIsRefused` in internal/winapi |
 | a file in a folder a junction leads to the pipes from, matching `fs.ErrInvalid`, the pipe's server seeing no client | `TestAFileInAFolderThatIsThePipesIsNeverAskedAbout` in internal/winapi |
 | a Windows without Restart Manager, an error and no empty answer | `TestAWindowsWithoutRestartManagerIsAnError` in internal/winapi |

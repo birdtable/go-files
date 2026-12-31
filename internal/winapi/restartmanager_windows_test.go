@@ -137,6 +137,27 @@ func TestOnlyAListTheSystemGaveWholeIsAnAnswer(t *testing.T) {
 	}
 }
 
+// A path whose host was not reached does not match fs.ErrNotExist, which Go's Errno makes of the
+// system's error, and a file that is not there still does.
+//
+// What it costs when this fails: a program is told that the file it could not remove is gone, when
+// only the network is.
+func TestAHostThatIsNotReachedIsNoMissingFile(t *testing.T) {
+	t.Parallel()
+	at := func(err error) error { return &fs.PathError{Op: "open", Path: `\\kiln\share`, Err: err} }
+	if err := at(windows.ERROR_BAD_NETPATH); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Go no longer matches %v to fs.ErrNotExist, and unreached can go", err)
+	}
+	if err := unreached(at(windows.ERROR_BAD_NETPATH)); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a host not reached: %v, want an error that does not match fs.ErrNotExist", err)
+	}
+	for _, code := range []error{windows.ERROR_FILE_NOT_FOUND, windows.ERROR_PATH_NOT_FOUND} {
+		if err := unreached(at(code)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("no file there: %v, want fs.ErrNotExist", err)
+		}
+	}
+}
+
 // Each ask ends its session, answered or refused: Windows lets a user session have 64 open, and more
 // asks than that in a row, of a file and then of a folder, which Restart Manager refuses, leave the
 // next one answered.
@@ -176,11 +197,69 @@ func TestOnlyAReparsePointThatStandsForAnotherNameIsRefused(t *testing.T) {
 	itself, another := plainFile(t), plainFile(t)
 	setTag(t, itself, 0x00000BAD, guid, []byte("kiln"))
 	setTag(t, another, 0x00000BAD|nameSurrogate, guid, []byte("kiln"))
-	if err := askable(itself); err != nil {
+	if _, err := askable(itself); err != nil {
 		t.Errorf("a file with a tag that stands for no other name: %v, want it asked about", err)
 	}
-	if err := askable(another); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := askable(another); !errors.Is(err, fs.ErrInvalid) {
 		t.Errorf("a file with a tag that stands for another name: %v, want fs.ErrInvalid", err)
+	}
+}
+
+// shareDrive is a drive letter nobody uses, made to stand for the share \\localhost\<drive>$ until
+// the test ends, as a mapped drive does.
+func shareDrive(t *testing.T, drive string) string {
+	t.Helper()
+	used, err := windows.GetLogicalDrives()
+	if err != nil {
+		t.Fatal(err)
+	}
+	letter := 'Z'
+	for used&(1<<(letter-'A')) != 0 {
+		letter--
+	}
+	name, err := windows.UTF16PtrFromString(string(letter) + ":")
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := windows.UTF16PtrFromString(`\??\UNC\localhost\` + drive + `$`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := windows.DefineDosDevice(windows.DDD_RAW_TARGET_PATH, name, target); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := windows.DefineDosDevice(windows.DDD_RAW_TARGET_PATH|windows.DDD_REMOVE_DEFINITION|windows.DDD_EXACT_MATCH_ON_REMOVE, name, target); err != nil {
+			t.Error(err)
+		}
+	})
+	return string(letter) + ":"
+}
+
+// Nobody listed for a file on a share is an error, whether the share is in the path or behind a
+// drive letter: this process holds the file by its local name, and Restart Manager, asked by the
+// share, does not list it.
+//
+// What it costs when this fails: a file on a mapped drive is said to be used by nobody while a
+// program holds it.
+func TestNobodyListedOnAShareIsNoAnswer(t *testing.T) {
+	t.Parallel()
+	path := plainFile(t)
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	if programs, err := ProgramsUsing(path); err != nil || len(programs) == 0 {
+		t.Fatalf("the control: asked by its local name, %v, %v, want this process", programs, err)
+	}
+	drive, rest := path[:1], path[2:]
+	for _, p := range []string{`\\localhost\` + drive + `$` + rest, shareDrive(t, drive) + rest} {
+		programs, err := ProgramsUsing(p)
+		t.Logf("native: ProgramsUsing(%s) = %v, %v", p, programs, err)
+		if programs != nil || err == nil || !strings.Contains(err.Error(), "on a share") {
+			t.Errorf("ProgramsUsing(%s) = %v, %v, want none and the error of a file on a share", p, programs, err)
+		}
 	}
 }
 
@@ -209,7 +288,7 @@ func TestAFileInAFolderThatIsThePipesIsNeverAskedAbout(t *testing.T) {
 		}
 	}
 	setTag(t, junction, windows.IO_REPARSE_TAG_MOUNT_POINT, nil, data)
-	if err := askable(junction); !errors.Is(err, fs.ErrInvalid) {
+	if _, err := askable(junction); !errors.Is(err, fs.ErrInvalid) {
 		t.Errorf("the junction itself: %v, want fs.ErrInvalid", err)
 	}
 	programs, err := ProgramsUsing(filepath.Join(junction, name))

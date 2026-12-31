@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"unsafe"
@@ -59,16 +60,41 @@ type Program struct {
 
 // ProgramsUsing is the programs Restart Manager lists as using the file at path, a full path that
 // is neither a device's nor on a pipes share (fileid.DevicePath, PipesShare), which its caller
-// refuses first. None and no error is a list the system gave with nobody on it. Any question it
-// could not put, or that the system did not answer whole, is an error, and one matches
-// fs.ErrNotExist only where the look at path found no file there. It opens the file's folder, to
-// refuse one that is a host's pipes, and never the file; Restart Manager reads the file by its
-// name.
+// refuses first. None and no error is a list the system gave with nobody on it, for a file on a disk
+// of this computer: on a share the system lists only the programs that reached the file by it, so
+// nobody listed there is an error. Any question it could not put, or that the system did not answer
+// whole, is an error, and one matches fs.ErrNotExist only where the look at path found no file
+// there, and not where its host was not reached. It opens the file's folder, to refuse one that is a
+// host's pipes, and not the file. Restart Manager reads the file by its name, after that look, and an
+// open of its own lets a server it reaches act as the caller: a path changed between the two is not
+// seen here, so an account with more rights does not ask about a path another account may change.
 func ProgramsUsing(path string) ([]Program, error) {
-	if err := askable(path); err != nil {
-		return nil, err
+	share, err := askable(path)
+	if err != nil {
+		return nil, unreached(err)
 	}
-	return askRestartManager(path, restartManager)
+	programs, err := askRestartManager(path, restartManager)
+	if err == nil && len(programs) == 0 && share {
+		return nil, errors.New("the file is on a share, or its folder's own path cannot be read, and Restart Manager names no program: on a share it lists only those that reached the file by it")
+	}
+	return programs, err
+}
+
+// onShare reports whether the folder d is on a share, by its own final path, so a drive letter that
+// stands for a share is one too. A folder whose final path cannot be read may be, and is told as one.
+func onShare(d *os.File) bool {
+	var buf [windows.MAX_LONG_PATH]uint16
+	n, err := windows.GetFinalPathNameByHandle(windows.Handle(d.Fd()), &buf[0], uint32(len(buf)), volumeNameNT)
+	return err != nil || strings.HasPrefix(strings.ToLower(windows.UTF16ToString(buf[:min(int(n), len(buf))])), `\device\mup\`)
+}
+
+// unreached is err, by its text alone where it says the path's host was not found, which Go's Errno
+// matches to fs.ErrNotExist: a file on a host that cannot be reached is not one that is gone.
+func unreached(err error) error {
+	if errors.Is(err, windows.ERROR_BAD_NETPATH) {
+		return fmt.Errorf("the path's host was not reached: %s", err.Error())
+	}
+	return err
 }
 
 // askable refuses a path Restart Manager would answer about something else, or not at all: a name
@@ -76,39 +102,39 @@ func ProgramsUsing(path string) ([]Program, error) {
 // a stream's), a folder, a link or a junction, whose answer would be about the file it leads to,
 // and a file in a folder that is a host's pipes. A reparse point that is the file itself, as one a
 // cloud drive keeps or the system compressed, passes. The look reads the folder's entry, by
-// FindFirstFile, and opens no file.
-func askable(path string) (err error) {
+// FindFirstFile, and opens no file. share is onShare of the file's folder.
+func askable(path string) (share bool, err error) {
 	dir, name := filepath.Split(path)
 	if !filepath.IsLocal(name) || name == "." || strings.ContainsAny(name, `*?<>"`) {
-		return fmt.Errorf("the path's last name, %q, is no file's: %w", name, fs.ErrInvalid)
+		return false, fmt.Errorf("the path's last name, %q, is no file's: %w", name, fs.ErrInvalid)
 	}
 	d, err := OpenFolder(dir)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { err = errors.Join(err, d.Close()) }()
 	if err := OnPipes(d, path); err != nil {
-		return err
+		return false, err
 	}
 	p, err := windows.UTF16PtrFromString(longPath(path))
 	if err != nil {
-		return &fs.PathError{Op: "FindFirstFile", Path: path, Err: err}
+		return false, &fs.PathError{Op: "FindFirstFile", Path: path, Err: err}
 	}
 	var found windows.Win32finddata
 	h, err := windows.FindFirstFile(p, &found)
 	if err != nil {
-		return &fs.PathError{Op: "FindFirstFile", Path: path, Err: err}
+		return false, &fs.PathError{Op: "FindFirstFile", Path: path, Err: err}
 	}
 	if err := windows.FindClose(h); err != nil {
-		return &fs.PathError{Op: "FindClose", Path: path, Err: err}
+		return false, &fs.PathError{Op: "FindClose", Path: path, Err: err}
 	}
 	switch {
 	case found.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && found.Reserved0&nameSurrogate != 0: // Reserved0 is a reparse point's tag
-		return fmt.Errorf("the path is a link or a junction, and the answer would be about what it leads to: %w", fs.ErrInvalid)
+		return false, fmt.Errorf("the path is a link or a junction, and the answer would be about what it leads to: %w", fs.ErrInvalid)
 	case found.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0:
-		return fmt.Errorf("the path is a folder, and only a file is asked about: %w", fs.ErrInvalid)
+		return false, fmt.Errorf("the path is a folder, and only a file is asked about: %w", fs.ErrInvalid)
 	}
-	return nil
+	return onShare(d), nil
 }
 
 // restartManager is the error of finding rstrtmgr.dll and its four procs, as on a Windows that
