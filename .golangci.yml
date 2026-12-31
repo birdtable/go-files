@@ -470,6 +470,21 @@ linters:
           files: ["**/fileid/*_test.go", "!**/internal/fileid/*_test.go"]
           list-mode: strict
           allow: [$gostd, github.com/birdtable/go-files/fileid$, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/write$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
+        # inuse imports the standard library alone, its Windows files internal/fileid, whose refusal of a
+        # device's name it shares, and internal/winapi besides, whose one function asks Restart
+        # Manager; its tests take inuse, internal/childtest, internal/testtoken and testkit.
+        layer-inuse:
+          files: ["**/inuse/*.go", "!$test", "!**/inuse/*_windows.go"]
+          list-mode: strict
+          allow: [$gostd]
+        layer-inuse-windows:
+          files: ["**/inuse/*_windows.go", "!$test"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/internal/fileid$, github.com/birdtable/go-files/internal/winapi$]
+        layer-inuse-tests:
+          files: ["**/inuse/*_test.go"]
+          list-mode: strict
+          allow: [$gostd, github.com/birdtable/go-files/inuse$, github.com/birdtable/go-files/internal/childtest$, github.com/birdtable/go-files/internal/testtoken$, github.com/birdtable/go-testkit$]
         layer-lock:
           files: ["**/lock/*.go", "!$test", "!**/lock/*_windows.go"]
           list-mode: strict
@@ -618,7 +633,7 @@ linters:
           list-mode: strict
           allow: [$gostd, golang.org/x/sys, github.com/birdtable/go-files/internal/rerun$, github.com/birdtable/go-files/internal/childtest$, github.com/birdtable/go-files/filestest$, github.com/birdtable/go-testkit$]
         layer-no-row:
-          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/scratch/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/canon/*.go", "!**/ordered/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/fileprint/*.go", "!**/keep/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/rerun/*.go", "!**/internal/fusetest/*.go", "!**/internal/secondconsumer/*.go"]
+          files: ["$all", "!**/trust/*.go", "!**/confine/*.go", "!**/write/*.go", "!**/treesum/*.go", "!**/journal/*.go", "!**/scratch/*.go", "!**/nowait/*.go", "!**/splice/*.go", "!**/jsonmerge/*.go", "!**/jsonl/*.go", "!**/canon/*.go", "!**/ordered/*.go", "!**/clone/*.go", "!**/fileid/*.go", "!**/inuse/*.go", "!**/fileprint/*.go", "!**/keep/*.go", "!**/lock/*.go", "!**/appdirs/*.go", "!**/trust/trusttest/*.go", "!**/filestest/*.go", "!**/internal/fileid/*.go", "!**/internal/loghold/*.go", "!**/internal/copyhook/*.go", "!**/internal/cmd/measure/*.go", "!**/internal/cmd/testred/*.go", "!**/internal/cmd/gate/*.go", "!**/internal/winapi/*.go", "!**/internal/procfs/*.go", "!**/internal/testtoken/*.go", "!**/internal/imagetest/*.go", "!**/internal/childtest/*.go", "!**/internal/rerun/*.go", "!**/internal/fusetest/*.go", "!**/internal/secondconsumer/*.go"]
           list-mode: strict
           allow: [$gostd]
         # No file of go-files, a test among them, imports go-proc or go-run, whatever a strict row
@@ -792,7 +807,8 @@ linters:
         # level tests' line in the overrides below, and advapi32's three
         # descriptor reads, on their own lines of internal/winapi's
         # secinfo_windows.go, until x/sys copies a descriptor at its own
-        # length. An address alone has no
+        # length, and Restart Manager's four that only ask, on their own lines
+        # of its restartmanager_windows.go, until x/sys has them. An address alone has no
         # caller while the raw-call row above holds; it is refused as well, so
         # these rows read as go-socket's.
         - pattern: ^(syscall|windows)\.(NewLazyDLL|NewLazySystemDLL|LoadDLL|MustLoadDLL|LoadLibrary|LoadLibraryEx|GetProcAddress|GetProcAddressByOrdinal)$
@@ -1329,6 +1345,20 @@ linters:
         linters: [forbidigo]
         text: "register: no DLL's proc is acquired"
         source: '^\t(advapi32 += windows\.NewLazySystemDLL\("advapi32\.dll"\)|procGetSecurityInfo += advapi32\.NewProc\("GetSecurityInfo"\)|procGetNamedSecurityInfo += advapi32\.NewProc\("GetNamedSecurityInfoW"\)|procSecurityFromString += advapi32\.NewProc\("ConvertStringSecurityDescriptorToSecurityDescriptorW"\))$'
+      # The DLL-proc row holds outside five lines of internal/winapi's
+      # restartmanager_windows.go, which ask Windows which programs use a file:
+      # the load of rstrtmgr.dll, from the system's folder alone, and the procs
+      # RmStartSession, which starts a session, RmRegisterResources, which names
+      # the file to it, RmGetList, which reads the programs, and RmEndSession,
+      # which ends it. x/sys v0.50.0 wraps none of the four. By file and by each
+      # whole line: a proc beyond these, RmShutdown and RmRestart among them,
+      # which stop programs and start them again, or one of these lines in another
+      # file, is red, and the lint task's plants show each. Once go.mod pins an
+      # x/sys that has the four calls, the lines and this exclusion go.
+      - path: ^internal/winapi/restartmanager_windows\.go$
+        linters: [forbidigo]
+        text: "register: no DLL's proc is acquired"
+        source: '^\t(rstrtmgr += windows\.NewLazySystemDLL\("rstrtmgr\.dll"\)|procRmStartSession += rstrtmgr\.NewProc\("RmStartSession"\)|procRmRegisterResources += rstrtmgr\.NewProc\("RmRegisterResources"\)|procRmGetList += rstrtmgr\.NewProc\("RmGetList"\)|procRmEndSession += rstrtmgr\.NewProc\("RmEndSession"\))$'
       # Here and HereApplications read the environment
       # of the account that runs them, which For and Applications take as an
       # argument, so a program needs no OS knowledge to find its folders. By

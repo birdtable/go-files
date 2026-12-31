@@ -63,6 +63,9 @@ func layerPlants() []layerPlant {
 		{"keep/p_test.go", "keep", lib, "layer-keep-tests"},
 		{"fileid/p.go", "fileid", testkit, "layer-fileid"},
 		{"fileid/p_test.go", "fileid", lib, "layer-fileid-tests"},
+		{"inuse/p.go", "inuse", testkit, "layer-inuse"},
+		{"inuse/p_windows.go", "inuse", testkit, "layer-inuse-windows"},
+		{"inuse/p_test.go", "inuse", lib, "layer-inuse-tests"},
 		{"lock/p.go", "lock", testkit, "layer-lock"},
 		{"lock/p_windows.go", "lock", testkit, "layer-lock-windows"},
 		{"lock/p_test.go", "lock", lib, "layer-lock-tests"},
@@ -130,7 +133,38 @@ func pipePlants() []pipePlant {
 	}
 }
 
-// plants holds the layer rows and the pipe-by-path row of .golangci.yml by plants. For each, a
+// procPlant is one plant of the DLL-proc row: its file, its package clause, a line its var block starts
+// with, "" for none, and the line the report must name.
+type procPlant struct{ file, pkg, with, line string }
+
+// procPlants hold the exclusion of Restart Manager's lines from the DLL-proc row to its one file and
+// its five lines: a proc more in that file, one of the lines in another file of its folder, and one
+// in a file of its name in another folder, or in a folder of its name further down.
+func procPlants() []procPlant {
+	const load = `rstrtmgr = windows.NewLazySystemDLL("rstrtmgr.dll")`
+	return []procPlant{
+		{"internal/winapi/restartmanager_windows.go", "winapi", load, `procRmShutdown = rstrtmgr.NewProc("RmShutdown")`},
+		{"internal/winapi/p_windows.go", "winapi", "", `procRmGetList = rstrtmgr.NewProc("RmGetList")`},
+		{"inuse/restartmanager_windows.go", "inuse", "", load},
+		{"lib/internal/winapi/restartmanager_windows.go", "winapi", "", load},
+	}
+}
+
+// source is the plant's file, and the number of the line the report must name.
+func (p procPlant) source() (body string, at int) {
+	head := "package " + p.pkg + "\n\n"
+	if strings.Contains(p.with+p.line, "windows.") {
+		head += "import \"golang.org/x/sys/windows\"\n\n"
+	}
+	head += "var (\n"
+	if p.with != "" {
+		head += "\t" + p.with + "\n"
+	}
+	return head + "\t" + p.line + "\n)\n", strings.Count(head, "\n") + 1
+}
+
+// plants holds the layer rows, the pipe-by-path row and the DLL-proc row's exclusion of Restart
+// Manager's lines in .golangci.yml by plants. For each, a
 // scratch module beside the linter, a copy of go.mod, go.sum and .golangci.yml, has one file for
 // each plant, and the linter's report, for windows, the one system that builds every plant, the
 // _windows.go ones among them, must name each plant with its row. A row loosened, dropped or
@@ -150,7 +184,7 @@ func (g gate) plants(_ []string) (code int) {
 	if err != nil {
 		return g.code("lint", err)
 	}
-	layers, pipe := layerFiles(tree[0]), pipeFiles()
+	layers, pipe, procs := layerFiles(tree[0]), pipeFiles(), procFiles()
 	for _, run := range []struct {
 		work, linter string
 		files        map[string]string
@@ -158,6 +192,7 @@ func (g gate) plants(_ []string) (code int) {
 	}{
 		{"layers", "depguard", layers, layerMissed},
 		{"pipe", "forbidigo", pipe, pipeMissed},
+		{"procs", "forbidigo", procs, procMissed},
 	} {
 		files := map[string]string{"go.mod": string(tree[0]), "go.sum": string(tree[1]), ".golangci.yml": string(tree[2])}
 		maps.Copy(files, run.files)
@@ -225,6 +260,15 @@ func pipeFiles() map[string]string {
 	return files
 }
 
+// procFiles is the DLL-proc plants, by name.
+func procFiles() map[string]string {
+	files := map[string]string{}
+	for _, p := range procPlants() {
+		files[p.file], _ = p.source()
+	}
+	return files
+}
+
 // layerMissed is a line for each layer plant report does not name with its list.
 func layerMissed(report string) []string {
 	var missed []string
@@ -242,6 +286,17 @@ func pipeMissed(report string) []string {
 	for _, p := range pipePlants() {
 		if !reported(report, p.file, "register (pipe-by-path):") {
 			missed = append(missed, fmt.Sprintf("lint: the plant %s (os.ReadFile) is not refused by the pipe-by-path row", p.file))
+		}
+	}
+	return missed
+}
+
+// procMissed is a line for each DLL-proc plant whose own line report does not name with the row.
+func procMissed(report string) []string {
+	var missed []string
+	for _, p := range procPlants() {
+		if _, at := p.source(); !reported(report, fmt.Sprintf("%s:%d", p.file, at), "register: no DLL's proc is acquired") {
+			missed = append(missed, fmt.Sprintf("lint: the plant %s (%s) is not refused by the DLL-proc row", p.file, p.line))
 		}
 	}
 	return missed
