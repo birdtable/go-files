@@ -299,3 +299,40 @@ func TestAFileInAFolderThatIsThePipesIsNeverAskedAbout(t *testing.T) {
 		t.Error("the pipe's server was given a client")
 	}
 }
+
+// Nobody listed is an answer only on a file system where Restart Manager was seen to name a program
+// that holds a file, by the name the file system gives itself: on any other, on one whose name was
+// not read, and on a share it is an error. A list with somebody on it is an answer on each.
+//
+// What it costs when this fails: a file on a disc, or on a drive another program serves, is said to
+// be used by nobody where Windows cannot tell.
+func TestNobodyListedIsAnAnswerOnlyWhereAHolderWasSeenNamed(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		on      volume
+		answers bool
+	}{
+		{volume{fsys: "NTFS"}, true},
+		{volume{fsys: "ReFS"}, true},
+		{volume{fsys: "FAT"}, true},
+		{volume{fsys: "FAT32"}, true},
+		{volume{fsys: "exFAT"}, true},
+		{volume{fsys: "UDF"}, false},
+		{volume{fsys: "CDFS"}, false},
+		{volume{fsys: "ntfs"}, false},
+		{volume{}, false},
+		{volume{share: true}, false},
+		{volume{share: true, fsys: "NTFS"}, false},
+	} {
+		programs, err := c.on.answer([]Program{})
+		if c.answers && (programs == nil || len(programs) != 0 || err != nil) {
+			t.Errorf("nobody listed on %+v: %#v, %v, want an empty list and no error", c.on, programs, err)
+		}
+		if !c.answers && (programs != nil || err == nil) {
+			t.Errorf("nobody listed on %+v: %#v, %v, want none and an error", c.on, programs, err)
+		}
+		if programs, err := c.on.answer([]Program{{PID: 11}}); len(programs) != 1 || err != nil {
+			t.Errorf("somebody listed on %+v: %#v, %v, want the list", c.on, programs, err)
+		}
+	}
+}

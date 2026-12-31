@@ -52,12 +52,16 @@ var ErrCannotAsk = errors.New("the system cannot be asked which programs use the
 // The calling program is named too where it holds the file, and so is one that uses the file by
 // another hard link. For a file on a share, by its path or by a drive letter, Windows lists only the
 // programs of this computer that reached it by the share: a program that holds it on its own
-// computer, or from a third, may not be named, and a list with nobody on it is ErrCannotAsk.
+// computer, or from a third, may not be named, and a list with nobody on it is ErrCannotAsk. So it is
+// on every file system but NTFS, ReFS, FAT, FAT32 and exFAT, the five on which Windows was seen to
+// name a program that holds a file, and where the file system's name cannot be read. That name is
+// the file system's own word: one that calls itself by another's is taken for that one.
 //
 // By looks at path before it asks, and a path changed between the two is not seen: Restart Manager
 // then reads what the name leads to by then, and a pipe's server put there may act as this account.
-// So do not ask, from an account with more rights, about a path another account may change.
-// Experimental.
+// So do not ask, from an account with more rights, about a path another account may change. Nor about
+// a file another account may hold: Windows gives each program's name, and may read that program's
+// own file for it as this account, wherever that file is. Experimental.
 func By(path string) ([]Program, error) {
 	programs, err := by(path)
 	if err != nil {
