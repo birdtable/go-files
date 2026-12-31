@@ -3,6 +3,7 @@ package lock
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -129,5 +130,61 @@ func TestOnWindowsALockFileOrFolderWhoseListDeniesThisAccountWriteIsRefused(t *t
 	}
 	if _, err := os.Lstat(there + ".holder"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("a refused Take left a note beside the lock file: %v", err)
+	}
+}
+
+// A folder that is there and whose access list lets this account open nothing of it is an error of
+// Probe, the lock's folder or the note's, and of Holder, matching fs.ErrPermission.
+//
+// What it costs when this fails: a lock this account may not look at reads as free, and a second
+// run starts beside the first.
+func TestAFolderThatIsShutIsAnErrorOfProbeAndHolder(t *testing.T) {
+	t.Parallel()
+	const readControl = 0x20000 // READ_CONTROL alone: neither listed nor traversed
+	path := tempLock(t)
+	shut := filepath.Join(filepath.Dir(path), "shut")
+	makeDenied(t, shut, true, readControl)
+	inShut := filepath.Join(shut, "app.lock")
+	for what, paths := range map[string][2]string{
+		"the lock's folder shut":                        {inShut, ""},
+		"the note's folder shut":                        {path, inShut},
+		"the lock's folder missing and the note's shut": {filepath.Join(filepath.Dir(path), "none", "app.lock"), inShut},
+	} {
+		if h, held, err := Probe(paths[0], paths[1]); !errors.Is(err, fs.ErrPermission) || held || h != (Held{}) {
+			t.Errorf("Probe with %s: %#v, %v, %v, and want fs.ErrPermission", what, h, held, err)
+		}
+	}
+	if h, note, err := Holder(inShut); !errors.Is(err, fs.ErrPermission) || h != (Held{}) || note != nil {
+		t.Errorf("Holder with the note's folder shut: %#v, %s, %v, and want fs.ErrPermission", h, note, err)
+	}
+}
+
+// Only ERROR_FILE_NOT_FOUND and ERROR_PATH_NOT_FOUND say that a name or its folder is missing. A host
+// that cannot be reached does not, though fs.ErrNotExist matches its error, and a refusal of a
+// host's pipes does not, whatever error it gives as its cause. The errors are given by number, as no
+// host here is one that cannot be reached.
+//
+// What it costs when this fails: a lock on a share reads as free while its host is out of reach, or
+// a folder refused as a host's pipes reads as one with no lock in it.
+func TestOnlyANameOrAFolderNotFoundIsMissing(t *testing.T) {
+	t.Parallel()
+	const fileNotFound, pathNotFound, accessDenied, badNetPath, badNetName = syscall.Errno(2), syscall.Errno(3), syscall.Errno(5), syscall.Errno(53), syscall.Errno(67)
+	if !errors.Is(badNetPath, fs.ErrNotExist) {
+		t.Error("fs.ErrNotExist does not match ERROR_BAD_NETPATH, and this test says it does")
+	}
+	for _, c := range []struct {
+		err  error
+		want bool
+	}{
+		{nil, false}, {fileNotFound, true}, {pathNotFound, true}, {accessDenied, false}, {badNetPath, false}, {badNetName, false},
+		{fmt.Errorf("the folder's own path cannot be read (%w): %w", pathNotFound, fs.ErrInvalid), false},
+	} {
+		err := c.err
+		if err != nil {
+			err = &fs.PathError{Op: "open", Path: "app.lock", Err: c.err}
+		}
+		if got := missing(err); got != c.want {
+			t.Errorf("missing(%v) = %v, want %v", err, got, c.want)
+		}
 	}
 }

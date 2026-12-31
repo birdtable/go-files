@@ -89,6 +89,65 @@ func TestAProbeOfAMissingLockFileIsFalseAndMakesNothing(t *testing.T) {
 	}
 }
 
+// A probe of a lock whose folder is not there, one missing or two, is false, with the note beside the
+// lock, in a folder that is there, or none, by path and below a root, and makes nothing.
+//
+// What it costs when this fails: a program that has never run on a computer asks whether a run is
+// going, is told of an error, and cannot start for the first time.
+func TestAProbeOfALockWhoseFolderIsMissingIsFalseAndMakesNothing(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root := openRoot(t, dir)
+	for _, name := range []string{filepath.Join("none", "app.lock"), filepath.Join("none", "below", "app.lock")} {
+		for _, note := range []string{name + ".holder", "app.lock.holder", ""} {
+			byPath := note
+			if note != "" {
+				byPath = filepath.Join(dir, note)
+			}
+			if h, held, err := Probe(filepath.Join(dir, name), byPath); err != nil || held || h != (Held{}) {
+				t.Errorf("Probe of %s with the note %q: %#v, %v, %v, and want false", name, note, h, held, err)
+			}
+			if h, held, err := ProbeIn(root, name, note); err != nil || held || h != (Held{}) {
+				t.Errorf("ProbeIn of %s with the note %q: %#v, %v, %v, and want false", name, note, h, held, err)
+			}
+		}
+	}
+	if names, err := os.ReadDir(dir); err != nil || len(names) != 0 {
+		t.Errorf("the folder after the probes holds %v, %v, and want nothing", names, err)
+	}
+}
+
+// A probe whose note's folder alone is not there answers for the lock: held by nobody it can name
+// while the lock is held, and false once it is free, by path and below a root. No folder is made.
+//
+// What it costs when this fails: a run that is going is not seen, or a free lock is an error, for a
+// note nobody has written yet.
+func TestAProbeWhoseNotesFolderIsMissingAnswersForTheLock(t *testing.T) {
+	t.Parallel()
+	path := tempLock(t)
+	dir := filepath.Dir(path)
+	root := openRoot(t, dir)
+	note := filepath.Join("none", "app.lock.holder")
+	probes := func(want bool) {
+		t.Helper()
+		if h, held, err := Probe(path, filepath.Join(dir, note)); err != nil || held != want || h != (Held{}) {
+			t.Errorf("Probe: %#v, %v, %v, and want %v and Held{}", h, held, err, want)
+		}
+		if h, held, err := ProbeIn(root, "app.lock", note); err != nil || held != want || h != (Held{}) {
+			t.Errorf("ProbeIn: %#v, %v, %v, and want %v and Held{}", h, held, err, want)
+		}
+	}
+	l := take(t, path)
+	probes(true)
+	if err := l.Release(); err != nil {
+		t.Fatal(err)
+	}
+	probes(false)
+	if _, err := os.Lstat(filepath.Join(dir, "none")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the note's folder after the probes: %v, and want it missing still", err)
+	}
+}
+
 // A link at the lock path is refused by a probe, dangling or not, by path and below a root, and
 // what it leads to is not opened: a target this process holds would read as held, and a missing
 // one stays missing. A note that cleans to the lock's path, and a name or a note that leaves the

@@ -133,6 +133,14 @@ func folderOnPipes(name string) (err error) {
 	return winapi.OnPipes(d, name)
 }
 
+// missing says whether err is that a name, or a folder above it, is not there: by the two numbers
+// that say so alone, as fs.ErrNotExist matches ERROR_BAD_NETPATH too, a host that cannot be reached,
+// where a lock may be held. A refusal of pathOnPipes is never missing, whatever error it gives as
+// its cause.
+func missing(err error) bool {
+	return !errors.Is(err, fs.ErrInvalid) && (errors.Is(err, windows.ERROR_FILE_NOT_FOUND) || errors.Is(err, windows.ERROR_PATH_NOT_FOUND))
+}
+
 // lstatPath is os.Lstat of the caller's lock or note path by winapi.Lstat, whose open asks for
 // identification alone; it follows no link.
 func lstatPath(name string) (fs.FileInfo, error) { return winapi.Lstat(name) }
