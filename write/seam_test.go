@@ -10,6 +10,13 @@ func syncWith(flush func(root *os.Root, dir string) error) Option {
 	return func(o *options) { o.flush = flush }
 }
 
+// flushFileWith answers Replace's flush of the file it moves with flush, handed the descriptor held on
+// it, so a test can make that flush fail, and see it made or skipped. freshFlushed reads it only
+// under testing.Testing().
+func flushFileWith(flush func(f *os.File) error) Option {
+	return func(o *options) { o.flushFile = flush }
+}
+
 // stepWith calls at at each step of a write: "temp" once the temp file is made, before it is
 // opened again to read, under Runnable's fork lock, so a test starts no process there, "closed"
 // once it is written, owned, flushed and closed, outside any fork lock, before Check, "written" after
@@ -24,7 +31,8 @@ func syncWith(flush func(root *os.Root, dir string) error) Option {
 // before it is filled; in
 // Append, "held" once the log is held and "checked" once it matched the name, before its names
 // are counted, and with KeepAside, "shifted" after each move of an older log one name on, before
-// the next; in Swap, "told" after its looks, before it reads the files' indexes, "swap" after it
+// the next; in Replace, "flushed" once its new file is held and flushed, before the last looks and the
+// steps of a write from "gripping" on; in Swap, "told" after its looks, before it reads the files' indexes, "swap" after it
 // reads them, before the old file is moved aside, and "aside" once it is, before the new file is
 // moved in; in RemoveIn, "hashed" once the file is hashed, before its last look, and on Unix "looked" after that look and the second hash, before the removal. A test swaps a file
 // or a folder there, or kills the writer, which no test can time

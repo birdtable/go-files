@@ -74,11 +74,8 @@ func linkAs(root *os.Root, target, text, at string, folder bool) error {
 // linkTarget refuses target unless it is clean, absolute, and now a folder, or a regular file
 // where folder is false. It is judged as written, and the link holds it as written.
 func linkTarget(target string, folder bool) error {
-	if !filepath.IsAbs(target) || filepath.Clean(target) != target {
-		return fmt.Errorf("the target is not a clean absolute path: %w", fs.ErrInvalid)
-	}
-	if why := deviceWhy(target); why != "" {
-		return fmt.Errorf("the target %s, not a path on a drive or a volume: %w", why, fs.ErrInvalid)
+	if err := linkPath(target); err != nil {
+		return err
 	}
 	if err := fits(target); err != nil {
 		return err
@@ -92,6 +89,17 @@ func linkTarget(target string, folder bool) error {
 	}
 	if !folder && !st.Mode().IsRegular() {
 		return fmt.Errorf("the target is not a regular file, and a link here is to a file only: %w", fs.ErrInvalid)
+	}
+	return nil
+}
+
+// linkPath refuses target, as written, unless it is a clean absolute path that names no device.
+func linkPath(target string) error {
+	if !filepath.IsAbs(target) || filepath.Clean(target) != target {
+		return fmt.Errorf("the target is not a clean absolute path: %w", fs.ErrInvalid)
+	}
+	if why := deviceWhy(target); why != "" {
+		return fmt.Errorf("the target %s, not a path on a drive or a volume: %w", why, fs.ErrInvalid)
 	}
 	return nil
 }

@@ -43,11 +43,11 @@ var ErrNotSwapped = errors.New("the new file did not take the name, and the old 
 // nothing, by the file's own handle opened beneath the folder, written through to the disk unless
 // NoSync, and tried again for about 635 ms while a scanner holds the file, as File's rename is.
 func Swap(file, fresh, aside string, opts ...Option) (err error) {
-	if err := threeNames(file, fresh, aside); err != nil {
-		return err
+	if err := besideEachOther(file, fresh, aside); err != nil {
+		return fmt.Errorf("a swap of %s: %w", file, err)
 	}
 	o := settle(opts)
-	if err := swapTakes(o); err != nil {
+	if err := movesOnly("Swap", o); err != nil {
 		return fmt.Errorf("a swap of %s: %w", file, err)
 	}
 	root, err := openFolder(filepath.Dir(file), file, o)
@@ -62,38 +62,42 @@ func Swap(file, fresh, aside string, opts ...Option) (err error) {
 	return swapIn(root, filepath.Base(file), filepath.Base(fresh), filepath.Base(aside), o)
 }
 
-// threeNames refuses three names that are not three plain names in one folder: two whose
-// confine.Portable keys are equal are one name to a folder that folds case or normal form, as
-// APP and app, café composed and decomposed, or paß and pass are on some system.
-func threeNames(file, fresh, aside string) error {
-	dir := filepath.Dir(file)
-	keys := make([]string, 0, 3)
-	for _, p := range []string{file, fresh, aside} {
+// besideEachOther refuses the paths Swap and Replace take unless each is a plain name in the first
+// one's folder and no two are one name: two whose confine.Portable keys are equal are one name to a
+// folder that folds case or normal form, as APP and app, café composed and decomposed, or paß and
+// pass are on some system.
+func besideEachOther(paths ...string) error {
+	dir := filepath.Dir(paths[0])
+	names := map[string]string{} // by its key
+	for _, p := range paths {
 		if filepath.Dir(p) != dir {
-			return fmt.Errorf("a swap of %s: %s is not in %s, and the three files must share one folder: %w", file, p, dir, fs.ErrInvalid)
+			return fmt.Errorf("%s is not in %s, and the files must share one folder: %w", p, dir, fs.ErrInvalid)
 		}
-		key, err := confine.Portable(filepath.Base(p))
+		name := filepath.Base(p)
+		key, err := confine.Portable(name)
 		if err != nil {
-			return fmt.Errorf("a swap of %s: %q is not one plain name in its folder (%w): %w", file, filepath.Base(p), err, fs.ErrInvalid)
+			return fmt.Errorf("%q is not one plain name in its folder (%w): %w", name, err, fs.ErrInvalid)
 		}
-		keys = append(keys, key)
-	}
-	if keys[0] == keys[1] || keys[0] == keys[2] || keys[1] == keys[2] {
-		return fmt.Errorf("a swap of %s: %s, %s and %s are not three names: %w", file, filepath.Base(file), filepath.Base(fresh), filepath.Base(aside), fs.ErrInvalid)
+		if other, taken := names[key]; taken {
+			return fmt.Errorf("%s and %s are one name on some system, and each file needs its own: %w", other, name, fs.ErrInvalid)
+		}
+		names[key] = name
 	}
 	return nil
 }
 
-// swapTakes refuses every Option but IfHolds and NoSync, and the test's seams.
-func swapTakes(o options) error {
+// movesOnly refuses every Option but IfHolds and NoSync, and the test's seams, for call, which is
+// Swap or Replace.
+func movesOnly(call string, o options) error {
 	if o.modeSet || o.shared || o.keepMode || o.keepOwner || o.uid != -1 || o.gid != -1 || o.noReplace || o.gone || o.runnable || o.check != nil {
-		return fmt.Errorf("Swap takes IfHolds and NoSync alone: it moves two files and writes none: %w", fs.ErrInvalid)
+		return fmt.Errorf("%s takes IfHolds and NoSync alone: it moves files and writes none: %w", call, fs.ErrInvalid)
 	}
 	return nil
 }
 
 // plain looks at name beneath root, following no link, and refuses it unless it is a regular file,
-// the only kind Swap moves; noun ends the refusal ("one is swapped", "one is swapped in").
+// the only kind Swap and Replace move or replace; noun ends the refusal ("one is swapped", "one is
+// swapped in").
 func plain(root *os.Root, name, noun string) (os.FileInfo, error) {
 	fi, err := root.Lstat(name)
 	if err != nil {

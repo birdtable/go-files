@@ -1,0 +1,10 @@
+kind: Added
+body: >-
+  `write.Replace(file, fresh, opts...)` gives a file already written the name of another, over it, in
+  one rename, so the name always holds the old file or the new one: for content another program wrote,
+  or too large to copy through `write.File`. Both are plain names in one folder, neither a link. A
+  missing `file` is fine. The bytes of `fresh` and the folder are flushed, unless `NoSync` is given, and
+  `fresh` keeps its own mode or access list. `IfHolds` is taken as `Swap` takes it, and every other
+  option is refused. On Windows a reader that holds the old file for a moment is waited out, as `File`
+  waits. A refusal leaves both names as they were.
+time: 2026-12-31T17:00:00Z

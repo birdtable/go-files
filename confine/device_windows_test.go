@@ -61,7 +61,7 @@ func openedByHand(t *testing.T, name string, reached func() error) {
 // A \\.\ path and a \\?\ or \??\ path that names neither a drive nor a Volume{GUID} name a device
 // or a pipe, not a file on a volume, and an open of a pipe tells its server who the caller is:
 // Resolve, Below's folder and its path, Nearest's start, Folds' root, Final's path and the target
-// of LinkFolder and LinkFile refuse each, matching fs.ErrInvalid, before anything is opened. The pipe's server,
+// of LinkFolder, LinkFile and LinkName refuse each, matching fs.ErrInvalid, before anything is opened. The pipe's server,
 // which never waits, is asked after them whether a client came; a control opens a second pipe by
 // hand and is seen.
 //
@@ -102,6 +102,7 @@ func TestAPathToAPipeOrADeviceIsRefusedBeforeAnyOpen(t *testing.T) {
 		refused("Final of "+p, err, true)
 		refused("LinkFolder to "+p, LinkFolder(root, p, fmt.Sprint("d", i)), false)
 		refused("LinkFile to "+p, LinkFile(root, p, fmt.Sprint("f", i)), false)
+		refused("LinkName of "+p, LinkName(root, p, fmt.Sprint("n", i)), false)
 	}
 	if err := reached(); err != nil {
 		t.Error(err)
@@ -232,7 +233,7 @@ func TestALinkToAHostAloneWithADrivesShareBelowIsAnsweredByResolveViaAsByResolve
 // below the link in the path. Resolve and Below's path and its folder refuse each by the link's
 // target, matching fs.ErrInvalid and ErrOutside and saying it is on a host's pipes share, before
 // the walk's next look would open it, ResolveVia refuses each with Resolve's own error and hands
-// out no host alone, and LinkFolder and LinkFile refuse such a target, matching fs.ErrInvalid. The share's name moved out of the target is refused too: a folder's link to the
+// out no host alone, and LinkFolder, LinkFile and LinkName refuse such a target, matching fs.ErrInvalid. The share's name moved out of the target is refused too: a folder's link to the
 // host alone, \\localhost, with pipe\<name> below it in the path, by the share's name before the
 // walk opens it, and a symbolic link, not relative, whose substitute name is an NT name not under
 // \??\ (\Device\Mup\localhost\pipe\<name>, \DosDevices\UNC\localhost\pipe\<name> or
@@ -318,6 +319,7 @@ func TestALinkToAHostsPipesShareIsRefusedByItsTarget(t *testing.T) {
 	for i, target := range []string{`\\localhost\pipe\` + name, `\\localhost\pipe`} {
 		refused("LinkFolder to "+target, LinkFolder(root, target, fmt.Sprint("d", i)), false, "is on a host's pipes share")
 		refused("LinkFile to "+target, LinkFile(root, target, fmt.Sprint("f", i)), false, "is on a host's pipes share")
+		refused("LinkName of "+target, LinkName(root, target, fmt.Sprint("n", i)), false, "is on a host's pipes share")
 	}
 	_, err = Final(toPipe)
 	t.Logf("native: Final of the link %s itself: %v", toPipe, err)
@@ -376,6 +378,7 @@ func TestAJunctionToAPipeIsNoFolderOrFileToConfine(t *testing.T) {
 		{"Final", func(p string) error { _, err := Final(p); return err }},
 		{"LinkFolder", func(p string) error { return LinkFolder(root, p, "d-"+rand.Text()) }},
 		{"LinkFile", func(p string) error { return LinkFile(root, p, "f-"+rand.Text()) }},
+		{"LinkName", func(p string) error { return LinkName(root, p, "n-"+rand.Text()) }},
 	}
 	for _, c := range []struct {
 		name string
@@ -566,6 +569,7 @@ func rootCalls(disk, linked *os.Root) []rootCall {
 		{"RenameExchange", func(r *os.Root, n string) error { return RenameExchange(r, n, n+"-to") }},
 		{"LinkFolder", func(r *os.Root, n string) error { return LinkFolder(r, disk.Name(), n) }},
 		{"LinkFile", func(r *os.Root, n string) error { return LinkFile(r, filepath.Join(disk.Name(), "file"), n) }},
+		{"LinkName", func(r *os.Root, n string) error { return LinkName(r, filepath.Join(disk.Name(), "file"), n) }},
 		{"CopyTree from it", func(r *os.Root, _ string) error { return CopyTree(disk, r) }},
 		{"CopyTree into it", func(r *os.Root, _ string) error { return CopyTree(r, linked) }},
 	}

@@ -1,0 +1,10 @@
+kind: Added
+body: >-
+  `confine.LinkName(root, target, at)` makes `at`, in `root`, a second name of the plain file `target`, a
+  hard link: never a symbolic link or a copy, and never over a name that is there. A link at `target` is
+  refused and not followed, and the name made is the file that was looked at, or it is removed. The
+  calls that refuse a file with a second name refuse this one from then on: `Open` to write,
+  `RenameNoReplace` and `RenameExchange`, and `write.Append`. A target on another
+  volume, or a volume with no hard links, is the system's error. Linux, macOS, FreeBSD and Windows; every
+  other system refuses with `errors.ErrUnsupported`.
+time: 2026-12-31T17:00:01Z

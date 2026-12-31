@@ -50,6 +50,7 @@ func TestASlashJoinedNameIsRefusedWithTheFormToPass(t *testing.T) {
 		{"RenameExchange", "rename", confine.RenameExchange(root, "a/b/c", "a")},
 		{"LinkFolder", "link", confine.LinkFolder(root, target, "a/l")},
 		{"LinkFile", "link", confine.LinkFile(root, filepath.Join(target, "c"), "a/l")},
+		{"LinkName", "link", confine.LinkName(root, filepath.Join(target, "c"), "a/l")},
 	} {
 		pe, ok := errors.AsType[*os.PathError](c.err)
 		if !ok || pe.Op != c.op || !errors.Is(c.err, confine.ErrOutside) || !strings.Contains(c.err.Error(), words) {
