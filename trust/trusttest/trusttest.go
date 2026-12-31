@@ -2,14 +2,15 @@
 // the tests of a program that judges its paths with trust: one intent each, which is mode bits on
 // Unix and an access list on Windows. A change lasts until the test ends, when what
 // it changed is put back; one this system or this account cannot make skips the test, saying why.
+// DenyWrite keeps this account from writing a file, or a folder's names, that it may still read.
 // SystemFile finds a file the system owns that this account may not write.
 // GiveGroup gives a name to a group, as the admin group, with no os.Chown in the test.
 // A plant for RootOnly that must reach the program cannot be made on Windows without elevation.
 // A test probes for it with trust.Path(dir, trust.Folder, trust.Who{RootOnly: true})
 // on the folder it would plant in, and skips where that refuses. That probe uses no GOOS.
 // A test imports this package itself: no other module forwards its names.
-// First, given to testkit.Before in a test package's TestMain, makes the token plain, so Deny holds
-// on a runner whose token has the backup and restore privileges enabled; Held checks it ran.
+// First, given to testkit.Before in a test package's TestMain, makes the token plain, so Deny and
+// DenyWrite hold on a runner whose token has the backup and restore privileges enabled; Held checks it ran.
 //
 // Built on testing.TB's Cleanup, os.Chmod and os.Chown on Unix, open_tree and move_mount on Linux
 // for Bind, and golang.org/x/sys/windows' access lists on Windows. It adds one intent per helper on

@@ -44,3 +44,11 @@ func GiveGroupBy(t testing.TB, path string, gid uint32, chown func(string, int, 
 	t.Helper()
 	giveGroupBy(t, path, gid, chown)
 }
+
+// DenyWriteBy is DenyWrite with try in place of its try to write the path, so a test of package
+// trusttest_test reaches a path written still, with the name made to learn it, and a try that fails
+// for a reason other than the denial. It is built into the test binary only.
+func DenyWriteBy(t testing.TB, path string, try func(string) (made string, err error)) (restore func()) {
+	t.Helper()
+	return denyWriteBy(t, path, try)
+}
