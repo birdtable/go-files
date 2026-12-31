@@ -47,6 +47,10 @@ func secondName(root *os.Root, target, at string, step func(string)) error {
 	default:
 		err = fmt.Errorf("%w: another file was put at the target before it was given the name", ErrChanged)
 	}
+	step(stepOther)
+	if now, _, lerr := lookHeld(dir, filepath.ToSlash(at), name); made != nil && lerr == nil && !sameLook(now, made) {
+		return notLinked(target, at, fmt.Errorf("%w; the name holds a third file by now, which is left there", err))
+	}
 	if gone := unix.Unlinkat(int(dir.Fd()), name, 0); gone != nil && !errors.Is(gone, fs.ErrNotExist) {
 		err = errors.Join(err, fmt.Errorf("the name made is left there: %w", gone))
 	}

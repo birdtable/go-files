@@ -7,11 +7,12 @@ import (
 	"path/filepath"
 )
 
-// The steps of LinkName a test runs something at: the target looked at, and then the target held
-// and at's folder open, just before the name is made.
+// The steps of LinkName a test runs something at: the target looked at; the target held and at's
+// folder open, just before the name is made; and the name made seen to be another file.
 const (
 	stepTarget = "target"
 	stepName   = "name"
+	stepOther  = "other"
 )
 
 // LinkName makes at, in root, a second name of the plain file target, a hard link: one file with
@@ -34,8 +35,8 @@ const (
 // The name made is the file that was looked at. On Windows no other can be named, as that file's
 // handle is what is linked. Elsewhere the system takes target by its path, so the name is looked at
 // once it is made, and where another file was put at target in between, it is removed and the error
-// matches ErrChanged. A refusal leaves nothing at at, or its error says that the name is still
-// there.
+// matches ErrChanged. A file yet another program put at at since is left there. A refusal leaves
+// nothing of its own at at, or its error says that the name is still there.
 //
 // A call that refuses a file with a second name refuses this one from then on, by either name: Open
 // to write, RenameNoReplace and RenameExchange here, and Append of the package write.

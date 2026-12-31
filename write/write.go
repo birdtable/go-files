@@ -663,7 +663,7 @@ func ready(root *os.Root, tmp string, held *os.File, o options) (mine fs.FileInf
 }
 
 func swapped(tmp string) error {
-	return fmt.Errorf("%s was swapped for another file while it was written, so it was not put in place", tmp)
+	return fmt.Errorf("%s was swapped for another file since it was opened, so it was not put in place", tmp)
 }
 
 // told refuses when the file f is a handle to has no file index os.SameFile can tell it apart by: a
