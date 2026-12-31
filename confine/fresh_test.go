@@ -33,7 +33,7 @@ func noStep(string) {}
 // share one.
 func TestMkdirFreshMakesOneEmptyFolderUnderThePrefix(t *testing.T) {
 	t.Parallel()
-	for _, prefix := range []string{"", "build-", "Ünï-", strings.Repeat("a", maxName-2*freshBytes)} {
+	for _, prefix := range []string{"", "build-", "Ünï-", strings.Repeat("a", 255-2*freshBytes)} {
 		dir := t.TempDir()
 		root := rootAt(t, dir)
 		got, name, err := MkdirFresh(root, prefix)
@@ -165,7 +165,7 @@ func TestMkdirFreshRefusesABadPrefixAndMakesNothing(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	root := rootAt(t, dir)
-	for _, prefix := range []string{"a/b", `a\b`, "a:b", "a*b", "a\x00b", "a" + string(rune(0x200b)) + "b", ".git", ".GIT", strings.Repeat("a", maxName-2*freshBytes+1), "\xff"} {
+	for _, prefix := range []string{"a/b", `a\b`, "a:b", "a*b", "a\x00b", "a" + string(rune(0x200b)) + "b", ".git", ".GIT", strings.Repeat("a", 255-2*freshBytes+1), "\xff"} {
 		got, _, err := MkdirFresh(root, prefix)
 		if err == nil {
 			got.Close()

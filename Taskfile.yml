@@ -174,13 +174,13 @@ tasks:
   # its tests and their deps, and links nothing, for each system vet and build name and each lint
   # reads. Go caches vet's verdicts under the analyzers each command runs (its action
   # graph): so warm runs go vet as vet does, and go test -c as test does, which builds and vets
-  # each race test binary into .task/warm and runs none. go build is build's own line. go run
+  # each race test binary into .task/warm and runs none. go build is build's own two lines. go run
   # caches the program it links, and measure, given no word, says so and does nothing. go tool -n
   # builds a tool and prints where: with cgo off, as the members run the tools, and on, as test
   # runs hatch and its tests run go-task. warm has no budget and no tier calls it: run it,
   # then the one timed task release.
   warm:
-    desc: "Build what release builds, and run no test: the packages and their tests for each system vet, build and lint read, go vet for the eight and go build for the six, the race test binaries (built and vetted, not run), measure, and each tool. Not timed; no tier calls it."
+    desc: "Build what release builds, and run no test: the packages and their tests for each system vet, build and lint read, go vet for the eight and go build for the six, build's packages for wasip1, the race test binaries (built and vetted, not run), measure, and each tool. Not timed; no tier calls it."
     cmds:
       - for: [linux/amd64, linux/arm64, linux/386, linux/arm, darwin/amd64, darwin/arm64, windows/amd64, windows/arm64]
         cmd: GOOS={{dir .ITEM}} GOARCH={{base .ITEM}} go list -export -test -deps ./... > /dev/null
@@ -193,6 +193,8 @@ tasks:
         timeout: 10m
       - for: [linux/amd64, linux/arm64, darwin/amd64, darwin/arm64, windows/amd64, windows/arm64]
         cmd: GOOS={{dir .ITEM}} GOARCH={{base .ITEM}} go build ./...
+        timeout: 10m
+      - cmd: GOOS=wasip1 GOARCH=wasm go build ./portable ./splice ./jsonmerge
         timeout: 10m
       - cmd: rm -rf .task/warm
         timeout: 1m
@@ -251,13 +253,16 @@ tasks:
         timeout: 1m
 
   build:
-    desc: go build for linux, darwin and windows on amd64 and arm64
+    desc: go build for linux, darwin and windows on amd64 and arm64, and of portable, splice and jsonmerge for wasip1 on wasm
     sources: ["**/*.go", go.mod, go.sum, Taskfile.yml]
     generates: [".task/pass/build-{{.GOVERSION}}"]
     cmds:
       - rm -f .task/pass/build-{{.GOVERSION}}
       # The six run together, as vet's do.
       - cmd: go run ./internal/cmd/gate systems linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64 -- go build ./...
+        timeout: 10m
+      # The packages README.md's Platforms says CI builds for WebAssembly. No other is promised there.
+      - cmd: GOOS=wasip1 GOARCH=wasm go build ./portable ./splice ./jsonmerge
         timeout: 10m
       - mkdir -p .task/pass && touch .task/pass/build-{{.GOVERSION}}
 
@@ -390,7 +395,7 @@ tasks:
         timeout: 10m
 
   size:
-    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 28,625, treesum's of 935, journal's of 1,307, or ordered's of 2,456
+    desc: the non-test Go lines outside internal/ but internal/winapi, as wc -l counts them; fails above the ceiling of 28,653, treesum's of 935, journal's of 1,307, or ordered's of 2,456
     sources: ["**/*.go", Taskfile.yml]
     generates: [".task/pass/size-{{.GOVERSION}}"]
     cmds:

@@ -44,6 +44,8 @@ func layerPlants() []layerPlant {
 		{"nowait/p.go", "nowait", testkit, "layer-nowait"},
 		{"nowait/p_windows.go", "nowait", testkit, "layer-nowait-windows"},
 		{"nowait/p_test.go", "nowait", lib, "layer-nowait-tests"},
+		{"portable/p.go", "portable", testkit, "layer-portable"},
+		{"portable/p_test.go", "portable", lib, "layer-portable-tests"},
 		{"splice/p.go", "splice", testkit, "layer-splice"},
 		{"splice/p_test.go", "splice", lib, "layer-splice-tests"},
 		{"jsonmerge/p.go", "jsonmerge", testkit, "layer-jsonmerge"},

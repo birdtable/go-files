@@ -1,4 +1,4 @@
-package confine_test
+package portable_test
 
 import (
 	"errors"
@@ -11,18 +11,19 @@ import (
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 
-	"github.com/birdtable/go-files/confine"
+	"github.com/birdtable/go-files/filestest"
+	"github.com/birdtable/go-files/portable"
 )
 
-// whyMulti is the reason Portable says of a character whose full case folding is several.
+// whyMulti is the reason Name says of a character whose full case folding is several.
 const whyMulti = "folds to several"
 
-// Portable passes a plain name and answers its key, one for two names a folder that folds case
+// Name passes a plain name and answers its key, one for two names a folder that folds case
 // reads as one, and another for two it does not.
 //
 // What it costs when this fails: a name every system takes is refused, or two names one folder
 // reads as one have two keys, and a check for a clash misses it.
-func TestPortablePassesAPlainNameWithItsKey(t *testing.T) {
+func TestNamePassesAPlainNameWithItsKey(t *testing.T) {
 	t.Parallel()
 	keys := map[string]string{
 		"a":               "a",
@@ -84,13 +85,13 @@ func TestPortablePassesAPlainNameWithItsKey(t *testing.T) {
 		strings.Repeat("a", 255): strings.Repeat("a", 255),
 	}
 	for name, want := range keys {
-		if got, err := confine.Portable(name); err != nil || got != want {
-			t.Errorf("Portable(%+q) = %q, %v, want %q", name, got, err, want)
+		if got, err := portable.Name(name); err != nil || got != want {
+			t.Errorf("Name(%+q) = %q, %v, want %q", name, got, err, want)
 		}
 	}
-	a, _ := confine.Portable("Makefile")
-	b, _ := confine.Portable("makefile")
-	c, _ := confine.Portable("makefile2")
+	a, _ := portable.Name("Makefile")
+	b, _ := portable.Name("makefile")
+	c, _ := portable.Name("makefile2")
 	if a != b || a == c {
 		t.Errorf("the keys of Makefile, makefile and makefile2 are %q, %q and %q, want the first two one and the third another", a, b, c)
 	}
@@ -111,10 +112,10 @@ func TestEachSpellingOfANameHasOneKey(t *testing.T) {
 			continue
 		}
 		held++
-		k1, e1 := confine.Portable("a" + composed)
-		k2, e2 := confine.Portable("a" + decomposed)
+		k1, e1 := portable.Name("a" + composed)
+		k2, e2 := portable.Name("a" + decomposed)
 		if (e1 == nil) != (e2 == nil) || k1 != k2 {
-			t.Errorf("Portable(a%+q) = %q, %v and Portable(a%+q) = %q, %v, want one key or two refusals", composed, k1, e1, decomposed, k2, e2)
+			t.Errorf("Name(a%+q) = %q, %v and Name(a%+q) = %q, %v, want one key or two refusals", composed, k1, e1, decomposed, k2, e2)
 		}
 	}
 	if held < 2000 {
@@ -122,12 +123,12 @@ func TestEachSpellingOfANameHasOneKey(t *testing.T) {
 	}
 }
 
-// Portable refuses, as folding to several, a letter exactly when its full case folding is more
+// Name refuses, as folding to several, a letter exactly when its full case folding is more
 // than one character, by golang.org/x/text's cases.Fold, but for ß and ẞ, whose key is ss.
 //
 // What it costs when this fails: a letter macOS may fold to two characters passes with a key of
 // one, and the two spellings of a name have two keys.
-func TestPortableRefusesALetterExactlyWhenItsFullFoldIsSeveral(t *testing.T) {
+func TestNameRefusesALetterExactlyWhenItsFullFoldIsSeveral(t *testing.T) {
 	t.Parallel()
 	fold := cases.Fold()
 	refused := 0
@@ -136,9 +137,9 @@ func TestPortableRefusesALetterExactlyWhenItsFullFoldIsSeveral(t *testing.T) {
 			continue
 		}
 		several := utf8.RuneCountInString(fold.String(string(r))) > 1 && r != 'ß' && r != 'ẞ'
-		_, err := confine.Portable("a" + string(r))
+		_, err := portable.Name("a" + string(r))
 		if says := err != nil && strings.Contains(err.Error(), whyMulti); says != several {
-			t.Errorf("Portable(a%+q) = %v, and want a refusal for folding to several %v", string(r), err, several)
+			t.Errorf("Name(a%+q) = %v, and want a refusal for folding to several %v", string(r), err, several)
 		}
 		if several {
 			refused++
@@ -149,7 +150,7 @@ func TestPortableRefusesALetterExactlyWhenItsFullFoldIsSeveral(t *testing.T) {
 	}
 }
 
-// Portable refuses every default-ignorable character, Unicode's Default_Ignorable_Code_Point,
+// Name refuses every default-ignorable character, Unicode's Default_Ignorable_Code_Point,
 // which Linux's casefold drops from a name: each format character, each of
 // Other_Default_Ignorable_Code_Point, the Hangul fillers among them, and each variation selector.
 // It refuses a little more than the derived property, as the format characters that show, which
@@ -157,7 +158,7 @@ func TestPortableRefusesALetterExactlyWhenItsFullFoldIsSeveral(t *testing.T) {
 //
 // What it costs when this fails: a name with one passes with a key its own, and an ext4, f2fs or
 // tmpfs folder with casefold reads it as the name without it, .git among them.
-func TestPortableRefusesEveryDefaultIgnorable(t *testing.T) {
+func TestNameRefusesEveryDefaultIgnorable(t *testing.T) {
 	t.Parallel()
 	judged := 0
 	for r := rune(0); r <= unicode.MaxRune; r++ {
@@ -165,12 +166,47 @@ func TestPortableRefusesEveryDefaultIgnorable(t *testing.T) {
 			continue
 		}
 		name := "a" + string(r) + "b"
-		if key, err := confine.Portable(name); !errors.Is(err, fs.ErrInvalid) {
-			t.Errorf("Portable(%+q) = %q, %v, want a refusal matching fs.ErrInvalid", name, key, err)
+		if key, err := portable.Name(name); !errors.Is(err, fs.ErrInvalid) {
+			t.Errorf("Name(%+q) = %q, %v, want a refusal matching fs.ErrInvalid", name, key, err)
 		}
 		judged++
 	}
 	if judged < 4200 {
 		t.Fatalf("judged %d code points, and want Unicode 17's 4206", judged)
+	}
+}
+
+// Name refuses each of filestest's hostile names, a path's names one at a time, with an error that
+// matches fs.ErrInvalid and says the rule the list names, and gives no key: .git with its 8.3, NTFS
+// and HFS+ disguises among them. The one rule of the list that is not a name's is a file's fork on
+// macOS, which is a path's and confine.Local's. confine's tests hold that every reason Name's code
+// gives is said by one of the list's refusals.
+//
+// What it costs when this fails: a name made on Linux is CON's device on Windows, or .git to macOS,
+// and a program that links this package alone, with no folder held by confine beside it, takes it.
+func TestNameRefusesEachHostileNameByItsRule(t *testing.T) {
+	t.Parallel()
+	refused := 0
+	for _, h := range filestest.HostileNames() {
+		var key string
+		var err error
+		for name := range strings.SplitSeq(h.Path, "/") {
+			if key, err = portable.Name(name); err != nil {
+				break
+			}
+		}
+		if h.Why == "names a file's fork" {
+			if err != nil {
+				t.Errorf("Name refuses a name of %+q: %v, and want the fork left to confine.Local", h.Path, err)
+			}
+			continue
+		}
+		refused++
+		if !errors.Is(err, fs.ErrInvalid) || !strings.Contains(err.Error(), h.Why) || key != "" {
+			t.Errorf("a name of %+q: %q, %v, and want no key and a refusal matching fs.ErrInvalid that says %q", h.Path, key, err, h.Why)
+		}
+	}
+	if refused < 100 {
+		t.Fatalf("the list holds %d names for Name to refuse, and want go-git's rows and more", refused)
 	}
 }

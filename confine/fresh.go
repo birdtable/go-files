@@ -88,12 +88,15 @@ func mkdirFresh(root *os.Root, prefix string, random func() string, reached func
 // hang on its hex digits: 16 of them make it no 8.3 short name and no device's, and a hex digit
 // composes with nothing. So the name is checked here alone, with 16 zeros for randomHex's digits,
 // and TestMkdirFreshMakesOneEmptyFolderUnderThePrefix holds that randomHex gives that many, in
-// lower-case hex.
+// lower-case hex. For the same reason the name's key is the prefix's key and the zeros, so a prefix
+// that is .git in some case shows in the key.
 func freshPrefix(prefix string) error {
-	if _, err := Portable(prefix + strings.Repeat("0", 2*freshBytes)); err != nil {
+	zeros := strings.Repeat("0", 2*freshBytes)
+	key, err := Portable(prefix + zeros)
+	if err != nil {
 		return err
 	}
-	if prefix != "" && portableKey(prefix) == ".git" {
+	if key == ".git"+zeros {
 		return fmt.Errorf("the prefix %q is .git, in some case: %w", prefix, fs.ErrInvalid)
 	}
 	return nil

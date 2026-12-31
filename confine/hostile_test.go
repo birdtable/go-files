@@ -2,10 +2,12 @@ package confine_test
 
 import (
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/birdtable/go-files/confine"
 	"github.com/birdtable/go-files/filestest"
+	"github.com/birdtable/go-files/portable"
 )
 
 // refusal is why path is not portable, as filestest.AllPortable says it: each name's refusal by
@@ -56,6 +59,27 @@ func TestPortableRefusesEachNameByItsRule(t *testing.T) {
 	}
 }
 
+// Portable gives portable.Name's key and error, the text and fs.ErrInvalid alike, for each of
+// filestest's hostile names, whole and a name at a time, and for a plain name.
+//
+// What it costs when this fails: a program that checks a name with one call and a program that
+// checks it with the other disagree about it, and one makes a file the other refuses or calls
+// another file's.
+func TestPortableGivesPortableNamesKeyAndError(t *testing.T) {
+	t.Parallel()
+	names := []string{"Makefile", "Cafe\u0301"}
+	for _, h := range filestest.HostileNames() {
+		names = append(append(names, h.Path), strings.Split(h.Path, "/")...)
+	}
+	for _, name := range names {
+		key, err := confine.Portable(name)
+		wantKey, want := portable.Name(name)
+		if key != wantKey || fmt.Sprint(err) != fmt.Sprint(want) || errors.Is(err, fs.ErrInvalid) != errors.Is(want, fs.ErrInvalid) {
+			t.Errorf("Portable(%+q) = %q, %v, and portable.Name gives %q, %v", name, key, err, wantKey, want)
+		}
+	}
+}
+
 // Every reason Portable and Local give, as their code writes it, is said by the refusal of a name
 // on filestest's list, so a rule added without an entry, or an entry taken out that was its rule's
 // last, is red, and a rule dropped leaves its entries unrefused above.
@@ -65,7 +89,7 @@ func TestPortableRefusesEachNameByItsRule(t *testing.T) {
 func TestEveryRuleOfPortableAndLocalHasAHostileName(t *testing.T) {
 	t.Parallel()
 	rules := slices.Concat(
-		reasons(t, "portable.go", "Portable", "unportable", "unportableForm", "unportableRune"),
+		reasons(t, filepath.Join("..", "portable", "portable.go"), "Name", "unportable", "unportableForm", "unportableRune"),
 		reasons(t, "confine.go", "Local"))
 	if len(rules) < 15 {
 		t.Fatalf("read %d reasons, %q, and want Portable's and Local's every one", len(rules), rules)
@@ -85,7 +109,7 @@ func TestEveryRuleOfPortableAndLocalHasAHostileName(t *testing.T) {
 
 // reasons is each reason the named functions of file give, from its source: a string a return
 // gives, the left of a string a return joins, and the format of a fmt.Sprintf or fmt.Errorf, each
-// cut at its first verb, with Portable's and Local's own wording around the reason trimmed.
+// cut at its first verb, with portable.Name's and Local's own wording around the reason trimmed.
 func reasons(t *testing.T, file string, funcs ...string) []string {
 	t.Helper()
 	f, err := parser.ParseFile(token.NewFileSet(), file, nil, 0)
