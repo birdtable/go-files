@@ -141,7 +141,7 @@ func ExampleOpen() {
 | [`splice`](https://pkg.go.dev/github.com/birdtable/go-files/splice) | Replaces the text between two marker lines, or fills a base's named slots with a project's overrides, as a pure function over bytes. It has nothing to do with Linux's `splice(2)`. |
 | [`jsonmerge`](https://pkg.go.dev/github.com/birdtable/go-files/jsonmerge) | Merges a project's JSON into a preset's, the project winning, the preset's key order kept and named lists merged by a key, refusing a duplicate name or a clash by its JSON pointer. |
 | [`appdirs`](https://pkg.go.dev/github.com/birdtable/go-files/appdirs) | Names your program's config, state, cache, run and data folders on each system, makes a private temp folder, and says how much room a folder has. |
-| [`filestest`](https://pkg.go.dev/github.com/birdtable/go-files/filestest) | For tests: writes a file or a program, copies a fixture tree, reads a folder's files into a map, holds a log open, makes a named pipe, and checks names against every system's rules. |
+| [`filestest`](https://pkg.go.dev/github.com/birdtable/go-files/filestest) | For tests: writes a file or a program, copies a fixture tree, reads a folder's files into a map, holds a log open, leaves a tree read-only, makes a named pipe and reads one to its end, and checks names against every system's rules. |
 
 [`ordered`](ordered/README.md) is a module of its own in this repository, with its own tags (`ordered/v0.1.0`) and changelog: YAML documents as values that keep key order and source lines, read strictly and written as JSON or YAML. It needs a YAML parser, which go-files does not, so it is added by itself: `go get github.com/birdtable/go-files/ordered`.
 
@@ -163,7 +163,7 @@ Each package stands alone, and its folder's README says what its calls promise o
 - **Linux** needs 5.8 or later for `trust` to read a mount's type. Below it, `trust` turns down every name on tmpfs, overlayfs, FUSE, NFS, 9p, btrfs and ZFS.
 - **Windows** has access lists, not modes. By default, a file or folder you make gets a list that only your account and SYSTEM reach. On FAT and exFAT, which keep no lists, you get `ErrNoAccessList`.
 - **`inuse`** answers on Windows alone. On every other system `inuse.By` gives `ErrCannotAsk`, never an empty answer.
-- **WebAssembly**: CI builds those three packages with `GOOS=wasip1 GOARCH=wasm`, and runs none of their tests there. Nothing is promised there of any other package.
+- **WebAssembly**: CI builds those three packages with `GOOS=wasip1 GOARCH=wasm`, and runs none of their tests there. Nothing is promised there of any other package, and what `appdirs`' README says of `wasip1` isn't proved by CI.
 - **Other Unix systems** aren't built or tested. `trust` turns down every name there, and `lock` doesn't build on AIX or Solaris.
 
 ## Compared with

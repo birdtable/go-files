@@ -106,6 +106,8 @@ func TestEachCallRefusesALockOrANoteInAHostsPipes(t *testing.T) {
 		pipesRefused(t, "Probe", name, folder, err)
 		_, _, err = Probe(filepath.Join(disk, name), path)
 		pipesRefused(t, "Probe, its note", name, folder, err)
+		_, _, err = Probe(filepath.Join(disk, "none", name), path)
+		pipesRefused(t, "Probe with the lock's folder missing, its note", name, folder, err)
 		root, err := os.OpenRoot(folder)
 		if err != nil {
 			t.Logf("native: os.OpenRoot of %s: %v", folder, err)
