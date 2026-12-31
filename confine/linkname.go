@@ -36,7 +36,8 @@ import (
 // nothing of its own at at, or its error says the name is still there.
 //
 // A call that refuses a file with a second name refuses this one from then on, by either name: Open
-// to write, RenameNoReplace and RenameExchange here, and Append of the package write.
+// to write, RenameNoReplace and RenameExchange here, and Append of the package write. RenameEntry
+// moves either name.
 func LinkName(root *os.Root, target, at string) error {
 	return linkName(root, target, at, func(string) {})
 }
