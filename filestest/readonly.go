@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -17,9 +18,9 @@ import (
 //
 // At the test's end, before t.TempDir's folder is removed when the test asked for that folder first,
 // each name that is still there gets back the mode it had; one the program removed is no error, and
-// one that is now of another kind is left. ReadOnly fails the test, saying the path, for a path that
-// is missing or is itself a link or neither a folder nor a plain file, and for a mode the system does
-// not let it change.
+// one that is now of another kind is left, with all beneath it. ReadOnly fails the test, saying the
+// path, for a path that is missing or is itself a link or neither a folder nor a plain file, and for
+// a mode the system does not let it change.
 //
 // It refuses no write for sure: root writes past the bits on Unix, and on Windows a file is made in a
 // folder with the attribute as in any other. For a write that must fail, call trusttest.DenyWrite.
@@ -82,7 +83,8 @@ func readOnly(t testing.TB, path string) (err error) {
 }
 
 // putBack gives each name of was that is still in dir, and of the kind it was, its mode again, a
-// folder before what is in it.
+// folder before what is in it. Beneath a folder that is gone, or is a file or a link by now, it
+// looks at nothing, as a name found there is not the tree's.
 func putBack(dir string, was []had) (err error) {
 	root, err := os.OpenRoot(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -92,10 +94,16 @@ func putBack(dir string, was []had) (err error) {
 		return fmt.Errorf("open %s: %w", dir, err)
 	}
 	defer func() { err = errors.Join(err, root.Close()) }()
+	left := ""
 	for _, w := range was {
+		if left != "" && strings.HasPrefix(w.name, left) {
+			continue
+		}
 		fi, lerr := root.Lstat(w.name)
 		if lerr == nil && fi.Mode().Type() == w.mode.Type() {
 			lerr = root.Chmod(w.name, w.mode)
+		} else {
+			left = w.name + string(filepath.Separator)
 		}
 		if lerr != nil && !errors.Is(lerr, fs.ErrNotExist) {
 			err = errors.Join(err, lerr)

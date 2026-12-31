@@ -281,6 +281,7 @@ filestest	TestPipeReaderReadsEachWriterToTheEndOfTheLast	darwin,linux	filestest.
 filestest	TestPipeReaderWaitsForTheFirstWriter	darwin,linux	A read of filestest.PipeReader's begun before the first writer waits for it, and does not answer io.EOF.
 filestest	TestPrivatePassesTheWalkTheTestsOwnFolderIsRefused	all	Private's folder passes the trust walk of a private folder and holds nothing, and two calls answer two folders.
 filestest	TestReadOnlyLeavesATreeAPlainRemoveCannotTake	darwin,linux	On Unix os.RemoveAll of the tree filestest.ReadOnly left, by an account that is not root, is refused with fs.ErrPermission and removes nothing.
+filestest	TestReadOnlyLeavesWhatTookAFoldersPlace	all	At the test's end filestest.ReadOnly leaves a file or a link that took a changed folder's place, and what the link leads to, as they are, and fails nothing.
 filestest	TestReadOnlyPutsBackTheModesOfWhatIsLeft	all	filestest.ReadOnly leaves no write bit on a folder and all beneath it, on Windows as the read-only attribute, and at the test's end gives each name still there the mode it had.
 filestest	TestReadOnlyRefusesAMissingPathAndFollowsNoLink	all	filestest.ReadOnly fails the test saying the path for one that is missing or a link, and leaves what a link beneath a folder leads to as it was.
 internal/copyhook	TestTheCopyIsSetOnceAndRefusedBeforeIt	all	The copy that flushes nothing is refused before it is set, saying none is set, and a second Set, of another copy or of nil, panics and leaves the first copy set.
