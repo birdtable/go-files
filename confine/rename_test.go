@@ -203,6 +203,7 @@ func TestAFolderRenamedIntoItselfIsTheCallersErrorNotUnsupported(t *testing.T) {
 		err      error
 	}{
 		{"RenameNoReplace(real, real/moved)", false, confine.RenameNoReplace(root, "real", filepath.Join("real", "moved"))},
+		{"RenameEntry(real, real/moved)", false, confine.RenameEntry(root, "real", filepath.Join("real", "moved"))},
 		{"RenameExchange(real, real/sub)", true, confine.RenameExchange(root, "real", sub)},
 		{"RenameExchange(real/sub, real)", true, confine.RenameExchange(root, sub, "real")},
 	}

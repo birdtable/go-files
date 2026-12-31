@@ -566,6 +566,7 @@ func rootCalls(disk, linked *os.Root) []rootCall {
 		{"MkdirFresh", func(r *os.Root, n string) error { d, _, err := MkdirFresh(r, n); return closed(d, err) }},
 		{"Collide", func(r *os.Root, n string) error { _, err := Collide(r, n, n+"-b"); return err }},
 		{"RenameNoReplace", func(r *os.Root, n string) error { return RenameNoReplace(r, n, n+"-to") }},
+		{"RenameEntry", func(r *os.Root, n string) error { return RenameEntry(r, n, n+"-to") }},
 		{"RenameExchange", func(r *os.Root, n string) error { return RenameExchange(r, n, n+"-to") }},
 		{"LinkFolder", func(r *os.Root, n string) error { return LinkFolder(r, disk.Name(), n) }},
 		{"LinkFile", func(r *os.Root, n string) error { return LinkFile(r, filepath.Join(disk.Name(), "file"), n) }},

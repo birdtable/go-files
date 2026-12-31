@@ -47,6 +47,8 @@ func TestASlashJoinedNameIsRefusedWithTheFormToPass(t *testing.T) {
 		{"RemoveAllOwned", "remove", confine.RemoveAllOwned(root, "a/b/c")},
 		{"RenameNoReplace from", "rename", confine.RenameNoReplace(root, "a/b/c", "d")},
 		{"RenameNoReplace to", "rename", confine.RenameNoReplace(root, "a", "d/e")},
+		{"RenameEntry from", "rename", confine.RenameEntry(root, "a/b/c", "d")},
+		{"RenameEntry to", "rename", confine.RenameEntry(root, "a", "d/e")},
 		{"RenameExchange", "rename", confine.RenameExchange(root, "a/b/c", "a")},
 		{"LinkFolder", "link", confine.LinkFolder(root, target, "a/l")},
 		{"LinkFile", "link", confine.LinkFile(root, filepath.Join(target, "c"), "a/l")},

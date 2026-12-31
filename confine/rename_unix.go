@@ -17,7 +17,7 @@ const stripsTrail, swaps = false, true
 
 // rename acts through descriptors of the two folders, each opened by Open's kernel call, and looks
 // at each last component from them; the system's call follows no link at either.
-func rename(root *os.Root, from, to string, exchange bool) (err error) {
+func rename(root *os.Root, from, to string, how act) (err error) {
 	src, err := folderOf(root, from)
 	if err != nil {
 		return err
@@ -28,14 +28,15 @@ func rename(root *os.Root, from, to string, exchange bool) (err error) {
 		return err
 	}
 	defer closing(dst, &err)
-	there, err := last(src, from)
+	exchange := how == actSwap
+	there, err := last(src, from, how)
 	if err == nil && !there {
 		err = &fs.PathError{Op: opRename, Path: filepath.ToSlash(from), Err: fs.ErrNotExist}
 	}
 	if err != nil {
 		return err
 	}
-	if there, err = last(dst, to); err != nil {
+	if there, err = last(dst, to, how); err != nil {
 		return err
 	}
 	if there != exchange {
@@ -60,8 +61,9 @@ func folderOf(root *os.Root, name string) (*os.File, error) {
 }
 
 // last is whether name's last component is in dir. It refuses a link, and a file with a second
-// name, which os.Root's Rename takes. A folder's count of names is its own, and is not read.
-func last(dir *os.File, name string) (bool, error) {
+// name, which os.Root's Rename takes, but for actEntry. A folder's count of names is its own, and
+// is not read.
+func last(dir *os.File, name string, how act) (bool, error) {
 	var st unix.Stat_t
 	err := unix.Fstatat(int(dir.Fd()), filepath.Base(name), &st, unix.AT_SYMLINK_NOFOLLOW)
 	switch {
@@ -69,6 +71,8 @@ func last(dir *os.File, name string) (bool, error) {
 		return false, nil
 	case err != nil:
 		return false, &fs.PathError{Op: opRename, Path: filepath.ToSlash(name), Err: err}
+	case how == actEntry:
+		return true, nil
 	case st.Mode&unix.S_IFMT == unix.S_IFLNK:
 		return false, lastRefused(name, "a link")
 	case st.Mode&unix.S_IFMT == unix.S_IFREG && st.Nlink > 1:
