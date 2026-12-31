@@ -160,6 +160,7 @@ Each package stands alone, and its folder's README says what its calls promise o
 
 - **Linux** needs 5.8 or later for `trust` to read a mount's type. Below it, `trust` turns down every name on tmpfs, overlayfs, FUSE, NFS, 9p, btrfs and ZFS.
 - **Windows** has access lists, not modes. By default, a file or folder you make gets a list that only your account and SYSTEM reach. On FAT and exFAT, which keep no lists, you get `ErrNoAccessList`.
+- **`inuse`** answers on Windows alone. On every other system `inuse.By` gives `ErrCannotAsk`, never an empty answer.
 - **Other Unix systems** aren't built or tested. `trust` turns down every name there, and `lock` doesn't build on AIX or Solaris.
 
 ## Compared with
