@@ -402,7 +402,7 @@ var deviceDisk = regexp.MustCompile(`^/dev/disk[0-9]+`)
 func wholeDisks(devs []string) []string {
 	var disks []string
 	for _, dev := range devs {
-		if d := deviceDisk.FindString(dev); d != "" && !slices.Contains(disks, d) {
+		if d := deviceDisk.FindString(dev); d != "" && len(disks) == 0 {
 			disks = append(disks, d)
 		}
 	}

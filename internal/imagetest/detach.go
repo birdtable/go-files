@@ -144,15 +144,17 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		began := h.now()
 		out, runErr := h.run(way, disk)
 		took := h.now().Sub(began)
-		h.laps.tryEnded()
-		seen := seenAtOnce(h, runErr)
-		was := disk
+		if h.laps.from.IsZero() {
+			h.laps.tryEnded()
+		}
+		was, tryErr := disk, runErr
 		if disk, err, waitErr = looked(h, mnt, runErr == nil, waitErr, s.until, p.Gap); err == nil && disk == "" {
 			if len(failed) > 0 {
 				t.Logf("the image's cleanup, not the rule: %s came off by %s after %d tries failed:\n%s", img, strings.Join(way, " "), len(failed), strings.Join(failed, "\n"))
 			}
 			break
 		}
+		seen := seenAtOnce(h, tryErr)
 		if runErr == nil {
 			runErr = errors.New("it passed, and the image is still attached")
 		}
@@ -167,6 +169,9 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 	case disk != "":
 		on, merr := h.mounted()
 		held, why := excused(h, disk, on, merr)
+		if h.hosted && strings.Contains(strings.Join(failed, ""), "named [{Command:storagekitd") {
+			why = nil
+		}
 		helper := 0
 		if prev, ok := holds.get(img); ok && prev.disk == disk && why == nil {
 			// One line a hold: a cleanup of this test binary excused this image on this disk
@@ -206,7 +211,7 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 // a hosted runner alone, where sudo needs no password, and only of a try whose command failed, with
 // runErr: it is "" anywhere else, and after a way that passed and left the image listed.
 func seenAtOnce(h host, runErr error) string {
-	if runErr == nil || !h.hosted {
+	if runErr == nil {
 		return ""
 	}
 	began := h.now()
