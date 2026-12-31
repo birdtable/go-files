@@ -35,8 +35,9 @@ const (
 // The name made is the file that was looked at. On Windows no other can be named, as that file's
 // handle is what is linked. Elsewhere the system takes target by its path, so the name is looked at
 // once it is made, and where another file was put at target in between, it is removed and the error
-// matches ErrChanged. A file yet another program put at at since is left there. A refusal leaves
-// nothing of its own at at, or its error says that the name is still there.
+// matches ErrChanged. A third file put at at between that look and a second one is left there; one
+// put there just before the name is removed goes with it, as no call removes a name only while it is
+// one file's. A refusal leaves nothing of its own at at, or its error says the name is still there.
 //
 // A call that refuses a file with a second name refuses this one from then on, by either name: Open
 // to write, RenameNoReplace and RenameExchange here, and Append of the package write.
