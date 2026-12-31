@@ -195,7 +195,8 @@ func TestDenyWriteOnWindowsSkipsWhereANameInTheFolderCanStillBeRemoved(t *testin
 }
 
 // What it costs when this fails: on Windows a folder that holds two names of one file, or a name with
-// a dot at its end, which only a path of the long form opens, fails its test, or keeps a denied DELETE.
+// a dot at its end, which only a path of the long form opens, fails its test, keeps a denied DELETE, or
+// loses a list the test gave it after restore.
 func TestDenyWriteOnWindowsShutsTwoNamesOfOneFileAndANameWithADotAtItsEnd(t *testing.T) {
 	t.Parallel()
 	folder, _ := shutTree(t)
@@ -211,12 +212,15 @@ func TestDenyWriteOnWindowsShutsTwoNamesOfOneFileAndANameWithADotAtItsEnd(t *tes
 	}
 	restore()
 	wantStates(t, "after restore", before)
+	setList(t, file, ownList(t)) // which the end must leave: a name shut twice would be put back again
+	after := states(t, file, twin)
+	r.end()
+	wantStates(t, "after the test's end", after)
 	for _, p := range []string{file, twin, dot} {
 		if err := os.Remove(p); err != nil {
-			t.Errorf("remove %s after restore: %v", p, err)
+			t.Errorf("remove %s after the test's end: %v", p, err)
 		}
 	}
-	r.end()
 	if r.failed {
 		t.Errorf("%q", r.said)
 	}
