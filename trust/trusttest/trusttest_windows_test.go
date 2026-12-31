@@ -70,6 +70,59 @@ func reuse(b []byte) [][]byte {
 	return blocks
 }
 
+// What it costs when this fails: on Windows a name in the folder denied that ends in a dot or a space
+// is taken for one removed, and stays shut after the test with nothing said.
+func TestDenyOnWindowsPutsBackTheListOfANameWithADotOrASpaceAtItsEnd(t *testing.T) {
+	t.Parallel()
+	folder := filepath.Join(t.TempDir(), "folder")
+	if err := os.Mkdir(folder, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"dot.", "space "} {
+		p := `\\?\` + filepath.Join(folder, name)
+		write(t, p)
+		before := sddl(t, p)
+		r := call(t, func(r *recorder) { trusttest.Deny(r, folder) })
+		if r.failed || r.skipped {
+			t.Fatalf("%q: %q", name, r.said)
+		}
+		r.end()
+		if after := sddl(t, p); after != before || r.failed {
+			t.Errorf("%q: the list is %s after, and was %s: %q", name, after, before, r.said)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Errorf("remove %q: %v", name, err)
+		}
+	}
+}
+
+// What it costs when this fails: on Windows a folder given in the \\?\ form with a backslash at its
+// end stays shut after the test, with nothing said, as its own name is looked for in itself.
+func TestDenyAndDenyWriteOnWindowsPutBackAFolderGivenInTheLongFormWithABackslashAtItsEnd(t *testing.T) {
+	t.Parallel()
+	for name, shut := range map[string]func(r *recorder, p string){
+		"Deny":      func(r *recorder, p string) { trusttest.Deny(r, p) },
+		"DenyWrite": func(r *recorder, p string) { trusttest.DenyWrite(r, p) },
+	} {
+		folder := filepath.Join(t.TempDir(), "folder")
+		if err := os.Mkdir(folder, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		before := sddl(t, folder)
+		r := call(t, func(r *recorder) { shut(r, `\\?\`+folder+`\`) })
+		if r.failed || r.skipped {
+			t.Fatalf("%s: %q", name, r.said)
+		}
+		if during := sddl(t, folder); during == before {
+			t.Errorf("%s: the list is %s, unchanged", name, during)
+		}
+		r.end()
+		if after := sddl(t, folder); after != before || r.failed {
+			t.Errorf("%s: the list is %s after, and was %s: %q", name, after, before, r.said)
+		}
+	}
+}
+
 // What it costs when this fails: on Windows a test that loosens a file fails by chance with "The
 // parameter is incorrect", the collector having freed the SID of the group to let in before the
 // list was made; or, where another SID took its place, the file lets in a group the test did not

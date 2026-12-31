@@ -3,6 +3,30 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
+## v0.42.0 (2026-12-31)
+
+v0.42.0 is a minor release. `trusttest.DenyWrite` keeps a test's account from writing a file, or the names of a folder, that it may still read, the same way on Unix and on Windows. No exported name is removed, moved or changed.
+
+### Added
+
+- `trusttest.DenyWrite(t, path)`. For a test of a program that must fail, or do without, where it may not write. Of a folder, this account can list it, read what is in it and write into a file already there, and can't make, remove or rename a name in it; of a file, it can read it and not write it. Each refusal matches `fs.ErrPermission`. On Unix it clears the three write bits. On Windows, where a folder ignores the read-only attribute, it adds an entry to the access list that denies this account the write, and one that denies it `DELETE` to each name directly in the folder. The test's end puts everything back, and the `restore` it returns does so at once. It skips the test, saying so, where this account may write still, as root does; on Windows a test package's `TestMain` gives `testkit.Before(trusttest.First)`, as for `Deny`. It is not for a test in which the program must get past a read-only folder, as `confine.RemoveAllOwned` does on Unix: on Windows no call of go-files gets past an access list.
+
+### Fixed
+
+- `trusttest.Deny` of a folder on Windows puts back the access list of a name in it that ends in a dot or a space. It opened such a name without the dot or the space, found nothing there, took the name for removed and said nothing.
+
+### API
+
+Since v0.41.1, added: the function `trust/trusttest.DenyWrite`. No exported name is removed, moved or changed. There is no `api/breaks/v0.41.1.txt`, so the API check allows no breaks on darwin, linux or windows. `api/contract.txt` gains 4 promise rows and loses none: 3 for `trust/trusttest` on every system, and 1 on Windows.
+
+### Size
+
+Counted as `task size` counts: non-test Go lines, outside `internal/` except `internal/winapi`, and outside `treesum/` and `journal/`. The count goes from 27,525 to 28,128, the new ceiling, up 603 (2.2%), all in `trust/trusttest`: 598 for `DenyWrite` and 5 for the fix of `Deny`. treesum stays 935 and journal 1,307, their ceilings.
+
+go.mod is unchanged: the go line stays 1.27.4, with `toolchain go1.27.5`.
+
+Where the checks ran: Linux, macOS and Windows in CI on the last pull request, and the release tier at the tag; the run ids are in Tag check: The proved runs. At the tag, lint runs on the arm64 Linux runner alone, for every system it names. macOS on amd64 and Linux on 386 and arm are built or vetted there and not tested, as the README's Platforms section says. FreeBSD and NetBSD, which that section does not name, are linted alone: neither built nor tested.
+
 ## v0.41.1 (2026-12-31)
 
 v0.41.0 is tagged and has no release: its release checks failed on a blank line in `CHANGELOG.md`, one too many before v0.40.0's section. v0.41.1 is that version with the line put right, and carries its changes for callers. A new package, `inuse`, says which programs Windows lists as using a file, for the message when a remove or a replace fails. `confine.Below` now says that a path leads outside in one case on Windows where it gave the system's error alone. No Go line of the library changes since v0.41.0, and no exported name is removed, moved or changed since v0.40.0.
