@@ -66,8 +66,8 @@ func Ejects() Plan {
 // reported, for the job log; and the process id of each diskimages-helper the run started that the
 // listing names for no image attached; and the run's mark, for an excused hold's line; and, for the
 // log alone, the disks the last listing named for the image, with each process root's lsof names on
-// them now, no other command run first, and what it said where it could not look; and the times of its commands since the last try. The
-// system's is in the files of each system.
+// them now, no other command run first, and what it said where it could not look; and the times of
+// its commands since the last try. The system's is in the files of each system.
 type host struct {
 	run     func(way []string, disk string) ([]byte, error)
 	disk    func() (string, error)
