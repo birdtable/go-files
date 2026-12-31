@@ -1,0 +1,8 @@
+kind: Added
+body: >-
+  `filestest.ReadOnly(t, paths...)` leaves each file or tree as the go command leaves a module cache, for a
+  test of a program that must remove or replace one: on Unix without its write bits, so a plain
+  `os.RemoveAll` fails on it, and on Windows with the read-only attribute. `confine.RemoveAllOwned` removes
+  such a tree on every system. What is still there at the test's end gets its mode back, so the test's
+  folder can go. No link is followed.
+time: 2026-12-31T17:00:02Z

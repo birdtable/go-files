@@ -1,0 +1,8 @@
+kind: Added
+body: >-
+  `filestest.PipeReader(t, path, perm)` makes a named pipe and answers its read end, open before any
+  writer, for a test of what a program writes to one. A read waits for the first writer and answers
+  `io.EOF` after the last, the same on Linux and macOS, and misses no writer that wrote and closed before it.
+  No read waits past the test's deadline, or a minute where the test has none: it fails the test, saying
+  that no writer came or that one still holds the pipe. On Windows it skips the test, as `Pipe` does.
+time: 2026-12-31T17:00:03Z
