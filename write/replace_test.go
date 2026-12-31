@@ -402,6 +402,38 @@ func TestReplaceRefusesAFileChangedOnceItWasLookedAt(t *testing.T) {
 	}
 }
 
+// A link put at the file's name while the new file was flushed is refused, with no IfHolds to see it,
+// and stays, as does the file it leads to.
+//
+// What it costs when this fails: a program that keeps its file behind a link loses the link to a
+// replace that said it takes none, and the file it led to goes stale.
+func TestReplaceRefusesALinkPutAtTheNameWhileTheNewFileWasFlushed(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file, fresh, led := filepath.Join(dir, "app"), filepath.Join(dir, "app.new"), filepath.Join(dir, "led")
+	put0(t, file, "old")
+	put0(t, fresh, "new")
+	put0(t, led, "led to")
+	reached := false
+	err := Replace(file, fresh, stepWith(func(at string) {
+		if at == "flushed" {
+			reached = true
+			if err := errors.Join(os.Remove(file), os.Symlink("led", file)); err != nil {
+				t.Error(err)
+			}
+		}
+	}))
+	if !reached || err == nil || !strings.Contains(err.Error(), "not a plain file") {
+		t.Errorf("Replace, its step reached %v, is %v, and want the link refused as not a plain file", reached, err)
+	}
+	if to, err := os.Readlink(file); err != nil || to != "led" {
+		t.Errorf("the name is a link to %q (%v), and want the link to led", to, err)
+	}
+	holds(t, led, "led to")
+	holds(t, fresh, "new")
+	alone(t, dir, "app", "app.new", "led")
+}
+
 // another puts a new file that holds body at path, over the one there, by the root's rename, which
 // Windows makes over a file that is held open.
 func another(t *testing.T, path, body string) {

@@ -15,10 +15,11 @@ import (
 // it.
 //
 // file and fresh are two plain names in one folder, and neither may be a link, a folder or a pipe:
-// none is followed or replaced. A missing file is fine, and fresh then takes the name. Two hard
-// links of one file are refused, as a rename of one over the other leaves both and says nothing.
-// Two names that differ only in case are refused as one, as Windows and macOS take them. fresh
-// keeps its mode, its owner and its access list: nothing of the old file's is given to it.
+// none is followed or replaced, and file is looked at again once fresh is flushed, just before the
+// rename. A missing file is fine, and fresh then takes the name. Two hard links of one file are
+// refused, as a rename of one over the other leaves both and says nothing. Two names that differ
+// only in case are refused as one, as Windows and macOS take them. fresh keeps its mode, its owner
+// and its access list: nothing of the old file's is given to it.
 //
 // Without NoSync the bytes of fresh are flushed before the rename and the folder after it, on
 // Windows by a rename written through to the disk, and a folder that would not flush is
@@ -81,6 +82,10 @@ func replaceIn(root *os.Root, file, fresh string, o options) (err error) {
 		return errors.Join(err, held.Close())
 	}
 	o.reached("flushed")
+	// The flush of a large file is long, and a link or a folder put at file meanwhile is refused too.
+	if _, err := plain(root, file, "one is replaced"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return errors.Join(err, held.Close())
+	}
 	_, err = putInPlace(root, moved{fresh, held, mine.Mode().Perm()}, file, first, o)
 	return err
 }

@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix" //nolint:depguard // arch.ports.24: confine is the platform library that holds each system's calls, and its test makes a pipe by them
@@ -63,6 +65,45 @@ func TestLinkNameRemovesTheNameOfAnotherFilePutAtTheTarget(t *testing.T) {
 				unchanged(t, dir)
 			})
 		}
+	}
+}
+
+// A file another program put over the name LinkName made, once that was seen to be the wrong file, is
+// left there with what it holds, and the error, matching ErrChanged, says so.
+//
+// What it costs when this fails: LinkName, undoing its own name, removes a file that is another
+// program's only copy.
+func TestLinkNameLeavesAThirdFilePutAtTheNameItMade(t *testing.T) {
+	t.Parallel()
+	root, dir := plainFolder(t)
+	other, target, third := outsideFile(t), filepath.Join(t.TempDir(), "target"), filepath.Join(dir, "third")
+	for path, body := range map[string]string{target: "looked at\n", third: "third\n"} {
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var steps []string
+	err := confine.LinkNameAt(root, target, "second", func(step string) {
+		steps = append(steps, step)
+		var err error
+		switch step {
+		case "name":
+			err = errors.Join(os.Remove(target), os.Link(other, target))
+		case "other":
+			err = os.Rename(third, filepath.Join(dir, "second"))
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	})
+	if !slices.Equal(steps, []string{"target", "name", "other"}) {
+		t.Fatalf("the steps were %v, want target, name, other", steps)
+	}
+	if !errors.Is(err, confine.ErrChanged) || !strings.Contains(err.Error(), "third file") {
+		t.Errorf("LinkName = %v, want an error matching ErrChanged that says a third file is there", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "second")); err != nil || string(got) != "third\n" {
+		t.Errorf("the name holds %q, %v, want the third file as it was", got, err)
 	}
 }
 

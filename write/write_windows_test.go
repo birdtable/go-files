@@ -1995,7 +1995,7 @@ func TestAFilePutAtTheTempNameBeforeTheGripIsRefused(t *testing.T) {
 			if !swapped {
 				t.Fatalf("%s never opened the temp file to write the rename through", in)
 			}
-			if err == nil || !strings.Contains(err.Error(), "was swapped for another file while it was written") || errors.Is(err, ErrNotDurable) {
+			if err == nil || !strings.Contains(err.Error(), "was swapped for another file since it was opened") || errors.Is(err, ErrNotDurable) {
 				t.Errorf("%s with another file put at the temp name before the rename's handle was opened: %v, and want it refused as swapped", in, err)
 			}
 			holds(t, path, "old")
@@ -2149,7 +2149,7 @@ func TestAFilePutAtTheTempNameAtTheGrippingStepIsRefused(t *testing.T) {
 				if !reached {
 					t.Fatal("the write never reached the gripping step")
 				}
-				if err == nil || !strings.Contains(err.Error(), "was swapped for another file while it was written") {
+				if err == nil || !strings.Contains(err.Error(), "was swapped for another file since it was opened") {
 					t.Errorf("%s %q with another file put at the temp name at the gripping step: %v, and want it refused as swapped", in, way, err)
 				}
 				holds(t, path, "old")
@@ -2224,7 +2224,7 @@ func TestAFilePutAtTheTempNameAfterTheLastCheckIsRefusedAndNothingIsAtTheNameUnd
 				if !reached {
 					t.Fatal("the write never reached the written step")
 				}
-				if err == nil || !strings.Contains(err.Error(), "was swapped for another file while it was written") {
+				if err == nil || !strings.Contains(err.Error(), "was swapped for another file since it was opened") {
 					t.Errorf("%s under NoReplace with another file put at the temp name: %v, and want it refused as swapped", in, err)
 				}
 				if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
