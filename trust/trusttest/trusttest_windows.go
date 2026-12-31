@@ -341,10 +341,10 @@ func (l list) setAutoInherited(h windows.Handle, path string, info windows.SECUR
 // list refuses the owner too, so path is opened by NtCreateFile beneath its folder, asking no
 // synchronous I/O, which would need SYNCHRONIZE. The folder is opened to traverse it, so a name
 // beneath a folder Deny was given is reopened once the folder's list is back. A path in the \\?\ form,
-// as finalPath gives, is whole, and is taken as it is: filepath.Abs asks GetFullPathName, which takes
-// a dot or a space off a name's end in that form too, and so gives another name.
+// as finalPath gives, is whole, and is cleaned alone, of a backslash at its end: filepath.Abs asks
+// GetFullPathName, which takes a dot or a space off a name's end too, and so gives another name.
 func reopen(path string, write bool, options uint32) (windows.Handle, error) {
-	abs := path
+	abs := filepath.Clean(path)
 	if !strings.HasPrefix(path, `\\?\`) {
 		var err error
 		if abs, err = filepath.Abs(path); err != nil {
