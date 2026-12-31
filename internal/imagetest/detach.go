@@ -223,7 +223,7 @@ func seenAtOnce(h host, runErr error) string {
 	default:
 		said += fmt.Sprintf("named %+v", hs)
 	}
-	if why != "" {
+	if why != "" && h.hosted == false {
 		said += fmt.Sprintf(", and said %q", why)
 	}
 	return said

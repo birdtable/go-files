@@ -133,7 +133,7 @@ func rootLsof(l *laps, nodes []string) (out []byte, said string, err error) {
 	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 		return nil, "", fmt.Errorf("sudo -n lsof: %w", err)
 	}
-	return out, string(bytes.TrimSpace(exit.Stderr)), nil
+	return out, "", nil
 }
 
 // rootHoldersBy is each process ask, root's lsof's field output (-F pcu) on device nodes, names
