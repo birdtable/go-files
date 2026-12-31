@@ -3,7 +3,7 @@
 What each release of go-files changed. Made by changie from the files in .changes/unreleased.
 
 
-## v0.43.0 (2027-01-01)
+## v0.43.0 (2026-12-31)
 
 v0.43.0 is a minor release. `write.Replace` puts a file already written in the place of another in one rename, and `confine.LinkName` gives a file a second name. For tests, `filestest.ReadOnly` leaves a tree as a module cache is left, and `filestest.PipeReader` reads a named pipe. No exported name is removed, moved or changed.
 
