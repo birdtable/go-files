@@ -66,7 +66,7 @@ func Ejects() Plan {
 // reported, for the job log; and the process id of each diskimages-helper the run started that the
 // listing names for no image attached; and the run's mark, for an excused hold's line; and, for the
 // log alone, the disks the last listing named for the image, with each process root's lsof names on
-// them now, no other command run first; and the times of its commands since the last try. The
+// them now, no other command run first, and what it said where it could not look; and the times of its commands since the last try. The
 // system's is in the files of each system.
 type host struct {
 	run     func(way []string, disk string) ([]byte, error)
@@ -82,7 +82,7 @@ type host struct {
 	report  func(line string) error
 	loose   func() ([]int, error)
 	mark    func() string
-	atOnce  func() ([]string, []Holder, error)
+	atOnce  func() (disks []string, on []Holder, said string, err error)
 	laps    *laps
 }
 
@@ -103,7 +103,8 @@ type host struct {
 // its tries, the test fails, says it is the image's cleanup, not the rule, names every try with
 // when it began and how long it took, and names what is mounted on or beneath mnt and what holds
 // it. It says too whom root's lsof named right after each try, as seenAtOnce says, and when each
-// command since the last try ran, as laps says; neither decides anything. The one hold that is not red is storagekitd's alone, on a hosted runner, as excused says: the
+// command since the last try ran, as laps says; neither decides anything. The one hold that is not
+// red is storagekitd's alone, on a hosted runner, as excused says: the
 // system's StorageKit daemon opens each new image's raw disk itself, and no way of hdiutil's
 // revokes that open (go-files' daily run 49787054821, macos-26-intel). Its fixed line is reported once by
 // h.report, as heldLine says, the hold is logged and kept for Excused, and the test goes on; a line
@@ -202,23 +203,30 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 // seenAtOnce is whom root's lsof names on the image's disks right after a try that failed, and how
 // long the read took, for that try's line in the log or the red. It is asked before anything else
 // runs, as a hold can end within seconds, and diskutil, which asks storagekitd, never runs before
-// it. It decides nothing: excused's own read, at the deadline, is the one that does. It is asked on
-// a hosted runner alone, where sudo needs no password, and only of a try whose command failed, with
-// runErr: it is "" anywhere else, and after a way that passed and left the image listed.
+// it. What lsof or sudo said on its standard error is there too, as each exits 1 both where nobody
+// has a node open and where it could not look. It decides nothing: excused's own read, at the
+// deadline, is the one that does. It is asked on a hosted runner alone, where sudo needs no
+// password, and only of a try whose command failed, with runErr: it is "" anywhere else, and after a
+// way that passed and left the image listed.
 func seenAtOnce(h host, runErr error) string {
 	if runErr == nil || !h.hosted {
 		return ""
 	}
 	began := h.now()
-	disks, hs, err := h.atOnce()
+	disks, hs, why, err := h.atOnce()
 	said := fmt.Sprintf("; right after it, root's lsof on %s, in %s, ", strings.Join(disks, " "), h.now().Sub(began).Round(time.Millisecond))
 	switch {
 	case err != nil:
 		return said + "failed: " + err.Error()
 	case len(hs) == 0:
-		return said + "named nobody"
+		said += "named nobody"
+	default:
+		said += fmt.Sprintf("named %+v", hs)
 	}
-	return said + fmt.Sprintf("named %+v", hs)
+	if why != "" {
+		said += fmt.Sprintf(", and said %q", why)
+	}
+	return said
 }
 
 // cleared takes the image at img off by p, as detach does, and answers once the listing names no

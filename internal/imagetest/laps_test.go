@@ -15,7 +15,8 @@ import (
 //
 // What it costs when this fails: a hold that ends before the deadline's read is red with nobody
 // named, and the run that showed its holder is gone (go-files' release tier run 53018524280); or
-// the read excuses a hold the deadline's read would not, and an image left attached passes.
+// the read excuses a hold the deadline's read would not, and an image left attached passes; or a
+// read that could not look says nobody held the disk.
 func TestEachFailedTrySaysWhomRootsLsofNamedRightAfterItAndThatDecidesNothing(t *testing.T) {
 	t.Parallel()
 	alone, mds := []Holder{storagekitd()}, []Holder{{Command: "mds", PID: 99}}
@@ -24,6 +25,7 @@ func TestEachFailedTrySaysWhomRootsLsofNamedRightAfterItAndThatDecidesNothing(t 
 		hosted          bool
 		atOnce, holding []Holder
 		atOnceErr       error
+		atOnceSaid      string
 		empty           []int
 		says, red       string
 	}{
@@ -31,13 +33,14 @@ func TestEachFailedTrySaysWhomRootsLsofNamedRightAfterItAndThatDecidesNothing(t 
 		{name: "nobody at the try, storagekitd at the deadline", hosted: true, holding: alone, says: "named nobody"},
 		{name: "another at the try, storagekitd at the deadline", hosted: true, atOnce: mds, holding: alone, says: "named [{Command:mds PID:99 UID:0}]"},
 		{name: "a read that fails, storagekitd at the deadline", hosted: true, atOnceErr: errors.New("sudo -n lsof: signal: killed"), holding: alone, says: "failed: sudo -n lsof: signal: killed"},
+		{name: "a read that could not look, nobody at the deadline", hosted: true, atOnceSaid: "lsof: status error on /dev/disk9", says: `named nobody, and said "lsof: status error on /dev/disk9"`, red: "root's lsof names no process"},
 		{name: "a first try that passed", hosted: true, holding: alone, empty: []int{1}, says: "named nobody"},
 		{name: "a developer's Mac", atOnce: alone, holding: alone, red: "GITHUB_ACTIONS is not true"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			b, plain := newBusy(t, time.Hour), newBusy(t, time.Hour)
-			b.hosted, b.atOnce, b.atOnceErr, b.holding = c.hosted, c.atOnce, c.atOnceErr, c.holding
+			b.hosted, b.atOnce, b.atOnceErr, b.atOnceSaid, b.holding = c.hosted, c.atOnce, c.atOnceErr, c.atOnceSaid, c.holding
 			for _, h := range []*busy{b, plain} {
 				h.unmount, h.empty = time.Second, c.empty
 			}

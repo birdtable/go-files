@@ -205,9 +205,14 @@ func namesUsAtOnce(t *testing.T, h host, dev string) {
 		return
 	}
 	_, lerr := h.disk()
-	disks, seen, err := h.atOnce()
+	disks, seen, _, err := h.atOnce()
 	if lerr != nil || err != nil || len(disks) != 2 || disks[0] != dev || !slices.ContainsFunc(seen, func(p Holder) bool { return p.PID == os.Getpid() }) {
 		t.Errorf("right after a look (%v), root's lsof on %q names %+v (%v), and want the image's disk %s and its container asked about, and this process, %d, named", lerr, disks, seen, err, dev, os.Getpid())
+	}
+	// A node that is gone: exit 1, as where nobody has it open, and lsof says why.
+	gone := dev + "-gone"
+	if out, said, err := rootLsof(nil, []string{gone}); err != nil || len(out) != 0 || !strings.Contains(said, gone) {
+		t.Errorf("root's lsof on %s, which is not there, is %q, said %q (%v), and want no holder and what lsof said of it", gone, out, said, err)
 	}
 }
 

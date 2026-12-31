@@ -89,16 +89,16 @@ func system(img, mnt string) (host, func() error) {
 		report:  func(line string) error { return appendHeld(os.Getenv(HeldFile), line) }, //nolint:forbidigo // cli.config.3: the one file CI's prepare step names for the job log
 		loose:   func() ([]int, error) { return looseBy(childtest.Marked, named) },
 		mark:    childtest.RunMark,
-		atOnce: func() ([]string, []Holder, error) {
+		atOnce: func() ([]string, []Holder, string, error) {
 			if len(disks) == 0 {
-				return nil, nil, errors.New("the last listing named no disk of the image")
+				return nil, nil, "", errors.New("the last listing named no disk of the image")
 			}
-			out, err := rootLsof(l, deviceNodes(disks))
+			out, said, err := rootLsof(l, deviceNodes(disks))
 			if err != nil {
-				return disks, nil, err
+				return disks, nil, "", err
 			}
 			hs, err := parseLsof(out)
-			return disks, hs, err
+			return disks, hs, said, err
 		},
 		laps: l,
 	}, w.close
@@ -112,21 +112,28 @@ func rootHolders(l *laps, disk string) ([]Holder, error) {
 	return rootHoldersBy(disk, func(disk string) ([]string, error) {
 		disks, _, err := disksOf(l, disk)
 		return disks, err
-	}, func(nodes []string) ([]byte, error) { return rootLsof(l, nodes) })
+	}, func(nodes []string) ([]byte, error) {
+		out, _, err := rootLsof(l, nodes)
+		return out, err
+	})
 }
 
 // rootLsof is root's lsof's field output (-F pcu) on nodes, by sudo -n, read-only, timed in l. lsof
 // exits 1 where one node it was given is open by nobody, so exit 1 is read as an answer; sudo -n
-// that would need a password exits 1 too, and prints nothing, which names nobody. Any other failure
-// is the error.
-func rootLsof(l *laps, nodes []string) ([]byte, error) {
+// that would need a password exits 1 too, and prints nothing, which names nobody. What an exit 1
+// said on standard error is said, for a log. Any other failure is the error.
+func rootLsof(l *laps, nodes []string) (out []byte, said string, err error) {
 	defer l.lap("sudo -n lsof")()
 	ask := append([]string{"-n", "/usr/sbin/lsof", "-n", "-P", "+c", "0", "-F", "pcu", "--"}, nodes...)
-	out, err := exec.Command("/usr/bin/sudo", ask...).Output() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: sudo and lsof by their full paths, read-only, on the image's own device nodes
-	if exit := (*exec.ExitError)(nil); err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) {
-		return nil, fmt.Errorf("sudo -n lsof: %w", err)
+	out, err = exec.Command("/usr/bin/sudo", ask...).Output() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: sudo and lsof by their full paths, read-only, on the image's own device nodes
+	if err == nil {
+		return out, "", nil
 	}
-	return out, nil
+	exit := (*exec.ExitError)(nil)
+	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
+		return nil, "", fmt.Errorf("sudo -n lsof: %w", err)
+	}
+	return out, string(bytes.TrimSpace(exit.Stderr)), nil
 }
 
 // rootHoldersBy is each process ask, root's lsof's field output (-F pcu) on device nodes, names

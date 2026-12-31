@@ -32,12 +32,13 @@ import (
 // Its run is a hosted runner's when hosted is set, and root's lsof names holding, or fails with
 // holdErr; each time it is asked is counted in holdAsks. Each line reported for the job log is kept in
 // reported, unless reportErr fails it. Right after a try, root's lsof on the last listing's disks
-// names atOnce, or fails with atOnceErr, each read counted in atOnceAsks; a look between the try and
+// names atOnce, and says atOnceSaid, or fails with atOnceErr, each read counted in atOnceAsks; a look between the try and
 // that read fails the test. That read takes readTakes, the one at the deadline holdTakes, and the
 // red's own holdersTake, each timed in laps, as each look is.
 type busy struct {
 	atOnce      []Holder
 	atOnceErr   error
+	atOnceSaid  string
 	atOnceAsks  int
 	looksAtTry  int
 	readTakes   time.Duration
@@ -112,19 +113,19 @@ func (b *busy) mountedNow() bool {
 }
 
 // readAtOnce is root's lsof right after a try, which no look comes before.
-func (b *busy) readAtOnce() ([]string, []Holder, error) {
+func (b *busy) readAtOnce() ([]string, []Holder, string, error) {
 	if b.atOnceAsks++; b.looks != b.looksAtTry {
 		b.t.Errorf("root's lsof was asked %d looks after the try at %s, and want it asked before any", b.looks-b.looksAtTry, b.elapsed())
 	}
 	b.clock = b.clock.Add(b.readTakes)
-	return []string{disk}, b.atOnce, b.atOnceErr
+	return []string{disk}, b.atOnce, b.atOnceSaid, b.atOnceErr
 }
 
 func (b *busy) host() host {
 	l := &laps{now: func() time.Time { return b.clock }}
 	return host{
 		laps: l,
-		atOnce: func() ([]string, []Holder, error) {
+		atOnce: func() ([]string, []Holder, string, error) {
 			defer l.lap("the read at once")()
 			return b.readAtOnce()
 		},
