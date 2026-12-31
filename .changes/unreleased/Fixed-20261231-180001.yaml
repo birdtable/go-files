@@ -1,8 +1,0 @@
-kind: Fixed
-body: >-
-  `lock.Probe` of a lock whose folder is missing is false with no error on Windows, as on macOS and Linux
-  and as its doc says of a missing lock file; it was the error of the folder's open. Where the note's folder
-  alone is missing, `Probe` answers for the lock and names nobody, and `lock.Holder` of such a note names
-  nobody; both were errors on Windows too. Nothing is made. A folder that is there and shut, a host that
-  cannot be reached, and a name that is a device or a pipe or on a host's pipes stay errors.
-time: 2026-12-31T18:00:01Z
