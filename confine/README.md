@@ -209,7 +209,8 @@ link given to the file in between is not seen. `RenameEntry` refuses nothing for
 entry put at `from` in between is moved in place of the one looked at, whatever it is: a caller to
 whom that matters looks at the entry once it is moved. On macOS, in a folder that ignores case, the
 system does not refuse a second name of the moved file itself made at `to`, in `from`'s own folder, in
-between: `RenameEntry`'s answer is then nil, and the file keeps a name. No other file is replaced.
+between: the answer of `RenameNoReplace` and `RenameEntry` may then be nil with the file still at
+`from`. It keeps a name, and no other file is replaced.
 
 A change of case alone, `a` to `A`, is `fs.ErrExist` for `RenameNoReplace` and `RenameEntry` where
 the folder ignores case, on every system, as the name is there. Where it does not, `A` is another name.

@@ -55,7 +55,7 @@ func TestEachAnswerOfTheRenameIsTheErrorItMeans(t *testing.T) {
 }
 
 // The system's own rename of a file to its second name, as it is asked where that name is made
-// between RenameEntry's look and its move, refuses it with EEXIST. On macOS, in the file's own
+// between the look and the move of RenameNoReplace or RenameEntry, refuses it with EEXIST. On macOS, in the file's own
 // folder where that ignores case, it may answer nil in place of EEXIST. Either way the file keeps a
 // name and its bytes, and no other file changes.
 //
@@ -77,15 +77,16 @@ func TestTheSystemsRenameToTheFilesOwnSecondNameLeavesItAName(t *testing.T) {
 		if !errors.Is(err, unix.EEXIST) && (!gap || err != nil) {
 			t.Errorf("a.txt to its second name %s: %v, want EEXIST", to, err)
 		}
-		names := 0
+		var names []string
 		for _, name := range []string{"a.txt", to} {
 			b, rerr := os.ReadFile(filepath.Join(dir, name))
 			if rerr == nil && string(b) == "a\n" {
-				names++
+				names = append(names, name)
 			}
 		}
-		if names == 0 || err != nil && names != 2 {
-			t.Errorf("a.txt to its second name %s answered %v and left the file %d names", to, err, names)
+		t.Logf("a.txt to its second name %s answered %v and left the file at %q", to, err, names)
+		if len(names) == 0 || err != nil && len(names) != 2 {
+			t.Errorf("a.txt to its second name %s answered %v and left the file at %q", to, err, names)
 		}
 		holds(t, dir, "other.txt", "other\n")
 	}

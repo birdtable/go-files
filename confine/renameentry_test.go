@@ -50,28 +50,35 @@ func entries(t *testing.T, dir string) map[string]string {
 }
 
 // movedEntry runs RenameEntry of from to to in root, the folder dir, and holds that the entry is at
-// to as it was at from, that from is gone, and that nothing else in dir changed.
+// to as it was at from, with all it holds when it is a folder, that from is gone, and that nothing
+// else in dir changed.
 func movedEntry(t *testing.T, root *os.Root, dir, from, to string) {
 	t.Helper()
-	want := entries(t, dir)
-	was, ok := want[filepath.ToSlash(from)]
-	if !ok {
+	want := map[string]string{}
+	old, moved := filepath.ToSlash(from), 0
+	for name, what := range entries(t, dir) {
+		if rest, ok := strings.CutPrefix(name, old); ok && (rest == "" || rest[0] == '/') {
+			name = filepath.ToSlash(to) + rest
+			moved++
+		}
+		want[name] = what
+	}
+	if moved == 0 {
 		t.Fatalf("%s is not there to be moved", from)
 	}
 	if err := confine.RenameEntry(root, from, to); err != nil {
 		t.Errorf("RenameEntry(%s, %s): %v", from, to, err)
 		return
 	}
-	delete(want, filepath.ToSlash(from))
-	want[filepath.ToSlash(to)] = was
 	if got := entries(t, dir); !maps.Equal(got, want) {
 		t.Errorf("after RenameEntry(%s, %s) the folder holds %q, want %q", from, to, got, want)
 	}
 }
 
-// RenameEntry moves a link to a file, to a folder and to nothing, a file with a second name, and a
-// plain file, to a free name in its folder and then in another, each as it is: a link keeps its
-// target as written, the file keeps its other name, and what a link leads to is not touched.
+// RenameEntry moves a link to a file, to a folder and to nothing, a file with a second name, a plain
+// file, and a folder with what it holds, to a free name in its folder and then in another, each as it
+// is: a link keeps its target as written, the file keeps its other name, and what a link leads to is
+// not touched.
 //
 // What it costs when this fails: a program that sets an entry aside before it removes it moves, and
 // then removes, what a link leads to, or cannot set aside a link at all.
@@ -79,15 +86,18 @@ func TestRenameEntryMovesALinkAndAFileWithASecondNameAsTheyAre(t *testing.T) {
 	t.Parallel()
 	root, dir := folder(t)
 	twins(t, dir)
+	if held, err := os.ReadDir(filepath.Join(dir, "real")); err != nil || len(held) == 0 {
+		t.Fatalf("the folder to be moved holds %d entries: %v", len(held), err)
+	}
 	tried := 0
-	for _, name := range []string{"history.jsonl", "state", "dangling", "hard", "beside.txt"} {
+	for _, name := range []string{"history.jsonl", "state", "dangling", "hard", "beside.txt", "real"} {
 		aside := ".aside-" + name
 		movedEntry(t, root, dir, name, aside)
 		movedEntry(t, root, dir, aside, filepath.Join("deep", name))
 		tried++
 	}
-	if tried != 5 {
-		t.Fatalf("moved %d of 5 entries", tried)
+	if tried != 6 {
+		t.Fatalf("moved %d of 6 entries", tried)
 	}
 	hard, err := os.Lstat(filepath.Join(dir, "deep", "hard"))
 	if err != nil {
