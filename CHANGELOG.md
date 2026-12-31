@@ -5,6 +5,8 @@ What each release of go-files changed. Made by changie from the files in .change
 
 ## v0.44.0 (2026-12-31)
 
+v0.43.1 is tagged and has no release: its release checks failed on `macos-latest` in the cleanup of one of go-files' own tests, `TestTreeRefusesOnHFSAndAcrossVolumesWithErrNoClone`. v0.44.0 carries its change for callers: on Windows, `lock.Probe` and `lock.Holder` take a missing folder as they do on macOS and Linux: it holds no lock and names nobody.
+
 v0.44.0 is a minor release. A new package, `portable`, holds the rule that says whether a file name means one file on every system, for a program that wants the rule alone or is built for WebAssembly. No exported name is removed, moved or changed.
 
 ### Added
