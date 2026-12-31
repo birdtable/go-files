@@ -46,11 +46,8 @@ jobs:
   hunt:
     uses: birdtable/ci/.github/workflows/go-flake-hunt.yml@main
     with:
-      test: ${{ inputs.run }}
-      count: ${{ inputs.repeat }}
+      task: hunt-images
       systems: ${{ format('["{0}"]', inputs.os) }}
-      modules: ${{ format('["{0}"]', inputs.module) }}
-      race: true
       prepare: .github/ci/prepare.sh
       cleanup: .github/ci/cleanup.sh
       fetch-depth: 0

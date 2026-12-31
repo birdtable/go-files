@@ -9,6 +9,8 @@
 # be written is red in its test, not here.
 set -uo pipefail
 
+bash .github/ci/hunt-print.sh
+
 held="${RUNNER_TEMP:-}/go-files-held.log"
 if [ -z "${RUNNER_TEMP:-}" ] || [ ! -f "$held" ]; then
   echo "go-files: no disk image was held by storagekitd alone in this job"

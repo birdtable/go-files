@@ -57,7 +57,7 @@ func system(img, mnt string) (host, func() error) {
 	if err != nil {
 		wait = func(time.Time) (bool, error) { return false, err }
 	}
-	return host{
+	h, ended := hunted(host{
 		run: func(way []string, disk string) ([]byte, error) {
 			return exec.Command(way[0], append(way[1:len(way):len(way)], disk)...).CombinedOutput() //nolint:noctx,gosec // run from cleanups, after the test's context has ended; G204: a way by its full path, on the test's own image
 		},
@@ -76,7 +76,8 @@ func system(img, mnt string) (host, func() error) {
 		report:  func(line string) error { return appendHeld(os.Getenv(HeldFile), line) }, //nolint:forbidigo // cli.config.3: the one file CI's prepare step names for the job log
 		loose:   func() ([]int, error) { return looseBy(childtest.Marked, named) },
 		mark:    childtest.RunMark,
-	}, w.close
+	}, img)
+	return h, func() error { ended(); return w.close() }
 }
 
 // rootHolders is each process root's lsof names with a device node of disk's disks open, as
@@ -280,6 +281,10 @@ func holders(mnt, disk string) string {
 // them, by their device paths, and the listing, for a red. A listing that fails is named in it,
 // disk alone is answered, and the failure is the error.
 func disksOf(disk string) ([]string, string, error) {
+	huntf("diskutil list %s: begins", disk)
+	defer func(from time.Time) {
+		huntf("diskutil list %s: ended, took %s", disk, time.Since(from).Round(time.Millisecond))
+	}(time.Now())
 	out, err := exec.Command("/usr/sbin/diskutil", "list", disk).CombinedOutput() //nolint:noctx,gosec,forbidigo // run from cleanups, after the test's context has ended; cli.process.1: the module has no runner; G204: diskutil by its full path, on the image's own disk
 	disks := []string{disk}
 	if err != nil {
@@ -445,5 +450,6 @@ func info() (plist, error) {
 		return plist{}, fmt.Errorf("hdiutil info -plist is not one plist: %w", err)
 	}
 	images, _ := doc.Items[0].get("images")
+	keepInfo(images)
 	return images, nil
 }

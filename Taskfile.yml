@@ -48,6 +48,12 @@ tasks:
     cmds:
       - go tool -modfile=tools/task.mod task --list
 
+  # A throwaway hunt, on a branch that never merges.
+  hunt-images:
+    desc: the disk image tests, one at a time, beside the rest of the module
+    cmds:
+      - bash .github/ci/hunt-images.sh
+
   # Each tier runs gate/budget.sh, its tier and step set here in literal words, as its comment
   # says why: no start, load or tier rides a Task var, which the caller's environment would set over
   # the tier's own. A start is kept per run, so two runs of one tier each time themselves.
