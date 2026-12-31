@@ -64,7 +64,9 @@ func Ejects() Plan {
 // a GitHub Actions job's, GITHUB_ACTIONS "true", as a hosted runner's is; and each process root's
 // lsof names with a device node of the image's disks open; where an excused hold's fixed line is
 // reported, for the job log; and the process id of each diskimages-helper the run started that the
-// listing names for no image attached; and the run's mark, for an excused hold's line. The
+// listing names for no image attached; and the run's mark, for an excused hold's line; and, for the
+// log alone, the disks the last listing named for the image, with each process root's lsof names on
+// them now, no other command run first; and the times of its commands since the last try. The
 // system's is in the files of each system.
 type host struct {
 	run     func(way []string, disk string) ([]byte, error)
@@ -80,6 +82,8 @@ type host struct {
 	report  func(line string) error
 	loose   func() ([]int, error)
 	mark    func() string
+	atOnce  func() ([]string, []Holder, error)
+	laps    *laps
 }
 
 // detach takes the image at img off by the first of p's ways that does, as Plan says. A way that
@@ -98,7 +102,8 @@ type host struct {
 // result. When the image is still attached once the deadline has passed and the last way has had
 // its tries, the test fails, says it is the image's cleanup, not the rule, names every try with
 // when it began and how long it took, and names what is mounted on or beneath mnt and what holds
-// it. The one hold that is not red is storagekitd's alone, on a hosted runner, as excused says: the
+// it. It says too whom root's lsof named right after each try, as seenAtOnce says, and when each
+// command since the last try ran, as laps says; neither decides anything. The one hold that is not red is storagekitd's alone, on a hosted runner, as excused says: the
 // system's StorageKit daemon opens each new image's raw disk itself, and no way of hdiutil's
 // revokes that open (go-files' daily run 49787054821, macos-26-intel). Its fixed line is reported once by
 // h.report, as heldLine says, the hold is logged and kept for Excused, and the test goes on; a line
@@ -139,6 +144,8 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		began := h.now()
 		out, runErr := h.run(way, disk)
 		took := h.now().Sub(began)
+		h.laps.tryEnded()
+		seen := seenAtOnce(h, runErr)
 		was := disk
 		if disk, err, waitErr = looked(h, mnt, runErr == nil, waitErr, s.until, p.Gap); err == nil && disk == "" {
 			if len(failed) > 0 {
@@ -149,14 +156,14 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 		if runErr == nil {
 			runErr = errors.New("it passed, and the image is still attached")
 		}
-		failed = append(failed, fmt.Sprintf("at %s, took %s: %s %s: %v: %s", began.Sub(first).Round(time.Millisecond), took.Round(time.Millisecond), strings.Join(way, " "), was, runErr, strings.TrimSpace(string(out))))
+		failed = append(failed, fmt.Sprintf("at %s, took %s: %s %s: %v: %s%s", began.Sub(first).Round(time.Millisecond), took.Round(time.Millisecond), strings.Join(way, " "), was, runErr, strings.TrimSpace(string(out)), seen))
 	}
 	if waitErr != nil {
 		t.Errorf("the image's cleanup, not the rule: %s: the wait between two ways failed, so each way was tried once with none: %v", img, waitErr)
 	}
 	switch {
 	case err != nil:
-		t.Errorf("the image's cleanup, not the rule: %s: %v; tries that failed:\n%s", img, err, strings.Join(failed, "\n"))
+		t.Errorf("the image's cleanup, not the rule: %s: %v; tries that failed:\n%s%s", img, err, strings.Join(failed, "\n"), h.laps.since())
 	case disk != "":
 		on, merr := h.mounted()
 		held, why := excused(h, disk, on, merr)
@@ -183,11 +190,35 @@ func detach(t testing.TB, h host, img, mnt string, p Plan) {
 				img, disk, h.now().Sub(first).Round(time.Millisecond), storageKit, held.PID, strings.Join(failed, "\n"))
 			break
 		}
-		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s\nnot storagekitd's hold alone: %v",
-			img, disk, h.now().Sub(first).Round(time.Millisecond), strings.Join(failed, "\n"), mnt, on, merr, h.holders(disk), why)
+		after := h.now().Sub(first).Round(time.Millisecond)
+		who := h.holders(disk) // before the times are read, so its own commands are among them
+		t.Errorf("the image's cleanup, not the rule: %s is still attached as %s %s after it was first tried, and every way to take it off failed:\n%s\nmounted on or beneath %s: %q (%v); what holds it:\n%s\nnot storagekitd's hold alone: %v%s",
+			img, disk, after, strings.Join(failed, "\n"), mnt, on, merr, who, why, h.laps.since())
 	case wasOn:
 		helperGone(t, h, img, pid, p.Helper)
 	}
+}
+
+// seenAtOnce is whom root's lsof names on the image's disks right after a try that failed, and how
+// long the read took, for that try's line in the log or the red. It is asked before anything else
+// runs, as a hold can end within seconds, and diskutil, which asks storagekitd, never runs before
+// it. It decides nothing: excused's own read, at the deadline, is the one that does. It is asked on
+// a hosted runner alone, where sudo needs no password, and only of a try whose command failed, with
+// runErr: it is "" anywhere else, and after a way that passed and left the image listed.
+func seenAtOnce(h host, runErr error) string {
+	if runErr == nil || !h.hosted {
+		return ""
+	}
+	began := h.now()
+	disks, hs, err := h.atOnce()
+	said := fmt.Sprintf("; right after it, root's lsof on %s, in %s, ", strings.Join(disks, " "), h.now().Sub(began).Round(time.Millisecond))
+	switch {
+	case err != nil:
+		return said + "failed: " + err.Error()
+	case len(hs) == 0:
+		return said + "named nobody"
+	}
+	return said + fmt.Sprintf("named %+v", hs)
 }
 
 // cleared takes the image at img off by p, as detach does, and answers once the listing names no

@@ -31,8 +31,19 @@ import (
 // passes and takes that image off, and each such way is recorded in strays.
 // Its run is a hosted runner's when hosted is set, and root's lsof names holding, or fails with
 // holdErr; each time it is asked is counted in holdAsks. Each line reported for the job log is kept in
-// reported, unless reportErr fails it.
+// reported, unless reportErr fails it. Right after a try, root's lsof on the last listing's disks
+// names atOnce, or fails with atOnceErr, each read counted in atOnceAsks; a look between the try and
+// that read fails the test. That read takes readTakes, the one at the deadline holdTakes, and the
+// red's own holdersTake, each timed in laps, as each look is.
 type busy struct {
+	atOnce      []Holder
+	atOnceErr   error
+	atOnceAsks  int
+	looksAtTry  int
+	readTakes   time.Duration
+	holdTakes   time.Duration
+	holdersTake time.Duration
+
 	hosted     bool
 	holding    []Holder
 	holdErr    error
@@ -100,8 +111,23 @@ func (b *busy) mountedNow() bool {
 	return !b.off && !b.gone && (b.unmount == 0 || b.elapsed() < b.unmount)
 }
 
+// readAtOnce is root's lsof right after a try, which no look comes before.
+func (b *busy) readAtOnce() ([]string, []Holder, error) {
+	if b.atOnceAsks++; b.looks != b.looksAtTry {
+		b.t.Errorf("root's lsof was asked %d looks after the try at %s, and want it asked before any", b.looks-b.looksAtTry, b.elapsed())
+	}
+	b.clock = b.clock.Add(b.readTakes)
+	return []string{disk}, b.atOnce, b.atOnceErr
+}
+
 func (b *busy) host() host {
+	l := &laps{now: func() time.Time { return b.clock }}
 	return host{
+		laps: l,
+		atOnce: func() ([]string, []Holder, error) {
+			defer l.lap("the read at once")()
+			return b.readAtOnce()
+		},
 		run: func(way []string, d string) ([]byte, error) {
 			if d != disk {
 				b.t.Fatalf("a way was given %q, and want the image's own disk %s", d, disk)
@@ -112,6 +138,7 @@ func (b *busy) host() host {
 			if b.tries = append(b.tries, b.elapsed()); len(b.tries) > 100 {
 				b.t.Fatalf("a hundred tries, and still trying: the deadline does not end them")
 			}
+			b.looksAtTry = b.looks
 			defer func() { b.clock = b.clock.Add(b.takes) }()
 			if b.another() {
 				b.strays = append(b.strays, fmt.Sprintf("at %s: %s %s", b.elapsed(), strings.Join(way, " "), d))
@@ -130,6 +157,7 @@ func (b *busy) host() host {
 			return []byte(way[0] + ": Resource busy"), errors.New("exit status 1")
 		},
 		disk: func() (named string, _ error) {
+			defer l.lap("the listing")()
 			defer func() { b.named = named }()
 			if b.looks++; slices.Contains(b.blind, b.looks) || b.blindFrom > 0 && b.looks >= b.blindFrom {
 				return "", nil
@@ -168,6 +196,8 @@ func (b *busy) host() host {
 		},
 		now: func() time.Time { return b.clock },
 		holders: func(d string) string {
+			defer l.lap("the red's holders")()
+			b.clock = b.clock.Add(b.holdersTake)
 			b.asked = append(b.asked, d)
 			return b.holderOf
 		},
@@ -201,6 +231,8 @@ func (b *busy) host() host {
 			if d != disk {
 				b.t.Fatalf("root's lsof was asked of %q, and want the image's own disk %s", d, disk)
 			}
+			defer l.lap("the deadline's read")()
+			b.clock = b.clock.Add(b.holdTakes)
 			b.holdAsks++
 			return b.holding, b.holdErr
 		},
