@@ -32,9 +32,9 @@ import (
 // Its run is a hosted runner's when hosted is set, and root's lsof names holding, or fails with
 // holdErr; each time it is asked is counted in holdAsks. Each line reported for the job log is kept in
 // reported, unless reportErr fails it. Right after a try, root's lsof on the last listing's disks
-// names atOnce, and says atOnceSaid, or fails with atOnceErr, each read counted in atOnceAsks; a look between the try and
-// that read fails the test. That read takes readTakes, the one at the deadline holdTakes, and the
-// red's own holdersTake, each timed in laps, as each look is.
+// names atOnce, and says atOnceSaid, or fails with atOnceErr, each read counted in atOnceAsks; a
+// look between the try and that read fails the test. That read takes readTakes, the one at the
+// deadline holdTakes, and the red's own holdersTake, each timed in laps, as each look is.
 type busy struct {
 	atOnce      []Holder
 	atOnceErr   error
