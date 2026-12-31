@@ -507,28 +507,28 @@ tasks:
     desc: "CHANGELOG.md is what changie merge writes, and the version has its notes: .changes/<version>.md, or what changie batch would make of the unreleased entries. The version is VERSION, or the tag the checkout is on."
     # VERSION reaches the gate as a variable, never as text pasted into a command, so no value is
     # shell. The release-tier workflow runs the tier with VERSION its version input; a run with no
-    # VERSION takes the tag the checkout is on. The gate's changelog step says each check.
+    # VERSION takes the tag the checkout is on, and is red where it is on none. The gate's changelog
+    # step says each check. It runs at a release alone, in release and release-module; changes holds
+    # what of it a pull request can be held to.
     env:
       VERSION: "{{.VERSION}}"
     cmds:
       - cmd: go run ./internal/cmd/gate changelog -- go tool -modfile=tools/changie.mod changie
         timeout: 10m
 
-  # changes reads every unreleased change file as changie does, through changie batch, the same
-  # read changelog makes at a release, so a file changie cannot read is red on the pull request
-  # that adds it. A YAML string in single quotes that holds a lone ' ends there, and only this
-  # read finds it. It is in no tier: test.yml runs it as its own member, and changelog at a release
-  # reads the files again. The version it batches is one no release takes, and --dry-run writes
-  # nothing.
+  # changes is what of changelog needs no version, held on every pull request: CHANGELOG.md is what
+  # changie merge writes, to the blank line, so a fault in it is red before the tag and not first at
+  # the release; and changie reads every unreleased change file, through changie batch, so a file it
+  # cannot read is red on the pull request that adds it. A YAML string in single quotes that holds a
+  # lone ' ends there, and only this read finds it. It is in no tier: ci-checks runs it, and
+  # changelog makes the first check again at a release. The version it batches is one no release
+  # takes, and --dry-run writes nothing. It reads no VERSION, and the gate's changes step says each
+  # check.
+  # TestAPullRequestHoldsTheChangelogAndAReleaseItsVersion holds both tasks' lines and where they run.
   changes:
-    desc: every unreleased change file under .changes/ reads as changie reads it
+    desc: "CHANGELOG.md is what changie merge writes, and changie reads each unreleased change file under .changes/. changelog, at a release, wants the version's notes as well"
     cmds:
-      - cmd: |
-          set -- .changes/unreleased/*.yaml
-          if [ ! -e "$1" ]; then echo "changes: no unreleased change file"; exit 0; fi
-          go tool -modfile=tools/changie.mod changie batch v0.0.0 --dry-run > /dev/null || {
-            echo "changes: changie cannot read the change files, as it says above"; exit 1; }
-          echo "changes: changie reads the $# unreleased change files"
+      - cmd: go run ./internal/cmd/gate changes -- go tool -modfile=tools/changie.mod changie
         timeout: 5m
 
   # taskfile is testkit's Taskfile lint (tools/taskfile, a module of its own, so the lint's YAML

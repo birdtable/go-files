@@ -1449,6 +1449,53 @@ func TestTheReleaseTierAndCIHoldTheSize(t *testing.T) {
 	}
 }
 
+// TestAPullRequestHoldsTheChangelogAndAReleaseItsVersion reads Taskfile.yml, its # lines left out,
+// and holds changes to the gate's changes step and changelog to its changelog step, each its one
+// command, with VERSION given to changelog alone and nothing by which either is skipped or passes a
+// red; ci-checks.sh, which test.yml runs on every pull request, to changes; and release-members and
+// release-module-members to changelog.
+//
+// What it costs when this fails: a CHANGELOG.md that changie merge would not write lands, and the
+// release tier is red on it at the tag, as v0.41.0's was on one blank line; or a release passes with
+// no version named.
+func TestAPullRequestHoldsTheChangelogAndAReleaseItsVersion(t *testing.T) {
+	t.Parallel()
+	read := func(p ...string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(p...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.ReplaceAll(string(b), "\r\n", "\n")
+	}
+	file := read("Taskfile.yml")
+	const step, changie = "- cmd: go run ./internal/cmd/gate ", " -- go tool -modfile=tools/changie.mod changie"
+	for name, want := range map[string][]string{
+		"changes":   {"cmds:", step + "changes" + changie, "timeout: 5m"},
+		"changelog": {"env:", `VERSION: "{{.VERSION}}"`, "cmds:", step + "changelog" + changie, "timeout: 10m"},
+	} {
+		var got []string
+		for line := range strings.Lines(taskBlock(t, file, name)) {
+			if l := strings.TrimSpace(line); l != "" && !strings.HasPrefix(l, "#") && !strings.HasPrefix(l, "desc:") {
+				got = append(got, l)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("task %s is %q, and want %q", name, got, want)
+		}
+	}
+	if !strings.Contains(read(".github", "ci", "ci-checks.sh"), "\nresult changes member changes\n") ||
+		!strings.Contains(read(".github", "workflows", "test.yml"), `"task":"ci-checks"`) {
+		t.Error("test.yml hands go-lib no ci-checks extra check, or .github/ci/ci-checks.sh runs no changes member, so a CHANGELOG.md changie would not write lands unseen")
+	}
+	for _, name := range []string{"release-members", "release-module-members"} {
+		deps := regexp.MustCompile(`(?m)^    deps: \[(.*)\]$`).FindStringSubmatch(taskBlock(t, file, name))
+		if deps == nil || !slices.Contains(strings.Split(deps[1], ", "), "changelog") {
+			t.Errorf("%s has no changelog among its deps %q, so a release goes out with its notes unread", name, deps)
+		}
+	}
+}
+
 // shimSum is the SHA-256 of the pre-push shim of hatch v0.19.3, as that release's `hatch hook shim`
 // prints it and its release notes give it. The shim is kept on purpose while tools/hatch.mod pins a
 // later hatch: it runs whatever release is pinned. hooks/pre-push and this sum move together, in a
