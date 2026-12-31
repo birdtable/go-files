@@ -39,8 +39,9 @@ func TestReplaceGivesTheNewFileTheName(t *testing.T) {
 			}
 			put0(t, fresh, "new")
 			want, err := os.Lstat(fresh)
-			if err != nil {
-				t.Fatal(err)
+			// On Windows Lstat's answer finds which file it is of at its first SameFile, by the path.
+			if err != nil || !os.SameFile(want, want) {
+				t.Fatalf("the new file before the call: %v (%v)", want, err)
 			}
 			if err := Replace(file, fresh, c.opts...); err != nil {
 				t.Fatal(err)
