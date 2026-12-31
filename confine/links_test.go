@@ -319,7 +319,7 @@ func TestANamedForkIsRefusedOnEverySystem(t *testing.T) {
 			tried++
 		}
 		for what, rename := range map[string]func(*os.Root, string, string) error{
-			"RenameNoReplace": confine.RenameNoReplace, "RenameExchange": confine.RenameExchange,
+			"RenameNoReplace": confine.RenameNoReplace, "RenameEntry": confine.RenameEntry, "RenameExchange": confine.RenameExchange,
 		} {
 			if err := rename(root, name, "moved.txt"); !errors.Is(err, confine.ErrOutside) {
 				t.Errorf("%s(%s, moved.txt) = %v, want ErrOutside", what, p, err)

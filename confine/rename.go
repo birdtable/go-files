@@ -23,7 +23,31 @@ import (
 // swapped for a junction, in one call that refuses a taken name. FreeBSD and the other systems
 // refuse with an error matching errors.ErrUnsupported. A refusal moves nothing.
 func RenameNoReplace(root *os.Root, from, to string) error {
-	return renameIn(root, from, to, false)
+	return renameIn(root, from, to, actMove)
+}
+
+// RenameEntry moves the entry at from, whatever it is, to to, as RenameNoReplace moves a file: a
+// link, a junction, a link to nothing and a file with a second name are moved as they are. Nothing
+// is followed or opened through the entry, and what it leads to is not touched. A name at to,
+// whatever it is, is fs.ErrExist, a link and a hard link among them. All else is RenameNoReplace's:
+// a link or junction on the way to either name is refused, and so is a name it refuses, with an
+// error matching ErrOutside, and a system or file system with no such move refuses with one
+// matching errors.ErrUnsupported. A refusal moves nothing.
+//
+// The caller gives up what RenameNoReplace's refusals hold: the entry moved may be a second name of
+// a file elsewhere, and a relative link moved to another folder leads somewhere else from there.
+//
+// Where the folder ignores case, a change of case alone, a to A, is fs.ErrExist on every system:
+// the name is there. Where it does not, A is another name, and the entry is moved.
+//
+// On Linux and macOS the entry is looked at and not held, so one put at from between the look and
+// the move is moved in its place, whatever it is: a caller to whom that matters looks at the entry
+// once it is moved. On Windows it is held from the look to the move. On macOS, in a folder that
+// ignores case, the system does not refuse a second name of the same file made at to, in from's own
+// folder, between the look and the move: the answer is then nil, and the file keeps a name. No
+// other file is ever replaced.
+func RenameEntry(root *os.Root, from, to string) error {
+	return renameIn(root, from, to, actEntry)
 }
 
 // RenameExchange swaps a and b in root, both of which must be there, under RenameNoReplace's
@@ -31,10 +55,19 @@ func RenameNoReplace(root *os.Root, from, to string) error {
 // RENAME_SWAP. Where the system or the file system has no such swap, Windows and FreeBSD among
 // them, it refuses with ErrNoExchange, which matches errors.ErrUnsupported, and nothing moves.
 func RenameExchange(root *os.Root, a, b string) error {
-	return renameIn(root, a, b, true)
+	return renameIn(root, a, b, actSwap)
 }
 
-func renameIn(root *os.Root, from, to string, exchange bool) error {
+// act is which of the three calls a rename is.
+type act int
+
+const (
+	actMove  act = iota // RenameNoReplace
+	actEntry            // RenameEntry: neither last component is refused for what it is
+	actSwap             // RenameExchange
+)
+
+func renameIn(root *os.Root, from, to string, how act) error {
 	for _, name := range []string{from, to} {
 		if err := refusedName(opRename, name); err != nil {
 			return err
@@ -43,10 +76,10 @@ func renameIn(root *os.Root, from, to string, exchange bool) error {
 	if err := rootOnPipes(root, from); err != nil {
 		return err
 	}
-	if exchange && !swaps {
+	if how == actSwap && !swaps {
 		return &fs.PathError{Op: opRename, Path: filepath.ToSlash(from), Err: fmt.Errorf("this system has no such call: %w", ErrNoExchange)}
 	}
-	return rename(root, from, to, exchange)
+	return rename(root, from, to, how)
 }
 
 // refusedName refuses name, matching ErrOutside, as an act of op on it refuses it: one that is not

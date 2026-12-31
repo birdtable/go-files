@@ -46,7 +46,7 @@ func TestOnWindowsAFolderHeldForARenameCannotBeMovedOut(t *testing.T) {
 				plantJunction(t, filepath.Join(out, "taken"), filepath.Join(dir, moved))
 			}
 		})
-		err := renameHeld(root, filepath.Join("s", "a.txt"), filepath.Join("p", "d", "a.txt"), hook)
+		err := renameHeld(root, filepath.Join("s", "a.txt"), filepath.Join("p", "d", "a.txt"), actMove, hook)
 		if outErr == nil {
 			t.Errorf("%s was moved out of the root while it was held", what)
 		}
@@ -74,12 +74,34 @@ func TestOnWindowsANameMadeAtToBeforeTheRenameIsNotReplaced(t *testing.T) {
 	root, dir, _, hook := heldFolder(t, func(dir, _ string) {
 		must(t, os.WriteFile(filepath.Join(dir, "p", "d", "a.txt"), []byte("other\n"), 0o644))
 	})
-	err := renameHeld(root, filepath.Join("s", "a.txt"), filepath.Join("p", "d", "a.txt"), hook)
+	err := renameHeld(root, filepath.Join("s", "a.txt"), filepath.Join("p", "d", "a.txt"), actMove, hook)
 	if !errors.Is(err, fs.ErrExist) || errors.Is(err, ErrOutside) {
 		t.Errorf("the rename onto a name made since the look: %v, want fs.ErrExist", err)
 	}
 	holds(t, dir, filepath.Join("p", "d", "a.txt"), "other\n")
 	holds(t, dir, filepath.Join("s", "a.txt"), "a\n")
+}
+
+// A second name of the moved file itself, made at to between the hold and the rename, in its own
+// folder and in another, is refused with fs.ErrExist by the rename RenameEntry makes, and the file
+// keeps both names.
+//
+// What it costs when this fails: a move answers that it was made to a name that was taken, and one
+// of the file's names is gone.
+func TestOnWindowsASecondNameOfTheFileMadeAtToBeforeTheRenameIsTaken(t *testing.T) {
+	t.Parallel()
+	from := filepath.Join("s", "a.txt")
+	for _, to := range []string{filepath.Join("s", "b.txt"), filepath.Join("p", "d", "a.txt")} {
+		root, dir, _, hook := heldFolder(t, func(dir, _ string) {
+			must(t, os.Link(filepath.Join(dir, from), filepath.Join(dir, to)))
+		})
+		err := renameHeld(root, from, to, actEntry, hook)
+		if !errors.Is(err, fs.ErrExist) || errors.Is(err, ErrOutside) {
+			t.Errorf("the rename onto the file's own second name %s, made since the look: %v, want fs.ErrExist", to, err)
+		}
+		holds(t, dir, from, "a\n")
+		holds(t, dir, to, "a\n")
+	}
 }
 
 // The held folder of to, p/d, made a junction to a folder outside the root in place, between the
@@ -114,7 +136,7 @@ func TestOnWindowsTheHeldFolderOfToMadeAJunctionInPlaceTakesNothingOutside(t *te
 				t.Fatalf("with %s, p/d could not be made a junction while it was held, so the rename was not tried on one: %v", what, err)
 			}
 		})
-		err := renameHeld(root, filepath.Join("s", "a.txt"), filepath.Join("p", "d", "a.txt"), hook)
+		err := renameHeld(root, filepath.Join("s", "a.txt"), filepath.Join("p", "d", "a.txt"), actMove, hook)
 		if left, rerr := os.ReadDir(out); rerr != nil || len(left) != 0 {
 			t.Errorf("with %s, outside the root holds %v, %v, after the rename answered %v", what, left, rerr, err)
 		}

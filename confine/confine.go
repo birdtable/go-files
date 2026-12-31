@@ -6,7 +6,8 @@
 // reads a regular file so opened up to a cap, IsRunnable says from a file so opened, and
 // IsRunnableFile from any open file, whether this system would run it, Names and NamesFile how many
 // names a file so opened has, by hard links, RenameNoReplace and RenameExchange move names in one
-// step under the same refusals, LinkFolder makes a link to a folder, a junction on Windows, LinkName
+// step under the same refusals, RenameEntry moves a link itself, or one name of a file with two, to a
+// free name, LinkFolder makes a link to a folder, a junction on Windows, LinkName
 // gives a file a second name, and CopyTree copies a tree root to root, making each link inside it again and refusing one that leads
 // outside. Final answers the system's own name for a folder or file, read from a handle open on it,
 // so two spellings of one file answer the same bytes. OpenNoWait is the one call that keeps

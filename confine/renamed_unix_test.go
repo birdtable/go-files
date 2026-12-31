@@ -5,6 +5,8 @@ package confine
 import (
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -49,5 +51,42 @@ func TestEachAnswerOfTheRenameIsTheErrorItMeans(t *testing.T) {
 	}
 	if err := renamed(nil, "a", "b", true); err != nil {
 		t.Errorf("no error: %v", err)
+	}
+}
+
+// The system's own rename of a file to its second name, as it is asked where that name is made
+// between RenameEntry's look and its move, refuses it with EEXIST. On macOS, in the file's own
+// folder where that ignores case, it may answer nil in place of EEXIST. Either way the file keeps a
+// name and its bytes, and no other file changes.
+//
+// What it costs when this fails: a file loses its last name, and its bytes with it, to a process
+// that gives it another name at the wrong moment.
+func TestTheSystemsRenameToTheFilesOwnSecondNameLeavesItAName(t *testing.T) {
+	t.Parallel()
+	for _, to := range []string{"b.txt", filepath.Join("d", "b.txt")} {
+		dir := t.TempDir()
+		must(t, os.Mkdir(filepath.Join(dir, "d"), 0o755))
+		must(t, os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other\n"), 0o644))
+		must(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a\n"), 0o644))
+		_, err := os.Lstat(filepath.Join(dir, "A.TXT"))
+		folds := err == nil
+		must(t, os.Link(filepath.Join(dir, "a.txt"), filepath.Join(dir, to)))
+		err = renameAt(unix.AT_FDCWD, filepath.Join(dir, "a.txt"), unix.AT_FDCWD, filepath.Join(dir, to), false)
+		t.Logf("a.txt to its second name %s, the folder ignoring case %t: %v", to, folds, err)
+		gap := folds && to == "b.txt"
+		if !errors.Is(err, unix.EEXIST) && (!gap || err != nil) {
+			t.Errorf("a.txt to its second name %s: %v, want EEXIST", to, err)
+		}
+		names := 0
+		for _, name := range []string{"a.txt", to} {
+			b, rerr := os.ReadFile(filepath.Join(dir, name))
+			if rerr == nil && string(b) == "a\n" {
+				names++
+			}
+		}
+		if names == 0 || err != nil && names != 2 {
+			t.Errorf("a.txt to its second name %s answered %v and left the file %d names", to, err, names)
+		}
+		holds(t, dir, "other.txt", "other\n")
 	}
 }

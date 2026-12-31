@@ -23,11 +23,11 @@ const stripsTrail, swaps = true, false
 // rename holds each folder of both names, from the root down, with no share to delete, so none
 // can be swapped for a junction, and moves the source with NtSetInformationFile, ReplaceIfExists
 // false. SetFileInformationByHandle refuses a RootDirectory on Windows 11 26200.
-func rename(root *os.Root, from, to string, _ bool) error {
-	return renameHeld(root, from, to, func(string) {})
+func rename(root *os.Root, from, to string, how act) error {
+	return renameHeld(root, from, to, how, func(string) {})
 }
 
-func renameHeld(root *os.Root, from, to string, reached func(step string)) (err error) {
+func renameHeld(root *os.Root, from, to string, how act, reached func(step string)) (err error) {
 	top, err := root.Open(".")
 	if err != nil {
 		return err
@@ -43,10 +43,10 @@ func renameHeld(root *os.Root, from, to string, reached func(step string)) (err 
 		return err
 	}
 	defer closing(dst, &err)
-	if err := missing(dst.in, to); err != nil {
+	if err := missing(dst.in, to, how); err != nil {
 		return err
 	}
-	f, err := source(src.in, from)
+	f, err := source(src.in, from, how)
 	if err != nil {
 		return err
 	}
@@ -95,8 +95,8 @@ func hold(top windows.Handle, name, op string) (*held, error) {
 }
 
 // missing refuses to when its last component is in in: a reparse point or hard link with
-// ErrOutside, anything else with fs.ErrExist. The move refuses a name made since.
-func missing(in windows.Handle, to string) error {
+// ErrOutside but for actEntry, anything else with fs.ErrExist. The move refuses a name made since.
+func missing(in windows.Handle, to string, how act) error {
 	f, err := openAt(in, filepath.Base(to), filepath.ToSlash(to), 0, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil
@@ -104,20 +104,20 @@ func missing(in windows.Handle, to string) error {
 	if err != nil {
 		return err
 	}
-	if err := f.last(to); err != nil {
+	if err := f.last(to, how); err != nil {
 		return errors.Join(err, f.Close())
 	}
 	return errors.Join(taken(to, false), f.Close())
 }
 
 // source opens from's last component in in to be renamed, with no share to delete, and refuses a
-// reparse point and a hard link.
-func source(in windows.Handle, from string) (*handle, error) {
+// reparse point and a hard link but for actEntry: the handle is on the reparse point itself.
+func source(in windows.Handle, from string, how act) (*handle, error) {
 	f, err := openAt(in, filepath.Base(from), filepath.ToSlash(from), windows.DELETE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE)
 	if err != nil {
 		return nil, err
 	}
-	if err := f.last(from); err != nil {
+	if err := f.last(from, how); err != nil {
 		return nil, errors.Join(err, f.Close())
 	}
 	return f, nil
@@ -145,9 +145,12 @@ func (f *handle) folder(op, at string) error {
 	return nil
 }
 
-// last refuses a reparse point, and a file with a second name. A folder's count is not read.
-func (f *handle) last(name string) error {
+// last refuses a reparse point, and a file with a second name, but for actEntry. A folder's count
+// is not read.
+func (f *handle) last(name string, how act) error {
 	switch {
+	case how == actEntry:
+		return nil
 	case f.reparse():
 		return lastRefused(name, "a junction, a link or another reparse point")
 	case f.info.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 && f.info.NumberOfLinks > 1:
