@@ -17,13 +17,13 @@ import (
 // call, a name with a component that ends in a dot or a space.
 //
 // On Linux it is renameat2 with RENAME_NOREPLACE, and on macOS renameatx_np with RENAME_EXCL,
-// from folders opened with no link followed, so the refusal of a taken name is atomic, but for one
-// case on macOS: in a folder that ignores case, a second name of the moved file itself, made at to
-// in that same folder between the look and the move, is not refused. The answer may then be nil with
-// the file still at from; no other file is replaced. A kernel or file system that does not take the
-// flag refuses with an error matching errors.ErrUnsupported. On Windows it moves by handle, from
-// folders it holds open so none can be swapped for a junction, in one call that refuses a taken name.
-// FreeBSD and the others refuse with errors.ErrUnsupported. A refusal moves nothing.
+// from folders opened with no link followed; a kernel or file system that does not take the flag
+// refuses with an error matching errors.ErrUnsupported. On Windows it moves by handle, from folders
+// it holds open so none can be swapped for a junction. The call refuses a name taken since the look,
+// but for a second name of the moved file itself. There the answer may be nil: on Windows, in any
+// folder, with from gone; on macOS, in one folder that ignores case, with from perhaps still there. The
+// file keeps a name, and no other is replaced. FreeBSD and the others refuse with
+// errors.ErrUnsupported. A refusal moves nothing.
 func RenameNoReplace(root *os.Root, from, to string) error {
 	return renameIn(root, from, to, actMove)
 }
@@ -44,8 +44,8 @@ func RenameNoReplace(root *os.Root, from, to string) error {
 //
 // On Linux and macOS the entry is looked at and not held, so one put at from between the look and
 // the move is moved in its place, whatever it is: a caller to whom that matters looks at the entry
-// once it is moved. On Windows it is held from the look to the move. RenameNoReplace's one case on
-// macOS, a second name of the same file made at to in between, is RenameEntry's too.
+// once it is moved. On Windows it is held from the look to the move. RenameNoReplace's one
+// case, a second name of the same file made at to in between, is RenameEntry's too.
 func RenameEntry(root *os.Root, from, to string) error {
 	return renameIn(root, from, to, actEntry)
 }

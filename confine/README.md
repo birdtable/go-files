@@ -223,7 +223,9 @@ privilege. A test tries that through a seam between the hold and the move. The s
 from its held folder, with no share to delete, and refused, but by `RenameEntry`, when it is a reparse
 point or a file with a second name; it is moved with `NtSetInformationFile` and `FILE_RENAME_INFORMATION`, its
 `RootDirectory` the held folder of `to` and `ReplaceIfExists` false, so the system refuses a name
-made at `to` since the look. `SetFileInformationByHandle` refuses a `RootDirectory` on Windows 11
+made at `to` since the look, but for a second name of the moved file itself: the answer of
+`RenameNoReplace` and `RenameEntry` is then nil, the name at `from` is gone, and the file is at `to`.
+No other file is replaced. `SetFileInformationByHandle` refuses a `RootDirectory` on Windows 11
 26200. The root's own folder is the anchor and is not held: moved, it takes
 the whole tree with it, and nothing leaves the root. A name with a component that ends in a dot or
 a space is refused before any call, with an error matching `ErrOutside`: the Win32 name rules

@@ -83,24 +83,40 @@ func TestOnWindowsANameMadeAtToBeforeTheRenameIsNotReplaced(t *testing.T) {
 }
 
 // A second name of the moved file itself, made at to between the hold and the rename, in its own
-// folder and in another, is refused with fs.ErrExist by the rename RenameEntry makes, and the file
-// keeps both names.
+// folder and in another, may not be refused by the system, ReplaceIfExists false or not: the answer
+// is then nil, from is gone, and the file is at to with its bytes. A refusal is fs.ErrExist, and
+// leaves both names. It is so for RenameNoReplace and for RenameEntry, and no other file changes.
 //
-// What it costs when this fails: a move answers that it was made to a name that was taken, and one
-// of the file's names is gone.
-func TestOnWindowsASecondNameOfTheFileMadeAtToBeforeTheRenameIsTaken(t *testing.T) {
+// What it costs when this fails: a file loses its last name, and its bytes with it, to a process
+// that gives it another name at the wrong moment, or a move answers nil that was not made.
+func TestOnWindowsASecondNameOfTheFileMadeAtToBeforeTheRenameKeepsTheFile(t *testing.T) {
 	t.Parallel()
-	from := filepath.Join("s", "a.txt")
-	for _, to := range []string{filepath.Join("s", "b.txt"), filepath.Join("p", "d", "a.txt")} {
-		root, dir, _, hook := heldFolder(t, func(dir, _ string) {
-			must(t, os.Link(filepath.Join(dir, from), filepath.Join(dir, to)))
-		})
-		err := renameHeld(root, from, to, actEntry, hook)
-		if !errors.Is(err, fs.ErrExist) || errors.Is(err, ErrOutside) {
-			t.Errorf("the rename onto the file's own second name %s, made since the look: %v, want fs.ErrExist", to, err)
+	from, tried := filepath.Join("s", "a.txt"), 0
+	for _, how := range []act{actMove, actEntry} {
+		for _, to := range []string{filepath.Join("s", "b.txt"), filepath.Join("p", "d", "a.txt")} {
+			root, dir, _, hook := heldFolder(t, func(dir, _ string) {
+				must(t, os.Link(filepath.Join(dir, from), filepath.Join(dir, to)))
+			})
+			must(t, os.WriteFile(filepath.Join(dir, "other.txt"), []byte("other\n"), 0o644))
+			err := renameHeld(root, from, to, how, hook)
+			t.Logf("act %d, onto the file's own second name %s, made since the look: %v", how, to, err)
+			switch {
+			case err == nil:
+				if _, gone := os.Lstat(filepath.Join(dir, from)); !errors.Is(gone, fs.ErrNotExist) {
+					t.Errorf("act %d answered nil for %s, and %s is still there: %v", how, to, from, gone)
+				}
+			case errors.Is(err, fs.ErrExist) && !errors.Is(err, ErrOutside):
+				holds(t, dir, from, "a\n")
+			default:
+				t.Errorf("act %d onto the file's own second name %s: %v, want nil or fs.ErrExist", how, to, err)
+			}
+			holds(t, dir, to, "a\n")
+			holds(t, dir, "other.txt", "other\n")
+			tried++
 		}
-		holds(t, dir, from, "a\n")
-		holds(t, dir, to, "a\n")
+	}
+	if tried != 4 {
+		t.Fatalf("tried %d of 4", tried)
 	}
 }
 
