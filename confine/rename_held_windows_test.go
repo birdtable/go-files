@@ -65,21 +65,24 @@ func TestOnWindowsAFolderHeldForARenameCannotBeMovedOut(t *testing.T) {
 }
 
 // A name made at to between the hold and the rename is refused with fs.ErrExist by the rename
-// itself, and both files keep their bytes: the rename asks the system not to replace.
+// itself, and both files keep their bytes: the rename asks the system not to replace. It is so for
+// RenameNoReplace and for RenameEntry.
 //
 // What it costs when this fails: a file another process made at to after the look is replaced, and
 // lost, as a plain rename would.
 func TestOnWindowsANameMadeAtToBeforeTheRenameIsNotReplaced(t *testing.T) {
 	t.Parallel()
-	root, dir, _, hook := heldFolder(t, func(dir, _ string) {
-		must(t, os.WriteFile(filepath.Join(dir, "p", "d", "a.txt"), []byte("other\n"), 0o644))
-	})
-	err := renameHeld(root, filepath.Join("s", "a.txt"), filepath.Join("p", "d", "a.txt"), actMove, hook)
-	if !errors.Is(err, fs.ErrExist) || errors.Is(err, ErrOutside) {
-		t.Errorf("the rename onto a name made since the look: %v, want fs.ErrExist", err)
+	for _, how := range []act{actMove, actEntry} {
+		root, dir, _, hook := heldFolder(t, func(dir, _ string) {
+			must(t, os.WriteFile(filepath.Join(dir, "p", "d", "a.txt"), []byte("other\n"), 0o644))
+		})
+		err := renameHeld(root, filepath.Join("s", "a.txt"), filepath.Join("p", "d", "a.txt"), how, hook)
+		if !errors.Is(err, fs.ErrExist) || errors.Is(err, ErrOutside) {
+			t.Errorf("act %d onto a name made since the look: %v, want fs.ErrExist", how, err)
+		}
+		holds(t, dir, filepath.Join("p", "d", "a.txt"), "other\n")
+		holds(t, dir, filepath.Join("s", "a.txt"), "a\n")
 	}
-	holds(t, dir, filepath.Join("p", "d", "a.txt"), "other\n")
-	holds(t, dir, filepath.Join("s", "a.txt"), "a\n")
 }
 
 // A second name of the moved file itself, made at to between the hold and the rename, in its own
