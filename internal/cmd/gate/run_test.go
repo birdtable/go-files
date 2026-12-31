@@ -24,7 +24,7 @@ func TestItRefusesAStepItDoesNotHave(t *testing.T) {
 		if code := run(t.Context(), args, func(string) string { return "" }, &strings.Builder{}, &stderr); code != 2 {
 			t.Errorf("gate %q exited %d, want 2", args, code)
 		}
-		if !strings.Contains(stderr.String(), "changelog, fmt, gragas, history, lint, measure, plants, run, systems, test, tidy, tools") {
+		if !strings.Contains(stderr.String(), "changelog, changes, fmt, gragas, history, lint, measure, plants, run, systems, test, tidy, tools") {
 			t.Errorf("gate %q said %q, want the steps named", args, stderr.String())
 		}
 	}
@@ -44,7 +44,7 @@ func TestAModuleIsReadByTheStepsThatTakeOneAlone(t *testing.T) {
 		{[]string{"-C"}, "gate: -C wants ordered"},
 		{[]string{"-C", "journal", "tidy"}, "gate: -C wants ordered"},
 		{[]string{"-C", "../ordered", "tidy"}, "gate: -C wants ordered"},
-		{[]string{"-C", "ordered"}, "changelog, fmt"},
+		{[]string{"-C", "ordered"}, "changelog, changes, fmt"},
 		{[]string{"-C", "ordered", "fmt"}, "the step fmt reads the whole tree"},
 		{[]string{"-C", "ordered", "plants"}, "the step plants reads the whole tree"},
 		{[]string{"-C", "ordered", "history"}, "the step history reads the whole tree"},

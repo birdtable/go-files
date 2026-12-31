@@ -71,7 +71,7 @@ func (g gate) step(args []string) int {
 		g.stderr.printf("gate: no step %q, and wants one of %s\n", args[0], names)
 		return 2
 	}
-	if inModule && !slices.Contains([]string{"api", "changelog", "lint", "run", "systems", "test", "tidy"}, args[0]) {
+	if inModule && !slices.Contains([]string{"api", "changelog", "changes", "lint", "run", "systems", "test", "tidy"}, args[0]) {
 		g.stderr.printf("gate: the step %s reads the whole tree, and takes no -C\n", args[0])
 		return 2
 	}
@@ -91,6 +91,7 @@ func (g gate) steps() map[string]func([]string) int {
 		"history":   g.history,
 		"run":       g.runs,
 		"changelog": g.changelog,
+		"changes":   g.changes,
 		"test":      g.test,
 		"api":       g.api,
 		"gragas":    g.gragas,
