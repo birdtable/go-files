@@ -77,6 +77,29 @@ func (g gate) changelog(args []string) int {
 	return g.notes(changie, tag, v)
 }
 
+// changes is what of changelog a pull request can be held to, which has no version and so no notes
+// to want: CHANGELOG.md is what changie, the program after --, merges, and changie reads each
+// unreleased change file. It is a step of its own, which reads no VERSION, so changelog keeps its
+// red where a release of the root names no version.
+func (g gate) changes(args []string) int {
+	set := g.flags("changes")
+	if set.Parse(args) != nil {
+		return 2
+	}
+	changie, ok := g.program("changes", set)
+	if !ok {
+		return 2
+	}
+	if changie, ok = g.placed("changes", changie); !ok {
+		return 1
+	}
+	if code := g.merged(changie); code != 0 {
+		return code
+	}
+	g.stdout.printf("changes: %s is what changie merge writes\n", g.file("CHANGELOG.md"))
+	return g.entries(changie)
+}
+
 // merged is red where CHANGELOG.md is not what changie merge writes, saying the first line where
 // they differ.
 func (g gate) merged(changie []string) int {
